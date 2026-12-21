@@ -1,0 +1,257 @@
+export const RELATIONSHIP_STAGES = [
+  { value: "initial", label: "初识破冰", desc: "刚加好友/刚认识，还在建立初步好感与安全感" },
+  { value: "warming", label: "稳定互动", desc: "能自然接话，开始共享日常与兴趣话题" },
+  { value: "flirting", label: "暧昧拉扯", desc: "有来有回的情绪张力，适合适度试探与推进邀约" },
+  { value: "cooling", label: "降温/卡壳", desc: "回复变慢、话题变浅或有轻微冷战/误会" },
+  { value: "dating", label: "确认关系", desc: "恋爱/亲密关系期，关注深度沟通与情绪价值" },
+  { value: "work", label: "职场/合作", desc: "边界清晰、注重分寸感与专业得体" },
+  { value: "friend", label: "普通朋友", desc: "轻松松弛、不过度越界的日常社交" },
+] as const;
+
+export type RelationshipStage = (typeof RELATIONSHIP_STAGES)[number]["value"];
+
+export const TRAIT_CATEGORIES = [
+  { value: "interest", label: "兴趣喜好" },
+  { value: "aesthetic", label: "审美氛围" },
+  { value: "personality", label: "性格底色" },
+  { value: "comm_style", label: "沟通节奏" },
+  { value: "boundary", label: "雷区与边界" },
+  { value: "background", label: "生活背景" },
+] as const;
+
+export type TraitCategory = (typeof TRAIT_CATEGORIES)[number]["value"];
+export type TraitSourceType = "cold_start_social" | "real_chat" | "user_manual";
+export type ConfidenceLevel = "low" | "medium" | "high";
+export type TraitStatus = "hypothesis" | "verified" | "contradicted" | "archived";
+
+export type SimulationMode = "coach" | "sandbox" | "postmortem";
+export type SimulationFeedback = "adopted" | "ooc" | "too_cringey" | "worked" | "backfired";
+
+export interface SurfaceStyle {
+  sentenceLength: string;      // 如：短句为主，习惯把一句话拆成 2-3 条发
+  punctuationHabit: string;    // 如：句尾少用句号和感叹号，常用空格或直接换行
+  catchphrases: string[];      // 口癖/高频语气词，如：笑死、有一说一、行吧
+  emojiHabit: string;          // 表情包/Emoji 倾向
+  chunkingHabit: string;       // 分条发送习惯
+}
+
+export interface CorePersona {
+  humorStyle: string;          // 幽默类型：冷幽默/轻微自嘲/吐槽
+  expressionBoundary: string;  // 表达边界：克制、不讨好、不急于证明自己
+  socialVibe: string;          // 整体气质关键词
+}
+
+export interface SelfProfileRecord {
+  id: string;
+  name: string;
+  surfaceStyle: SurfaceStyle;
+  corePersona: CorePersona;
+  antiPatterns: string[];      // 绝对雷区，如：禁用“宝/亲爱的”、禁用油腻土味情话、不写说教小作文
+  updatedAt: number;
+}
+
+export interface StyleSampleRecord {
+  id: string;
+  profileId: string;
+  scenarioTag: string;
+  contextPrompt: string;
+  myActualReply: string;
+  whyItWorks: string | null;
+  createdAt: number;
+}
+
+export interface ContactRecord {
+  id: string;
+  nickname: string;
+  avatarAssetId: string | null;
+  relationshipStage: RelationshipStage;
+  currentGoal: string | null;
+  summaryNote: string | null;
+  createdAt: number;
+  updatedAt: number;
+  // Computed counts for list views
+  pendingProposalsCount?: number;
+  sessionsCount?: number;
+  traitsCount?: number;
+}
+
+export interface ContactTraitRecord {
+  id: string;
+  contactId: string;
+  category: TraitCategory;
+  traitKey: string;
+  traitValue: string;
+  sourceType: TraitSourceType;
+  confidence: ConfidenceLevel;
+  status: TraitStatus;
+  evidenceRef: string | null;
+  supersedesTraitId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MediaAssetRecord {
+  id: string;
+  contactId: string | null;
+  assetType: "social_profile" | "moments" | "chat_screenshot";
+  filePath: string;
+  sha256: string;
+  vlmRawJson: string | null;
+  createdAt: number;
+}
+
+export interface ChatSessionRecord {
+  id: string;
+  contactId: string;
+  source: "screenshot" | "text_paste" | "csv";
+  title: string | null;
+  summary: string | null;
+  moodArc: string | null;
+  occurredAt: number | null;
+  extractionStatus: "pending" | "done" | "failed";
+  createdAt: number;
+  messageCount?: number;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  sessionId: string;
+  contactId: string;
+  sender: "self" | "target" | "system";
+  msgType: "text" | "sticker" | "image_desc" | "quote";
+  content: string;
+  quotedContent: string | null;
+  seqOrder: number;
+  sentAtLabel: string | null;
+}
+
+export interface MemoryFactRecord {
+  id: string;
+  contactId: string;
+  category: "preference" | "event" | "schedule" | "person" | "taboo";
+  factText: string;
+  importance: number;
+  isActive: boolean;
+  sourceSessionId: string | null;
+  createdAt: number;
+}
+
+export interface EpisodicLessonRecord {
+  id: string;
+  contactId: string;
+  polarity: "positive" | "negative";
+  scenarioTag: string;
+  triggerAction: string;
+  targetReaction: string;
+  actionableRule: string;
+  evidenceCount: number;
+  sourceSessionId: string | null;
+  createdAt: number;
+}
+
+export interface ProposalPayload {
+  category: TraitCategory;
+  traitKey: string;
+  traitValue: string;
+  confidence: ConfidenceLevel;
+  status: TraitStatus;
+  evidenceSnippet?: string;
+}
+
+export interface ProfileChangeProposalRecord {
+  id: string;
+  contactId: string;
+  sourceSessionId: string | null;
+  action: "add" | "verify" | "override" | "contradict";
+  targetTraitId: string | null;
+  proposedPayload: ProposalPayload;
+  reasoning: string;
+  status: "pending" | "accepted" | "rejected";
+  createdAt: number;
+}
+
+export interface CoachStrategyOption {
+  riskLevel: "conservative" | "balanced" | "bold";
+  riskLabel: string;
+  strategyName: string;
+  strategicIntent: string;
+  pitfallCheck: string;
+  messages: string[]; // 分条发送的拟真参考台词
+  toneNotes: string;
+}
+
+export interface CoachSimulationOutput {
+  mode: "coach";
+  situationAnalysis: {
+    surfaceMeaning: string;
+    subtext: string;
+    emotionalTemperature: string;
+    confidenceCaveat: string;
+  };
+  antiPitfallAlerts: string[];
+  options: CoachStrategyOption[];
+}
+
+export interface SandboxReactionBranch {
+  moodBaseline: "high_interest" | "neutral" | "guarded_or_sensitive";
+  moodLabel: string;
+  probability: string;
+  likelyReplies: string[];
+  innerThought: string;
+  riskWarning: string;
+  followUpTip: string;
+}
+
+export interface SandboxSimulationOutput {
+  mode: "sandbox";
+  draftDiagnosis: {
+    overallRisk: "low" | "medium" | "high";
+    oocCheck: string;
+    strengths: string[];
+    risks: string[];
+  };
+  branches: SandboxReactionBranch[];
+  saferRewrite?: string[];
+}
+
+export interface PostmortemTurningPoint {
+  quote: string;
+  speaker: "self" | "target";
+  impact: "positive" | "negative" | "missed_opportunity";
+  analysis: string;
+  betterAlternative?: string[];
+}
+
+export interface PostmortemSimulationOutput {
+  mode: "postmortem";
+  overallVerdict: string;
+  moodTrajectory: string;
+  turningPoints: PostmortemTurningPoint[];
+  extractedTakeaways: string[];
+  nextStepAdvice: string;
+}
+
+export type SimulationOutput =
+  | CoachSimulationOutput
+  | SandboxSimulationOutput
+  | PostmortemSimulationOutput;
+
+export interface SimulationRecord {
+  id: string;
+  contactId: string;
+  mode: SimulationMode;
+  stageSnapshot: string;
+  userGoal: string | null;
+  inputContext: string;
+  retrievedRefs: {
+    factIds: string[];
+    lessonIds: string[];
+    sampleIds: string[];
+    traitIds: string[];
+  } | null;
+  outputJson: SimulationOutput;
+  selectedOptionIdx: number | null;
+  userFeedback: SimulationFeedback | null;
+  feedbackNote: string | null;
+  createdAt: number;
+}
