@@ -112,17 +112,17 @@ export function EnvTextField({
 
   const badgeClass =
     badge?.tone === "amber"
-      ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
+      ? "border-warning-border bg-warning-bg text-warning-fg"
       : badge?.tone === "emerald"
-        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-        : "border-line bg-white/[0.04] text-zinc-400";
+        ? "border-success-border bg-success-bg text-success-fg"
+        : "border-line bg-hover-subtle text-fg-muted";
 
   return (
     <div className={`space-y-1.5 ${fullWidth ? "md:col-span-2" : ""}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label
           htmlFor={inputId}
-          className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-medium text-zinc-200"
+          className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-medium text-fg-secondary"
         >
           {isDirty && (
             <span
@@ -131,7 +131,7 @@ export function EnvTextField({
             />
           )}
           <span>{label}</span>
-          <code className="rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-normal text-zinc-500">
+          <code className="rounded bg-hover-subtle px-1.5 py-0.5 font-mono text-[10px] font-normal text-fg-subtle">
             {envKey}
           </code>
           {badge && (
@@ -146,7 +146,7 @@ export function EnvTextField({
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {isPendingReset && (
             <>
-              <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+              <span className="rounded-md border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg">
                 保存后恢复默认
               </span>
               {!disabled && (
@@ -154,7 +154,7 @@ export function EnvTextField({
                   type="button"
                   onClick={handleReset}
                   aria-label={`撤销 ${label} 恢复默认`}
-                  className="inline-flex items-center gap-1 rounded-md border border-line bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition-colors hover:border-line-strong hover:bg-white/[0.08] hover:text-white"
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2 py-0.5 text-[10px] font-medium text-fg-secondary transition-colors hover:border-line-strong hover:bg-hover-strong hover:text-fg"
                 >
                   <RotateCcw className="h-2.5 w-2.5" strokeWidth={1.75} />
                   撤销恢复默认
@@ -166,8 +166,8 @@ export function EnvTextField({
             <span
               className={`rounded border px-1.5 py-0.5 text-[10px] ${
                 state.source === "process"
-                  ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
-                  : "border-line bg-white/[0.03] text-zinc-400"
+                  ? "border-warning-border bg-warning-bg text-warning-fg"
+                  : "border-line bg-hover-subtle text-fg-muted"
               }`}
               title={state.source === "process" ? PROCESS_TITLE : undefined}
             >
@@ -186,7 +186,7 @@ export function EnvTextField({
           disabled={disabled}
           spellCheck={false}
           placeholder={placeholder ?? state.defaultValue}
-          className={`w-full rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55 ${
+          className={`w-full rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55 ${
             mono ? "font-mono text-xs" : ""
           } ${canResetToDefault ? "pr-9" : ""}`}
         />
@@ -196,7 +196,7 @@ export function EnvTextField({
             onClick={handleReset}
             title={state.defaultValue ? `恢复默认（${state.defaultValue}）` : "清空并恢复默认"}
             aria-label={`恢复 ${label} 默认值`}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-fg-subtle transition-colors hover:bg-hover hover:text-fg-secondary"
           >
             <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
@@ -216,8 +216,8 @@ export function EnvTextField({
                 onClick={() => handlePresetClick(preset.value)}
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                   active
-                    ? "border-accent/45 bg-accent/15 text-accent-strong"
-                    : "border-line bg-white/[0.03] text-zinc-400 hover:border-line-strong hover:text-zinc-200"
+                    ? "border-accent/45 bg-accent/15 text-accent-fg"
+                    : "border-line bg-hover-subtle text-fg-muted hover:border-line-strong hover:text-fg-secondary"
                 }`}
               >
                 <span>{preset.label ?? preset.value}</span>
@@ -233,7 +233,7 @@ export function EnvTextField({
       )}
 
       {helperText && (
-        <p className="break-words text-[11px] leading-relaxed text-zinc-400 [overflow-wrap:anywhere]">
+        <p className="break-words text-[11px] leading-relaxed text-fg-muted [overflow-wrap:anywhere]">
           {helperText}
         </p>
       )}

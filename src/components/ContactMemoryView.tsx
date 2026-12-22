@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeftRight, Trash2, Upload, X } from "lucide-react";
+import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
 import { OPEN_SETTINGS_EVENT } from "@/lib/settings-nav";
 import { ImageDropStrip } from "./ImageDropStrip";
@@ -103,10 +104,12 @@ export function ContactMemoryView({
   }, [isVisible, closeAllOverlays]);
 
   useEffect(() => {
-    const handleOpenSettings = () => closeAllOverlays();
-    window.addEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    const handleClose = () => closeAllOverlays();
+    window.addEventListener(OPEN_SETTINGS_EVENT, handleClose);
+    window.addEventListener(NAVIGATE_EVENT, handleClose);
     return () => {
-      window.removeEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+      window.removeEventListener(OPEN_SETTINGS_EVENT, handleClose);
+      window.removeEventListener(NAVIGATE_EVENT, handleClose);
     };
   }, [closeAllOverlays]);
   const [rawText, setRawText] = useState("");
@@ -326,11 +329,11 @@ export function ContactMemoryView({
       {archiveNotice && (
         <div
           role="status"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2 text-xs text-zinc-400 md:px-5"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2 text-xs text-fg-muted md:px-5"
         >
           <div className="flex min-w-0 items-center gap-2">
             <span
-              className="size-1.5 shrink-0 rounded-full bg-emerald-400"
+              className="size-1.5 shrink-0 rounded-full bg-success-fg"
               aria-hidden="true"
             />
             <span className="truncate tabular-nums">{archiveNotice.summary}</span>
@@ -362,7 +365,7 @@ export function ContactMemoryView({
       <div className="min-h-0 flex-1 overflow-y-auto">
         {activeTab === "lessons" &&
           (visibleLessons.length === 0 ? (
-            <div className="px-5 py-14 text-center text-xs text-zinc-500">
+            <div className="px-5 py-14 text-center text-xs text-fg-subtle">
               {lessons.length === 0
                 ? "还没有沉淀的经验"
                 : "当前筛选下还没有经验"}
@@ -372,7 +375,7 @@ export function ContactMemoryView({
               {visibleLessons.map((l) => (
                 <div
                   key={l.id}
-                  className="group flex items-center gap-2 px-4 py-1.5 transition-colors hover:bg-white/[0.025] md:px-5"
+                  className="group flex items-center gap-2 px-4 py-1.5 transition-colors hover:bg-hover-subtle md:px-5"
                 >
                   <button
                     type="button"
@@ -382,15 +385,15 @@ export function ContactMemoryView({
                     <span
                       className={`size-1.5 shrink-0 rounded-full ${
                         l.polarity === "negative"
-                          ? "bg-rose-400"
-                          : "bg-emerald-400"
+                          ? "bg-danger-fg"
+                          : "bg-success-fg"
                       }`}
                       aria-hidden="true"
                     />
-                    <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-100">
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
                       {l.actionableRule}
                     </span>
-                    <span className="shrink-0 rounded bg-white/[0.05] px-1.5 py-0.5 text-[11px] text-zinc-400">
+                    <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-muted">
                       {l.scenarioTag}
                     </span>
                   </button>
@@ -413,7 +416,7 @@ export function ContactMemoryView({
 
         {activeTab === "facts" &&
           (facts.length === 0 ? (
-            <div className="px-5 py-14 text-center text-xs text-zinc-500">
+            <div className="px-5 py-14 text-center text-xs text-fg-subtle">
               还没有记住的事
             </div>
           ) : (
@@ -421,20 +424,20 @@ export function ContactMemoryView({
               {facts.map((f) => (
                 <div
                   key={f.id}
-                  className="group flex items-center gap-2 px-4 py-1.5 transition-colors hover:bg-white/[0.025] md:px-5"
+                  className="group flex items-center gap-2 px-4 py-1.5 transition-colors hover:bg-hover-subtle md:px-5"
                 >
                   <button
                     type="button"
                     onClick={() => setSelectedFactId(f.id)}
                     className="flex min-w-0 flex-1 items-center gap-3 py-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 rounded-sm"
                   >
-                    <span className="shrink-0 rounded bg-white/[0.05] px-1.5 py-0.5 text-[11px] text-zinc-400">
+                    <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-muted">
                       {FACT_CATEGORY_LABELS[f.category] || f.category}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-100">
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
                       {f.factText}
                     </span>
-                    <span className="shrink-0 text-xs tabular-nums text-zinc-500">
+                    <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
                       {f.importance}/5
                     </span>
                   </button>
@@ -457,7 +460,7 @@ export function ContactMemoryView({
 
         {activeTab === "sessions" &&
           (sessions.length === 0 ? (
-            <div className="px-5 py-14 text-center text-xs text-zinc-500">
+            <div className="px-5 py-14 text-center text-xs text-fg-subtle">
               还没有归档的聊天记录
             </div>
           ) : (
@@ -467,15 +470,15 @@ export function ContactMemoryView({
                   key={s.id}
                   type="button"
                   onClick={() => setSelectedSessionId(s.id)}
-                  className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.025] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 md:px-5"
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hover-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 md:px-5"
                 >
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-100">
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
                     {s.title || "未命名对话"}
                   </span>
-                  <span className="shrink-0 text-xs tabular-nums text-zinc-500">
+                  <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
                     {s.messageCount || 0} 条
                   </span>
-                  <span className="w-12 shrink-0 text-right text-xs tabular-nums text-zinc-500">
+                  <span className="w-12 shrink-0 text-right text-xs tabular-nums text-fg-subtle">
                     {formatShortDate(s.occurredAt || s.createdAt)}
                   </span>
                 </button>
@@ -496,7 +499,7 @@ export function ContactMemoryView({
               variant="ghost"
               size="sm"
               icon={Trash2}
-              className="text-rose-300 hover:bg-rose-500/10 hover:text-rose-200"
+              className="text-danger-fg hover:bg-danger-bg hover:text-danger-fg"
               onClick={() => handleDeleteMemory("lesson", selectedLesson.id)}
             >
               删除
@@ -506,52 +509,52 @@ export function ContactMemoryView({
       >
         {selectedLesson && (
           <div className="space-y-5 text-xs">
-            <div className="flex flex-wrap items-center gap-2 text-zinc-400">
+            <div className="flex flex-wrap items-center gap-2 text-fg-muted">
               <span
                 className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] font-medium ${
                   selectedLesson.polarity === "negative"
-                    ? "bg-rose-500/10 text-rose-300"
-                    : "bg-emerald-500/10 text-emerald-300"
+                    ? "bg-danger-bg text-danger-fg"
+                    : "bg-success-bg text-success-fg"
                 }`}
               >
                 <span
                   className={`size-1.5 rounded-full ${
                     selectedLesson.polarity === "negative"
-                      ? "bg-rose-400"
-                      : "bg-emerald-400"
+                      ? "bg-danger-fg"
+                      : "bg-success-fg"
                   }`}
                   aria-hidden="true"
                 />
                 {selectedLesson.polarity === "negative" ? "避坑" : "有效"}
               </span>
-              <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[11px] text-zinc-300">
+              <span className="rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-secondary">
                 {selectedLesson.scenarioTag}
               </span>
-              <span className="tabular-nums text-zinc-500">
+              <span className="tabular-nums text-fg-subtle">
                 验证 {selectedLesson.evidenceCount} 次
               </span>
-              <span className="tabular-nums text-zinc-500">
+              <span className="tabular-nums text-fg-subtle">
                 {formatShortDate(selectedLesson.createdAt)}
               </span>
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-[11px] text-zinc-500">可执行规则</div>
-              <p className="text-sm leading-relaxed text-zinc-100">
+              <div className="text-[11px] text-fg-subtle">可执行规则</div>
+              <p className="text-sm leading-relaxed text-fg">
                 {selectedLesson.actionableRule}
               </p>
             </div>
 
             <div className="space-y-1.5 border-t border-line pt-4">
-              <div className="text-[11px] text-zinc-500">触发行为</div>
-              <p className="text-[13px] leading-relaxed text-zinc-300">
+              <div className="text-[11px] text-fg-subtle">触发行为</div>
+              <p className="text-[13px] leading-relaxed text-fg-secondary">
                 {selectedLesson.triggerAction}
               </p>
             </div>
 
             <div className="space-y-1.5 border-t border-line pt-4">
-              <div className="text-[11px] text-zinc-500">对方反应</div>
-              <p className="text-[13px] leading-relaxed text-zinc-300">
+              <div className="text-[11px] text-fg-subtle">对方反应</div>
+              <p className="text-[13px] leading-relaxed text-fg-secondary">
                 {selectedLesson.targetReaction}
               </p>
             </div>
@@ -571,7 +574,7 @@ export function ContactMemoryView({
               variant="ghost"
               size="sm"
               icon={Trash2}
-              className="text-rose-300 hover:bg-rose-500/10 hover:text-rose-200"
+              className="text-danger-fg hover:bg-danger-bg hover:text-danger-fg"
               onClick={() => handleDeleteMemory("fact", selectedFact.id)}
             >
               删除
@@ -582,18 +585,18 @@ export function ContactMemoryView({
         {selectedFact && (
           <div className="space-y-4 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[11px] text-zinc-300">
+              <span className="rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-secondary">
                 {FACT_CATEGORY_LABELS[selectedFact.category] ||
                   selectedFact.category}
               </span>
-              <span className="tabular-nums text-zinc-400">
+              <span className="tabular-nums text-fg-muted">
                 重要度 {selectedFact.importance}/5
               </span>
-              <span className="tabular-nums text-zinc-500">
+              <span className="tabular-nums text-fg-subtle">
                 {formatShortDate(selectedFact.createdAt)}
               </span>
             </div>
-            <p className="text-sm leading-relaxed text-zinc-100">
+            <p className="text-sm leading-relaxed text-fg">
               {selectedFact.factText}
             </p>
           </div>
@@ -609,17 +612,17 @@ export function ContactMemoryView({
       >
         {selectedSession && (
           <div className="space-y-5 text-xs">
-            <div className="flex flex-wrap items-center gap-2 text-zinc-400">
+            <div className="flex flex-wrap items-center gap-2 text-fg-muted">
               <span className="tabular-nums">
                 {selectedSession.messageCount || 0} 条消息
               </span>
-              <span className="text-zinc-600">·</span>
+              <span className="text-fg-subtle">·</span>
               <span className="tabular-nums">
                 {formatShortDate(
                   selectedSession.occurredAt || selectedSession.createdAt
                 )}
               </span>
-              <span className="text-zinc-600">·</span>
+              <span className="text-fg-subtle">·</span>
               <span>
                 {SESSION_SOURCE_LABELS[selectedSession.source] ||
                   selectedSession.source}
@@ -628,21 +631,21 @@ export function ContactMemoryView({
 
             {selectedSession.summary ? (
               <div className="space-y-1.5 border-t border-line pt-4">
-                <div className="text-[11px] text-zinc-500">对话摘要</div>
-                <p className="text-[13px] leading-relaxed text-zinc-200">
+                <div className="text-[11px] text-fg-subtle">对话摘要</div>
+                <p className="text-[13px] leading-relaxed text-fg-secondary">
                   {selectedSession.summary}
                 </p>
               </div>
             ) : (
-              <div className="border-t border-line pt-4 text-xs text-zinc-500">
+              <div className="border-t border-line pt-4 text-xs text-fg-subtle">
                 暂无摘要
               </div>
             )}
 
             {selectedSession.moodArc && (
               <div className="space-y-1.5 border-t border-line pt-4">
-                <div className="text-[11px] text-zinc-500">情绪走势</div>
-                <p className="text-[13px] leading-relaxed text-accent">
+                <div className="text-[11px] text-fg-subtle">情绪走势</div>
+                <p className="text-[13px] leading-relaxed text-accent-fg">
                   {selectedSession.moodArc}
                 </p>
               </div>
@@ -701,7 +704,7 @@ export function ContactMemoryView({
                 }
               }}
               placeholder={`粘贴刚聊完的记录，或直接 Ctrl/⌘ + V 粘贴聊天截图：\n${contact.nickname}: 今天加班到九点，好想吃寿喜锅\n我: 辛苦了\n${contact.nickname}: 周六下午有空可以早点去`}
-              className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
             <ImageDropStrip
               variant="compact"
@@ -714,7 +717,7 @@ export function ContactMemoryView({
             {error && (
               <div
                 role="alert"
-                className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                className="rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-fg"
               >
                 {error}
               </div>
@@ -728,7 +731,7 @@ export function ContactMemoryView({
                 onChange={(e) => setDraftTitle(e.target.value)}
                 aria-label="对话标题"
                 placeholder="对话标题"
-                className="h-8 min-w-0 flex-1 rounded-md border border-line bg-canvas px-2.5 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-accent/60 focus:outline-none"
+                className="h-8 min-w-0 flex-1 rounded-md border border-line bg-canvas px-2.5 text-[13px] text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
               <Button
                 variant="ghost"
@@ -758,13 +761,13 @@ export function ContactMemoryView({
                     title="点击切换说话人"
                     className={`max-w-[82%] rounded-lg px-3 py-2 text-left text-xs leading-relaxed transition-colors ${
                       m.sender === "self"
-                        ? "border border-accent/25 bg-accent/[0.08] text-zinc-100"
+                        ? "border border-accent/25 bg-accent/[0.08] text-fg"
                         : m.sender === "target"
-                          ? "border border-line bg-surface-2 text-zinc-100"
-                          : "bg-white/[0.04] text-zinc-400"
+                          ? "border border-line bg-surface-2 text-fg"
+                          : "bg-hover-subtle text-fg-muted"
                     }`}
                   >
-                    <div className="mb-0.5 text-[10px] text-zinc-500">
+                    <div className="mb-0.5 text-[10px] text-fg-subtle">
                       {m.sender === "self"
                         ? "我"
                         : m.sender === "target"
@@ -777,12 +780,12 @@ export function ContactMemoryView({
               ))}
             </div>
 
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-fg-secondary">
               <input
                 type="checkbox"
                 checked={runExtraction}
                 onChange={(e) => setRunExtraction(e.target.checked)}
-                className="rounded border-line-strong bg-canvas accent-[#8ea4c8]"
+                className="rounded border-line-strong bg-canvas accent-accent"
               />
               顺便提取记忆和经验
             </label>
@@ -790,7 +793,7 @@ export function ContactMemoryView({
             {error && (
               <div
                 role="alert"
-                className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                className="rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-fg"
               >
                 {error}
               </div>

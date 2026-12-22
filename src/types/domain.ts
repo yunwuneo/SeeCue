@@ -178,11 +178,13 @@ export interface ProposalPayload {
   evidenceSnippet?: string;
 }
 
+export type ProposalAction = "add" | "verify" | "override" | "contradict";
+
 export interface ProfileChangeProposalRecord {
   id: string;
   contactId: string;
   sourceSessionId: string | null;
-  action: "add" | "verify" | "override" | "contradict";
+  action: ProposalAction;
   targetTraitId: string | null;
   proposedPayload: ProposalPayload;
   reasoning: string;
@@ -724,4 +726,80 @@ export interface EnvConnectionTestTargetResult {
 export interface EnvConnectionTestResponse {
   deepseek?: EnvConnectionTestTargetResult;
   vision?: EnvConnectionTestTargetResult;
+}
+
+// ==========================================
+// Workspace Overview (Landing Dashboard)
+// ==========================================
+
+export type OverviewActivityKind =
+  | "simulation"
+  | "chat_session"
+  | "proposal"
+  | "social_snapshot";
+
+export interface OverviewActivityItem {
+  id: string;
+  kind: OverviewActivityKind;
+  ownerType: "contact" | "self";
+  contactId: string | null;
+  contactNickname: string | null;
+  title: string;
+  summary: string;
+  meta?: string;
+  createdAt: number;
+}
+
+export interface OverviewPendingProposal {
+  id: string;
+  contactId: string;
+  contactNickname: string;
+  relationshipStage: RelationshipStage;
+  action: ProposalAction;
+  traitKey: string | null;
+  reasoning: string;
+  createdAt: number;
+}
+
+export interface OverviewContactSummary {
+  id: string;
+  nickname: string;
+  relationshipStage: RelationshipStage;
+  pendingProposalsCount: number;
+  sessionsCount: number;
+  traitsCount: number;
+  lastActivityAt: number;
+}
+
+export interface WorkspaceReadiness {
+  aiConfigured: boolean;
+  visionConfigured: boolean;
+  selfProfileCustomized: boolean;
+  selfStyleSampleCount: number;
+  selfSocialSnapshotCount: number;
+  hasContacts: boolean;
+  hasSimulation: boolean;
+}
+
+export interface WorkspaceOverviewStats {
+  contactsCount: number;
+  simulationsTotal: number;
+  simulationsLast7Days: number;
+  pendingProposalsCount: number;
+  traitsVerifiedCount: number;
+  traitsHypothesisCount: number;
+  memoryFactsActiveCount: number;
+  episodicLessonsCount: number;
+  chatSessionsCount: number;
+  styleSamplesCount: number;
+}
+
+export interface WorkspaceOverview {
+  stats: WorkspaceOverviewStats;
+  readiness: WorkspaceReadiness;
+  ai: AiRuntimeStatus;
+  pendingProposals: OverviewPendingProposal[];
+  recentContacts: OverviewContactSummary[];
+  recentActivities: OverviewActivityItem[];
+  generatedAt: number;
 }

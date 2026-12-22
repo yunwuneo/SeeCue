@@ -80,8 +80,8 @@ export function UnderlineTabs<T extends string>({
               "relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-not-allowed",
               size === "sm" ? "text-xs" : "text-[13px]",
               selected
-                ? "font-medium text-zinc-100"
-                : "text-zinc-500 hover:text-zinc-200"
+                ? "font-medium text-fg"
+                : "text-fg-muted hover:text-fg"
             )}
           >
             {Icon && <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
@@ -91,7 +91,7 @@ export function UnderlineTabs<T extends string>({
                 aria-hidden="true"
                 className={cn(
                   "size-1.5 shrink-0 rounded-full",
-                  item.dot === "amber" ? "bg-amber-400" : "bg-accent"
+                  item.dot === "amber" ? "bg-warning-fg" : "bg-accent"
                 )}
               />
             )}
@@ -99,7 +99,7 @@ export function UnderlineTabs<T extends string>({
               <span
                 className={cn(
                   "text-[11px] tabular-nums",
-                  selected ? "text-zinc-300" : "text-zinc-500"
+                  selected ? "text-fg-secondary" : "text-fg-subtle"
                 )}
               >
                 {item.count}

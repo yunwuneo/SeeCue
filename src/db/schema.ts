@@ -201,7 +201,36 @@ CREATE TABLE IF NOT EXISTS social_snapshots (
     (owner_type = 'self' AND contact_id IS NULL AND self_profile_id IS NOT NULL)
   )
 );
+
+CREATE INDEX IF NOT EXISTS idx_contacts_updated ON contacts(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_simulations_created ON simulations(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_created ON chat_sessions(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_proposals_status_created ON profile_change_proposals(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_social_snapshots_created ON social_snapshots(created_at DESC);
 `;
+
+export const DEFAULT_SELF_PROFILE_SEED = {
+  id: "default",
+  name: "日常社交人格",
+  surfaceStyle: {
+    sentenceLength: "短句为主，一般不超过 20 字，不喜欢发大段小作文",
+    punctuationHabit: "句尾不爱加句号，少用感叹号，倾向用空格或直接分条",
+    catchphrases: ["笑死", "确实", "行吧", "有一说一"],
+    emojiHabit: "克制使用，偶尔发一两个调侃类表情，不连续堆砌 emoji",
+    chunkingHabit: "习惯把完整意思自然拆成 2~3 条短消息发",
+  },
+  corePersona: {
+    humorStyle: "轻微自嘲 + 适度调侃，带点冷幽默和松弛感",
+    expressionBoundary: "不讨好、不查户口、不急于证明自己，留有适当悬念和空间",
+    socialVibe: "自然、真诚、略带钝感与幽默感，有自己节奏",
+  },
+  antiPatterns: [
+    "禁止油腻土味情话或过度亲昵称呼（如“宝”“小可爱”）",
+    "禁止客服腔或说教式长篇大论（如“首先…其次…希望能帮到你”）",
+    "禁止堆砌感叹号和廉价情绪赞美（如“你也太棒了吧！！！”）",
+    "禁止连续抛出 2 个以上的查户口式提问",
+  ],
+} as const;
 
 export function initSchema(db: DatabaseSync): void {
   db.exec(SCHEMA_SQL);
@@ -271,6 +300,8 @@ export function initSchema(db: DatabaseSync): void {
           ON social_snapshots(contact_id, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_social_snapshots_owner
           ON social_snapshots(owner_type, self_profile_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_social_snapshots_created
+          ON social_snapshots(created_at DESC);
       `);
       const fkIssues = db
         .prepare("PRAGMA foreign_key_check(social_snapshots)")
@@ -311,26 +342,11 @@ export function initSchema(db: DatabaseSync): void {
       `INSERT INTO self_profiles (id, name, surface_style, core_persona, anti_patterns, updated_at)
        VALUES (?, ?, ?, ?, ?, ?)`
     ).run(
-      "default",
-      "日常社交人格",
-      JSON.stringify({
-        sentenceLength: "短句为主，一般不超过 20 字，不喜欢发大段小作文",
-        punctuationHabit: "句尾不爱加句号，少用感叹号，倾向用空格或直接分条",
-        catchphrases: ["笑死", "确实", "行吧", "有一说一"],
-        emojiHabit: "克制使用，偶尔发一两个调侃类表情，不连续堆砌 emoji",
-        chunkingHabit: "习惯把完整意思自然拆成 2~3 条短消息发",
-      }),
-      JSON.stringify({
-        humorStyle: "轻微自嘲 + 适度调侃，带点冷幽默和松弛感",
-        expressionBoundary: "不讨好、不查户口、不急于证明自己，留有适当悬念和空间",
-        socialVibe: "自然、真诚、略带钝感与幽默感，有自己节奏",
-      }),
-      JSON.stringify([
-        "禁止油腻土味情话或过度亲昵称呼（如“宝”“小可爱”）",
-        "禁止客服腔或说教式长篇大论（如“首先…其次…希望能帮到你”）",
-        "禁止堆砌感叹号和廉价情绪赞美（如“你也太棒了吧！！！”）",
-        "禁止连续抛出 2 个以上的查户口式提问",
-      ]),
+      DEFAULT_SELF_PROFILE_SEED.id,
+      DEFAULT_SELF_PROFILE_SEED.name,
+      JSON.stringify(DEFAULT_SELF_PROFILE_SEED.surfaceStyle),
+      JSON.stringify(DEFAULT_SELF_PROFILE_SEED.corePersona),
+      JSON.stringify(DEFAULT_SELF_PROFILE_SEED.antiPatterns),
       now
     );
   }

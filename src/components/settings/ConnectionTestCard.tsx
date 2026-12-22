@@ -62,27 +62,27 @@ export function ConnectionTestCard({
 
       <div className="flex min-w-0 flex-wrap items-center gap-2" aria-live="polite">
         {!testing && disabledHint && (
-          <span className="text-[11px] text-zinc-500">{disabledHint}</span>
+          <span className="text-[11px] text-fg-subtle">{disabledHint}</span>
         )}
 
         {!testing && rateLimitError && (
           <div
-            className={`inline-flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-200 ${
+            className={`inline-flex items-center gap-1.5 rounded-md border border-danger-border bg-danger-bg px-2.5 py-1 text-[11px] text-danger-fg ${
               hasUnsavedChanges ? "opacity-50" : ""
             }`}
           >
-            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" strokeWidth={1.75} />
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-danger-fg" strokeWidth={1.75} />
             <span className="break-words [overflow-wrap:anywhere]">{rateLimitError}</span>
           </div>
         )}
 
         {!testing && !rateLimitError && result && result.ok && (
           <div
-            className={`inline-flex flex-wrap items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/[0.08] px-2.5 py-1 text-[11px] text-emerald-200 ${
+            className={`inline-flex flex-wrap items-center gap-1.5 rounded-md border border-success-border bg-success-bg px-2.5 py-1 text-[11px] text-success-fg ${
               hasUnsavedChanges ? "opacity-50" : ""
             }`}
           >
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" strokeWidth={1.75} />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success-fg" strokeWidth={1.75} />
             <span>
               连接正常 · <code className="font-mono">{result.model}</code>
               {typeof result.latencyMs === "number" && (
@@ -91,7 +91,7 @@ export function ConnectionTestCard({
                   ·{" "}
                   <span
                     className={`tabular-nums ${
-                      result.latencyMs > 3000 ? "text-amber-300" : ""
+                      result.latencyMs > 3000 ? "text-warning-fg" : ""
                     }`}
                   >
                     {result.latencyMs} ms
@@ -100,12 +100,12 @@ export function ConnectionTestCard({
               )}
             </span>
             {result.reusedDeepseek && (
-              <span className="rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] text-emerald-100">
+              <span className="rounded bg-hover-strong px-1.5 py-0.5 text-[10px] text-success-fg">
                 复用 DeepSeek 接口
               </span>
             )}
             {result.modelFoundInList === false && (
-              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200">
+              <span className="rounded bg-warning-bg px-1.5 py-0.5 text-[10px] text-warning-fg">
                 模型未出现在列表，可按实际接口为准
               </span>
             )}
@@ -114,12 +114,12 @@ export function ConnectionTestCard({
 
         {!testing && !rateLimitError && result && !result.ok && (
           <div
-            className={`inline-flex max-w-full items-start gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-200 ${
+            className={`inline-flex max-w-full items-start gap-1.5 rounded-md border border-danger-border bg-danger-bg px-2.5 py-1 text-[11px] text-danger-fg ${
               hasUnsavedChanges ? "opacity-50" : ""
             }`}
           >
             <AlertCircle
-              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400"
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-fg"
               strokeWidth={1.75}
             />
             <span className="break-words [overflow-wrap:anywhere]">{result.message}</span>

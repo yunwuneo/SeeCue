@@ -12,6 +12,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
 import {
   APP_SETTINGS_UPDATED_EVENT,
@@ -119,7 +120,7 @@ function mergeUniqueStrings(
 
 function SocialDirtyMarker() {
   return (
-    <span className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-accent">
+    <span className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-accent-fg">
       <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
       来自社媒 · 未保存
     </span>
@@ -183,10 +184,12 @@ export function SelfProfileView({
   }, [isVisible, closeAllOverlays]);
 
   useEffect(() => {
-    const handleOpenSettings = () => closeAllOverlays();
-    window.addEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    const handleClose = () => closeAllOverlays();
+    window.addEventListener(OPEN_SETTINGS_EVENT, handleClose);
+    window.addEventListener(NAVIGATE_EVENT, handleClose);
     return () => {
-      window.removeEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+      window.removeEventListener(OPEN_SETTINGS_EVENT, handleClose);
+      window.removeEventListener(NAVIGATE_EVENT, handleClose);
     };
   }, [closeAllOverlays]);
 
@@ -1095,7 +1098,7 @@ export function SelfProfileView({
 
   const inputClass = (key: string) =>
     cn(
-      "w-full rounded-md border px-3 py-1.5 text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-600 transition-colors focus:outline-none",
+      "w-full rounded-md border px-3 py-1.5 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle transition-colors focus:outline-none",
       isSocialDirty(key)
         ? "border-accent/45 bg-accent/[0.04] focus:border-accent/70"
         : "border-line bg-surface-2/60 focus:border-accent/60"
@@ -1110,7 +1113,7 @@ export function SelfProfileView({
 
   if (loading || !profile) {
     return (
-      <div className="flex h-full min-h-0 flex-col items-center justify-center bg-canvas text-xs text-zinc-500">
+      <div className="flex h-full min-h-0 flex-col items-center justify-center bg-canvas text-xs text-fg-subtle">
         <Loader2
           className="mb-2 size-4 motion-safe:animate-spin"
           strokeWidth={1.75}
@@ -1131,20 +1134,20 @@ export function SelfProfileView({
       {/* Fixed Header */}
       <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4 md:px-6">
         <div className="flex min-w-0 items-baseline gap-2.5">
-          <h1 className="shrink-0 text-base font-medium text-zinc-100">
+          <h1 className="shrink-0 text-base font-medium text-fg">
             我的风格
           </h1>
-          <span className="hidden truncate text-xs text-zinc-500 sm:inline">
+          <span className="hidden truncate text-xs text-fg-subtle sm:inline">
             AI 照着这里说话
           </span>
           {dirtyFields.size > 0 && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-amber-300/90">
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-warning-fg">
               <span
-                className="size-1.5 rounded-full bg-amber-400"
+                className="size-1.5 rounded-full bg-warning-fg"
                 aria-hidden="true"
               />
               未保存
-              <span className="tabular-nums text-amber-300/70">
+              <span className="tabular-nums text-warning-fg">
                 {dirtyFields.size}
               </span>
             </span>
@@ -1170,7 +1173,7 @@ export function SelfProfileView({
                 className={cn(
                   "size-1.5 shrink-0 rounded-full",
                   collectorJobStatus === "waiting_for_user"
-                    ? "bg-amber-400"
+                    ? "bg-warning-fg"
                     : "bg-accent"
                 )}
               />
@@ -1193,11 +1196,11 @@ export function SelfProfileView({
       {error && (
         <div
           role="alert"
-          className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-xs text-rose-300 md:px-6"
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-xs text-danger-fg md:px-6"
         >
           <div className="flex min-w-0 items-center gap-2">
             <span
-              className="size-1.5 shrink-0 rounded-full bg-rose-400"
+              className="size-1.5 shrink-0 rounded-full bg-danger-fg"
               aria-hidden="true"
             />
             <span className="truncate">{error}</span>
@@ -1206,7 +1209,7 @@ export function SelfProfileView({
             type="button"
             onClick={() => setError("")}
             aria-label="关闭错误提示"
-            className="shrink-0 text-zinc-500 transition-colors hover:text-zinc-200"
+            className="shrink-0 text-fg-subtle transition-colors hover:text-fg-secondary"
           >
             <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -1214,7 +1217,7 @@ export function SelfProfileView({
       )}
 
       {activeFusion && !fusionDrawerOpen && (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-xs text-zinc-400 md:px-6">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-xs text-fg-muted md:px-6">
           <div className="flex min-w-0 items-center gap-2">
             <span
               className="size-1.5 shrink-0 rounded-full bg-accent"
@@ -1222,7 +1225,7 @@ export function SelfProfileView({
             />
             <span className="truncate">
               社媒采集有{" "}
-              <span className="tabular-nums text-zinc-200">
+              <span className="tabular-nums text-fg-secondary">
                 {activeFusion.draft.suggestions.length}
               </span>{" "}
               项可合入
@@ -1235,15 +1238,15 @@ export function SelfProfileView({
       )}
 
       {!activeFusion && collapsedFusionBar && (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-xs text-zinc-400 md:px-6">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-xs text-fg-muted md:px-6">
           <div className="flex min-w-0 items-center gap-2">
             <span
-              className="size-1.5 shrink-0 rounded-full bg-emerald-400"
+              className="size-1.5 shrink-0 rounded-full bg-success-fg"
               aria-hidden="true"
             />
             <span className="truncate">
               已合入{" "}
-              <span className="tabular-nums text-zinc-200">
+              <span className="tabular-nums text-fg-secondary">
                 {collapsedFusionBar.mergedCount}
               </span>{" "}
               项，记得保存
@@ -1281,9 +1284,9 @@ export function SelfProfileView({
       )}
 
       {savedTip && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 text-xs text-zinc-400 md:px-6">
+        <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 text-xs text-fg-muted md:px-6">
           <span
-            className="size-1.5 shrink-0 rounded-full bg-emerald-400"
+            className="size-1.5 shrink-0 rounded-full bg-success-fg"
             aria-hidden="true"
           />
           <span>{savedTip}</span>
@@ -1313,7 +1316,7 @@ export function SelfProfileView({
             <div className="space-y-8">
               {/* Group 1: 说话习惯 */}
               <section>
-                <h2 className="border-b border-line pb-2 text-xs font-medium text-zinc-500">
+                <h2 className="border-b border-line pb-2 text-xs font-medium text-fg-subtle">
                   说话习惯
                 </h2>
                 <div>
@@ -1323,7 +1326,7 @@ export function SelfProfileView({
                   >
                     <label
                       htmlFor="self-input-surfaceStyle.sentenceLength"
-                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                      className="mb-1 block text-xs text-fg-muted sm:mb-0 sm:pt-2"
                     >
                       句长
                     </label>
@@ -1356,7 +1359,7 @@ export function SelfProfileView({
                   >
                     <label
                       htmlFor="self-input-surfaceStyle.chunkingHabit"
-                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                      className="mb-1 block text-xs text-fg-muted sm:mb-0 sm:pt-2"
                     >
                       分条习惯
                     </label>
@@ -1391,7 +1394,7 @@ export function SelfProfileView({
                   >
                     <label
                       htmlFor="self-input-surfaceStyle.punctuationHabit"
-                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                      className="mb-1 block text-xs text-fg-muted sm:mb-0 sm:pt-2"
                     >
                       标点习惯
                     </label>
@@ -1424,7 +1427,7 @@ export function SelfProfileView({
                   >
                     <label
                       htmlFor="self-input-surfaceStyle.catchphrases"
-                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                      className="mb-1 block text-xs text-fg-muted sm:mb-0 sm:pt-2"
                     >
                       高频口头禅
                     </label>
@@ -1451,7 +1454,7 @@ export function SelfProfileView({
                   >
                     <label
                       htmlFor="self-input-surfaceStyle.emojiHabit"
-                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                      className="mb-1 block text-xs text-fg-muted sm:mb-0 sm:pt-2"
                     >
                       表情习惯
                     </label>
@@ -1482,7 +1485,7 @@ export function SelfProfileView({
 
               {/* Group 2: 性格底色 */}
               <section>
-                <h2 className="border-b border-line pb-2 text-xs font-medium text-zinc-500">
+                <h2 className="border-b border-line pb-2 text-xs font-medium text-fg-subtle">
                   性格底色
                 </h2>
                 <div>
@@ -1492,7 +1495,7 @@ export function SelfProfileView({
                   >
                     <label
                       htmlFor="self-input-corePersona.humorStyle"
-                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                      className="mb-1 block text-xs text-fg-muted sm:mb-0 sm:pt-2"
                     >
                       幽默方式
                     </label>
@@ -1527,7 +1530,7 @@ export function SelfProfileView({
                   >
                     <label
                       htmlFor="self-input-corePersona.expressionBoundary"
-                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                      className="mb-1 block text-xs text-fg-muted sm:mb-0 sm:pt-2"
                     >
                       表达边界
                     </label>
@@ -1560,7 +1563,7 @@ export function SelfProfileView({
                   >
                     <label
                       htmlFor="self-input-corePersona.socialVibe"
-                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                      className="mb-1 block text-xs text-fg-muted sm:mb-0 sm:pt-2"
                     >
                       整体气质
                     </label>
@@ -1605,17 +1608,17 @@ export function SelfProfileView({
                 <div>
                   <label
                     htmlFor="self-input-antiPatterns"
-                    className="text-sm font-medium text-zinc-100"
+                    className="text-sm font-medium text-fg"
                   >
                     绝对雷区
                   </label>
-                  <p className="mt-0.5 text-xs text-zinc-500">
+                  <p className="mt-0.5 text-xs text-fg-subtle">
                     每行一条，AI 绝不会这样说
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
                   {isSocialDirty("antiPatterns") && <SocialDirtyMarker />}
-                  <span className="text-[11px] tabular-nums text-zinc-500">
+                  <span className="text-[11px] tabular-nums text-fg-subtle">
                     {antiLineCount} 条
                   </span>
                 </div>
@@ -1661,8 +1664,8 @@ export function SelfProfileView({
             <section>
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div className="flex items-baseline gap-2">
-                  <h2 className="text-sm font-medium text-zinc-100">我的原话</h2>
-                  <span className="text-xs tabular-nums text-zinc-500">
+                  <h2 className="text-sm font-medium text-fg">我的原话</h2>
+                  <span className="text-xs tabular-nums text-fg-subtle">
                     {samples.length}
                   </span>
                 </div>
@@ -1678,7 +1681,7 @@ export function SelfProfileView({
 
               {samples.length === 0 ? (
                 <div className="border-t border-line py-12 text-center">
-                  <p className="text-xs text-zinc-500">
+                  <p className="text-xs text-fg-subtle">
                     还没有我的原话。录入几条你满意的回复，AI 会更像你说话。
                   </p>
                   <Button
@@ -1705,18 +1708,18 @@ export function SelfProfileView({
                           setSelectedSample(s);
                         }
                       }}
-                      className="flex cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-white/[0.025] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60"
+                      className="flex cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-hover-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60"
                     >
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex min-w-0 items-center gap-2">
-                          <span className="shrink-0 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] text-zinc-300">
+                          <span className="shrink-0 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] text-fg-secondary">
                             {s.scenarioTag}
                           </span>
-                          <span className="truncate text-xs text-zinc-400">
+                          <span className="truncate text-xs text-fg-muted">
                             对方：{s.contextPrompt}
                           </span>
                         </div>
-                        <div className="truncate text-[13px] text-zinc-100">
+                        <div className="truncate text-[13px] text-fg">
                           我：{s.myActualReply}
                         </div>
                       </div>
@@ -1812,7 +1815,7 @@ export function SelfProfileView({
           {/* Chat Distillation Panel */}
           {intakeMode === "chat" && (
             <div className="space-y-4 motion-safe:animate-fade-up">
-              <p className="text-xs text-zinc-500">
+              <p className="text-xs text-fg-subtle">
                 粘贴几段历史聊天（建议标出「我：」），自动提炼说话方式与可收入「我的原话」的句子。
               </p>
               <textarea
@@ -1820,16 +1823,16 @@ export function SelfProfileView({
                 onChange={(e) => setRawChats(e.target.value)}
                 rows={8}
                 placeholder={`示例：\n朋友：周末干嘛去\n我：大概率在家当咸鱼\n我：除非有人请喝冰美式\n朋友：你可真好打发\n我：那叫情绪价值门槛低`}
-                className="w-full rounded-md border border-line bg-surface-2/60 px-3 py-2 text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-600 focus:border-accent/60 focus:outline-none"
+                className="w-full rounded-md border border-line bg-surface-2/60 px-3 py-2 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
 
               {suggestedSamples.length > 0 && (
                 <div className="border-t border-line pt-4">
                   <div className="mb-2 flex items-baseline gap-2">
-                    <h3 className="text-xs font-medium text-zinc-300">
+                    <h3 className="text-xs font-medium text-fg-secondary">
                       挑出的好句子
                     </h3>
-                    <span className="text-[11px] tabular-nums text-zinc-500">
+                    <span className="text-[11px] tabular-nums text-fg-subtle">
                       {suggestedSamples.length}
                     </span>
                   </div>
@@ -1840,15 +1843,15 @@ export function SelfProfileView({
                         className="flex items-start justify-between gap-3 py-3 text-xs"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
-                          <span className="inline-block rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] text-zinc-300">
+                          <span className="inline-block rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] text-fg-secondary">
                             {s.scenarioTag}
                           </span>
-                          <div className="text-zinc-400">
+                          <div className="text-fg-muted">
                             对方：{s.contextPrompt}
                           </div>
-                          <div className="text-zinc-100">我：{s.myActualReply}</div>
+                          <div className="text-fg">我：{s.myActualReply}</div>
                           {s.whyItWorks && (
-                            <div className="text-[11px] text-zinc-500">
+                            <div className="text-[11px] text-fg-subtle">
                               要点：{s.whyItWorks}
                             </div>
                           )}
@@ -1961,7 +1964,7 @@ export function SelfProfileView({
                 size="sm"
                 icon={Trash2}
                 onClick={() => handleDeleteSample(selectedSample.id)}
-                className="text-rose-300 hover:bg-rose-500/10 hover:text-rose-200"
+                className="text-danger-fg hover:bg-danger-bg hover:text-danger-fg"
               >
                 删除
               </Button>
@@ -1979,32 +1982,32 @@ export function SelfProfileView({
         {selectedSample && (
           <div className="space-y-4">
             <div className="border-b border-line pb-3">
-              <div className="mb-1 text-[11px] text-zinc-500">场景</div>
-              <span className="inline-block rounded border border-line bg-surface-2 px-2 py-0.5 text-xs text-zinc-200">
+              <div className="mb-1 text-[11px] text-fg-subtle">场景</div>
+              <span className="inline-block rounded border border-line bg-surface-2 px-2 py-0.5 text-xs text-fg-secondary">
                 {selectedSample.scenarioTag}
               </span>
             </div>
 
             <div className="border-b border-line pb-3">
-              <div className="mb-1 text-[11px] text-zinc-500">
+              <div className="mb-1 text-[11px] text-fg-subtle">
                 对方说 / 当时背景
               </div>
-              <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-zinc-200">
+              <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-fg-secondary">
                 {selectedSample.contextPrompt}
               </p>
             </div>
 
             <div className="border-b border-line pb-3">
-              <div className="mb-1 text-[11px] text-zinc-500">我的真实回复</div>
-              <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-zinc-100">
+              <div className="mb-1 text-[11px] text-fg-subtle">我的真实回复</div>
+              <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-fg">
                 {selectedSample.myActualReply}
               </p>
             </div>
 
             {selectedSample.whyItWorks && (
               <div>
-                <div className="mb-1 text-[11px] text-zinc-500">风格要点</div>
-                <p className="whitespace-pre-wrap text-xs leading-relaxed text-zinc-400">
+                <div className="mb-1 text-[11px] text-fg-subtle">风格要点</div>
+                <p className="whitespace-pre-wrap text-xs leading-relaxed text-fg-muted">
                   {selectedSample.whyItWorks}
                 </p>
               </div>
@@ -2048,7 +2051,7 @@ export function SelfProfileView({
           <div>
             <label
               htmlFor="new-sample-scenario"
-              className="mb-1 block text-xs text-zinc-400"
+              className="mb-1 block text-xs text-fg-muted"
             >
               场景标签
             </label>
@@ -2058,7 +2061,7 @@ export function SelfProfileView({
               onChange={(e) =>
                 setNewSample({ ...newSample, scenarioTag: e.target.value })
               }
-              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-zinc-100 focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-fg focus:border-accent/60 focus:outline-none"
             >
               {SCENARIO_OPTIONS.map((tag) => (
                 <option key={tag} value={tag}>
@@ -2071,7 +2074,7 @@ export function SelfProfileView({
           <div>
             <label
               htmlFor="new-sample-context"
-              className="mb-1 block text-xs text-zinc-400"
+              className="mb-1 block text-xs text-fg-muted"
             >
               对方说 / 当时背景
             </label>
@@ -2083,14 +2086,14 @@ export function SelfProfileView({
                 setNewSample({ ...newSample, contextPrompt: e.target.value })
               }
               placeholder="例如：对方说「你看起来挺高冷的」"
-              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-zinc-100 placeholder-zinc-600 focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
 
           <div>
             <label
               htmlFor="new-sample-reply"
-              className="mb-1 block text-xs text-zinc-400"
+              className="mb-1 block text-xs text-fg-muted"
             >
               我的真实回复
             </label>
@@ -2102,14 +2105,14 @@ export function SelfProfileView({
                 setNewSample({ ...newSample, myActualReply: e.target.value })
               }
               placeholder="例如：主要是怕一开口就暴露抽象本质"
-              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-zinc-100 placeholder-zinc-600 focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
 
           <div>
             <label
               htmlFor="new-sample-why"
-              className="mb-1 block text-xs text-zinc-400"
+              className="mb-1 block text-xs text-fg-muted"
             >
               为什么这样像我（选填）
             </label>
@@ -2120,7 +2123,7 @@ export function SelfProfileView({
                 setNewSample({ ...newSample, whyItWorks: e.target.value })
               }
               placeholder="例如：用轻度自嘲化解距离感"
-              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-zinc-100 placeholder-zinc-600 focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
         </div>

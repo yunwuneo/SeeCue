@@ -54,10 +54,10 @@ export function SettingsSection({
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-medium text-zinc-100">{title}</h2>
+                <h2 className="text-sm font-medium text-fg">{title}</h2>
                 {badge}
                 {dirtyCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-strong">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
                     <span
                       className="h-1.5 w-1.5 rounded-full bg-accent"
                       aria-hidden="true"
@@ -67,7 +67,7 @@ export function SettingsSection({
                 )}
               </div>
               {subtitle && (
-                <p className="mt-0.5 truncate text-xs text-zinc-500">{subtitle}</p>
+                <p className="mt-0.5 truncate text-xs text-fg-subtle">{subtitle}</p>
               )}
             </div>
           </div>
@@ -78,7 +78,7 @@ export function SettingsSection({
               onClick={onResetSection}
               aria-label={`本组恢复默认：${title}`}
               title="本组恢复默认"
-              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line px-2.5 py-1 text-[11px] text-zinc-400 transition-colors hover:border-line-strong hover:bg-white/[0.04] hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line px-2.5 py-1 text-[11px] text-fg-muted transition-colors hover:border-line-strong hover:bg-hover-subtle hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
             >
               <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
               <span className="hidden sm:inline">恢复默认</span>
@@ -117,10 +117,10 @@ export function SettingsSection({
             </span>
             <span className="block min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium text-zinc-100">{title}</span>
+                <span className="text-sm font-medium text-fg">{title}</span>
                 {badge}
                 {!expanded && dirtyCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-strong">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
                     <span
                       className="h-1.5 w-1.5 rounded-full bg-accent"
                       aria-hidden="true"
@@ -130,7 +130,7 @@ export function SettingsSection({
                 )}
               </span>
               {subtitle && (
-                <span className="mt-0.5 block truncate text-xs font-normal text-zinc-500">
+                <span className="mt-0.5 block truncate text-xs font-normal text-fg-subtle">
                   {subtitle}
                 </span>
               )}
@@ -138,7 +138,7 @@ export function SettingsSection({
             <ChevronDown
               aria-hidden="true"
               strokeWidth={1.75}
-              className={`h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-200 ${
+              className={`h-4 w-4 shrink-0 text-fg-muted transition-transform duration-200 ${
                 expanded ? "rotate-180" : ""
               }`}
             />
@@ -151,7 +151,7 @@ export function SettingsSection({
             onClick={onResetSection}
             aria-label={`本组恢复默认：${title}`}
             title="本组恢复默认"
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line px-2.5 py-1 text-[11px] text-zinc-400 transition-colors hover:border-line-strong hover:bg-white/[0.04] hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line px-2.5 py-1 text-[11px] text-fg-muted transition-colors hover:border-line-strong hover:bg-hover-subtle hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
           >
             <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
             <span className="hidden sm:inline">本组恢复默认</span>

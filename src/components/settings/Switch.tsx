@@ -44,13 +44,13 @@ export function Switch({
       className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-45 motion-safe:transition-colors ${
         checked
           ? "border-accent/60 bg-accent"
-          : "border-line-strong bg-white/[0.08]"
+          : "border-line-strong bg-hover-strong"
       } ${className}`}
     >
       <span
         aria-hidden="true"
         className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full motion-safe:transition-transform ${
-          checked ? "translate-x-[18px] bg-canvas" : "translate-x-[3px] bg-zinc-300"
+          checked ? "translate-x-[18px] bg-on-accent" : "translate-x-[3px] bg-fg-subtle"
         }`}
       />
     </button>
@@ -69,12 +69,12 @@ export function Switch({
         }`}
       >
         {label && (
-          <div className="text-xs font-medium text-zinc-100">{label}</div>
+          <div className="text-xs font-medium text-fg">{label}</div>
         )}
         {description && (
           <div
             id={descId}
-            className="mt-0.5 text-[11px] leading-relaxed text-zinc-400"
+            className="mt-0.5 text-[11px] leading-relaxed text-fg-muted"
           >
             {description}
           </div>

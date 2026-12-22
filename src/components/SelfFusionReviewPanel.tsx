@@ -293,20 +293,20 @@ export function SelfFusionReviewPanel({
   const changeBadge = (changeType: SelfSocialFusionSuggestionItem["changeType"]) => {
     if (changeType === "add") {
       return (
-        <span className="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+        <span className="rounded border border-success-border bg-success-bg px-1.5 py-0.5 text-[10px] font-medium text-success-fg">
           新增
         </span>
       );
     }
     if (changeType === "supplement") {
       return (
-        <span className="rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+        <span className="rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent-fg">
           补充
         </span>
       );
     }
     return (
-      <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+      <span className="rounded border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg">
         冲突
       </span>
     );
@@ -319,12 +319,12 @@ export function SelfFusionReviewPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <PlatformBadge platform={snapshot.platform} />
-            <span className="text-[11px] tabular-nums text-zinc-500">
+            <span className="text-[11px] tabular-nums text-fg-subtle">
               采集于 {formatRelativeTime(snapshot.updatedAt || snapshot.createdAt)}
             </span>
             {deepDiveCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] tabular-nums text-zinc-300">
-                <ScanEye className="size-3 text-zinc-400" strokeWidth={1.75} aria-hidden="true" />
+              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] tabular-nums text-fg-secondary">
+                <ScanEye className="size-3 text-fg-muted" strokeWidth={1.75} aria-hidden="true" />
                 含 {deepDiveCount} 条视觉深挖
               </span>
             )}
@@ -363,7 +363,7 @@ export function SelfFusionReviewPanel({
         </div>
 
         {draft.personaSummaryNote && (
-          <p className="border-l-2 border-accent/40 pl-3 text-xs leading-relaxed text-zinc-300">
+          <p className="border-l-2 border-accent/40 pl-3 text-xs leading-relaxed text-fg-secondary">
             {draft.personaSummaryNote}
           </p>
         )}
@@ -388,18 +388,18 @@ export function SelfFusionReviewPanel({
       {/* Grouped suggestions */}
       <div className="flex-1 py-4">
         {draft.suggestions.length === 0 ? (
-          <div className="py-10 text-center text-xs text-zinc-400">
+          <div className="py-10 text-center text-xs text-fg-muted">
             你的社媒表达与现有档案一致，暂无需要补充的新项。
           </div>
         ) : grouped.length === 0 ? (
-          <div className="py-10 text-center text-xs text-zinc-500">
+          <div className="py-10 text-center text-xs text-fg-subtle">
             当前筛选下没有建议项。
           </div>
         ) : (
           <div className="space-y-6">
             {grouped.map(([groupTitle, entries]) => (
               <div key={groupTitle}>
-                <div className="border-b border-line pb-1.5 text-[11px] font-medium text-zinc-500">
+                <div className="border-b border-line pb-1.5 text-[11px] font-medium text-fg-subtle">
                   {groupTitle}
                 </div>
 
@@ -443,19 +443,19 @@ export function SelfFusionReviewPanel({
                                 className="size-3.5 cursor-pointer rounded border-line-strong bg-surface-2 accent-accent"
                               />
                             )}
-                            <span className="font-medium text-zinc-100">
+                            <span className="font-medium text-fg">
                               {item.label}
                             </span>
                             {changeBadge(item.changeType)}
                             {item.confidence === "low" && (
-                              <span className="rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                              <span className="rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-fg-muted">
                                 待验证
                               </span>
                             )}
                             {item.usedVisualDeepDive && (
-                              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-fg-secondary">
                                 <ScanEye
-                                  className="size-2.5 text-zinc-400"
+                                  className="size-2.5 text-fg-muted"
                                   strokeWidth={1.75}
                                   aria-hidden="true"
                                 />
@@ -483,8 +483,8 @@ export function SelfFusionReviewPanel({
                                   className={cn(
                                     "px-2 py-0.5 transition-colors",
                                     st.mode === "replace"
-                                      ? "bg-white/[0.1] text-zinc-100"
-                                      : "text-zinc-500 hover:text-zinc-200"
+                                      ? "bg-hover-strong text-fg"
+                                      : "text-fg-subtle hover:text-fg-secondary"
                                   )}
                                 >
                                   替换
@@ -501,8 +501,8 @@ export function SelfFusionReviewPanel({
                                   className={cn(
                                     "px-2 py-0.5 transition-colors",
                                     st.mode === "merge"
-                                      ? "bg-accent/20 text-accent"
-                                      : "text-zinc-500 hover:text-zinc-200"
+                                      ? "bg-accent/20 text-accent-fg"
+                                      : "text-fg-subtle hover:text-fg-secondary"
                                   )}
                                 >
                                   并入
@@ -521,12 +521,12 @@ export function SelfFusionReviewPanel({
                                 onClick={() =>
                                   updateState(key, { editing: !st.editing })
                                 }
-                                className="inline-flex size-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
+                                className="inline-flex size-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg"
                                 title={st.editing ? "完成" : "编辑建议值"}
                               >
                                 {st.editing ? (
                                   <Check
-                                    className="size-3.5 text-emerald-300"
+                                    className="size-3.5 text-success-fg"
                                     strokeWidth={1.75}
                                     aria-hidden="true"
                                   />
@@ -549,7 +549,7 @@ export function SelfFusionReviewPanel({
                                     evidenceOpen: !st.evidenceOpen,
                                   })
                                 }
-                                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
+                                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted transition-colors hover:bg-hover hover:text-fg-secondary"
                               >
                                 依据
                                 {st.evidenceOpen ? (
@@ -577,7 +577,7 @@ export function SelfFusionReviewPanel({
                               {currentArr.map((c) => (
                                 <span
                                   key={`cur-${c}`}
-                                  className="rounded-md border border-line bg-surface-2/60 px-2 py-0.5 text-[11px] text-zinc-400"
+                                  className="rounded-md border border-line bg-surface-2/60 px-2 py-0.5 text-[11px] text-fg-muted"
                                 >
                                   {c}
                                 </span>
@@ -593,8 +593,8 @@ export function SelfFusionReviewPanel({
                                     className={cn(
                                       "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
                                       picked
-                                        ? "border-accent/50 bg-accent/15 text-accent"
-                                        : "border-dashed border-line-strong bg-transparent text-zinc-400 hover:border-accent/40 hover:text-zinc-200"
+                                        ? "border-accent/50 bg-accent/15 text-accent-fg"
+                                        : "border-dashed border-line-strong bg-transparent text-fg-muted hover:border-accent/40 hover:text-fg-secondary"
                                     )}
                                   >
                                     {picked ? (
@@ -615,7 +615,7 @@ export function SelfFusionReviewPanel({
                                 );
                               })}
                               {suggestedNewChips.length === 0 && (
-                                <span className="text-[11px] text-zinc-500">
+                                <span className="text-[11px] text-fg-subtle">
                                   建议项均已存在于当前档案中
                                 </span>
                               )}
@@ -623,9 +623,9 @@ export function SelfFusionReviewPanel({
                           ) : (
                             <>
                               {hasExisting && (
-                                <div className="text-xs text-zinc-500">
+                                <div className="text-xs text-fg-subtle">
                                   <span className="mr-1.5">现有：</span>
-                                  <span className="text-zinc-400">{currentStr}</span>
+                                  <span className="text-fg-muted">{currentStr}</span>
                                 </div>
                               )}
 
@@ -642,18 +642,18 @@ export function SelfFusionReviewPanel({
                                       checked: nextVal.trim() !== "",
                                     });
                                   }}
-                                  className="w-full rounded-md border border-accent/50 bg-surface-2 px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none"
+                                  className="w-full rounded-md border border-accent/50 bg-surface-2 px-2.5 py-1.5 text-xs text-fg focus:outline-none"
                                 />
                               ) : (
-                                <div className="text-xs leading-relaxed text-zinc-100">
-                                  <span className="mr-1.5 text-accent">建议：</span>
+                                <div className="text-xs leading-relaxed text-fg">
+                                  <span className="mr-1.5 text-accent-fg">建议：</span>
                                   {st.editedValue}
                                 </div>
                               )}
 
                               {mergedPreview && (
-                                <div className="border-l-2 border-accent/40 bg-accent/[0.04] px-2.5 py-1.5 text-xs leading-relaxed text-zinc-200">
-                                  <span className="mr-1.5 text-accent">并入预览：</span>
+                                <div className="border-l-2 border-accent/40 bg-accent/[0.04] px-2.5 py-1.5 text-xs leading-relaxed text-fg-secondary">
+                                  <span className="mr-1.5 text-accent-fg">并入预览：</span>
                                   {mergedPreview}
                                 </div>
                               )}
@@ -663,16 +663,16 @@ export function SelfFusionReviewPanel({
 
                         {/* Expandable evidence */}
                         {st.evidenceOpen && hasEvidence && (
-                          <div className="mt-2.5 space-y-2 border-t border-line pt-2.5 text-[11px] text-zinc-400 motion-safe:animate-fade-up">
+                          <div className="mt-2.5 space-y-2 border-t border-line pt-2.5 text-[11px] text-fg-muted motion-safe:animate-fade-up">
                             {item.reason && (
                               <div>
-                                <span className="text-zinc-500">依据：</span>
+                                <span className="text-fg-subtle">依据：</span>
                                 {item.reason}
                               </div>
                             )}
                             {item.evidenceQuotes &&
                               item.evidenceQuotes.length > 0 && (
-                                <ul className="list-inside list-disc space-y-0.5 text-zinc-400">
+                                <ul className="list-inside list-disc space-y-0.5 text-fg-muted">
                                   {item.evidenceQuotes.map((q, qi) => (
                                     <li key={qi} className="leading-relaxed">
                                       “{q}”
@@ -703,9 +703,9 @@ export function SelfFusionReviewPanel({
 
       {/* Sticky Bottom Action Bar */}
       <div className="sticky -bottom-4 -mx-4 mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-4 py-3">
-        <span className="text-xs text-zinc-400">
+        <span className="text-xs text-fg-muted">
           已选{" "}
-          <span className="font-medium tabular-nums text-zinc-100">
+          <span className="font-medium tabular-nums text-fg">
             {selectedCount}
           </span>{" "}
           / <span className="tabular-nums">{draft.suggestions.length}</span> 项 ·

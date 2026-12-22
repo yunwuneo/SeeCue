@@ -3,10 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { getDb, getUploadDir } from "./index";
+import { DEFAULT_SELF_PROFILE_SEED } from "./schema";
+import { getAiStatus } from "@/lib/ai/client";
 import { isAllowedPlatformUrl } from "@/lib/social/url-client";
-import { normalizeLessonRuleFingerprint } from "@/lib/simulation-utils";
+import {
+  normalizeLessonRuleFingerprint,
+  parseSandboxInputContext,
+} from "@/lib/simulation-utils";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
+  AiRuntimeStatus,
   CachedSocialItemVisualInsight,
   ChatMessageRecord,
   ChatSessionRecord,
@@ -17,7 +23,12 @@ import type {
   EpisodicLessonRecord,
   MediaAssetRecord,
   MemoryFactRecord,
+  OverviewActivityItem,
+  OverviewActivityKind,
+  OverviewContactSummary,
+  OverviewPendingProposal,
   ProfileChangeProposalRecord,
+  ProposalAction,
   ProposalPayload,
   RelationshipStage,
   SelfLifeProfile,
@@ -48,6 +59,7 @@ import type {
   TraitSourceType,
   TraitStatus,
   VisualAnalysisStats,
+  WorkspaceOverview,
 } from "@/types/domain";
 
 function newId(prefix: string): string {
@@ -2358,4 +2370,477 @@ export function commitSocialSnapshotBuildTransaction(input: {
     db.exec("ROLLBACK");
     throw err;
   }
+}
+
+// ==========================================
+// 7. Workspace Overview (Landing Dashboard)
+// ==========================================
+
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+const OVERVIEW_SIMULATION_TITLES: Record<SimulationMode, string> = {
+  coach: "实战参谋",
+  sandbox: "草稿排雷",
+  postmortem: "对话复盘",
+};
+
+const OVERVIEW_PLATFORM_LABELS: Record<SocialPlatform, string> = {
+  douyin: "抖音",
+  xiaohongshu: "小红书",
+  weibo: "微博",
+};
+
+const OVERVIEW_CHAT_SOURCE_LABELS: Record<string, string> = {
+  screenshot: "截图导入",
+  text_paste: "文本粘贴",
+  csv: "CSV 导入",
+};
+
+const OVERVIEW_SNAPSHOT_STATUS_LABELS: Record<string, string> = {
+  built: "已完成画像构建",
+  partial: "部分分区已采集",
+  collected: "已完成主页采集",
+};
+
+function truncateOverviewSummary(raw: string, maxLen = 80): string {
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function safeJsonParseObject(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function extractTraitKeyFromPayload(raw: unknown): string | null {
+  const obj = safeJsonParseObject(raw);
+  if (!obj || typeof obj.traitKey !== "string") return null;
+  const trimmed = obj.traitKey.trim();
+  return trimmed || null;
+}
+
+function stringArraysEqual(actual: unknown, expected: readonly string[]): boolean {
+  if (!Array.isArray(actual) || actual.length !== expected.length) return false;
+  return expected.every(
+    (item, idx) => typeof actual[idx] === "string" && actual[idx].trim() === item
+  );
+}
+
+function hasSelfLifeProfileContent(lifeProfile: SelfLifeProfile): boolean {
+  return (
+    lifeProfile.interests.length > 0 ||
+    lifeProfile.valueHighlights.length > 0 ||
+    lifeProfile.lifestyle.length > 0 ||
+    lifeProfile.appearanceAndStyle.length > 0 ||
+    lifeProfile.publicExpressionStyle.length > 0 ||
+    lifeProfile.publicImpression.length > 0 ||
+    lifeProfile.selfBioSummary.length > 0
+  );
+}
+
+function isSelfProfileSeedDeviated(row: Record<string, unknown>): boolean {
+  if (String(row.name ?? "").trim() !== DEFAULT_SELF_PROFILE_SEED.name) {
+    return true;
+  }
+
+  const surface = safeJsonParseObject(row.surface_style);
+  const defaultSurface = DEFAULT_SELF_PROFILE_SEED.surfaceStyle;
+  if (
+    !surface ||
+    String(surface.sentenceLength ?? "").trim() !== defaultSurface.sentenceLength ||
+    String(surface.punctuationHabit ?? "").trim() !== defaultSurface.punctuationHabit ||
+    String(surface.emojiHabit ?? "").trim() !== defaultSurface.emojiHabit ||
+    String(surface.chunkingHabit ?? "").trim() !== defaultSurface.chunkingHabit ||
+    !stringArraysEqual(surface.catchphrases, defaultSurface.catchphrases)
+  ) {
+    return true;
+  }
+
+  const core = safeJsonParseObject(row.core_persona);
+  const defaultCore = DEFAULT_SELF_PROFILE_SEED.corePersona;
+  if (
+    !core ||
+    String(core.humorStyle ?? "").trim() !== defaultCore.humorStyle ||
+    String(core.expressionBoundary ?? "").trim() !== defaultCore.expressionBoundary ||
+    String(core.socialVibe ?? "").trim() !== defaultCore.socialVibe
+  ) {
+    return true;
+  }
+
+  let antiPatterns: unknown = null;
+  if (typeof row.anti_patterns === "string" && row.anti_patterns.trim()) {
+    try {
+      antiPatterns = JSON.parse(row.anti_patterns);
+    } catch {
+      return true;
+    }
+  }
+  if (!stringArraysEqual(antiPatterns, DEFAULT_SELF_PROFILE_SEED.antiPatterns)) {
+    return true;
+  }
+
+  return false;
+}
+
+function extractSimulationPreview(
+  mode: SimulationMode,
+  rawInputContext: string | undefined,
+  fallbackGoal: string
+): string {
+  const safeGoal = fallbackGoal.trim();
+  if (mode === "sandbox") {
+    if (rawInputContext) {
+      const parsed = parseSandboxInputContext(rawInputContext);
+      const draft = parsed.draftMessage.trim();
+      const ctx = parsed.chatContext.trim();
+      if (draft) return truncateOverviewSummary(draft, 80);
+      if (ctx) return truncateOverviewSummary(ctx, 80);
+    }
+    return truncateOverviewSummary(safeGoal || "发前草稿排雷推演", 80);
+  }
+  if (safeGoal) return truncateOverviewSummary(safeGoal, 80);
+  if (rawInputContext) {
+    const trimmed = rawInputContext.trim();
+    if (trimmed) return truncateOverviewSummary(trimmed, 80);
+  }
+  return mode === "postmortem" ? "对话复盘分析" : "实战回复参谋";
+}
+
+export function getWorkspaceOverview(aiOverride?: AiRuntimeStatus): WorkspaceOverview {
+  const db = getDb();
+  const now = Date.now();
+  const sevenDaysAgo = now - SEVEN_DAYS_MS;
+  const ai = aiOverride ?? getAiStatus();
+
+  const selfRow = (db
+    .prepare("SELECT * FROM self_profiles WHERE id = 'default' LIMIT 1")
+    .get() ??
+    db.prepare("SELECT * FROM self_profiles LIMIT 1").get()) as
+    | Record<string, unknown>
+    | undefined;
+  const selfProfileId = selfRow ? String(selfRow.id) : "default";
+  const selfLifeProfile = parseSelfLifeProfileColumn(selfRow?.life_profile);
+
+  const statsRow = db
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM contacts) AS contacts_count,
+        (SELECT COUNT(*) FROM simulations) AS simulations_total,
+        (SELECT COUNT(*) FROM simulations WHERE created_at >= ?) AS simulations_last_7_days,
+        (SELECT COUNT(*) FROM profile_change_proposals WHERE status = 'pending') AS pending_proposals_count,
+        (SELECT COUNT(*) FROM contact_traits WHERE status = 'verified') AS traits_verified_count,
+        (SELECT COUNT(*) FROM contact_traits WHERE status = 'hypothesis') AS traits_hypothesis_count,
+        (SELECT COUNT(*) FROM memory_facts WHERE is_active = 1) AS memory_facts_active_count,
+        (SELECT COUNT(*) FROM episodic_lessons) AS episodic_lessons_count,
+        (SELECT COUNT(*) FROM chat_sessions) AS chat_sessions_count,
+        (SELECT COUNT(*) FROM self_style_samples) AS style_samples_count,
+        (SELECT COUNT(*) FROM self_style_samples WHERE profile_id = ?) AS self_style_sample_count,
+        (SELECT COUNT(*) FROM social_snapshots WHERE owner_type = 'self' AND self_profile_id = ?) AS self_social_snapshot_count`
+    )
+    .get(sevenDaysAgo, selfProfileId, selfProfileId) as Record<string, unknown>;
+
+  const contactsCount = Number(statsRow?.contacts_count ?? 0);
+  const simulationsTotal = Number(statsRow?.simulations_total ?? 0);
+  const selfStyleSampleCount = Number(statsRow?.self_style_sample_count ?? 0);
+  const selfSocialSnapshotCount = Number(statsRow?.self_social_snapshot_count ?? 0);
+
+  const selfProfileCustomized = Boolean(
+    selfStyleSampleCount > 0 ||
+      selfSocialSnapshotCount > 0 ||
+      hasSelfLifeProfileContent(selfLifeProfile) ||
+      (selfRow && isSelfProfileSeedDeviated(selfRow))
+  );
+
+  const pendingProposalRows = db
+    .prepare(
+      `SELECT
+        p.id,
+        p.contact_id,
+        c.nickname AS contact_nickname,
+        c.relationship_stage,
+        p.action,
+        p.proposed_payload,
+        p.reasoning,
+        p.created_at
+      FROM profile_change_proposals p
+      JOIN contacts c ON c.id = p.contact_id
+      WHERE p.status = 'pending'
+      ORDER BY p.created_at DESC
+      LIMIT 5`
+    )
+    .all() as Record<string, unknown>[];
+
+  const pendingProposals: OverviewPendingProposal[] = pendingProposalRows.map((row) => {
+    const rawTraitKey = extractTraitKeyFromPayload(row.proposed_payload);
+    return {
+      id: String(row.id),
+      contactId: String(row.contact_id),
+      contactNickname: String(row.contact_nickname),
+      relationshipStage: String(row.relationship_stage) as RelationshipStage,
+      action: String(row.action) as ProposalAction,
+      traitKey: rawTraitKey ? truncateOverviewSummary(rawTraitKey, 60) : null,
+      reasoning: truncateOverviewSummary(String(row.reasoning ?? ""), 120),
+      createdAt: Number(row.created_at),
+    };
+  });
+
+  const recentContactRows = db
+    .prepare(
+      `SELECT
+        c.id,
+        c.nickname,
+        c.relationship_stage,
+        c.updated_at,
+        (SELECT COUNT(*) FROM profile_change_proposals p WHERE p.contact_id = c.id AND p.status = 'pending') AS pending_proposals_count,
+        (SELECT COUNT(*) FROM chat_sessions s WHERE s.contact_id = c.id) AS sessions_count,
+        (SELECT COUNT(*) FROM contact_traits t WHERE t.contact_id = c.id AND t.status IN ('hypothesis', 'verified')) AS traits_count,
+        MAX(
+          c.updated_at,
+          COALESCE((SELECT MAX(sim.created_at) FROM simulations sim WHERE sim.contact_id = c.id), 0),
+          COALESCE((SELECT MAX(cs.created_at) FROM chat_sessions cs WHERE cs.contact_id = c.id), 0)
+        ) AS last_activity_at
+      FROM contacts c
+      ORDER BY last_activity_at DESC, c.updated_at DESC
+      LIMIT 6`
+    )
+    .all() as Record<string, unknown>[];
+
+  const recentContacts: OverviewContactSummary[] = recentContactRows.map((row) => ({
+    id: String(row.id),
+    nickname: String(row.nickname),
+    relationshipStage: String(row.relationship_stage) as RelationshipStage,
+    pendingProposalsCount: Number(row.pending_proposals_count ?? 0),
+    sessionsCount: Number(row.sessions_count ?? 0),
+    traitsCount: Number(row.traits_count ?? 0),
+    lastActivityAt: Number(row.last_activity_at ?? row.updated_at),
+  }));
+
+  const activityRows = db
+    .prepare(
+      `SELECT * FROM (
+        SELECT * FROM (
+          SELECT
+            s.id AS id,
+            'simulation' AS kind,
+            'contact' AS owner_type,
+            s.contact_id AS contact_id,
+            c.nickname AS contact_nickname,
+            s.mode AS subtype,
+            COALESCE(s.user_goal, '') AS preview,
+            s.mode AS meta,
+            s.created_at AS created_at
+          FROM simulations s
+          JOIN contacts c ON c.id = s.contact_id
+          ORDER BY s.created_at DESC
+          LIMIT 12
+        )
+        UNION ALL
+        SELECT * FROM (
+          SELECT
+            cs.id AS id,
+            'chat_session' AS kind,
+            'contact' AS owner_type,
+            cs.contact_id AS contact_id,
+            c.nickname AS contact_nickname,
+            cs.source AS subtype,
+            COALESCE(NULLIF(TRIM(cs.summary), ''), NULLIF(TRIM(cs.title), ''), '') AS preview,
+            cs.source AS meta,
+            cs.created_at AS created_at
+          FROM chat_sessions cs
+          JOIN contacts c ON c.id = cs.contact_id
+          ORDER BY cs.created_at DESC
+          LIMIT 12
+        )
+        UNION ALL
+        SELECT * FROM (
+          SELECT
+            p.id AS id,
+            'proposal' AS kind,
+            'contact' AS owner_type,
+            p.contact_id AS contact_id,
+            c.nickname AS contact_nickname,
+            p.status AS subtype,
+            p.reasoning AS preview,
+            p.action AS meta,
+            p.created_at AS created_at
+          FROM profile_change_proposals p
+          JOIN contacts c ON c.id = p.contact_id
+          ORDER BY p.created_at DESC
+          LIMIT 12
+        )
+        UNION ALL
+        SELECT * FROM (
+          SELECT
+            sn.id AS id,
+            'social_snapshot' AS kind,
+            sn.owner_type AS owner_type,
+            sn.contact_id AS contact_id,
+            c.nickname AS contact_nickname,
+            sn.status AS subtype,
+            '' AS preview,
+            sn.platform AS meta,
+            sn.created_at AS created_at
+          FROM social_snapshots sn
+          LEFT JOIN contacts c ON c.id = sn.contact_id
+          ORDER BY sn.created_at DESC
+          LIMIT 12
+        )
+      )
+      ORDER BY created_at DESC
+      LIMIT 12`
+    )
+    .all() as Record<string, unknown>[];
+
+  const simulationIds = activityRows
+    .filter((row) => String(row.kind) === "simulation")
+    .map((row) => String(row.id));
+
+  const simulationContextMap = new Map<string, { mode: SimulationMode; inputContext: string }>();
+  if (simulationIds.length > 0) {
+    const placeholders = simulationIds.map(() => "?").join(", ");
+    const simRows = db
+      .prepare(
+        `SELECT id, mode, input_context FROM simulations WHERE id IN (${placeholders})`
+      )
+      .all(...simulationIds) as Array<{
+      id: string;
+      mode: string;
+      input_context: string;
+    }>;
+    for (const sim of simRows) {
+      simulationContextMap.set(String(sim.id), {
+        mode: String(sim.mode) as SimulationMode,
+        inputContext: String(sim.input_context ?? ""),
+      });
+    }
+  }
+
+  const recentActivities: OverviewActivityItem[] = activityRows.map((row) => {
+    const id = String(row.id);
+    const kind = String(row.kind) as OverviewActivityKind;
+    const ownerType: "contact" | "self" =
+      String(row.owner_type) === "self" ? "self" : "contact";
+    const contactId =
+      ownerType === "self" || row.contact_id == null ? null : String(row.contact_id);
+    const contactNickname =
+      ownerType === "self" || row.contact_nickname == null
+        ? null
+        : String(row.contact_nickname);
+    const subtype = String(row.subtype ?? "");
+    const rawPreview = String(row.preview ?? "");
+    const rawMeta = String(row.meta ?? "");
+    const createdAt = Number(row.created_at);
+
+    if (kind === "simulation") {
+      const simDetail = simulationContextMap.get(id);
+      const mode = (simDetail?.mode ?? subtype) as SimulationMode;
+      const title = OVERVIEW_SIMULATION_TITLES[mode] ?? "策略推演";
+      const summary = extractSimulationPreview(mode, simDetail?.inputContext, rawPreview);
+      return {
+        id,
+        kind,
+        ownerType,
+        contactId,
+        contactNickname,
+        title,
+        summary,
+        meta: mode,
+        createdAt,
+      };
+    }
+
+    if (kind === "chat_session") {
+      const sourceLabel = OVERVIEW_CHAT_SOURCE_LABELS[subtype] ?? subtype;
+      const summary = truncateOverviewSummary(
+        rawPreview || (sourceLabel ? `通过${sourceLabel}新增对话记录` : "已导入对话记录"),
+        80
+      );
+      return {
+        id,
+        kind,
+        ownerType,
+        contactId,
+        contactNickname,
+        title: "导入聊天记录",
+        summary,
+        meta: rawMeta || undefined,
+        createdAt,
+      };
+    }
+
+    if (kind === "proposal") {
+      const title =
+        subtype === "accepted"
+          ? "画像更新已采纳"
+          : subtype === "rejected"
+            ? "画像更新已忽略"
+            : "待确认画像更新";
+      return {
+        id,
+        kind,
+        ownerType,
+        contactId,
+        contactNickname,
+        title,
+        summary: truncateOverviewSummary(rawPreview || "检测到新的画像变更建议", 80),
+        meta: rawMeta || undefined,
+        createdAt,
+      };
+    }
+
+    const platformLabel =
+      OVERVIEW_PLATFORM_LABELS[rawMeta as SocialPlatform] ?? (rawMeta || "社交平台");
+    const statusLabel = OVERVIEW_SNAPSHOT_STATUS_LABELS[subtype] ?? "主页快照已更新";
+    const ownerLabel = ownerType === "self" ? "自身" : "对方";
+    return {
+      id,
+      kind,
+      ownerType,
+      contactId,
+      contactNickname,
+      title: "主页采集完成",
+      summary: truncateOverviewSummary(`${ownerLabel}${platformLabel}${statusLabel}`, 80),
+      meta: platformLabel,
+      createdAt,
+    };
+  });
+
+  return {
+    stats: {
+      contactsCount,
+      simulationsTotal,
+      simulationsLast7Days: Number(statsRow?.simulations_last_7_days ?? 0),
+      pendingProposalsCount: Number(statsRow?.pending_proposals_count ?? 0),
+      traitsVerifiedCount: Number(statsRow?.traits_verified_count ?? 0),
+      traitsHypothesisCount: Number(statsRow?.traits_hypothesis_count ?? 0),
+      memoryFactsActiveCount: Number(statsRow?.memory_facts_active_count ?? 0),
+      episodicLessonsCount: Number(statsRow?.episodic_lessons_count ?? 0),
+      chatSessionsCount: Number(statsRow?.chat_sessions_count ?? 0),
+      styleSamplesCount: Number(statsRow?.style_samples_count ?? 0),
+    },
+    readiness: {
+      aiConfigured: ai.deepseekConfigured,
+      visionConfigured: ai.visionConfigured,
+      selfProfileCustomized,
+      selfStyleSampleCount,
+      selfSocialSnapshotCount,
+      hasContacts: contactsCount > 0,
+      hasSimulation: simulationsTotal > 0,
+    },
+    ai,
+    pendingProposals,
+    recentContacts,
+    recentActivities,
+    generatedAt: now,
+  };
 }

@@ -15,11 +15,12 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: "bg-accent text-canvas font-medium hover:bg-accent-strong",
-  ghost: "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100",
+  primary: "bg-accent text-on-accent font-medium hover:bg-accent-strong",
+  ghost: "text-fg-muted hover:bg-hover hover:text-fg",
   subtle:
-    "border border-line text-zinc-300 hover:border-line-strong hover:bg-white/[0.04] hover:text-zinc-100",
-  danger: "bg-rose-500/90 text-white font-medium hover:bg-rose-500",
+    "border border-line-strong bg-surface/50 text-fg-secondary hover:bg-hover-subtle hover:text-fg",
+  danger:
+    "border border-danger-border bg-danger-bg text-danger-fg font-medium hover:bg-danger-fg hover:text-on-accent",
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(

@@ -81,23 +81,23 @@ export const FEEDBACK_PREFIX_BY_MODE: Record<SimulationMode, string> = {
 export const FEEDBACK_OPTIONS_BY_MODE: Record<SimulationMode, FeedbackOptionItem[]> = {
   coach: [
     { value: "adopted", label: "已采纳", dotClass: "bg-accent" },
-    { value: "worked", label: "效果不错", dotClass: "bg-emerald-400" },
-    { value: "ooc", label: "不像我", dotClass: "bg-amber-400" },
-    { value: "too_cringey", label: "有点油", dotClass: "bg-rose-400" },
-    { value: "backfired", label: "发完聊凉了", dotClass: "bg-rose-400" },
+    { value: "worked", label: "效果不错", dotClass: "bg-success-fg" },
+    { value: "ooc", label: "不像我", dotClass: "bg-warning-fg" },
+    { value: "too_cringey", label: "有点油", dotClass: "bg-danger-fg" },
+    { value: "backfired", label: "发完聊凉了", dotClass: "bg-danger-fg" },
   ],
   sandbox: [
-    { value: "worked", label: "预测很准", dotClass: "bg-emerald-400" },
+    { value: "worked", label: "预测很准", dotClass: "bg-success-fg" },
     { value: "adopted", label: "按建议改了", dotClass: "bg-accent" },
-    { value: "ooc", label: "改写不像我", dotClass: "bg-amber-400" },
-    { value: "too_cringey", label: "提示太保守", dotClass: "bg-amber-400" },
-    { value: "backfired", label: "实际没猜中", dotClass: "bg-rose-400" },
+    { value: "ooc", label: "改写不像我", dotClass: "bg-warning-fg" },
+    { value: "too_cringey", label: "提示太保守", dotClass: "bg-warning-fg" },
+    { value: "backfired", label: "实际没猜中", dotClass: "bg-danger-fg" },
   ],
   postmortem: [
-    { value: "worked", label: "归因很准", dotClass: "bg-emerald-400" },
+    { value: "worked", label: "归因很准", dotClass: "bg-success-fg" },
     { value: "adopted", label: "很有启发", dotClass: "bg-accent" },
-    { value: "ooc", label: "替代回法不像我", dotClass: "bg-amber-400" },
-    { value: "backfired", label: "没说到点上", dotClass: "bg-rose-400" },
+    { value: "ooc", label: "替代回法不像我", dotClass: "bg-warning-fg" },
+    { value: "backfired", label: "没说到点上", dotClass: "bg-danger-fg" },
   ],
 };
 
@@ -119,7 +119,7 @@ export function getFeedbackDotClass(
     const matched = FEEDBACK_OPTIONS_BY_MODE[mode].find((item) => item.value === feedback);
     if (matched) return matched.dotClass;
   }
-  return FEEDBACK_OPTIONS.find((item) => item.value === feedback)?.dotClass ?? "bg-zinc-400";
+  return FEEDBACK_OPTIONS.find((item) => item.value === feedback)?.dotClass ?? "bg-fg-muted";
 }
 
 export function getFeedbackLabel(

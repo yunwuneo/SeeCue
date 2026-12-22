@@ -67,19 +67,19 @@ export function ColdStartResultPanel({
     <div className={`space-y-3 text-xs ${className}`}>
       {personaCautionNote && (
         <div
-          className={`flex items-start gap-2 rounded-md border border-amber-500/25 bg-amber-500/[0.06] text-amber-200 motion-safe:animate-fade-up ${
+          className={`flex items-start gap-2 rounded-md border border-warning-border bg-warning-bg text-warning-fg motion-safe:animate-fade-up ${
             compact ? "p-2.5" : "p-3"
           }`}
         >
           <AlertCircle
-            className="mt-0.5 size-4 shrink-0 text-amber-400"
+            className="mt-0.5 size-4 shrink-0 text-warning-fg"
             strokeWidth={1.75}
             aria-hidden="true"
           />
           <div className="min-w-0">
             <div className="font-medium">展示面提醒</div>
             <p
-              className={`mt-0.5 leading-relaxed text-amber-100/85 ${
+              className={`mt-0.5 leading-relaxed text-warning-fg ${
                 compact ? "text-[11px]" : "text-xs"
               }`}
             >
@@ -109,7 +109,7 @@ export function ColdStartResultPanel({
               >
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="font-medium text-accent">
+                    <div className="font-medium text-accent-fg">
                       {ib.angle}
                     </div>
                     <button
@@ -117,10 +117,10 @@ export function ColdStartResultPanel({
                       onClick={() => handleCopy(ib.openerIdea, idx)}
                       className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
                         copied
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                          ? "border-success-border bg-success-bg text-success-fg"
                           : copyFailed
-                            ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
-                            : "border-line bg-surface text-zinc-400 hover:border-line-strong hover:text-zinc-100"
+                            ? "border-warning-border bg-warning-bg text-warning-fg"
+                            : "border-line bg-surface text-fg-muted hover:border-line-strong hover:text-fg"
                       }`}
                       title={
                         copyFailed
@@ -147,14 +147,14 @@ export function ColdStartResultPanel({
                     </button>
                   </div>
                   <div
-                    className={`leading-relaxed text-zinc-100 ${
+                    className={`leading-relaxed text-fg ${
                       compact ? "text-[11px]" : "text-xs"
                     }`}
                   >
                     {ib.openerIdea}
                   </div>
                 </div>
-                <div className="text-[11px] leading-relaxed text-zinc-500">
+                <div className="text-[11px] leading-relaxed text-fg-subtle">
                   低风险原因：{ib.whyLowRisk}
                 </div>
               </div>

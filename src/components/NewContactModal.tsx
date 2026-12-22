@@ -87,7 +87,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
     >
       <form id="new-contact-form" onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-1.5">
-          <label htmlFor="new-contact-nickname" className="block text-xs text-zinc-400">
+          <label htmlFor="new-contact-nickname" className="block text-xs text-fg-muted">
             昵称或代号
           </label>
           <input
@@ -99,22 +99,22 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
               if (error) setError("");
             }}
             placeholder="例如：林夕"
-            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-zinc-100 placeholder:text-zinc-600 focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-fg placeholder:text-fg-subtle focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="new-contact-stage" className="block text-xs text-zinc-400">
+          <label htmlFor="new-contact-stage" className="block text-xs text-fg-muted">
             关系阶段
           </label>
           <select
             id="new-contact-stage"
             value={stage}
             onChange={(e) => setStage(e.target.value as RelationshipStage)}
-            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-zinc-100 focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-fg focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
           >
             {RELATIONSHIP_STAGES.map((s) => (
-              <option key={s.value} value={s.value} className="bg-surface text-zinc-100">
+              <option key={s.value} value={s.value} className="bg-surface text-fg">
                 {s.label}
               </option>
             ))}
@@ -122,7 +122,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="new-contact-goal" className="block text-xs text-zinc-400">
+          <label htmlFor="new-contact-goal" className="block text-xs text-fg-muted">
             当前目标（可选）
           </label>
           <input
@@ -130,11 +130,11 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
             placeholder="例如：自然破冰、约周末喝咖啡"
-            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-zinc-100 placeholder:text-zinc-600 focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-fg placeholder:text-fg-subtle focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
           />
         </div>
 
-        {error && <p className="text-xs text-rose-400">{error}</p>}
+        {error && <p className="text-xs text-danger-fg">{error}</p>}
       </form>
     </Modal>
   );

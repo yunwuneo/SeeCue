@@ -55,7 +55,7 @@ export function HistoryDrawer({
         />
 
         {filtered.length === 0 ? (
-          <p className="py-10 text-center text-xs text-zinc-600">暂无对应记录</p>
+          <p className="py-10 text-center text-xs text-fg-subtle">暂无对应记录</p>
         ) : (
           <div className="divide-y divide-line">
             {filtered.map((sim) => {
@@ -71,17 +71,17 @@ export function HistoryDrawer({
                   className={cn(
                     "flex w-full items-center gap-2.5 px-2 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
                     selected
-                      ? "bg-white/[0.06] text-zinc-100"
-                      : "text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"
+                      ? "bg-hover text-fg"
+                      : "text-fg-muted hover:bg-hover-subtle hover:text-fg-secondary"
                   )}
                 >
-                  <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px] text-zinc-300">
+                  <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-secondary">
                     {HISTORY_MODE_LABEL[sim.mode]}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-[13px]">
                     {getSimulationSummary(sim)}
                   </span>
-                  <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-zinc-500">
+                  <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-fg-subtle">
                     {sim.userFeedback && (
                       <span
                         title={getFeedbackLabel(sim.userFeedback, sim.mode)}

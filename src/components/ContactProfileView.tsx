@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Plus, Trash2, Undo2, X } from "lucide-react";
+import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
 import { OPEN_SETTINGS_EVENT } from "@/lib/settings-nav";
 import { ImageDropStrip } from "./ImageDropStrip";
@@ -182,10 +183,12 @@ export function ContactProfileView({
   }, [isVisible, closeAllOverlays]);
 
   useEffect(() => {
-    const handleOpenSettings = () => closeAllOverlays();
-    window.addEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    const handleClose = () => closeAllOverlays();
+    window.addEventListener(OPEN_SETTINGS_EVENT, handleClose);
+    window.addEventListener(NAVIGATE_EVENT, handleClose);
     return () => {
-      window.removeEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+      window.removeEventListener(OPEN_SETTINGS_EVENT, handleClose);
+      window.removeEventListener(NAVIGATE_EVENT, handleClose);
     };
   }, [closeAllOverlays]);
 
@@ -780,7 +783,7 @@ export function ContactProfileView({
               onClick={() => setProposalsDrawerOpen(true)}
             >
               <span
-                className="size-1.5 shrink-0 rounded-full bg-amber-400"
+                className="size-1.5 shrink-0 rounded-full bg-warning-fg"
                 aria-hidden="true"
               />
               <span className="tabular-nums">
@@ -811,13 +814,13 @@ export function ContactProfileView({
                 }
               >
                 {collectorJobStatus === "waiting_for_user" && (
-                  <span className="absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75 motion-safe:animate-ping" />
+                  <span className="absolute inline-flex h-full w-full rounded-full bg-[#fde68a] opacity-80 motion-safe:animate-ping dark:bg-[#78350f]" />
                 )}
                 <span
                   className={`relative inline-flex size-1.5 rounded-full ${
                     collectorJobStatus === "waiting_for_user"
-                      ? "bg-amber-300"
-                      : "bg-canvas/80"
+                      ? "bg-[#fde68a] ring-1 ring-on-accent/70 dark:bg-[#78350f]"
+                      : "bg-on-accent/80"
                   }`}
                 />
               </span>
@@ -830,7 +833,7 @@ export function ContactProfileView({
       {highlightTraitIds.size > 0 && (
         <div
           role="status"
-          className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 text-xs text-zinc-400 md:px-5"
+          className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 text-xs text-fg-muted md:px-5"
         >
           <span
             className="size-1.5 shrink-0 rounded-full bg-accent"
@@ -845,7 +848,7 @@ export function ContactProfileView({
       {/* Main Scrollable Trait List */}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {displayedTraits.length === 0 ? (
-          <div className="px-5 py-14 text-center text-xs text-zinc-500">
+          <div className="px-5 py-14 text-center text-xs text-fg-subtle">
             {activeStatus === "verified"
               ? "还没有已确认的印象"
               : activeStatus === "hypothesis"
@@ -869,7 +872,7 @@ export function ContactProfileView({
                   className={`group flex items-center gap-2 px-4 py-1.5 transition-colors md:px-5 ${
                     highlighted
                       ? "bg-accent/[0.06]"
-                      : "hover:bg-white/[0.025]"
+                      : "hover:bg-hover-subtle"
                   }`}
                 >
                   <button
@@ -878,21 +881,21 @@ export function ContactProfileView({
                     className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm py-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
                   >
                     {highlighted && (
-                      <span className="shrink-0 rounded bg-accent/[0.16] px-1.5 py-0.5 text-[10px] font-medium text-accent-strong">
+                      <span className="shrink-0 rounded bg-accent/[0.16] px-1.5 py-0.5 text-[10px] font-medium text-accent-fg">
                         新
                       </span>
                     )}
-                    <span className="shrink-0 rounded bg-white/[0.05] px-1.5 py-0.5 text-[11px] text-zinc-400">
+                    <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-muted">
                       {categoryLabel}
                     </span>
-                    <span className="shrink-0 text-[13px] font-medium text-zinc-100">
+                    <span className="shrink-0 text-[13px] font-medium text-fg">
                       {t.traitKey}
                     </span>
                     <span
                       className={`min-w-0 flex-1 truncate text-[13px] ${
                         t.status === "contradicted"
-                          ? "text-zinc-500 line-through"
-                          : "text-zinc-400"
+                          ? "text-fg-subtle line-through"
+                          : "text-fg-muted"
                       }`}
                     >
                       {t.traitValue}
@@ -901,7 +904,7 @@ export function ContactProfileView({
                       {parsedRef ? (
                         <EvidenceSourceChip evidenceRef={t.evidenceRef} />
                       ) : (
-                        <span className="rounded-md border border-line bg-white/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
+                        <span className="rounded-md border border-line bg-hover-subtle px-1.5 py-0.5 text-[10px] font-medium text-fg-subtle">
                           {SOURCE_TYPE_LABELS[t.sourceType] || t.sourceType}
                         </span>
                       )}
@@ -1006,7 +1009,7 @@ export function ContactProfileView({
                 variant="ghost"
                 size="sm"
                 icon={Trash2}
-                className="mr-auto text-rose-300 hover:bg-rose-500/10 hover:text-rose-200"
+                className="mr-auto text-danger-fg hover:bg-danger-bg hover:text-danger-fg"
                 onClick={() => handleDeleteTrait(selectedTrait.id)}
               >
                 删除
@@ -1066,48 +1069,48 @@ export function ContactProfileView({
         {selectedTrait && (
           <div className="space-y-5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[11px] text-zinc-300">
+              <span className="rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-secondary">
                 {TRAIT_CATEGORIES.find((c) => c.value === selectedTrait.category)
                   ?.label || selectedTrait.category}
               </span>
               <span
                 className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
                   selectedTrait.status === "verified"
-                    ? "bg-emerald-500/10 text-emerald-300"
+                    ? "bg-success-bg text-success-fg"
                     : selectedTrait.status === "contradicted"
-                      ? "bg-rose-500/10 text-rose-300"
-                      : "bg-amber-500/10 text-amber-300"
+                      ? "bg-danger-bg text-danger-fg"
+                      : "bg-warning-bg text-warning-fg"
                 }`}
               >
                 {STATUS_LABELS[selectedTrait.status as ProfileStatusTab] ||
                   selectedTrait.status}
               </span>
-              <span className="text-[11px] text-zinc-400">
+              <span className="text-[11px] text-fg-muted">
                 {CONFIDENCE_LABELS[selectedTrait.confidence] ||
                   selectedTrait.confidence}
               </span>
               {selectedEvidenceRef ? (
                 <EvidenceSourceChip evidenceRef={selectedTrait.evidenceRef} />
               ) : (
-                <span className="rounded-md border border-line bg-white/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
+                <span className="rounded-md border border-line bg-hover-subtle px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
                   {SOURCE_TYPE_LABELS[selectedTrait.sourceType] ||
                     selectedTrait.sourceType}
                 </span>
               )}
               {selectedTrait.supersedesTraitId && (
-                <span className="rounded bg-accent/[0.12] px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                <span className="rounded bg-accent/[0.12] px-1.5 py-0.5 text-[10px] font-medium text-accent-fg">
                   已覆盖旧印象
                 </span>
               )}
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-[11px] text-zinc-500">描述</div>
+              <div className="text-[11px] text-fg-subtle">描述</div>
               <p
                 className={`text-sm leading-relaxed ${
                   selectedTrait.status === "contradicted"
-                    ? "text-zinc-500 line-through"
-                    : "text-zinc-100"
+                    ? "text-fg-subtle line-through"
+                    : "text-fg"
                 }`}
               >
                 {selectedTrait.traitValue}
@@ -1121,7 +1124,7 @@ export function ContactProfileView({
               linkedSnapshot) && (
               <div className="space-y-3 border-t border-line pt-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-zinc-500">来源依据</span>
+                  <span className="text-[11px] text-fg-subtle">来源依据</span>
                   {linkedSnapshot && (
                     <Button
                       variant="ghost"
@@ -1134,13 +1137,13 @@ export function ContactProfileView({
                 </div>
 
                 {selectedEvidenceDetail?.snippet && (
-                  <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-zinc-300">
+                  <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-fg-secondary">
                     {selectedEvidenceDetail.snippet}
                   </p>
                 )}
 
                 {!selectedEvidenceIsJson && selectedTrait.evidenceRef && (
-                  <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-zinc-300">
+                  <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-fg-secondary">
                     {selectedTrait.evidenceRef}
                   </p>
                 )}
@@ -1166,7 +1169,7 @@ export function ContactProfileView({
               </div>
             )}
 
-            <div className="border-t border-line pt-3 text-[11px] tabular-nums text-zinc-500">
+            <div className="border-t border-line pt-3 text-[11px] tabular-nums text-fg-subtle">
               更新于 {formatShortDate(selectedTrait.updatedAt)}
             </div>
           </div>
@@ -1302,7 +1305,7 @@ export function ContactProfileView({
                   }
                 }}
                 placeholder="粘贴朋友圈文案、主页简介，或直接 Ctrl/⌘ + V 贴截图"
-                className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-accent/60 focus:outline-none"
+                className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
 
               <ImageDropStrip
@@ -1317,7 +1320,7 @@ export function ContactProfileView({
               {error && (
                 <div
                   role="alert"
-                  className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                  className="rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-fg"
                 >
                   {error}
                 </div>
@@ -1346,7 +1349,7 @@ export function ContactProfileView({
         title="待确认的变化"
       >
         {proposals.length === 0 ? (
-          <div className="py-12 text-center text-xs text-zinc-500">
+          <div className="py-12 text-center text-xs text-fg-subtle">
             暂无待确认的变化
           </div>
         ) : (
@@ -1358,23 +1361,23 @@ export function ContactProfileView({
               return (
                 <div key={p.id} className="space-y-2.5 px-4 py-4 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                    <span className="rounded bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg">
                       {actionLabel}
                     </span>
-                    <span className="text-[13px] font-medium text-zinc-100">
+                    <span className="text-[13px] font-medium text-fg">
                       {p.proposedPayload.traitKey}
                     </span>
                   </div>
                   {targetTrait && (
-                    <div className="text-zinc-500 line-through">
+                    <div className="text-fg-subtle line-through">
                       {targetTrait.traitValue}
                     </div>
                   )}
-                  <div className="text-[13px] leading-relaxed text-zinc-100">
+                  <div className="text-[13px] leading-relaxed text-fg">
                     {p.proposedPayload.traitValue}
                   </div>
                   {p.reasoning && (
-                    <p className="line-clamp-2 text-xs leading-relaxed text-zinc-400">
+                    <p className="line-clamp-2 text-xs leading-relaxed text-fg-muted">
                       {p.reasoning}
                     </p>
                   )}
@@ -1430,7 +1433,7 @@ export function ContactProfileView({
           <div className="space-y-1.5">
             <label
               htmlFor="manual-trait-category"
-              className="block text-[11px] text-zinc-400"
+              className="block text-[11px] text-fg-muted"
             >
               类别
             </label>
@@ -1443,7 +1446,7 @@ export function ContactProfileView({
                   category: e.target.value as TraitCategory,
                 })
               }
-              className="h-8 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] text-zinc-100 focus:border-accent/60 focus:outline-none"
+              className="h-8 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] text-fg focus:border-accent/60 focus:outline-none"
             >
               {TRAIT_CATEGORIES.map((c) => (
                 <option key={c.value} value={c.value}>
@@ -1456,7 +1459,7 @@ export function ContactProfileView({
           <div className="space-y-1.5">
             <label
               htmlFor="manual-trait-key"
-              className="block text-[11px] text-zinc-400"
+              className="block text-[11px] text-fg-muted"
             >
               维度
             </label>
@@ -1467,14 +1470,14 @@ export function ContactProfileView({
                 setManualTrait({ ...manualTrait, traitKey: e.target.value })
               }
               placeholder="例如：作息节奏、饮食偏好"
-              className="h-8 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-accent/60 focus:outline-none"
+              className="h-8 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
 
           <div className="space-y-1.5">
             <label
               htmlFor="manual-trait-value"
-              className="block text-[11px] text-zinc-400"
+              className="block text-[11px] text-fg-muted"
             >
               描述
             </label>
@@ -1486,7 +1489,7 @@ export function ContactProfileView({
                 setManualTrait({ ...manualTrait, traitValue: e.target.value })
               }
               placeholder="写下你确认过的具体特征"
-              className="w-full rounded-md border border-line bg-canvas px-2.5 py-2 text-[13px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-canvas px-2.5 py-2 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
         </div>
@@ -1496,7 +1499,7 @@ export function ContactProfileView({
       {nicknameToast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-[60] flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-md border border-line-strong bg-surface px-3.5 py-2.5 text-xs text-zinc-100 motion-safe:animate-fade-up"
+          className="fixed bottom-5 right-5 z-[60] flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-md border border-line-strong bg-surface px-3.5 py-2.5 text-xs text-fg motion-safe:animate-fade-up"
         >
           <span className="min-w-0 break-words">{nicknameToast.message}</span>
           {nicknameToast.previousNickname && (
@@ -1509,7 +1512,7 @@ export function ContactProfileView({
                   appliedNickname: nicknameToast.appliedNickname,
                 })
               }
-              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.06] px-2 py-0.5 font-medium text-accent transition-colors hover:bg-white/[0.1] hover:text-accent-strong"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-hover px-2 py-0.5 font-medium text-accent-fg transition-colors hover:bg-hover-strong hover:text-accent-fg"
             >
               <Undo2 className="size-3" strokeWidth={1.75} aria-hidden="true" />
               撤销

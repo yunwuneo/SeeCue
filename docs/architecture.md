@@ -97,3 +97,34 @@
   - 读写接口强制 `Sec-Fetch-Site`、`Origin`/`Referer` 与 `Host` 同源校验，写接口强制 `Content-Type: application/json`。
   - `Base URL` 禁止公网明文 `http://` 与云元数据/链路本地地址；变更 `Base URL` 的 `origin` 时禁止沿用旧密钥（要求显式重填或清除），且 `src/lib/ai/client.ts` 在视觉与文本接口不同源时禁止回退使用 `DEEPSEEK_API_KEY`。
   - 本地存储路径（新增/修改时）严格限制于 `<projectRoot>/data/` 沙箱内（经 `realpathSync` 防符号链接逃逸）；`SOCIAL_BROWSER_EXECUTABLE_PATH` 经 `validateBrowserExecutablePath` 在保存与启动前双重校验 Chromium 系浏览器白名单。
+
+## 6. 工作台概览、双主题系统与引导文档模块
+
+### 6.1 工作台概览聚合接口（`GET /api/overview`）
+
+- 路由：`src/app/api/overview/route.ts`（`runtime = "nodejs"`、`dynamic = "force-dynamic"`），调用仓储层 `getWorkspaceOverview(ai)` 与 `getAiStatus()`。
+- 返回结构（`WorkspaceOverview`）：包含 `stats`（联系人、累计/近 7 天推演、待确认更新、已确认/待验证印象、有效事实、经验、聊天会话与语料计数）、`readiness`（AI 密钥、看图能力、我的风格自定义状态、联系人及推演就绪度）、`ai`、`pendingProposals`、`recentContacts`、`recentActivities` 与 `generatedAt`。
+- 首屏按需加载：应用默认进入 `home` 视图并仅拉取 `/api/overview`、`/api/health`、`/api/settings/app` 与 `/api/contacts`；仅当 `activeView === "contact"` 且存在 `selectedContactId` 时才请求 `/api/contacts/[id]`，避免启动冗余查询。
+
+### 6.2 `AppView` 6 视图统一导航
+
+- 类型与事件契约：`src/lib/app-nav.ts` 定义 `AppView = "home" | "self" | "contact" | "guide" | "about" | "settings"`、`ContactTabKey`、`AboutTabKey`、`NAVIGATE_EVENT`（`newmeet:navigate`）与 `START_TOUR_EVENT`（`newmeet:start-tour`），保留 `OPEN_SETTINGS_EVENT` / `APP_SETTINGS_UPDATED_EVENT` 兼容。
+- 守卫与挂载策略（`src/components/AppShell.tsx`）：
+  - 所有跨视图切换统一经 `navigateTo` 与 `runWithSettingsGuard` 处理（离开存在未保存修改的 `settings` 时弹出确认，仅在 `settings` 内切换 section 与切换主题时免检），并自动收起移动端抽屉及向子视图广播 `NAVIGATE_EVENT` 关闭局部浮层。
+  - `self` 与 `contact` 采用 `hidden` keep-alive 保护社媒采集轮询与草稿状态；`home`、`guide`、`about`、`settings` 按当前视图条件挂载。
+
+### 6.3 Tailwind v4 `@theme inline` 双主题系统
+
+- Token 定义（`src/app/globals.css`）：声明 `@custom-variant dark (&:where(.dark, .dark *))`，在 `:root` 与 `.dark` 下维护语义化 `--nm-*` CSS 变量，并通过 `@theme inline` 映射为 `canvas`、`surface`、`surface-2`、`line*`、`hover*`、`scrim*`、`fg*`、`accent*`、`on-accent` 及 `success/warning/danger/info` 语义类。
+- 防闪烁与状态同步：`src/lib/theme.ts` 导出无 `"use client"` 依赖的 `THEME_INIT_SCRIPT`，由 `src/app/layout.tsx` 内联注入 `<head>` 在首帧同步写入 `.dark` 与 `color-scheme`；`src/lib/use-theme.ts` 监听 `prefers-color-scheme`、`storage` 与自定义事件，侧边栏顶栏主题按钮按 `system → light → dark → system` 循环切换并持久化于 `localStorage["newmeet:theme"]`（`mounted` 前固定渲染占位图标防 Hydration 警告）。
+
+### 6.4 `OnboardingTour` 新手引导
+
+- 引导组件与记录：`src/components/onboarding/OnboardingTour.tsx` 与 `src/lib/onboarding.ts`，状态以版本号形式持久化于 `localStorage["newmeet:onboarding"]`（`status: "completed" | "skipped"`、`version`、`updatedAt`）。
+- 覆盖 6 个 `data-tour` 锚点（`nav-home`、`sidebar-settings`、`nav-self`、`nav-new-contact`、`home-actions`、`nav-guide`），接入全局浮层栈（`overlay-stack.ts` 的 `pushOverlay` / `popOverlay` / `isTopOverlay` / `hasOpenOverlay`）管理 Escape 与方向键交互。
+- 首屏加载完成、处于 `home`、无打开浮层且未触发设置脏检查时延迟 `350ms` 自动启动一次；用户也可随时通过侧边栏底栏「新手引导」图标按钮或文档/关于页入口重播。
+
+### 6.5 `UserGuide` 与 `About/Privacy` 模块
+
+- 使用文档：`src/content/user-guide.ts` 维护结构化章节、步骤、提示与常见问题，由 `src/components/guide/GuideView.tsx` 配合 `src/components/guide/GuideDiagrams.tsx`（随 `--nm-*` 主题变量自适应的内联 SVG 流程图）呈现，支持目录锚点追踪与跨视图快捷跳转。
+- 关于与隐私：`src/content/about-privacy.ts` 维护产品版本、核心特点、本地数据存储路径说明与隐私政策正文，由 `src/components/about/AboutView.tsx` 以 `about` / `privacy` 双标签呈现；所有文案均面向普通用户直白表达，并在 `AGENTS.md` 中约定功能变更时同步更新。

@@ -216,7 +216,7 @@ export function ActionMenu({
               top: position?.top ?? -9999,
               left: position?.left ?? -9999,
             }}
-            className="fixed z-[55] min-w-40 rounded-md border border-line-strong bg-surface py-1"
+            className="fixed z-[55] min-w-40 rounded-md border border-line-strong bg-surface py-1 ring-1 ring-line"
           >
             {items.map((item, idx) => {
               const Icon = item.icon;
@@ -241,8 +241,8 @@ export function ActionMenu({
                     className={cn(
                       "flex h-8 w-full items-center gap-2 px-2.5 text-left text-[13px] transition-colors focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40",
                       item.tone === "danger"
-                        ? "text-rose-300 hover:bg-rose-500/10 focus-visible:bg-rose-500/10"
-                        : "text-zinc-200 hover:bg-white/[0.06] focus-visible:bg-white/[0.06]"
+                        ? "text-danger-fg hover:bg-danger-bg focus-visible:bg-danger-bg"
+                        : "text-fg-secondary hover:bg-hover hover:text-fg focus-visible:bg-hover focus-visible:text-fg"
                     )}
                   >
                     {Icon && (

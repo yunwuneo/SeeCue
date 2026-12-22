@@ -32,7 +32,7 @@ function isLifeProfileEmpty(lp: SelfLifeProfile): boolean {
 
 function SocialDirtyMarker() {
   return (
-    <span className="inline-flex items-center gap-1.5 text-[11px] text-accent">
+    <span className="inline-flex items-center gap-1.5 text-[11px] text-accent-fg">
       <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
       来自社媒 · 未保存
     </span>
@@ -91,14 +91,14 @@ function ChipEditor({
         {dedupedValues.map((chip) => (
           <span
             key={chip}
-            className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2 px-2 py-0.5 text-xs text-zinc-200"
+            className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2 px-2 py-0.5 text-xs text-fg-secondary"
           >
             <span>{chip}</span>
             <button
               type="button"
               onClick={() => onChange(dedupedValues.filter((v) => v !== chip))}
               aria-label={`移除 ${chip}`}
-              className="text-zinc-500 transition-colors hover:text-rose-300"
+              className="text-fg-subtle transition-colors hover:text-danger-fg"
             >
               <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -129,14 +129,14 @@ function ChipEditor({
                 if (draft.trim()) addTokens(draft);
               }}
               placeholder={placeholder}
-              className="w-full rounded-md bg-transparent py-1 text-[13px] text-zinc-100 placeholder-zinc-600 focus:outline-none"
+              className="w-full rounded-md bg-transparent py-1 text-[13px] text-fg placeholder:text-fg-subtle focus:outline-none"
             />
             {draft.trim() && (
               <button
                 type="button"
                 onClick={() => addTokens(draft)}
                 aria-label="添加标签"
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-line bg-surface-2 text-zinc-300 transition-colors hover:border-line-strong hover:text-zinc-100"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-line bg-surface-2 text-fg-secondary transition-colors hover:border-line-strong hover:text-fg"
               >
                 <Plus className="size-3" strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -145,7 +145,7 @@ function ChipEditor({
         )}
       </div>
       <div className="mt-1.5 flex items-center justify-between gap-2">
-        <span className="text-[11px] tabular-nums text-zinc-500">
+        <span className="text-[11px] tabular-nums text-fg-subtle">
           {dedupedValues.length}/{maxItems}
         </span>
         {fromSocialDirty && <SocialDirtyMarker />}
@@ -164,7 +164,7 @@ function ChipEditor({
       >
         <label
           htmlFor={`${id}-input`}
-          className="mb-1.5 block text-xs text-zinc-400 sm:mb-0 sm:pt-1"
+          className="mb-1.5 block text-xs text-fg-muted sm:mb-0 sm:pt-1"
         >
           {label}
         </label>
@@ -194,7 +194,7 @@ function ChipEditor({
       )}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <label htmlFor={`${id}-input`} className="text-xs text-zinc-300">
+        <label htmlFor={`${id}-input`} className="text-xs text-fg-secondary">
           {label}
         </label>
       </div>
@@ -229,7 +229,7 @@ export function SelfSocialPresenceCard({
 
   const inputClass = (key: string) =>
     cn(
-      "w-full rounded-md border px-3 py-1.5 text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-600 transition-colors focus:outline-none",
+      "w-full rounded-md border px-3 py-1.5 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle transition-colors focus:outline-none",
       isSocialDirty(key)
         ? "border-accent/45 bg-accent/[0.04] focus:border-accent/70"
         : "border-line bg-surface-2/60 focus:border-accent/60"
@@ -258,13 +258,13 @@ export function SelfSocialPresenceCard({
         )}
       >
         <div className="min-w-0">
-          <h2 className="text-sm font-medium text-zinc-100">公开形象</h2>
-          <p className="mt-0.5 text-xs text-zinc-500">
+          <h2 className="text-sm font-medium text-fg">公开形象</h2>
+          <p className="mt-0.5 text-xs text-fg-subtle">
             用于寻找共鸣话题与第一印象判断，不改写私聊口语。
           </p>
         </div>
         {lastMergedDateLabel && (
-          <span className="shrink-0 text-[11px] tabular-nums text-zinc-500">
+          <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
             最近融合 {lastMergedDateLabel}
           </span>
         )}
@@ -273,7 +273,7 @@ export function SelfSocialPresenceCard({
       {!isExpanded ? (
         <div
           className={cn(
-            "flex flex-wrap items-center justify-between gap-3 py-4 text-xs text-zinc-400",
+            "flex flex-wrap items-center justify-between gap-3 py-4 text-xs text-fg-muted",
             variant === "card"
               ? "rounded-md border border-dashed border-line-strong bg-surface-2/40 px-4"
               : "border-b border-line"
@@ -294,7 +294,7 @@ export function SelfSocialPresenceCard({
             <label
               htmlFor="self-input-lifeProfile.selfBioSummary"
               className={cn(
-                "block text-xs text-zinc-400",
+                "block text-xs text-fg-muted",
                 variant === "bare" ? "mb-1.5 sm:mb-0 sm:pt-2" : "mb-1"
               )}
             >
@@ -311,7 +311,7 @@ export function SelfSocialPresenceCard({
                 className={inputClass("lifeProfile.selfBioSummary")}
               />
               <div className="mt-1 flex items-center justify-between gap-2">
-                <span className="text-[11px] tabular-nums text-zinc-500">
+                <span className="text-[11px] tabular-nums text-fg-subtle">
                   {lifeProfile.selfBioSummary.length}/120
                 </span>
                 {isSocialDirty("lifeProfile.selfBioSummary") && (
@@ -356,7 +356,7 @@ export function SelfSocialPresenceCard({
               <label
                 htmlFor="self-input-lifeProfile.appearanceAndStyle"
                 className={cn(
-                  "block text-xs text-zinc-400",
+                  "block text-xs text-fg-muted",
                   variant === "bare" ? "mb-1.5 sm:mb-0 sm:pt-2" : "mb-1"
                 )}
               >
@@ -373,7 +373,7 @@ export function SelfSocialPresenceCard({
                   className={inputClass("lifeProfile.appearanceAndStyle")}
                 />
                 <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="text-[11px] tabular-nums text-zinc-500">
+                  <span className="text-[11px] tabular-nums text-fg-subtle">
                     {lifeProfile.appearanceAndStyle.length}/200
                   </span>
                   {isSocialDirty("lifeProfile.appearanceAndStyle") && (
@@ -390,7 +390,7 @@ export function SelfSocialPresenceCard({
               <label
                 htmlFor="self-input-lifeProfile.lifestyle"
                 className={cn(
-                  "block text-xs text-zinc-400",
+                  "block text-xs text-fg-muted",
                   variant === "bare" ? "mb-1.5 sm:mb-0 sm:pt-2" : "mb-1"
                 )}
               >
@@ -407,7 +407,7 @@ export function SelfSocialPresenceCard({
                   className={inputClass("lifeProfile.lifestyle")}
                 />
                 <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="text-[11px] tabular-nums text-zinc-500">
+                  <span className="text-[11px] tabular-nums text-fg-subtle">
                     {lifeProfile.lifestyle.length}/200
                   </span>
                   {isSocialDirty("lifeProfile.lifestyle") && (
@@ -424,7 +424,7 @@ export function SelfSocialPresenceCard({
               <label
                 htmlFor="self-input-lifeProfile.publicExpressionStyle"
                 className={cn(
-                  "block text-xs text-zinc-400",
+                  "block text-xs text-fg-muted",
                   variant === "bare" ? "mb-1.5 sm:mb-0 sm:pt-2" : "mb-1"
                 )}
               >
@@ -443,7 +443,7 @@ export function SelfSocialPresenceCard({
                   className={inputClass("lifeProfile.publicExpressionStyle")}
                 />
                 <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="text-[11px] tabular-nums text-zinc-500">
+                  <span className="text-[11px] tabular-nums text-fg-subtle">
                     {lifeProfile.publicExpressionStyle.length}/160
                   </span>
                   {isSocialDirty("lifeProfile.publicExpressionStyle") && (
@@ -460,7 +460,7 @@ export function SelfSocialPresenceCard({
               <label
                 htmlFor="self-input-lifeProfile.publicImpression"
                 className={cn(
-                  "block text-xs text-zinc-400",
+                  "block text-xs text-fg-muted",
                   variant === "bare" ? "mb-1.5 sm:mb-0 sm:pt-2" : "mb-1"
                 )}
               >
@@ -477,7 +477,7 @@ export function SelfSocialPresenceCard({
                   className={inputClass("lifeProfile.publicImpression")}
                 />
                 <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="text-[11px] tabular-nums text-zinc-500">
+                  <span className="text-[11px] tabular-nums text-fg-subtle">
                     {lifeProfile.publicImpression.length}/200
                   </span>
                   {isSocialDirty("lifeProfile.publicImpression") && (

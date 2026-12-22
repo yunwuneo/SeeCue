@@ -108,16 +108,16 @@ export function SocialSnapshotHistory({
         type="button"
         aria-expanded={panelOpen}
         onClick={() => setPanelOpen((v) => !v)}
-        className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs text-zinc-400 transition-colors hover:bg-white/[0.03] hover:text-zinc-200"
+        className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs text-fg-muted transition-colors hover:bg-hover-subtle hover:text-fg-secondary"
       >
         <span className="inline-flex items-center gap-2 font-medium tabular-nums">
-          <History className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.75} />
+          <History className="h-3.5 w-3.5 text-fg-subtle" strokeWidth={1.75} />
           历史采集记录（{snapshots.length}）
         </span>
         {panelOpen ? (
-          <ChevronDown className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.75} />
+          <ChevronDown className="h-3.5 w-3.5 text-fg-subtle" strokeWidth={1.75} />
         ) : (
-          <ChevronRight className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.75} />
+          <ChevronRight className="h-3.5 w-3.5 text-fg-subtle" strokeWidth={1.75} />
         )}
       </button>
 
@@ -162,32 +162,32 @@ export function SocialSnapshotHistory({
                   >
                     {hasExpandableDetail ? (
                       isExpanded ? (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" strokeWidth={1.75} />
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} />
                       ) : (
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" strokeWidth={1.75} />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} />
                       )
                     ) : (
                       <span className="w-3.5 shrink-0" />
                     )}
                     <PlatformBadge platform={snap.platform} />
-                    <span className="truncate font-medium text-zinc-100">
+                    <span className="truncate font-medium text-fg">
                       {displayName}
                     </span>
-                    <span className="text-[11px] text-zinc-500">
+                    <span className="text-[11px] text-fg-subtle">
                       {summarizeSections(snap)}
                     </span>
                     {deepDiveItems.length > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-strong">
-                        <ScanEye className="h-2.5 w-2.5 text-accent" strokeWidth={1.75} />
+                      <span className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
+                        <ScanEye className="h-2.5 w-2.5 text-accent-fg" strokeWidth={1.75} />
                         深挖 {deepDiveItems.length}
                         {degradedCount > 0 && (
-                          <span className="text-amber-200">
+                          <span className="text-warning-fg">
                             · {degradedCount} 仅封面
                           </span>
                         )}
                       </span>
                     )}
-                    <span className="text-[11px] text-zinc-600">
+                    <span className="text-[11px] text-fg-subtle">
                       {formatRelativeTime(snap.updatedAt || snap.createdAt)}
                     </span>
 
@@ -195,10 +195,10 @@ export function SocialSnapshotHistory({
                       <span
                         className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${
                           selfFusion.status === "merged"
-                            ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                            ? "border-success-border bg-success-bg text-success-fg"
                             : selfFusion.status === "dismissed"
-                              ? "border-line bg-white/[0.04] text-zinc-400"
-                              : "border-accent/35 bg-accent/10 text-accent-strong"
+                              ? "border-line bg-hover-subtle text-fg-muted"
+                              : "border-accent/35 bg-accent/10 text-accent-fg"
                         }`}
                       >
                         {selfFusion.status === "merged"
@@ -211,8 +211,8 @@ export function SocialSnapshotHistory({
                       <span
                         className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
                           isBuilt
-                            ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-                            : "border-white/10 bg-white/[0.04] text-zinc-400"
+                            ? "border-success-border bg-success-bg text-success-fg"
+                            : "border-line-strong bg-hover-subtle text-fg-muted"
                         }`}
                       >
                         {isBuilt ? "已建档" : "仅采集"}
@@ -223,7 +223,7 @@ export function SocialSnapshotHistory({
                   <div className="flex flex-wrap items-center gap-1.5">
                     {!isSelf && isBuilt && (
                       <label
-                        className="mr-1 inline-flex cursor-pointer items-center gap-1 text-[10px] text-zinc-500"
+                        className="mr-1 inline-flex cursor-pointer items-center gap-1 text-[10px] text-fg-subtle"
                         title="重新生成时是否替换此快照先前的待验证假设"
                       >
                         <input
@@ -235,7 +235,7 @@ export function SocialSnapshotHistory({
                               [snap.id]: e.target.checked,
                             }))
                           }
-                          className="h-3 w-3 rounded border-line-strong bg-surface-2 accent-amber-400"
+                          className="h-3 w-3 rounded border-line-strong bg-surface-2 accent-amber-500"
                         />
                         <span>替换旧假设</span>
                       </label>
@@ -243,7 +243,7 @@ export function SocialSnapshotHistory({
                     <button
                       type="button"
                       onClick={() => onViewSnapshot(snap)}
-                      className="inline-flex items-center gap-1 rounded-md border border-line bg-white/[0.03] px-2 py-1 text-[11px] text-zinc-300 transition-colors hover:border-accent/45 hover:text-white"
+                      className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2 py-1 text-[11px] text-fg-secondary transition-colors hover:border-accent/45 hover:text-fg"
                     >
                       <Eye className="h-3 w-3" strokeWidth={1.75} />
                       查看采集内容
@@ -254,8 +254,8 @@ export function SocialSnapshotHistory({
                       onClick={() => onRebuildSnapshot(snap, replaceExisting)}
                       className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors disabled:opacity-45 ${
                         isSelf
-                          ? "border-accent/35 bg-accent/10 text-accent-strong hover:bg-accent/20"
-                          : "border-amber-500/25 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                          ? "border-accent/35 bg-accent/10 text-accent-fg hover:bg-accent/20"
+                          : "border-warning-border bg-warning-bg text-warning-fg hover:opacity-85"
                       }`}
                     >
                       <Wand2 className="h-3 w-3" strokeWidth={1.75} />
@@ -270,7 +270,7 @@ export function SocialSnapshotHistory({
                       onClick={() =>
                         onRecollectUrl(snap.resolvedUrl || snap.sourceUrl)
                       }
-                      className="inline-flex items-center gap-1 rounded-md border border-line bg-white/[0.03] px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:border-line-strong hover:text-zinc-100"
+                      className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2 py-1 text-[11px] text-fg-muted transition-colors hover:border-line-strong hover:text-fg"
                     >
                       <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
                       填入此链接
@@ -286,8 +286,8 @@ export function SocialSnapshotHistory({
                         (it.media?.capturedAssetIds?.length ?? 0) > 0
                     ) && (
                       <div className="space-y-1.5">
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium tabular-nums text-accent-strong">
-                          <ScanEye className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium tabular-nums text-accent-fg">
+                          <ScanEye className="h-3.5 w-3.5 text-accent-fg" strokeWidth={1.75} />
                           视觉深挖作品（{deepDiveItems.length}）
                         </div>
                         <div className="flex gap-2.5 overflow-x-auto pb-1">
@@ -307,7 +307,7 @@ export function SocialSnapshotHistory({
                                   max={2}
                                   size="xs"
                                 />
-                                <div className="max-w-[100px] truncate text-[10px] text-zinc-400">
+                                <div className="max-w-[100px] truncate text-[10px] text-fg-muted">
                                   {it.title || it.text || "无标题"}
                                 </div>
                               </div>
@@ -319,8 +319,8 @@ export function SocialSnapshotHistory({
 
                     {isSelf && selfFusion ? (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent/30 bg-accent/[0.06] px-3 py-2 text-[11px]">
-                        <div className="min-w-0 flex-1 space-y-0.5 text-zinc-300">
-                          <div className="font-medium tabular-nums text-accent-strong">
+                        <div className="min-w-0 flex-1 space-y-0.5 text-fg-secondary">
+                          <div className="font-medium tabular-nums text-accent-fg">
                             融合建议共 {selfFusion.suggestions.length} 项
                             {selfFusion.status === "merged"
                               ? ` · 已合入 ${selfFusion.mergedCount ?? 0} 项`
@@ -329,7 +329,7 @@ export function SocialSnapshotHistory({
                                 : " · 待审阅"}
                           </div>
                           {selfFusion.personaSummaryNote && (
-                            <p className="line-clamp-2 text-zinc-400">
+                            <p className="line-clamp-2 text-fg-muted">
                               {selfFusion.personaSummaryNote}
                             </p>
                           )}
@@ -338,7 +338,7 @@ export function SocialSnapshotHistory({
                           <button
                             type="button"
                             onClick={() => onOpenSelfFusion(snap)}
-                            className="shrink-0 rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 font-medium text-accent-strong transition-colors hover:bg-accent/25"
+                            className="shrink-0 rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 font-medium text-accent-fg transition-colors hover:bg-accent/25"
                           >
                             查看融合建议
                           </button>
@@ -348,7 +348,7 @@ export function SocialSnapshotHistory({
                       snap.summary && (
                         <>
                           {snap.summary.supplementaryNote && (
-                            <div className="text-[11px] text-zinc-400">
+                            <div className="text-[11px] text-fg-muted">
                               建档备注：{snap.summary.supplementaryNote}
                             </div>
                           )}

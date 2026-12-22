@@ -35,8 +35,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
         "relative inline-flex shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50",
         size === "sm" ? "size-7" : "size-8",
         active
-          ? "bg-white/[0.08] text-zinc-100"
-          : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100",
+          ? "bg-hover-strong text-fg"
+          : "text-fg-muted hover:bg-hover hover:text-fg",
         className
       )}
       {...props}
@@ -47,7 +47,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
           aria-hidden="true"
           className={cn(
             "absolute right-1.5 top-1.5 size-1.5 rounded-full",
-            dot === "amber" ? "bg-amber-400" : "bg-accent"
+            dot === "amber" ? "bg-warning-fg" : "bg-accent"
           )}
         />
       )}

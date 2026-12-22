@@ -43,13 +43,13 @@ export function ImageDropStrip({
           className={cn(
             "inline-flex cursor-pointer items-center gap-1.5 rounded-md text-xs transition-colors focus-within:ring-1 focus-within:ring-accent/60",
             isCompact
-              ? "h-7 px-2 text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
-              : "h-8 border border-line bg-surface-2 px-3 text-zinc-300 hover:border-line-strong hover:text-zinc-100",
+              ? "h-7 px-2 text-fg-muted hover:bg-hover hover:text-fg"
+              : "h-8 border border-line bg-surface-2 px-3 text-fg-secondary hover:border-line-strong hover:text-fg",
             images.length >= maxImages && "cursor-not-allowed opacity-50"
           )}
         >
           <ImagePlus
-            className={cn("size-3.5 shrink-0", isCompact ? "text-zinc-400" : "text-accent")}
+            className={cn("size-3.5 shrink-0", isCompact ? "text-fg-muted" : "text-accent-fg")}
             strokeWidth={1.75}
             aria-hidden="true"
           />
@@ -65,35 +65,35 @@ export function ImageDropStrip({
             disabled={images.length >= maxImages}
           />
         </label>
-        {!isCompact && <span className="text-[11px] text-zinc-500">{hintText}</span>}
+        {!isCompact && <span className="text-[11px] text-fg-subtle">{hintText}</span>}
       </div>
 
       {!visionConfigured && images.length > 0 && (
         isCompact ? (
-          <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200">
+          <div className="flex items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-bg px-2.5 py-1.5 text-xs text-warning-fg">
             <span className="flex min-w-0 items-center gap-1.5 truncate">
-              <AlertTriangle className="size-3.5 shrink-0 text-amber-400" strokeWidth={1.75} aria-hidden="true" />
+              <AlertTriangle className="size-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} aria-hidden="true" />
               <span className="truncate">看图功能未配置，截图暂时读不了</span>
             </span>
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-xs text-amber-100 hover:bg-amber-500/15 hover:text-white"
+              className="h-6 px-2 text-xs text-warning-fg hover:bg-warning-bg hover:text-fg"
               onClick={() => openSettings(deepseekConfigured ? "vision" : "deepseek")}
             >
               去设置
             </Button>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-fg">
             <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-400" strokeWidth={1.75} aria-hidden="true" />
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} aria-hidden="true" />
               <span>当前未配置看图功能，截图暂时读不了。</span>
             </div>
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-xs text-amber-100 hover:bg-amber-500/15 hover:text-white"
+              className="h-6 px-2 text-xs text-warning-fg hover:bg-warning-bg hover:text-fg"
               onClick={() => openSettings(deepseekConfigured ? "vision" : "deepseek")}
             >
               去设置
@@ -122,7 +122,7 @@ export function ImageDropStrip({
                 type="button"
                 onClick={() => onChange(images.filter((_, i) => i !== idx))}
                 aria-label="移除该截图"
-                className="absolute right-1 top-1 rounded-full bg-black/75 p-0.5 text-zinc-200 opacity-80 transition-colors hover:bg-rose-500 hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                className="absolute right-1 top-1 rounded-full bg-black/75 p-0.5 text-white opacity-80 transition-colors hover:bg-rose-500 hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
                 title="移除截图"
               >
                 <X className="size-3" strokeWidth={1.75} aria-hidden="true" />

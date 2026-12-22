@@ -18,3 +18,11 @@ export function popOverlay(id: string): void {
 export function isTopOverlay(id: string): boolean {
   return stack.length > 0 && stack[stack.length - 1] === id;
 }
+
+export function hasOpenOverlay(): boolean {
+  return stack.length > 0;
+}
+
+export function getOverlayStackSize(): number {
+  return stack.length;
+}

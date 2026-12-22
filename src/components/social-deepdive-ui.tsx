@@ -68,13 +68,13 @@ export function DeepDivePolicyStrip({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           className={`flex min-w-0 items-center gap-1.5 ${
-            isOff ? "text-zinc-400" : "text-accent-strong"
+            isOff ? "text-fg-muted" : "text-accent-fg"
           }`}
         >
           <ScanEye
             strokeWidth={1.75}
             className={`h-3.5 w-3.5 shrink-0 ${
-              isOff ? "text-zinc-500" : "text-accent"
+              isOff ? "text-fg-subtle" : "text-accent-fg"
             }`}
           />
           <span className="truncate" title={summaryText}>{summaryText}</span>
@@ -82,7 +82,7 @@ export function DeepDivePolicyStrip({
         <button
           type="button"
           onClick={() => openSettings("social")}
-          className="inline-flex shrink-0 items-center gap-0.5 font-medium text-accent transition-colors hover:text-accent-strong"
+          className="inline-flex shrink-0 items-center gap-0.5 font-medium text-accent-fg transition-opacity hover:opacity-80"
         >
           <span>调整</span>
           <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
@@ -90,9 +90,9 @@ export function DeepDivePolicyStrip({
       </div>
 
       {!isOff && !visionConfigured && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-1.5 text-amber-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-1.5 text-warning-fg">
           <span className="inline-flex min-w-0 items-center gap-1.5">
-            <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" strokeWidth={1.75} />
+            <AlertTriangle className="h-3 w-3 shrink-0 text-warning-fg" strokeWidth={1.75} />
             <span
               className="truncate"
               title="未配置视觉模型：采集时仍会抓取画面留档，整理印象将退回纯文本分析"
@@ -103,7 +103,7 @@ export function DeepDivePolicyStrip({
           <button
             type="button"
             onClick={() => openSettings("vision")}
-            className="inline-flex shrink-0 items-center gap-0.5 font-medium text-amber-200 underline-offset-2 transition-colors hover:text-amber-100 hover:underline"
+            className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-fg underline-offset-2 transition-opacity hover:underline hover:opacity-85"
           >
             <span>配置视觉模型</span>
             <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
@@ -129,9 +129,9 @@ export function DeepDiveBadge({
   const Icon = isHighValue ? ScanFace : FileImage;
   const label = isHighValue ? "高画像价值" : "补全文案";
   const colorClass = isHighValue
-    ? "border-accent/35 bg-accent/10 text-accent-strong"
-    : "border-line-strong bg-white/[0.04] text-zinc-200";
-  const iconClass = isHighValue ? "text-accent" : "text-zinc-400";
+    ? "border-accent/35 bg-accent/10 text-accent-fg"
+    : "border-line-strong bg-hover-subtle text-fg-secondary";
+  const iconClass = isHighValue ? "text-accent-fg" : "text-fg-muted";
 
   const hasNote = Boolean(reasonText && reasonText.trim());
 
@@ -165,7 +165,7 @@ export function DeepDiveBadge({
       {open && hasNote && !disabled && (
         <div
           id={noteId}
-          className="rounded-md border border-line bg-surface-2 px-2 py-1 text-[10px] leading-relaxed text-zinc-300 motion-safe:animate-fade-up"
+          className="rounded-md border border-line bg-surface-2 px-2 py-1 text-[10px] leading-relaxed text-fg-secondary motion-safe:animate-fade-up"
         >
           AI 选中理由：{reasonText}
         </div>
@@ -283,7 +283,7 @@ export function MediaLightbox({
       role="dialog"
       aria-modal="true"
       aria-label="视觉深挖画面预览"
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-scrim-strong p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -293,18 +293,18 @@ export function MediaLightbox({
         className="relative flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-line-strong bg-surface motion-safe:animate-fade-up"
       >
         <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-xs">
-          <div className="flex min-w-0 items-center gap-2 text-zinc-200">
-            <span className="shrink-0 tabular-nums text-zinc-400">
+          <div className="flex min-w-0 items-center gap-2 text-fg-secondary">
+            <span className="shrink-0 tabular-nums text-fg-muted">
               {index + 1} / {items.length}
             </span>
             {current.kind === "video_frame" && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-strong">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
                 <Film className="h-2.5 w-2.5" strokeWidth={1.75} />
                 {formatMediaTimestamp(current.timestampSec)}
               </span>
             )}
             {current.kind === "cover" && (
-              <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+              <span className="shrink-0 rounded bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg">
                 封面
               </span>
             )}
@@ -319,7 +319,7 @@ export function MediaLightbox({
             type="button"
             onClick={onClose}
             aria-label="关闭预览"
-            className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+            className="rounded-md p-1 text-fg-muted transition-colors hover:bg-hover-strong hover:text-fg focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
           >
             <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
@@ -327,7 +327,7 @@ export function MediaLightbox({
 
         <div className="relative flex min-h-[260px] flex-1 items-center justify-center bg-canvas p-4">
           {imgFailed ? (
-            <div className="flex flex-col items-center gap-2 text-xs text-zinc-500">
+            <div className="flex flex-col items-center gap-2 text-xs text-fg-subtle">
               <ImageOff className="h-8 w-8" strokeWidth={1.75} />
               <span>图片加载失败</span>
             </div>
@@ -347,7 +347,7 @@ export function MediaLightbox({
                 type="button"
                 aria-label="上一张"
                 onClick={() => setIndex((i) => (i - 1 + items.length) % items.length)}
-                className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full border border-line-strong bg-surface/90 p-2 text-zinc-200 transition-colors hover:bg-surface-2 hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full border border-line-strong bg-surface/90 p-2 text-fg-secondary transition-colors hover:bg-surface-2 hover:text-fg focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
               >
                 <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
               </button>
@@ -355,7 +355,7 @@ export function MediaLightbox({
                 type="button"
                 aria-label="下一张"
                 onClick={() => setIndex((i) => (i + 1) % items.length)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full border border-line-strong bg-surface/90 p-2 text-zinc-200 transition-colors hover:bg-surface-2 hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full border border-line-strong bg-surface/90 p-2 text-fg-secondary transition-colors hover:bg-surface-2 hover:text-fg focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
               >
                 <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
               </button>
@@ -364,8 +364,8 @@ export function MediaLightbox({
         </div>
 
         {current.visualSummary && (
-          <div className="border-t border-line px-4 py-3 text-xs leading-relaxed text-zinc-300">
-            <span className="mr-1.5 font-medium text-accent">画面摘要：</span>
+          <div className="border-t border-line px-4 py-3 text-xs leading-relaxed text-fg-secondary">
+            <span className="mr-1.5 font-medium text-accent-fg">画面摘要：</span>
             {current.visualSummary}
           </div>
         )}
@@ -439,7 +439,7 @@ export function MediaThumbStrip({
               className={`group/thumb relative shrink-0 overflow-hidden border border-line-strong bg-surface-2 transition-colors hover:border-accent/60 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 ${dimClass}`}
             >
               {failed ? (
-                <span className="flex h-full w-full items-center justify-center text-zinc-600">
+                <span className="flex h-full w-full items-center justify-center text-fg-subtle">
                   <ImageOff className="h-4 w-4" strokeWidth={1.75} />
                 </span>
               ) : (
@@ -460,8 +460,8 @@ export function MediaThumbStrip({
               )}
 
               {m.kind === "video_frame" && !isLastWithOverflow && (
-                <span className="absolute bottom-0.5 left-0.5 inline-flex items-center gap-0.5 rounded bg-black/75 px-1 py-[1px] text-[9px] font-medium tabular-nums text-zinc-100">
-                  <Film className="h-2 w-2 text-accent" strokeWidth={1.75} />
+                <span className="absolute bottom-0.5 left-0.5 inline-flex items-center gap-0.5 rounded bg-black/75 px-1 py-[1px] text-[9px] font-medium tabular-nums text-white">
+                  <Film className="h-2 w-2 text-white/90" strokeWidth={1.75} />
                   {formatMediaTimestamp(m.timestampSec)}
                 </span>
               )}
@@ -508,7 +508,7 @@ export function VisualSummaryBlock({
   if (!insight) {
     if (hasCapturedMedia && !visionConfigured) {
       return (
-        <div className="text-[10px] text-zinc-500">
+        <div className="text-[10px] text-fg-subtle">
           未做视觉分析（视觉模型未配置）
         </div>
       );
@@ -524,32 +524,32 @@ export function VisualSummaryBlock({
         aria-expanded={open}
         aria-controls={contentId}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 text-left font-medium text-accent-strong transition-colors hover:text-zinc-100"
+        className="flex w-full items-center justify-between gap-2 text-left font-medium text-accent-fg transition-colors hover:text-fg"
       >
         <span className="inline-flex items-center gap-1.5">
-          <ScanEye className="h-3 w-3 text-accent" strokeWidth={1.75} />
+          <ScanEye className="h-3 w-3 text-accent-fg" strokeWidth={1.75} />
           视觉摘要
         </span>
         {open ? (
-          <ChevronUp className="h-3 w-3 text-accent/80 motion-safe:transition-transform" strokeWidth={1.75} />
+          <ChevronUp className="h-3 w-3 text-accent-fg/80 motion-safe:transition-transform" strokeWidth={1.75} />
         ) : (
-          <ChevronDown className="h-3 w-3 text-accent/80 motion-safe:transition-transform" strokeWidth={1.75} />
+          <ChevronDown className="h-3 w-3 text-accent-fg/80 motion-safe:transition-transform" strokeWidth={1.75} />
         )}
       </button>
 
       {open && (
         <div
           id={contentId}
-          className="mt-2 space-y-1.5 border-t border-line pt-2 text-[10px] leading-relaxed text-zinc-300 motion-safe:animate-fade-up"
+          className="mt-2 space-y-1.5 border-t border-line pt-2 text-[10px] leading-relaxed text-fg-secondary motion-safe:animate-fade-up"
         >
           <div>
-            <span className="text-zinc-500">画面内容：</span>
+            <span className="text-fg-subtle">画面内容：</span>
             {data.visualSummary}
             {data.sceneAndSetting ? `（场景：${data.sceneAndSetting}）` : ""}
           </div>
           {data.subjectPresentation && (
             <div>
-              <span className="text-zinc-500">形象气质：</span>
+              <span className="text-fg-subtle">形象气质：</span>
               {data.subjectPresentation}
             </div>
           )}
@@ -558,7 +558,7 @@ export function VisualSummaryBlock({
               {data.aestheticAndVibe.map((tag, i) => (
                 <span
                   key={`a-${i}`}
-                  className="rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent-strong"
+                  className="rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent-fg"
                 >
                   {tag}
                 </span>
@@ -566,7 +566,7 @@ export function VisualSummaryBlock({
               {data.lifestyleClues.map((clue, i) => (
                 <span
                   key={`l-${i}`}
-                  className="rounded border border-line-strong bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-200"
+                  className="rounded border border-line-strong bg-hover-subtle px-1.5 py-0.5 text-[10px] text-fg-secondary"
                 >
                   {clue}
                 </span>

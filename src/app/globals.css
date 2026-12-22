@@ -1,17 +1,115 @@
 @import "tailwindcss";
 
-@theme {
-  --color-canvas: #0c0d10;
-  --color-surface: #111317;
-  --color-surface-2: #16181d;
-  --color-line: rgb(255 255 255 / 0.07);
-  --color-line-strong: rgb(255 255 255 / 0.12);
-  --color-accent: #8ea4c8;
-  --color-accent-strong: #a6b8d6;
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --nm-canvas: #ffffff;
+  --nm-surface: #f6f7f9;
+  --nm-surface-2: #eef0f4;
+  --nm-line: rgb(15 23 42 / 0.08);
+  --nm-line-strong: rgb(15 23 42 / 0.15);
+  --nm-hover-subtle: rgb(15 23 42 / 0.03);
+  --nm-hover: rgb(15 23 42 / 0.055);
+  --nm-hover-strong: rgb(15 23 42 / 0.09);
+  --nm-scrim: rgb(15 23 42 / 0.36);
+  --nm-scrim-strong: rgb(15 23 42 / 0.56);
+  --nm-fg: #14161a;
+  --nm-fg-secondary: #3f4550;
+  --nm-fg-muted: #5c6370;
+  --nm-fg-subtle: #616977;
+  --nm-accent: #446089;
+  --nm-accent-strong: #364f73;
+  --nm-accent-fg: #3a557c;
+  --nm-on-accent: #ffffff;
+  --nm-scrollbar: rgb(15 23 42 / 0.14);
+  --nm-scrollbar-hover: rgb(15 23 42 / 0.26);
+  --nm-success-fg: #1b6e4b;
+  --nm-success-bg: rgb(22 128 84 / 0.09);
+  --nm-success-border: rgb(22 128 84 / 0.24);
+  --nm-warning-fg: #8f5608;
+  --nm-warning-bg: rgb(180 108 10 / 0.09);
+  --nm-warning-border: rgb(180 108 10 / 0.26);
+  --nm-danger-fg: #b42c41;
+  --nm-danger-bg: rgb(190 48 70 / 0.08);
+  --nm-danger-border: rgb(190 48 70 / 0.24);
+  --nm-info-fg: #3a557c;
+  --nm-info-bg: rgb(68 96 137 / 0.09);
+  --nm-info-border: rgb(68 96 137 / 0.24);
+}
+
+.dark {
+  color-scheme: dark;
+  --nm-canvas: #0c0d10;
+  --nm-surface: #111317;
+  --nm-surface-2: #16181d;
+  --nm-line: rgb(255 255 255 / 0.07);
+  --nm-line-strong: rgb(255 255 255 / 0.13);
+  --nm-hover-subtle: rgb(255 255 255 / 0.03);
+  --nm-hover: rgb(255 255 255 / 0.055);
+  --nm-hover-strong: rgb(255 255 255 / 0.09);
+  --nm-scrim: rgb(0 0 0 / 0.60);
+  --nm-scrim-strong: rgb(0 0 0 / 0.76);
+  --nm-fg: #f4f4f5;
+  --nm-fg-secondary: #d4d4d8;
+  --nm-fg-muted: #a1a1aa;
+  --nm-fg-subtle: #868894;
+  --nm-accent: #8ea4c8;
+  --nm-accent-strong: #a6b8d6;
+  --nm-accent-fg: #9bb1d4;
+  --nm-on-accent: #0c0d10;
+  --nm-scrollbar: rgb(255 255 255 / 0.12);
+  --nm-scrollbar-hover: rgb(255 255 255 / 0.22);
+  --nm-success-fg: #66c79a;
+  --nm-success-bg: rgb(52 211 153 / 0.10);
+  --nm-success-border: rgb(52 211 153 / 0.22);
+  --nm-warning-fg: #e8b85a;
+  --nm-warning-bg: rgb(245 180 65 / 0.10);
+  --nm-warning-border: rgb(245 180 65 / 0.24);
+  --nm-danger-fg: #f08090;
+  --nm-danger-bg: rgb(244 63 94 / 0.11);
+  --nm-danger-border: rgb(244 63 94 / 0.24);
+  --nm-info-fg: #9bb1d4;
+  --nm-info-bg: rgb(142 164 200 / 0.12);
+  --nm-info-border: rgb(142 164 200 / 0.26);
+}
+
+@theme inline {
+  --color-canvas: var(--nm-canvas);
+  --color-surface: var(--nm-surface);
+  --color-surface-2: var(--nm-surface-2);
+  --color-line: var(--nm-line);
+  --color-line-strong: var(--nm-line-strong);
+  --color-hover-subtle: var(--nm-hover-subtle);
+  --color-hover: var(--nm-hover);
+  --color-hover-strong: var(--nm-hover-strong);
+  --color-scrim: var(--nm-scrim);
+  --color-scrim-strong: var(--nm-scrim-strong);
+  --color-fg: var(--nm-fg);
+  --color-fg-secondary: var(--nm-fg-secondary);
+  --color-fg-muted: var(--nm-fg-muted);
+  --color-fg-subtle: var(--nm-fg-subtle);
+  --color-accent: var(--nm-accent);
+  --color-accent-strong: var(--nm-accent-strong);
+  --color-accent-fg: var(--nm-accent-fg);
+  --color-on-accent: var(--nm-on-accent);
+  --color-success-fg: var(--nm-success-fg);
+  --color-success-bg: var(--nm-success-bg);
+  --color-success-border: var(--nm-success-border);
+  --color-warning-fg: var(--nm-warning-fg);
+  --color-warning-bg: var(--nm-warning-bg);
+  --color-warning-border: var(--nm-warning-border);
+  --color-danger-fg: var(--nm-danger-fg);
+  --color-danger-bg: var(--nm-danger-bg);
+  --color-danger-border: var(--nm-danger-border);
+  --color-info-fg: var(--nm-info-fg);
+  --color-info-bg: var(--nm-info-bg);
+  --color-info-border: var(--nm-info-border);
   --animate-fade-up: fade-up 0.24s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   --animate-drawer-in: drawer-in 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   --animate-drawer-in-left: drawer-in-left 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   --animate-overlay-in: overlay-in 0.15s ease-out both;
+  --animate-tour-ring: tour-ring 2.2s ease-in-out infinite;
 }
 
 @keyframes fade-up {
@@ -30,10 +128,14 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+@keyframes tour-ring {
+  0%, 100% { border-color: color-mix(in srgb, var(--nm-accent) 45%, transparent); }
+  50% { border-color: var(--nm-accent); }
+}
 
 @layer base {
   * {
-    border-color: var(--color-line);
+    border-color: var(--nm-line);
   }
   body {
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
@@ -51,10 +153,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--nm-scrollbar);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--nm-scrollbar-hover);
 }

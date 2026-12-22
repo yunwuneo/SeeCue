@@ -46,6 +46,7 @@
   - AI 结构化输出统一走 `src/lib/ai/client.ts` 的 `generateStructuredJson` / `generateVisionStructuredJson`（含 Zod 校验与一次自动修复）。
   - 严禁提交 `.env`、`.env.local`、`data/`（SQLite 数据库及上传截图）或任何真实 API Key、真实聊天记录等个人隐私数据。
   - 变更 `src/db/schema.ts`、`src/lib/ai/` 或 API 契约时，同步核对 `src/types/domain.ts` 与 `docs/architecture.md`。
+  - **使用文档同步更新**：凡新增或修改面向用户的视图、核心操作流程、设置项或数据/隐私边界，必须在同一轮迭代中同步更新 `src/content/user-guide.ts`、`src/components/guide/GuideDiagrams.tsx`（如涉及流程变化）及 `src/content/about-privacy.ts`（如涉及版本或隐私条款），且文档文案严禁使用工程师黑话，保持面向普通用户浅显易懂。
 
 ---
 

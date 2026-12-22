@@ -166,7 +166,7 @@ export function Drawer({
       <div
         aria-hidden="true"
         onClick={requestClose}
-        className="absolute inset-0 z-40 bg-black/50 motion-safe:animate-overlay-in"
+        className="absolute inset-0 z-40 bg-scrim motion-safe:animate-overlay-in"
       />
       <div
         ref={panelRef}
@@ -184,11 +184,11 @@ export function Drawer({
       >
         <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4">
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="truncate text-sm font-medium text-zinc-100">
+            <h2 id={titleId} className="truncate text-sm font-medium text-fg">
               {title}
             </h2>
             {description && (
-              <p className="truncate text-[11px] text-zinc-500">{description}</p>
+              <p className="truncate text-[11px] text-fg-muted">{description}</p>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1">

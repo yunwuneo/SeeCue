@@ -10,6 +10,7 @@ import {
   ScanSearch,
   Send,
 } from "lucide-react";
+import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
 import { OPEN_SETTINGS_EVENT, openSettings } from "@/lib/settings-nav";
@@ -83,11 +84,11 @@ const MOBILE_PANE_ITEMS: Array<TabItem<MobilePane>> = [
   { value: "result", label: "结果" },
 ];
 
-const FIELD_LABEL_CLASS = "flex items-center gap-1.5 text-xs font-medium text-zinc-300";
+const FIELD_LABEL_CLASS = "flex items-center gap-1.5 text-xs font-medium text-fg-secondary";
 const TEXTAREA_BASE_CLASS =
-  "w-full resize-none rounded-lg border border-line bg-transparent px-3 py-2.5 text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-600 transition-colors focus:border-accent/50 focus:outline-none";
+  "w-full resize-none rounded-lg border border-line bg-transparent px-3 py-2.5 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/50 focus:outline-none";
 const INPUT_BASE_CLASS =
-  "h-9 w-full rounded-lg border border-line bg-transparent px-3 text-[13px] text-zinc-100 placeholder-zinc-600 transition-colors focus:border-accent/50 focus:outline-none";
+  "h-9 w-full rounded-lg border border-line bg-transparent px-3 text-[13px] text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/50 focus:outline-none";
 
 export function SimulationWorkbench({
   isVisible = true,
@@ -152,12 +153,14 @@ export function SimulationWorkbench({
   }, [isVisible]);
 
   useEffect(() => {
-    const handleOpenSettings = () => {
+    const handleClose = () => {
       setHistoryOpen(false);
     };
-    window.addEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    window.addEventListener(OPEN_SETTINGS_EVENT, handleClose);
+    window.addEventListener(NAVIGATE_EVENT, handleClose);
     return () => {
-      window.removeEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+      window.removeEventListener(OPEN_SETTINGS_EVENT, handleClose);
+      window.removeEventListener(NAVIGATE_EVENT, handleClose);
     };
   }, []);
 
@@ -507,7 +510,7 @@ export function SimulationWorkbench({
           onClick={() => setHistoryOpen(true)}
         >
           <span className="hidden sm:inline">记录</span>
-          <span className="tabular-nums text-zinc-500">{allSims.length}</span>
+          <span className="tabular-nums text-fg-subtle">{allSims.length}</span>
         </Button>
       </div>
 
@@ -548,7 +551,7 @@ export function SimulationWorkbench({
 
           {/* Form Scroll Area */}
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
-            <p className="text-xs leading-relaxed text-zinc-500">
+            <p className="text-xs leading-relaxed text-fg-subtle">
               {MODE_HINT[activeMode]}
             </p>
             {activeMode === "coach" && (
@@ -582,7 +585,7 @@ export function SimulationWorkbench({
                 <div className="space-y-2">
                   <label htmlFor="wb-coach-goal" className={FIELD_LABEL_CLASS}>
                     <span>这次想达到什么</span>
-                    <span className="font-normal text-zinc-600">选填</span>
+                    <span className="font-normal text-fg-subtle">选填</span>
                   </label>
                   <input
                     id="wb-coach-goal"
@@ -603,7 +606,7 @@ export function SimulationWorkbench({
             {activeMode === "sandbox" && (
               <>
                 {sandboxDraft.originLabel && (
-                  <p className="text-xs text-zinc-500">
+                  <p className="text-xs text-fg-subtle">
                     已带入「{sandboxDraft.originLabel}」回法，可以先改再测
                   </p>
                 )}
@@ -629,7 +632,7 @@ export function SimulationWorkbench({
                       }
                       onKeyDown={handleKeyDownSubmit}
                       placeholder="把草稿贴这里，多条消息分行写"
-                      className="w-full resize-none border-0 bg-transparent text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-500 focus:outline-none"
+                      className="w-full resize-none border-0 bg-transparent text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle focus:outline-none"
                     />
                   </div>
                 </div>
@@ -637,10 +640,10 @@ export function SimulationWorkbench({
                 <div className="space-y-2 border-t border-line pt-4">
                   <label
                     htmlFor="wb-sandbox-background"
-                    className="flex items-center gap-1.5 text-xs font-medium text-zinc-500"
+                    className="flex items-center gap-1.5 text-xs font-medium text-fg-subtle"
                   >
                     <span>刚才的聊天背景</span>
-                    <span className="font-normal text-zinc-600">选填</span>
+                    <span className="font-normal text-fg-subtle">选填</span>
                   </label>
                   <textarea
                     id="wb-sandbox-background"
@@ -669,10 +672,10 @@ export function SimulationWorkbench({
                 <div className="space-y-2">
                   <label
                     htmlFor="wb-sandbox-worry"
-                    className="flex items-center gap-1.5 text-xs font-medium text-zinc-500"
+                    className="flex items-center gap-1.5 text-xs font-medium text-fg-subtle"
                   >
                     <span>担心什么</span>
-                    <span className="font-normal text-zinc-600">选填</span>
+                    <span className="font-normal text-fg-subtle">选填</span>
                   </label>
                   <input
                     id="wb-sandbox-worry"
@@ -723,7 +726,7 @@ export function SimulationWorkbench({
                 <div className="space-y-2.5">
                   <label htmlFor="wb-pm-focus" className={FIELD_LABEL_CLASS}>
                     <span>想弄清什么</span>
-                    <span className="font-normal text-zinc-600">选填</span>
+                    <span className="font-normal text-fg-subtle">选填</span>
                   </label>
                   <div className="flex flex-wrap gap-1.5">
                     {POSTMORTEM_FOCUS_CHIPS.map((chip) => {
@@ -741,8 +744,8 @@ export function SimulationWorkbench({
                           className={cn(
                             "rounded-md border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
                             active
-                              ? "border-line-strong bg-white/[0.08] text-zinc-100"
-                              : "border-line text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
+                              ? "border-line-strong bg-hover-strong text-fg"
+                              : "border-line text-fg-muted hover:bg-hover-subtle hover:text-fg-secondary"
                           )}
                         >
                           {chip}
@@ -771,7 +774,7 @@ export function SimulationWorkbench({
           <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 py-3">
             <div className="min-w-0 flex-1">
               {error ? (
-                <div className="flex items-start gap-1.5 text-xs text-rose-300">
+                <div className="flex items-start gap-1.5 text-xs text-danger-fg">
                   <AlertCircle
                     className="mt-0.5 size-3.5 shrink-0"
                     strokeWidth={1.75}
@@ -780,25 +783,25 @@ export function SimulationWorkbench({
                   <span className="line-clamp-2">{error}</span>
                 </div>
               ) : !deepseekConfigured ? (
-                <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+                <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
                   <span className="truncate">AI 还没配置</span>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-6 px-2 text-xs text-zinc-300"
+                    className="h-6 px-2 text-xs text-fg-secondary"
                     onClick={() => openSettings("deepseek")}
                   >
                     去设置
                   </Button>
                 </div>
               ) : !hasContextHistory ? (
-                <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+                <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
                   <span className="truncate">暂无历史画像与记忆</span>
                   {onNavigateTab && (
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-6 px-2 text-xs text-zinc-300"
+                      className="h-6 px-2 text-xs text-fg-secondary"
                       onClick={() => onNavigateTab("profile")}
                     >
                       去补画像
@@ -806,13 +809,13 @@ export function SimulationWorkbench({
                   )}
                 </div>
               ) : (
-                <p className="truncate text-xs text-zinc-500">
+                <p className="truncate text-xs text-fg-subtle">
                   会参考{" "}
-                  <span className="tabular-nums text-zinc-400">{traitsCount}</span>{" "}
+                  <span className="tabular-nums text-fg-muted">{traitsCount}</span>{" "}
                   印象 ·{" "}
-                  <span className="tabular-nums text-zinc-400">{lessons.length}</span>{" "}
+                  <span className="tabular-nums text-fg-muted">{lessons.length}</span>{" "}
                   经验 ·{" "}
-                  <span className="tabular-nums text-zinc-400">{factsCount}</span>{" "}
+                  <span className="tabular-nums text-fg-muted">{factsCount}</span>{" "}
                   记忆
                 </p>
               )}
@@ -844,20 +847,20 @@ export function SimulationWorkbench({
               {/* Result Header */}
               <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-5">
                 <div className="flex min-w-0 items-center gap-2 text-xs">
-                  <span className="shrink-0 font-medium text-zinc-200">
+                  <span className="shrink-0 font-medium text-fg-secondary">
                     {MODE_LABEL[activeSim.mode]}
                   </span>
-                  <span className="text-zinc-600" aria-hidden="true">
+                  <span className="text-fg-subtle" aria-hidden="true">
                     ·
                   </span>
-                  <span className="shrink-0 tabular-nums text-zinc-500">
+                  <span className="shrink-0 tabular-nums text-fg-subtle">
                     {formatShortDateTime(activeSim.createdAt)}
                   </span>
                   {activeOriginSim && (
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-6 truncate px-2 text-xs text-zinc-400"
+                      className="h-6 truncate px-2 text-xs text-fg-muted"
                       onClick={() => {
                         setActiveSimId(activeOriginSim.id);
                         setScene("live");
@@ -878,7 +881,7 @@ export function SimulationWorkbench({
                       tabIndex={0}
                       title={refsSummary}
                       aria-label={refsSummary}
-                      className="inline-flex size-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.04] hover:text-zinc-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                      className="inline-flex size-7 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-hover-subtle hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
                     >
                       <Info className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                     </span>
@@ -934,11 +937,11 @@ export function SimulationWorkbench({
               {/* Feedback Strip */}
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5">
                 <div className="flex min-w-0 items-center gap-2 text-xs">
-                  <span className="shrink-0 text-zinc-500">
+                  <span className="shrink-0 text-fg-subtle">
                     {FEEDBACK_PREFIX_BY_MODE[activeSim.mode]}
                   </span>
                   {feedbackError && (
-                    <span className="truncate text-rose-300">{feedbackError}</span>
+                    <span className="truncate text-danger-fg">{feedbackError}</span>
                   )}
                 </div>
 
@@ -955,15 +958,15 @@ export function SimulationWorkbench({
                         className={cn(
                           "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50",
                           selected
-                            ? "bg-white/[0.08] text-zinc-100"
-                            : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
+                            ? "bg-hover-strong text-fg"
+                            : "text-fg-muted hover:bg-hover-subtle hover:text-fg-secondary"
                         )}
                       >
                         <span
                           aria-hidden="true"
                           className={cn(
                             "size-1.5 rounded-full",
-                            selected ? item.dotClass : "bg-zinc-600"
+                            selected ? item.dotClass : "bg-fg-subtle"
                           )}
                         />
                         <span>{item.label}</span>
@@ -978,13 +981,13 @@ export function SimulationWorkbench({
               {scene === "review" ? (
                 <>
                   <ScanSearch
-                    className="size-5 text-zinc-600"
+                    className="size-5 text-fg-subtle"
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
                   <div className="max-w-xs space-y-1.5">
-                    <p className="text-sm font-medium text-zinc-300">对话复盘</p>
-                    <p className="text-xs leading-relaxed text-zinc-500">
+                    <p className="text-sm font-medium text-fg-secondary">对话复盘</p>
+                    <p className="text-xs leading-relaxed text-fg-subtle">
                       找出情绪拐点，一键把经验存进记忆。
                     </p>
                   </div>
@@ -992,13 +995,13 @@ export function SimulationWorkbench({
               ) : (
                 <>
                   <MessageSquareText
-                    className="size-5 text-zinc-600"
+                    className="size-5 text-fg-subtle"
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
                   <div className="max-w-xs space-y-1.5">
-                    <p className="text-sm font-medium text-zinc-300">实战参谋</p>
-                    <p className="text-xs leading-relaxed text-zinc-500">
+                    <p className="text-sm font-medium text-fg-secondary">实战参谋</p>
+                    <p className="text-xs leading-relaxed text-fg-subtle">
                       「帮我想怎么回」贴入对方消息出 3 档回法；「测测草稿」发前看对方可能的反应。
                     </p>
                   </div>

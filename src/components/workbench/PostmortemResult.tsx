@@ -22,9 +22,9 @@ interface PostmortemResultProps {
 }
 
 const IMPACT_META = {
-  positive: { label: "加分节点", dotClass: "bg-emerald-400" },
-  negative: { label: "失分拐点", dotClass: "bg-rose-400" },
-  missed_opportunity: { label: "错过机会", dotClass: "bg-amber-400" },
+  positive: { label: "加分节点", dotClass: "bg-success-fg" },
+  negative: { label: "失分拐点", dotClass: "bg-danger-fg" },
+  missed_opportunity: { label: "错过机会", dotClass: "bg-warning-fg" },
 } as const;
 
 export function PostmortemResult({
@@ -161,15 +161,15 @@ export function PostmortemResult({
     <div className="space-y-8">
       {/* 1. 发生了什么 & 为什么 */}
       <section className="space-y-2 border-b border-line pb-6">
-        <h3 className="text-xs font-medium text-zinc-500">发生了什么</h3>
-        <p className="text-sm leading-relaxed text-zinc-100">{output.overallVerdict}</p>
-        <p className="text-[13px] leading-relaxed text-zinc-400">{output.moodTrajectory}</p>
+        <h3 className="text-xs font-medium text-fg-subtle">发生了什么</h3>
+        <p className="text-sm leading-relaxed text-fg">{output.overallVerdict}</p>
+        <p className="text-[13px] leading-relaxed text-fg-muted">{output.moodTrajectory}</p>
       </section>
 
       {/* 2. 关键拐点 */}
       {output.turningPoints.length > 0 && (
         <section className="space-y-4 border-b border-line pb-6">
-          <h3 className="text-xs font-medium text-zinc-500">关键拐点</h3>
+          <h3 className="text-xs font-medium text-fg-subtle">关键拐点</h3>
           <div className="relative ml-1.5 space-y-5 border-l border-line pl-5">
             {output.turningPoints.map((tp, idx) => {
               const meta = IMPACT_META[tp.impact];
@@ -184,29 +184,29 @@ export function PostmortemResult({
                       meta.dotClass
                     )}
                   />
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-                    <span className="text-zinc-300">{meta.label}</span>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-fg-subtle">
+                    <span className="text-fg-secondary">{meta.label}</span>
                     <span aria-hidden="true">·</span>
                     <span>{tp.speaker === "self" ? "我说的" : "对方说的"}</span>
                   </div>
 
                   {tp.quote && (
-                    <blockquote className="text-[13px] leading-relaxed text-zinc-100">
+                    <blockquote className="text-[13px] leading-relaxed text-fg">
                       “{tp.quote}”
                     </blockquote>
                   )}
 
-                  <p className="text-[13px] leading-relaxed text-zinc-400">{tp.analysis}</p>
+                  <p className="text-[13px] leading-relaxed text-fg-muted">{tp.analysis}</p>
 
                   {tp.betterAlternative && tp.betterAlternative.length > 0 && (
                     <div className="flex flex-wrap items-start justify-between gap-2 pt-1">
                       <div className="min-w-0 flex-1 space-y-1">
-                        <div className="text-xs text-zinc-500">换个说法</div>
+                        <div className="text-xs text-fg-subtle">换个说法</div>
                         <div className="flex flex-col items-start gap-1">
                           {tp.betterAlternative.map((line, lIdx) => (
                             <div
                               key={lIdx}
-                              className="max-w-full rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-[13px] leading-relaxed text-zinc-200"
+                              className="max-w-full rounded-lg bg-hover px-2.5 py-1.5 text-[13px] leading-relaxed text-fg-secondary"
                             >
                               {line}
                             </div>
@@ -234,7 +234,7 @@ export function PostmortemResult({
       {lessonRows.length > 0 && (
         <section className="space-y-3 border-b border-line pb-6">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-medium text-zinc-500">可以存下来的经验</h3>
+            <h3 className="text-xs font-medium text-fg-subtle">可以存下来的经验</h3>
             {unsavedRows.length > 0 && (
               <Button
                 variant="ghost"
@@ -265,17 +265,17 @@ export function PostmortemResult({
                           aria-hidden="true"
                           className={cn(
                             "mt-[7px] size-1.5 shrink-0 rounded-full",
-                            isPositive ? "bg-emerald-400" : "bg-rose-400"
+                            isPositive ? "bg-success-fg" : "bg-danger-fg"
                           )}
                         />
-                        <p className="text-[13px] leading-relaxed text-zinc-100">
+                        <p className="text-[13px] leading-relaxed text-fg">
                           {item.actionableRule}
                         </p>
                       </div>
-                      <p className="truncate pl-3.5 text-xs text-zinc-500">
+                      <p className="truncate pl-3.5 text-xs text-fg-subtle">
                         {item.triggerAction}
                         <ArrowRight
-                          className="mx-1 inline size-3 -translate-y-px text-zinc-500"
+                          className="mx-1 inline size-3 -translate-y-px text-fg-subtle"
                           strokeWidth={1.75}
                           aria-hidden="true"
                         />
@@ -286,9 +286,9 @@ export function PostmortemResult({
                     <div className="flex shrink-0 items-center gap-1">
                       {matchedLesson ? (
                         <>
-                          <span className="inline-flex items-center gap-1.5 px-1 text-xs text-zinc-400">
+                          <span className="inline-flex items-center gap-1.5 px-1 text-xs text-fg-muted">
                             <Check
-                              className="size-3.5 shrink-0 text-emerald-400"
+                              className="size-3.5 shrink-0 text-success-fg"
                               strokeWidth={1.75}
                               aria-hidden="true"
                             />
@@ -324,7 +324,7 @@ export function PostmortemResult({
                   </div>
 
                   {rowError && (
-                    <p className="pl-3.5 text-xs text-rose-300">{rowError}</p>
+                    <p className="pl-3.5 text-xs text-danger-fg">{rowError}</p>
                   )}
                 </div>
               );
@@ -335,8 +335,8 @@ export function PostmortemResult({
 
       {/* 4. 下一步 */}
       <section className="space-y-2">
-        <h3 className="text-xs font-medium text-zinc-500">下一步</h3>
-        <p className="text-[13px] leading-relaxed text-zinc-300">{output.nextStepAdvice}</p>
+        <h3 className="text-xs font-medium text-fg-subtle">下一步</h3>
+        <p className="text-[13px] leading-relaxed text-fg-secondary">{output.nextStepAdvice}</p>
       </section>
     </div>
   );

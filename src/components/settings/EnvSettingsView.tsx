@@ -688,9 +688,9 @@ export function EnvSettingsView({
             返回
           </Button>
         )}
-        <h1 className="truncate text-base font-medium text-zinc-100">设置</h1>
+        <h1 className="truncate text-base font-medium text-fg">设置</h1>
       </div>
-      <span className="hidden text-xs text-zinc-500 sm:inline">
+      <span className="hidden text-xs text-fg-subtle sm:inline">
         密钥只存本机 .env.local
       </span>
     </header>
@@ -705,13 +705,13 @@ export function EnvSettingsView({
             {[0, 1, 2, 3, 4].map((idx) => (
               <div
                 key={idx}
-                className="h-8 rounded-md bg-white/[0.04] motion-safe:animate-pulse"
+                className="h-8 rounded-md bg-hover-subtle motion-safe:animate-pulse"
               />
             ))}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 md:px-8">
             <div className="max-w-2xl space-y-4">
-              <div className="h-6 w-40 rounded-md bg-white/[0.06] motion-safe:animate-pulse" />
+              <div className="h-6 w-40 rounded-md bg-hover motion-safe:animate-pulse" />
               <div className="h-32 rounded-lg border border-line bg-surface motion-safe:animate-pulse" />
               <div className="h-24 rounded-lg border border-line bg-surface motion-safe:animate-pulse" />
             </div>
@@ -726,9 +726,9 @@ export function EnvSettingsView({
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
         {topBar}
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-          <div className="flex w-full max-w-md flex-col items-center gap-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-6 py-8 text-center">
-            <AlertCircle className="h-6 w-6 text-rose-400" strokeWidth={1.75} />
-            <div className="text-sm font-medium text-rose-100">{loadError}</div>
+          <div className="flex w-full max-w-md flex-col items-center gap-3 rounded-lg border border-danger-border bg-danger-bg px-6 py-8 text-center">
+            <AlertCircle className="h-6 w-6 text-danger-fg" strokeWidth={1.75} />
+            <div className="text-sm font-medium text-danger-fg">{loadError}</div>
             <Button
               variant="subtle"
               size="sm"
@@ -766,15 +766,15 @@ export function EnvSettingsView({
     : `默认复用 DeepSeek · ${data.values.DEEPSEEK_VISION_MODEL.effectiveValue}`;
 
   const browserBadge = data.browserStatus.windowOpen ? (
-    <span className="rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent-strong">
+    <span className="rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent-fg">
       浏览器窗口运行中
     </span>
   ) : data.browserStatus.available ? (
-    <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+    <span className="rounded-md border border-success-border bg-success-bg px-1.5 py-0.5 text-[10px] font-medium text-success-fg">
       已探测 · {data.browserStatus.browserName || "Chromium"}
     </span>
   ) : (
-    <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+    <span className="rounded-md border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg">
       未找到可用浏览器
     </span>
   );
@@ -814,7 +814,7 @@ export function EnvSettingsView({
             id="settings-section-select"
             value={activeSection}
             onChange={(e) => setActiveSection(e.target.value as SettingsSectionId)}
-            className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-sm text-zinc-100 focus:border-accent/60 focus:outline-none"
+            className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-sm text-fg focus:border-accent/60 focus:outline-none"
           >
             {NAV_ITEMS.map(({ id, label }) => {
               const dirtyCount = dirtyStats.sectionDirtyCounts[id];
@@ -846,27 +846,27 @@ export function EnvSettingsView({
                 onClick={() => setActiveSection(id)}
                 className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 ${
                   active
-                    ? "bg-white/[0.06] font-medium text-zinc-100"
-                    : "text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"
+                    ? "bg-hover font-medium text-fg"
+                    : "text-fg-muted hover:bg-hover-subtle hover:text-fg-secondary"
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2">
                   {hasWarning && (
                     <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-fg"
                       title={id === "deepseek" ? "未配置 Key" : "未检测到浏览器"}
                     />
                   )}
                   <Icon
                     className={`h-4 w-4 shrink-0 ${
-                      active ? "text-zinc-200" : "text-zinc-500"
+                      active ? "text-fg-secondary" : "text-fg-subtle"
                     }`}
                     strokeWidth={1.75}
                   />
                   <span className="truncate">{label}</span>
                 </span>
                 {dirtyCount > 0 && (
-                  <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-strong">
+                  <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
                     {dirtyCount}
                   </span>
                 )}
@@ -885,8 +885,8 @@ export function EnvSettingsView({
             {hasTopNotices && (
               <div className="space-y-1.5">
                 {!data.editable && (
-                  <div className="flex items-center gap-2 rounded-md border border-amber-500/25 bg-amber-500/[0.06] px-3 py-1.5 text-xs text-amber-200">
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                  <div className="flex items-center gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-1.5 text-xs text-warning-fg">
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-fg" />
                     <span className="min-w-0 truncate">
                       已通过 <code className="font-mono">NEWMEET_WEB_ENV_EDIT=false</code> 锁定修改，当前为只读模式
                     </span>
@@ -894,9 +894,9 @@ export function EnvSettingsView({
                 )}
 
                 {!data.accessContext.isLoopbackHost && !nonLoopbackDismissed && (
-                  <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/25 bg-amber-500/[0.06] px-3 py-1.5 text-xs text-amber-200">
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-1.5 text-xs text-warning-fg">
                     <span className="flex min-w-0 items-center gap-2">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-fg" />
                       <span className="truncate">
                         当前为非本机访问，建议配合鉴权反代或设为只读
                       </span>
@@ -905,7 +905,7 @@ export function EnvSettingsView({
                       type="button"
                       onClick={() => setNonLoopbackDismissed(true)}
                       aria-label="关闭提醒"
-                      className="shrink-0 rounded p-0.5 text-amber-300/80 transition-colors hover:bg-amber-500/20 hover:text-amber-100"
+                      className="shrink-0 rounded p-0.5 text-warning-fg/80 transition-colors hover:bg-warning-bg hover:text-warning-fg"
                     >
                       <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </button>
@@ -915,20 +915,20 @@ export function EnvSettingsView({
                 {data.requiresRestart && (
                   <div
                     ref={restartBannerRef}
-                    className="rounded-md border border-amber-500/30 bg-amber-500/[0.07] px-3 py-1.5 text-xs text-amber-100"
+                    className="rounded-md border border-warning-border bg-warning-bg px-3 py-1.5 text-xs text-warning-fg"
                   >
                     <details>
                       <summary className="flex cursor-pointer select-none items-center gap-2">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-fg" />
                         <span className="font-medium">部分配置需重启服务后生效</span>
                         {data.restartReasons.length > 0 && (
-                          <span className="ml-auto text-[11px] tabular-nums text-amber-300/80">
+                          <span className="ml-auto text-[11px] tabular-nums text-warning-fg/80">
                             {data.restartReasons.length} 项原因
                           </span>
                         )}
                       </summary>
                       {data.restartReasons.length > 0 && (
-                        <ul className="mt-1.5 list-inside list-disc space-y-0.5 break-words border-t border-amber-500/20 pt-1.5 text-[11px] text-amber-200/90 [overflow-wrap:anywhere]">
+                        <ul className="mt-1.5 list-inside list-disc space-y-0.5 break-words border-t border-warning-border pt-1.5 text-[11px] text-warning-fg/90 [overflow-wrap:anywhere]">
                           {data.restartReasons.map((reason, idx) => (
                             <li key={idx}>{reason}</li>
                           ))}
@@ -939,17 +939,17 @@ export function EnvSettingsView({
                 )}
 
                 {data.requiresBrowserRestart && (
-                  <div className="space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/[0.07] px-3 py-1.5 text-xs text-amber-100">
+                  <div className="space-y-1.5 rounded-md border border-warning-border bg-warning-bg px-3 py-1.5 text-xs text-warning-fg">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <details className="min-w-0 flex-1">
                         <summary className="flex cursor-pointer select-none items-center gap-2">
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-fg" />
                           <span className="truncate font-medium">
                             内建浏览器需关闭重开后应用新配置
                           </span>
                         </summary>
                         {data.browserRestartReasons.length > 0 && (
-                          <ul className="mt-1.5 list-inside list-disc space-y-0.5 break-words border-t border-amber-500/20 pt-1.5 text-[11px] text-amber-200/90 [overflow-wrap:anywhere]">
+                          <ul className="mt-1.5 list-inside list-disc space-y-0.5 break-words border-t border-warning-border pt-1.5 text-[11px] text-warning-fg/90 [overflow-wrap:anywhere]">
                             {data.browserRestartReasons.map((reason, idx) => (
                               <li key={idx}>{reason}</li>
                             ))}
@@ -966,7 +966,7 @@ export function EnvSettingsView({
                       </Button>
                     </div>
                     {browserCloseError && (
-                      <div className="break-words pl-3.5 text-[11px] text-rose-300 [overflow-wrap:anywhere]">
+                      <div className="break-words pl-3.5 text-[11px] text-danger-fg [overflow-wrap:anywhere]">
                         {browserCloseError}
                       </div>
                     )}
@@ -974,17 +974,17 @@ export function EnvSettingsView({
                 )}
 
                 {data.warnings.length > 0 && (
-                  <div className="rounded-md border border-line bg-surface px-3 py-1.5 text-xs text-zinc-300">
+                  <div className="rounded-md border border-line bg-surface px-3 py-1.5 text-xs text-fg-secondary">
                     <details>
                       <summary className="flex cursor-pointer select-none items-center gap-2">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-fg" />
                         <span className="truncate">
                           {data.warnings.length === 1
                             ? data.warnings[0]
                             : `检测到 ${data.warnings.length} 项环境提示`}
                         </span>
                       </summary>
-                      <ul className="mt-1.5 list-inside list-disc space-y-0.5 break-words border-t border-line pt-1.5 text-[11px] text-zinc-400 [overflow-wrap:anywhere]">
+                      <ul className="mt-1.5 list-inside list-disc space-y-0.5 break-words border-t border-line pt-1.5 text-[11px] text-fg-muted [overflow-wrap:anywhere]">
                         {data.warnings.map((warning, idx) => (
                           <li key={idx}>{warning}</li>
                         ))}
@@ -996,11 +996,11 @@ export function EnvSettingsView({
                 {saveError && (
                   <div
                     role="alert"
-                    className="flex items-start justify-between gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                    className="flex items-start justify-between gap-2 rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-fg"
                   >
                     <span className="flex min-w-0 items-start gap-2">
                       <AlertCircle
-                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400"
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-fg"
                         strokeWidth={1.75}
                       />
                       <span className="break-words [overflow-wrap:anywhere]">
@@ -1011,7 +1011,7 @@ export function EnvSettingsView({
                       type="button"
                       onClick={() => setSaveError(null)}
                       aria-label="关闭错误提示"
-                      className="shrink-0 rounded p-0.5 text-rose-300/80 transition-colors hover:bg-rose-500/20 hover:text-rose-100"
+                      className="shrink-0 rounded p-0.5 text-danger-fg/80 transition-colors hover:bg-danger-bg hover:text-danger-fg"
                     >
                       <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </button>
@@ -1029,17 +1029,17 @@ export function EnvSettingsView({
                   sectionRef={(el) => {
                     sectionRefs.current.deepseek = el;
                   }}
-                  icon={<Cpu className="h-4 w-4 text-accent" strokeWidth={1.75} />}
+                  icon={<Cpu className="h-4 w-4 text-accent-fg" strokeWidth={1.75} />}
                   title="DeepSeek 核心模型"
                   subtitle={deepseekSubtitle}
                   dirtyCount={dirtyStats.sectionDirtyCounts.deepseek}
                   badge={
                     data.secrets.DEEPSEEK_API_KEY.configured ? (
-                      <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                      <span className="rounded-md border border-success-border bg-success-bg px-1.5 py-0.5 text-[10px] font-medium text-success-fg">
                         已就绪
                       </span>
                     ) : (
-                      <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                      <span className="rounded-md border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg">
                         待配置
                       </span>
                     )
@@ -1145,17 +1145,17 @@ export function EnvSettingsView({
                   sectionRef={(el) => {
                     sectionRefs.current.vision = el;
                   }}
-                  icon={<Eye className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />}
+                  icon={<Eye className="h-4 w-4 text-fg-muted" strokeWidth={1.75} />}
                   title="自定义视觉接口覆盖"
                   subtitle={visionSubtitle}
                   dirtyCount={dirtyStats.sectionDirtyCounts.vision}
                   badge={
                     visionAnyConfigured ? (
-                      <span className="rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent-strong">
+                      <span className="rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent-fg">
                         已覆盖
                       </span>
                     ) : (
-                      <span className="rounded-md border border-line bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                      <span className="rounded-md border border-line bg-hover-subtle px-1.5 py-0.5 text-[10px] text-fg-muted">
                         默认复用
                       </span>
                     )
@@ -1166,12 +1166,12 @@ export function EnvSettingsView({
                   }
                   onResetSection={() => handleResetSection("vision")}
                 >
-                  <div className="break-words rounded-md border border-line bg-surface-2/60 px-3.5 py-2.5 text-xs leading-relaxed text-zinc-400 [overflow-wrap:anywhere]">
+                  <div className="break-words rounded-md border border-line bg-surface-2/60 px-3.5 py-2.5 text-xs leading-relaxed text-fg-muted [overflow-wrap:anywhere]">
                     默认使用 DeepSeek Key +{" "}
-                    <code className="font-mono text-zinc-300">{data.aiStatus.visionModel}</code>
+                    <code className="font-mono text-fg-secondary">{data.aiStatus.visionModel}</code>
                     ；仅需切换其他 OpenAI 兼容视觉模型时填写（若修改了不同源的{" "}
-                    <code className="font-mono text-zinc-300">VISION_BASE_URL</code>，需同时填写{" "}
-                    <code className="font-mono text-zinc-300">VISION_API_KEY</code>）。
+                    <code className="font-mono text-fg-secondary">VISION_BASE_URL</code>，需同时填写{" "}
+                    <code className="font-mono text-fg-secondary">VISION_API_KEY</code>）。
                   </div>
 
                   <SecretField
@@ -1238,7 +1238,7 @@ export function EnvSettingsView({
                   sectionRef={(el) => {
                     sectionRefs.current.browser = el;
                   }}
-                  icon={<Globe className="h-4 w-4 text-zinc-400" strokeWidth={1.75} />}
+                  icon={<Globe className="h-4 w-4 text-fg-muted" strokeWidth={1.75} />}
                   title="内建浏览器采集"
                   subtitle={browserSubtitle}
                   dirtyCount={dirtyStats.sectionDirtyCounts.browser}
@@ -1251,28 +1251,28 @@ export function EnvSettingsView({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2/60 px-3.5 py-2.5 text-xs">
                     <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-zinc-200">
+                      <div className="flex flex-wrap items-center gap-2 text-fg-secondary">
                         <span className="font-medium">
                           {data.browserStatus.available
                             ? `已检测到 ${data.browserStatus.browserName || "Chromium 浏览器"}`
                             : "暂未检测到可用浏览器"}
                         </span>
                         {data.browserStatus.windowOpen && (
-                          <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-strong">
+                          <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-fg">
                             窗口运行中
                           </span>
                         )}
                       </div>
                       {data.browserStatus.executablePath && (
                         <div
-                          className="break-words font-mono text-[11px] text-zinc-400 [overflow-wrap:anywhere]"
+                          className="break-words font-mono text-[11px] text-fg-muted [overflow-wrap:anywhere]"
                           title={data.browserStatus.executablePath}
                         >
                           可执行文件：{shortenPathForDisplay(data.browserStatus.executablePath)}
                         </div>
                       )}
                       <div
-                        className="break-words font-mono text-[11px] text-zinc-400 [overflow-wrap:anywhere]"
+                        className="break-words font-mono text-[11px] text-fg-muted [overflow-wrap:anywhere]"
                         title={data.resolvedPaths.socialBrowserDataDir}
                       >
                         数据目录：{shortenPathForDisplay(data.resolvedPaths.socialBrowserDataDir)}
@@ -1345,7 +1345,7 @@ export function EnvSettingsView({
                   sectionRef={(el) => {
                     sectionRefs.current.storage = el;
                   }}
-                  icon={<HardDrive className="h-4 w-4 text-zinc-300" strokeWidth={1.75} />}
+                  icon={<HardDrive className="h-4 w-4 text-fg-secondary" strokeWidth={1.75} />}
                   title="本地存储路径"
                   subtitle={storageSubtitle}
                   dirtyCount={dirtyStats.sectionDirtyCounts.storage}
@@ -1399,15 +1399,15 @@ export function EnvSettingsView({
           <div
             role="status"
             aria-live="polite"
-            className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-5 py-3 text-xs text-emerald-200"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-5 py-3 text-xs text-success-fg"
           >
             <div className="flex flex-wrap items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" strokeWidth={1.75} />
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-success-fg" strokeWidth={1.75} />
               <span className="font-medium">
                 已写入 <code className="font-mono">.env.local</code>
               </span>
               {data.requiresRestart && (
-                <span className="text-amber-300">· 含需重启项</span>
+                <span className="text-warning-fg">· 含需重启项</span>
               )}
             </div>
             {data.requiresRestart && (
@@ -1419,7 +1419,7 @@ export function EnvSettingsView({
                     block: "start",
                   })
                 }
-                className="shrink-0 font-medium text-amber-200 underline-offset-2 transition-colors hover:text-amber-100 hover:underline"
+                className="shrink-0 font-medium text-warning-fg underline-offset-2 transition-colors hover:opacity-80 hover:underline"
               >
                 查看详情
               </button>
@@ -1427,16 +1427,16 @@ export function EnvSettingsView({
           </div>
         ) : (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-5 py-3">
-            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-zinc-200">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-fg-secondary">
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
               <span>
                 <span className="tabular-nums">{dirtyStats.count}</span> 项未保存修改
               </span>
               {dirtyStats.dbPathDirty && (
-                <span className="text-amber-300">· 含需重启项</span>
+                <span className="text-warning-fg">· 含需重启项</span>
               )}
               {hasOriginWarning && (
-                <span className="text-amber-300">
+                <span className="text-warning-fg">
                   · 修改 Base URL 需同时重填或清除对应 API Key
                 </span>
               )}

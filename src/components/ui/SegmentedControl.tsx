@@ -62,7 +62,7 @@ export function SegmentedControl<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex items-center rounded-md border border-line bg-surface-2/60 p-0.5",
+        "inline-flex items-center rounded-md border border-line bg-surface-2 p-0.5",
         size === "sm" ? "h-7" : "h-8",
         disabled && "opacity-50",
         className
@@ -88,8 +88,8 @@ export function SegmentedControl<T extends string>({
               "inline-flex h-full items-center gap-1.5 rounded-[5px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:cursor-not-allowed",
               size === "sm" ? "px-2 text-xs" : "px-2.5 text-[13px]",
               selected
-                ? "bg-white/[0.08] font-medium text-zinc-100"
-                : "text-zinc-500 hover:text-zinc-200"
+                ? "border border-line-strong bg-canvas font-medium text-fg dark:border-line dark:bg-hover-strong"
+                : "border border-transparent text-fg-muted hover:text-fg"
             )}
           >
             {Icon && <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
@@ -99,7 +99,7 @@ export function SegmentedControl<T extends string>({
                 aria-hidden="true"
                 className={cn(
                   "size-1.5 shrink-0 rounded-full",
-                  item.dot === "amber" ? "bg-amber-400" : "bg-accent"
+                  item.dot === "amber" ? "bg-warning-fg" : "bg-accent"
                 )}
               />
             )}
@@ -107,7 +107,7 @@ export function SegmentedControl<T extends string>({
               <span
                 className={cn(
                   "text-[11px] tabular-nums",
-                  selected ? "text-zinc-300" : "text-zinc-500"
+                  selected ? "text-fg-secondary" : "text-fg-subtle"
                 )}
               >
                 {item.count}

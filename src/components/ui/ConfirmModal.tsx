@@ -59,7 +59,7 @@ export function ConfirmModal({
         </>
       }
     >
-      <p className="text-[13px] leading-relaxed text-zinc-400">
+      <p className="text-[13px] leading-relaxed text-fg-muted">
         {description || "请确认是否继续该操作。"}
       </p>
     </Modal>
