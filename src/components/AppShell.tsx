@@ -2,18 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  UserCircle2,
-  Plus,
-  Sparkles,
-  Brain,
-  Database,
-  Compass,
-  Trash2,
-  CheckCircle2,
-  AlertCircle,
+  ChevronDown,
   Loader2,
+  Menu,
+  Plus,
   Settings2,
-  ChevronRight,
+  Trash2,
+  UserCircle2,
 } from "lucide-react";
 import {
   RELATIONSHIP_STAGES,
@@ -29,6 +24,17 @@ import {
   type OpenSettingsEventDetail,
   type SettingsSectionId,
 } from "@/lib/settings-nav";
+import { cn } from "@/lib/cn";
+import {
+  ActionMenu,
+  Button,
+  ConfirmModal,
+  Drawer,
+  IconButton,
+  UnderlineTabs,
+  type TabItem,
+} from "./ui";
+import { NewContactModal } from "./NewContactModal";
 import { SelfProfileView } from "./SelfProfileView";
 import { SimulationWorkbench } from "./SimulationWorkbench";
 import { ContactProfileView } from "./ContactProfileView";
@@ -46,6 +52,167 @@ interface HealthInfo {
   };
 }
 
+type ContactTabKey = "workbench" | "profile" | "memory";
+
+interface SidebarContentProps {
+  health: HealthInfo | null;
+  contacts: ContactRecord[];
+  activeView: "self" | "contact" | "settings";
+  selectedContactId: string | null;
+  onOpenSettings: (section?: SettingsSectionId) => void;
+  onSelectSelf: () => void;
+  onOpenNewContact: () => void;
+  onSelectContact: (id: string) => void;
+  showHeaderClose?: boolean;
+}
+
+function SidebarContent({
+  health,
+  contacts,
+  activeView,
+  selectedContactId,
+  onOpenSettings,
+  onSelectSelf,
+  onOpenNewContact,
+  onSelectContact,
+  showHeaderClose = false,
+}: SidebarContentProps) {
+  const aiStatus = health?.ai;
+  const statusLabel = !aiStatus
+    ? ""
+    : !aiStatus.deepseekConfigured
+      ? "AI 未配置"
+      : !aiStatus.visionConfigured
+        ? "看图未配置"
+        : "AI 就绪";
+  const statusDotClass = !aiStatus
+    ? "bg-zinc-600"
+    : !aiStatus.deepseekConfigured || !aiStatus.visionConfigured
+      ? "bg-amber-400"
+      : "bg-zinc-600";
+  const statusTitle = aiStatus
+    ? `对话：${aiStatus.chatModel} · 推理：${aiStatus.reasonerModel} · 看图：${aiStatus.visionModel}`
+    : "模型配置";
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {!showHeaderClose && (
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
+          <span className="text-sm font-semibold tracking-tight text-zinc-100">
+            NewMeet
+          </span>
+          <IconButton
+            icon={Settings2}
+            label={
+              aiStatus && !aiStatus.deepseekConfigured
+                ? "设置（未配置 API Key）"
+                : "设置"
+            }
+            active={activeView === "settings"}
+            dot={aiStatus && !aiStatus.deepseekConfigured ? "amber" : null}
+            aria-current={activeView === "settings" ? "page" : undefined}
+            onClick={() => onOpenSettings()}
+          />
+        </div>
+      )}
+
+      <div className="shrink-0 px-2 pt-2.5 pb-1">
+        <button
+          type="button"
+          onClick={onSelectSelf}
+          aria-current={activeView === "self" ? "page" : undefined}
+          className={cn(
+            "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+            activeView === "self"
+              ? "bg-white/[0.06] font-medium text-zinc-100"
+              : "text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"
+          )}
+        >
+          <UserCircle2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <span className="truncate">我的风格</span>
+        </button>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col pt-3">
+        <div className="flex shrink-0 items-center justify-between px-4 pb-1.5">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-medium text-zinc-500">联系人</span>
+            <span className="text-[11px] tabular-nums text-zinc-500">
+              {contacts.length}
+            </span>
+          </div>
+          <IconButton
+            icon={Plus}
+            label="新建联系人"
+            size="sm"
+            onClick={onOpenNewContact}
+          />
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-1">
+          {contacts.length === 0 ? (
+            <p className="px-2.5 py-6 text-center text-xs text-zinc-600">
+              暂无联系人
+            </p>
+          ) : (
+            contacts.map((c) => {
+              const selected = activeView === "contact" && selectedContactId === c.id;
+              const stageLabel =
+                RELATIONSHIP_STAGES.find((s) => s.value === c.relationshipStage)?.label ||
+                c.relationshipStage;
+              const pendingCount = c.pendingProposalsCount || 0;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onSelectContact(c.id)}
+                  aria-current={selected ? "page" : undefined}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+                    selected
+                      ? "bg-white/[0.06] text-zinc-100"
+                      : "text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"
+                  )}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-medium leading-tight">
+                      {c.nickname}
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-zinc-500">
+                      {stageLabel}
+                    </div>
+                  </div>
+                  {pendingCount > 0 && (
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-amber-300"
+                      title="有待确认的印象变化"
+                    >
+                      <span className="size-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                      {pendingCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      <div className="shrink-0 border-t border-line px-3 py-2.5">
+        <button
+          type="button"
+          onClick={() => onOpenSettings("deepseek")}
+          title={statusTitle}
+          className="flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-xs text-zinc-400 transition-colors hover:bg-white/[0.04] hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+        >
+          <span className={cn("size-1.5 shrink-0 rounded-full", statusDotClass)} aria-hidden="true" />
+          <span className="truncate">{statusLabel || "检查模型状态"}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function AppShell() {
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [deepDivePolicy, setDeepDivePolicy] =
@@ -54,21 +221,26 @@ export function AppShell() {
   const [activeView, setActiveView] = useState<"self" | "contact" | "settings">("contact");
   const [returnView, setReturnView] = useState<"self" | "contact" | null>(null);
   const previousViewRef = useRef<"self" | "contact">("contact");
-  const mainRef = useRef<HTMLElement | null>(null);
   const [settingsFocus, setSettingsFocus] = useState<SettingsSectionId | null>(null);
   const settingsDirtyRef = useRef(false);
   const activeViewRef = useRef(activeView);
   activeViewRef.current = activeView;
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
-  const [contactTab, setContactTab] = useState<"workbench" | "profile" | "memory">("workbench");
+  const selectedContactIdRef = useRef<string | null>(selectedContactId);
+  selectedContactIdRef.current = selectedContactId;
+  const [contactTab, setContactTab] = useState<ContactTabKey>("workbench");
   const [bundle, setBundle] = useState<ContactBundle | null>(null);
   const [loadingBundle, setLoadingBundle] = useState(false);
+  const [bundleError, setBundleError] = useState<string | null>(null);
+  const bundleReqSeqRef = useRef(0);
+  const [openProposalsSignal, setOpenProposalsSignal] = useState(0);
 
-  // New contact inline form
-  const [creating, setCreating] = useState(false);
-  const [newNickname, setNewNickname] = useState("");
-  const [newStage, setNewStage] = useState<RelationshipStage>("initial");
-  const [newGoal, setNewGoal] = useState("");
+  // Modals & Mobile Drawer
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [newContactOpen, setNewContactOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ContactRecord | null>(null);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const pendingLeaveActionRef = useRef<(() => void) | null>(null);
 
   const fetchContacts = useCallback(async () => {
     const res = await fetch("/api/contacts");
@@ -82,14 +254,38 @@ export function AppShell() {
   }, []);
 
   const fetchBundle = useCallback(async (contactId: string) => {
+    const seq = ++bundleReqSeqRef.current;
     setLoadingBundle(true);
+    setBundleError(null);
     try {
       const res = await fetch(`/api/contacts/${contactId}`);
-      if (!res.ok) return;
-      const data = await res.json();
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || "联系人数据加载失败");
+      }
+      const data: ContactBundle = await res.json();
+      if (
+        bundleReqSeqRef.current !== seq ||
+        selectedContactIdRef.current !== contactId
+      ) {
+        return;
+      }
       setBundle(data);
+      setBundleError(null);
+    } catch (err) {
+      if (
+        bundleReqSeqRef.current !== seq ||
+        selectedContactIdRef.current !== contactId
+      ) {
+        return;
+      }
+      setBundleError(
+        err instanceof Error && err.message ? err.message : "联系人数据加载失败"
+      );
     } finally {
-      setLoadingBundle(false);
+      if (bundleReqSeqRef.current === seq) {
+        setLoadingBundle(false);
+      }
     }
   }, []);
 
@@ -123,41 +319,30 @@ export function AppShell() {
     }
   }, []);
 
-  const confirmLeaveSettings = useCallback(() => {
+  const runWithSettingsGuard = useCallback((action: () => void) => {
     if (activeViewRef.current === "settings" && settingsDirtyRef.current) {
-      return window.confirm("有未保存的环境设置，确定离开？");
+      pendingLeaveActionRef.current = action;
+      setLeaveConfirmOpen(true);
+      return;
     }
-    return true;
+    action();
   }, []);
 
-  const scrollMainIntoViewOnMobile = useCallback(() => {
-    if (typeof window === "undefined" || window.innerWidth >= 768) return;
-    const behavior: ScrollBehavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? "auto"
-      : "smooth";
-    window.setTimeout(() => {
-      mainRef.current?.scrollIntoView({ behavior, block: "start" });
-    }, 30);
+  const openSettingsView = useCallback((section?: SettingsSectionId) => {
+    if (activeViewRef.current !== "settings") {
+      previousViewRef.current = activeViewRef.current;
+      setReturnView(activeViewRef.current);
+    }
+    setSettingsFocus(section ?? null);
+    setActiveView("settings");
+    setMobileNavOpen(false);
   }, []);
-
-  const openSettingsView = useCallback(
-    (section?: SettingsSectionId) => {
-      if (activeViewRef.current !== "settings") {
-        previousViewRef.current = activeViewRef.current;
-        setReturnView(activeViewRef.current);
-      }
-      setSettingsFocus(section ?? null);
-      setActiveView("settings");
-      scrollMainIntoViewOnMobile();
-    },
-    [scrollMainIntoViewOnMobile]
-  );
 
   const handleBackFromSettings = useCallback(() => {
-    if (!confirmLeaveSettings()) return;
-    setActiveView(previousViewRef.current);
-    scrollMainIntoViewOnMobile();
-  }, [confirmLeaveSettings, scrollMainIntoViewOnMobile]);
+    runWithSettingsGuard(() => {
+      setActiveView(previousViewRef.current);
+    });
+  }, [runWithSettingsGuard]);
 
   const handleSettingsFocusHandled = useCallback(() => {
     setSettingsFocus(null);
@@ -169,7 +354,7 @@ export function AppShell() {
 
   useEffect(() => {
     void refreshHealth();
-    fetchContacts();
+    void fetchContacts();
   }, [refreshHealth, fetchContacts]);
 
   useEffect(() => {
@@ -191,14 +376,14 @@ export function AppShell() {
 
   useEffect(() => {
     if (selectedContactId) {
-      fetchBundle(selectedContactId);
+      void fetchBundle(selectedContactId);
     } else {
+      bundleReqSeqRef.current += 1;
+      setLoadingBundle(false);
       setBundle(null);
+      setBundleError(null);
     }
   }, [selectedContactId, fetchBundle]);
-
-  const selectedContactIdRef = useRef<string | null>(selectedContactId);
-  selectedContactIdRef.current = selectedContactId;
 
   const handleRefreshActive = useCallback(async () => {
     const targetId = selectedContactIdRef.current;
@@ -208,35 +393,22 @@ export function AppShell() {
     }
   }, [fetchContacts, fetchBundle]);
 
-  const handleCreateContact = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newNickname.trim()) return;
-    const res = await fetch("/api/contacts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        nickname: newNickname.trim(),
-        relationshipStage: newStage,
-        currentGoal: newGoal.trim() || undefined,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok && data.contact) {
-      setNewNickname("");
-      setNewGoal("");
-      setCreating(false);
+  const handleContactCreated = useCallback(
+    async (contact: ContactRecord) => {
       await fetchContacts();
-      if (!confirmLeaveSettings()) return;
-      setSelectedContactId(data.contact.id);
-      setActiveView("contact");
-      setContactTab("profile"); // Guide to cold-start first
-      scrollMainIntoViewOnMobile();
-    }
-  };
+      runWithSettingsGuard(() => {
+        setSelectedContactId(contact.id);
+        setActiveView("contact");
+        setContactTab("profile");
+        setMobileNavOpen(false);
+      });
+    },
+    [fetchContacts, runWithSettingsGuard]
+  );
 
   const handleUpdateStage = async (stage: RelationshipStage) => {
-    if (!bundle) return;
-    await fetch(`/api/contacts/${bundle.contact.id}`, {
+    if (!activeBundle) return;
+    await fetch(`/api/contacts/${activeBundle.contact.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ relationshipStage: stage }),
@@ -244,416 +416,440 @@ export function AppShell() {
     await handleRefreshActive();
   };
 
-  const handleDeleteContact = async (id: string) => {
-    if (!confirm("确定删除该联系人及其所有画像、聊天记录与推演历史吗？")) return;
-    await fetch(`/api/contacts/${id}`, { method: "DELETE" });
-    setSelectedContactId(null);
+  const handleConfirmDeleteContact = async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    const res = await fetch(`/api/contacts/${id}`, { method: "DELETE" });
+    if (!res.ok) return;
+    setDeleteTarget(null);
+    if (selectedContactIdRef.current === id) {
+      setSelectedContactId(null);
+      setBundle(null);
+      setBundleError(null);
+    }
     await fetchContacts();
   };
 
+  const handleOpenProposals = useCallback(() => {
+    setContactTab("profile");
+    setOpenProposalsSignal((n) => n + 1);
+  }, []);
+
+  const handleSelectSelf = useCallback(() => {
+    runWithSettingsGuard(() => {
+      setActiveView("self");
+      setMobileNavOpen(false);
+    });
+  }, [runWithSettingsGuard]);
+
+  const handleSelectContact = useCallback(
+    (id: string) => {
+      runWithSettingsGuard(() => {
+        setSelectedContactId(id);
+        setActiveView("contact");
+        setMobileNavOpen(false);
+      });
+    },
+    [runWithSettingsGuard]
+  );
+
   const visionConfigured = Boolean(health?.ai?.visionConfigured);
   const deepseekConfigured = Boolean(health?.ai?.deepseekConfigured);
+  const activeBundle =
+    bundle && selectedContactId && bundle.contact.id === selectedContactId
+      ? bundle
+      : null;
+
+  const tabItems: Array<TabItem<ContactTabKey>> = activeBundle
+    ? [
+        { value: "workbench", label: "参谋台" },
+        {
+          value: "profile",
+          label: "对方画像",
+          dot: activeBundle.proposals.length > 0 ? "amber" : undefined,
+          count:
+            activeBundle.proposals.length > 0
+              ? activeBundle.proposals.length
+              : undefined,
+        },
+        {
+          value: "memory",
+          label: "记忆",
+          count: activeBundle.facts.length + activeBundle.lessons.length,
+        },
+      ]
+    : [];
+
+  const sidebarProps: SidebarContentProps = {
+    health,
+    contacts,
+    activeView,
+    selectedContactId,
+    onOpenSettings: openSettingsView,
+    onSelectSelf: handleSelectSelf,
+    onOpenNewContact: () => {
+      setMobileNavOpen(false);
+      setNewContactOpen(true);
+    },
+    onSelectContact: handleSelectContact,
+  };
 
   return (
-    <div className="flex min-h-screen flex-col md:h-screen md:flex-row md:overflow-hidden">
-      {/* Left Sidebar */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-white/10 bg-[#0e1118] md:w-72 md:overflow-y-auto md:border-b-0 md:border-r">
-        <div className="flex items-center justify-between border-b border-white/10 px-4 py-4">
-          <div>
-            <div className="flex items-center gap-2 text-base font-bold tracking-tight text-white">
-              <Sparkles className="h-4 w-4 text-indigo-400" />
-              NewMeet
-            </div>
-            <div className="text-[11px] text-zinc-500">社交沙盘与沟通参谋 · Local CRM</div>
-          </div>
-          <button
-            type="button"
-            onClick={() => openSettingsView()}
-            aria-current={activeView === "settings" ? "page" : undefined}
-            aria-label={
-              health && !health.ai.deepseekConfigured
-                ? "环境与模型设置（未配置 API Key）"
-                : "环境与模型设置"
-            }
-            title="环境与模型设置"
-            className={`relative rounded-lg p-2 transition ${
-              activeView === "settings"
-                ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/40"
-                : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
-            }`}
-          >
-            <Settings2 className="h-4 w-4" />
-            {health && !health.ai.deepseekConfigured && (
-              <span
-                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-amber-400"
-                aria-hidden="true"
-              />
-            )}
-          </button>
-        </div>
-
-        {/* Runtime Status Badges */}
-        {health && (
-          <button
-            type="button"
-            onClick={() => openSettingsView("deepseek")}
-            className="group block w-full space-y-1.5 border-b border-white/10 px-4 py-3 text-left text-[11px] transition hover:bg-white/[0.03]"
-            title="点击配置 DeepSeek 与多模态模型"
-          >
-            <span className="flex items-center justify-between gap-2">
-              <span className="text-zinc-400">DeepSeek 引擎</span>
-              <span className="inline-flex items-center gap-1">
-                {health.ai.deepseekConfigured ? (
-                  <span className="inline-flex items-center gap-1 text-emerald-400">
-                    <CheckCircle2 className="h-3 w-3" /> {health.ai.chatModel}
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-amber-400">
-                    <AlertCircle className="h-3 w-3" /> 未配置 Key
-                  </span>
-                )}
-                <ChevronRight className="h-3 w-3 text-zinc-600 opacity-0 transition group-hover:opacity-100" />
-              </span>
-            </span>
-            <span className="flex items-center justify-between gap-2">
-              <span className="text-zinc-400">多模态看图</span>
-              <span className="inline-flex items-center gap-1">
-                {health.ai.visionConfigured ? (
-                  <span className="inline-flex items-center gap-1 text-emerald-400">
-                    <CheckCircle2 className="h-3 w-3" /> {health.ai.visionModel}
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-amber-400">
-                    <AlertCircle className="h-3 w-3" /> 未配置 Key
-                  </span>
-                )}
-                <ChevronRight className="h-3 w-3 text-zinc-600 opacity-0 transition group-hover:opacity-100" />
-              </span>
-            </span>
-            {!health.ai.deepseekConfigured && (
-              <span className="block pt-0.5 text-[11px] font-medium text-amber-300/90 group-hover:text-amber-200">
-                填入 API Key 即可启用 →
-              </span>
-            )}
-          </button>
-        )}
-
-        {/* Self-Profile Nav */}
-        <div className="p-3">
-          <button
-            onClick={() => {
-              if (!confirmLeaveSettings()) return;
-              setActiveView("self");
-              scrollMainIntoViewOnMobile();
-            }}
-            aria-current={activeView === "self" ? "page" : undefined}
-            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition ${
-              activeView === "self"
-                ? "bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/40"
-                : "text-zinc-300 hover:bg-white/[0.05]"
-            }`}
-          >
-            <UserCircle2 className="h-4 w-4 text-indigo-400" />
-            自我体系（Self-Profile）
-          </button>
-        </div>
-
-        {/* Contacts Section */}
-        <div className="flex flex-1 flex-col overflow-hidden px-3 pb-4">
-          <div className="mb-2 flex items-center justify-between px-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              联系人档案 ({contacts.length})
-            </span>
-            <button
-              onClick={() => setCreating((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-md bg-white/[0.06] px-2 py-1 text-[11px] text-zinc-200 hover:bg-indigo-500/30"
-            >
-              <Plus className="h-3 w-3" /> 新建
-            </button>
-          </div>
-
-          {creating && (
-            <form
-              onSubmit={handleCreateContact}
-              className="mb-3 space-y-2 rounded-xl border border-indigo-500/30 bg-[#12151e] p-3"
-            >
-              <input
-                autoFocus
-                value={newNickname}
-                onChange={(e) => setNewNickname(e.target.value)}
-                placeholder="对方昵称或代号"
-                className="w-full rounded-lg border border-white/10 bg-[#0b0d12] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400/50 focus:outline-none"
-              />
-              <select
-                value={newStage}
-                onChange={(e) => setNewStage(e.target.value as RelationshipStage)}
-                className="w-full rounded-lg border border-white/10 bg-[#0b0d12] px-2 py-1.5 text-xs text-zinc-200"
-              >
-                {RELATIONSHIP_STAGES.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                value={newGoal}
-                onChange={(e) => setNewGoal(e.target.value)}
-                placeholder="当前目标（可选，如自然破冰）"
-                className="w-full rounded-lg border border-white/10 bg-[#0b0d12] px-2.5 py-1.5 text-xs text-white focus:border-indigo-400/50 focus:outline-none"
-              />
-              <div className="flex justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setCreating(false)}
-                  className="rounded-lg px-2 py-1 text-[11px] text-zinc-400"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-indigo-500 px-3 py-1 text-[11px] font-medium text-white hover:bg-indigo-400"
-                >
-                  创建
-                </button>
-              </div>
-            </form>
-          )}
-
-          <div className="max-h-56 flex-1 space-y-1 overflow-y-auto md:max-h-none">
-            {contacts.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/10 px-3 py-6 text-center text-xs text-zinc-500">
-                点击右上角「+ 新建」添加第一个联系人
-              </div>
-            ) : (
-              contacts.map((c) => {
-                const selected = activeView === "contact" && selectedContactId === c.id;
-                const stageLabel =
-                  RELATIONSHIP_STAGES.find((s) => s.value === c.relationshipStage)?.label ||
-                  c.relationshipStage;
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() => {
-                      if (!confirmLeaveSettings()) return;
-                      setSelectedContactId(c.id);
-                      setActiveView("contact");
-                      scrollMainIntoViewOnMobile();
-                    }}
-                    aria-current={selected ? "page" : undefined}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition ${
-                      selected
-                        ? "bg-white/[0.09] text-white"
-                        : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium">{c.nickname}</div>
-                      <div className="mt-0.5 text-[11px] text-zinc-500">
-                        {stageLabel} · {c.traitsCount || 0} 画像
-                      </div>
-                    </div>
-                    {(c.pendingProposalsCount || 0) > 0 && (
-                      <span
-                        className="ml-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500/25 px-1.5 text-[10px] font-semibold text-amber-300"
-                        title="有待确认的画像修正提案"
-                      >
-                        {c.pendingProposalsCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
+    <div className="flex h-screen supports-[height:100dvh]:h-dvh w-screen overflow-hidden bg-canvas text-zinc-100">
+      {/* Desktop Sidebar */}
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
+        <SidebarContent {...sidebarProps} />
       </aside>
 
-      {/* Main Content Area */}
-      <main ref={mainRef} className="flex-1 px-5 py-6 md:overflow-y-auto md:px-8">
-        {activeView === "settings" && (
-          <EnvSettingsView
-            focusSection={settingsFocus}
-            onFocusHandled={handleSettingsFocusHandled}
-            onSaved={refreshHealth}
-            onDirtyChange={handleSettingsDirtyChange}
-            onBack={returnView ? handleBackFromSettings : undefined}
+      {/* Mobile Navigation Drawer */}
+      <Drawer
+        open={mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
+        title="NewMeet"
+        side="left"
+        width="sm"
+        headerActions={
+          <IconButton
+            icon={Settings2}
+            label="设置"
+            size="sm"
+            active={activeView === "settings"}
+            dot={health && !health.ai.deepseekConfigured ? "amber" : null}
+            onClick={() => openSettingsView()}
           />
+        }
+      >
+        <div className="-mx-4 -my-4 flex h-[calc(100%+2rem)] flex-col">
+          <SidebarContent {...sidebarProps} showHeaderClose />
+        </div>
+      </Drawer>
+
+      {/* Main Workspace */}
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {activeView === "settings" && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 md:hidden">
+              <IconButton
+                icon={Menu}
+                label="打开导航"
+                onClick={() => setMobileNavOpen(true)}
+              />
+              <span className="truncate text-sm font-medium text-zinc-100">设置</span>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <EnvSettingsView
+                focusSection={settingsFocus}
+                onFocusHandled={handleSettingsFocusHandled}
+                onSaved={refreshHealth}
+                onDirtyChange={handleSettingsDirtyChange}
+                onBack={returnView ? handleBackFromSettings : undefined}
+              />
+            </div>
+          </div>
         )}
 
-        <div className={activeView === "self" ? "" : "hidden"}>
-          <SelfProfileView
-            deepDivePolicy={deepDivePolicy}
-            visionConfigured={visionConfigured}
-            onSelectContact={(id) => {
-              setSelectedContactId(id);
-              setActiveView("contact");
-              setContactTab("profile");
-              scrollMainIntoViewOnMobile();
-            }}
-          />
+        <div
+          className={
+            activeView === "self"
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+              : "hidden"
+          }
+        >
+          <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 md:hidden">
+            <IconButton
+              icon={Menu}
+              label="打开导航"
+              onClick={() => setMobileNavOpen(true)}
+            />
+            <span className="truncate text-sm font-medium text-zinc-100">我的风格</span>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <SelfProfileView
+              isVisible={activeView === "self"}
+              deepDivePolicy={deepDivePolicy}
+              visionConfigured={visionConfigured}
+              onSelectContact={(id) => {
+                setSelectedContactId(id);
+                setActiveView("contact");
+                setContactTab("profile");
+              }}
+            />
+          </div>
         </div>
 
-        <div className={activeView === "contact" ? "" : "hidden"}>
+        <div
+          className={
+            activeView === "contact"
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+              : "hidden"
+          }
+        >
           {!selectedContactId ? (
-            <div className="mx-auto flex max-w-xl flex-col items-center justify-center py-24 text-center">
-              <Sparkles className="h-10 w-10 text-indigo-400/80" />
-              <h1 className="mt-4 text-xl font-semibold text-white">
-                欢迎来到 NewMeet 社交参谋台
-              </h1>
-              <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-                推荐上手顺序：
-                <span className="text-amber-300">前置步骤 配置 AI 引擎</span>
-                {" "}→ ① 在左侧完善「自我体系（Self-Profile）」→ ② 新建联系人并导入社媒冷启动信息 → ③ 开始三模式推演并在聊完后持续归档复盘。
-              </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-3">
-                {!health?.ai.deepseekConfigured && (
-                  <button
-                    type="button"
-                    onClick={() => openSettingsView("deepseek")}
-                    className="rounded-xl border border-amber-400/45 bg-amber-500/10 px-4 py-2 text-sm font-medium text-amber-200 transition hover:bg-amber-500/20"
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 md:hidden">
+                <IconButton
+                  icon={Menu}
+                  label="打开导航"
+                  onClick={() => setMobileNavOpen(true)}
+                />
+                <span className="truncate text-sm font-medium text-zinc-100">NewMeet</span>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+                <h1 className="text-base font-medium text-zinc-200">还没有联系人</h1>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    variant="primary"
+                    icon={Plus}
+                    onClick={() => setNewContactOpen(true)}
                   >
-                    前置：配置 AI 引擎
-                  </button>
+                    新建联系人
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => setActiveView("self")}
+                  >
+                    设置我的风格
+                  </Button>
+                  {health && !deepseekConfigured && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => openSettingsView("deepseek")}
+                    >
+                      先配置 AI
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : !activeBundle && !bundleError ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 md:hidden">
+                <IconButton
+                  icon={Menu}
+                  label="打开导航"
+                  onClick={() => setMobileNavOpen(true)}
+                />
+              </div>
+              <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-[13px] text-zinc-500">
+                <Loader2 className="size-4 motion-safe:animate-spin" strokeWidth={1.75} aria-hidden="true" />
+                <span>加载中</span>
+              </div>
+            </div>
+          ) : !activeBundle && bundleError && selectedContactId ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 md:hidden">
+                <IconButton
+                  icon={Menu}
+                  label="打开导航"
+                  onClick={() => setMobileNavOpen(true)}
+                />
+                <span className="truncate text-sm font-medium text-zinc-100">NewMeet</span>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+                <p className="text-sm text-zinc-300">联系人数据加载失败</p>
+                {bundleError && bundleError !== "联系人数据加载失败" && (
+                  <p className="max-w-sm text-xs text-zinc-500">{bundleError}</p>
                 )}
-                <button
-                  onClick={() => setActiveView("self")}
-                  className="rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-4 py-2 text-sm font-medium text-indigo-200 hover:bg-indigo-500/25"
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  onClick={() => void fetchBundle(selectedContactId)}
                 >
-                  先配置自我体系
-                </button>
-                <button
-                  onClick={() => setCreating(true)}
-                  className="rounded-xl bg-indigo-500 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-400"
-                >
-                  + 新建联系人
-                </button>
+                  重试
+                </Button>
               </div>
             </div>
-          ) : loadingBundle && !bundle ? (
-            <div className="flex h-64 items-center justify-center text-sm text-zinc-400">
-              <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
-              加载联系人上下文...
-            </div>
-          ) : bundle ? (
-            <div className="mx-auto max-w-6xl space-y-6 pb-16">
-              {/* Contact Top Header */}
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
-                <div className="flex flex-wrap items-center gap-3">
-                  <h1 className="text-xl font-bold text-white">{bundle.contact.nickname}</h1>
-                  <select
-                    value={bundle.contact.relationshipStage}
-                    onChange={(e) => handleUpdateStage(e.target.value as RelationshipStage)}
-                    className="rounded-lg border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 focus:outline-none"
-                  >
-                    {RELATIONSHIP_STAGES.map((s) => (
-                      <option key={s.value} value={s.value} className="bg-[#12151e] text-white">
-                        关系阶段：{s.label}
-                      </option>
-                    ))}
-                  </select>
-                  {bundle.contact.currentGoal && (
-                    <span className="text-xs text-zinc-400">
-                      目标：{bundle.contact.currentGoal}
+          ) : activeBundle ? (
+            <>
+              {/* Merged Single-Row Contact Header */}
+              <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4 md:px-5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <IconButton
+                    icon={Menu}
+                    label="打开导航"
+                    className="md:hidden"
+                    onClick={() => setMobileNavOpen(true)}
+                  />
+                  <h1 className="truncate text-base font-medium text-zinc-100">
+                    {activeBundle.contact.nickname}
+                  </h1>
+                  <div className="relative inline-flex shrink-0 items-center">
+                    <select
+                      aria-label="关系阶段"
+                      value={activeBundle.contact.relationshipStage}
+                      onChange={(e) =>
+                        void handleUpdateStage(e.target.value as RelationshipStage)
+                      }
+                      className="h-7 cursor-pointer appearance-none rounded-md border border-transparent bg-transparent pl-2 pr-6 text-xs text-zinc-400 transition-colors hover:bg-white/[0.05] hover:text-zinc-200 focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+                    >
+                      {RELATIONSHIP_STAGES.map((s) => (
+                        <option
+                          key={s.value}
+                          value={s.value}
+                          className="bg-surface text-zinc-100"
+                        >
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute right-1.5 size-3.5 text-zinc-500"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  </div>
+                  {activeBundle.contact.currentGoal && (
+                    <span className="hidden max-w-[200px] truncate text-xs text-zinc-500 xl:inline">
+                      · 目标：{activeBundle.contact.currentGoal}
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => handleDeleteContact(bundle.contact.id)}
-                    className="rounded-lg p-1.5 text-zinc-500 hover:bg-rose-500/10 hover:text-rose-400"
-                    title="删除联系人"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                <div className="flex shrink-0 items-center gap-3">
+                  <UnderlineTabs
+                    ariaLabel="联系人工作区"
+                    value={contactTab}
+                    onChange={setContactTab}
+                    items={tabItems}
+                    className="hidden sm:flex"
+                  />
+                  <ActionMenu
+                    label="联系人操作"
+                    items={[
+                      {
+                        key: "delete",
+                        label: "删除联系人",
+                        icon: Trash2,
+                        tone: "danger",
+                        onSelect: () => setDeleteTarget(activeBundle.contact),
+                      },
+                    ]}
+                  />
                 </div>
+              </header>
+
+              {/* Mobile Contact Tabs */}
+              <div className="shrink-0 overflow-x-auto border-b border-line px-4 sm:hidden">
+                <UnderlineTabs
+                  ariaLabel="联系人工作区"
+                  value={contactTab}
+                  onChange={setContactTab}
+                  items={tabItems}
+                  size="sm"
+                />
               </div>
 
-              {/* 3 Core Workspace Tabs */}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => setContactTab("workbench")}
-                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition ${
+              {/* Active Tab Container (keep-alive via hidden) */}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div
+                  key={`workbench-${activeBundle.contact.id}`}
+                  className={
                     contactTab === "workbench"
-                      ? "bg-indigo-500 text-white"
-                      : "bg-[#12151e] text-zinc-400 hover:text-zinc-200"
-                  }`}
+                      ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+                      : "hidden"
+                  }
                 >
-                  <Compass className="h-4 w-4" />
-                  推演参谋台
-                </button>
-                <button
-                  onClick={() => setContactTab("profile")}
-                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition ${
+                  <SimulationWorkbench
+                    isVisible={activeView === "contact" && contactTab === "workbench"}
+                    contact={activeBundle.contact}
+                    simulations={activeBundle.simulations}
+                    lessons={activeBundle.lessons}
+                    traitsCount={
+                      activeBundle.traits.filter(
+                        (t) => t.status === "verified" || t.status === "hypothesis"
+                      ).length
+                    }
+                    factsCount={activeBundle.facts.filter((f) => f.isActive).length}
+                    visionConfigured={visionConfigured}
+                    deepseekConfigured={deepseekConfigured}
+                    onRefresh={handleRefreshActive}
+                    onNavigateTab={setContactTab}
+                  />
+                </div>
+                <div
+                  key={`profile-${activeBundle.contact.id}`}
+                  className={
                     contactTab === "profile"
-                      ? "bg-indigo-500 text-white"
-                      : "bg-[#12151e] text-zinc-400 hover:text-zinc-200"
-                  }`}
+                      ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+                      : "hidden"
+                  }
                 >
-                  <Brain className="h-4 w-4" />
-                  对方画像 & 冷启动
-                  {bundle.proposals.length > 0 && (
-                    <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-black">
-                      {bundle.proposals.length}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => setContactTab("memory")}
-                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition ${
+                  <ContactProfileView
+                    isVisible={activeView === "contact" && contactTab === "profile"}
+                    contact={activeBundle.contact}
+                    traits={activeBundle.traits}
+                    proposals={activeBundle.proposals}
+                    socialSnapshots={activeBundle.socialSnapshots || []}
+                    deepDivePolicy={deepDivePolicy}
+                    visionConfigured={visionConfigured}
+                    deepseekConfigured={deepseekConfigured}
+                    onRefresh={handleRefreshActive}
+                    onSelectContact={setSelectedContactId}
+                    onSelectSelf={() => setActiveView("self")}
+                    openProposalsSignal={openProposalsSignal}
+                  />
+                </div>
+                <div
+                  key={`memory-${activeBundle.contact.id}`}
+                  className={
                     contactTab === "memory"
-                      ? "bg-indigo-500 text-white"
-                      : "bg-[#12151e] text-zinc-400 hover:text-zinc-200"
-                  }`}
+                      ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+                      : "hidden"
+                  }
                 >
-                  <Database className="h-4 w-4" />
-                  长期记忆 & 归档闭环 ({bundle.facts.length + bundle.lessons.length})
-                </button>
+                  <ContactMemoryView
+                    isVisible={activeView === "contact" && contactTab === "memory"}
+                    contact={activeBundle.contact}
+                    sessions={activeBundle.sessions}
+                    facts={activeBundle.facts}
+                    lessons={activeBundle.lessons}
+                    visionConfigured={visionConfigured}
+                    deepseekConfigured={deepseekConfigured}
+                    onRefresh={handleRefreshActive}
+                    onOpenProposals={handleOpenProposals}
+                  />
+                </div>
               </div>
-
-              {/* Tab Views */}
-              {contactTab === "workbench" && (
-                <SimulationWorkbench
-                  contact={bundle.contact}
-                  simulations={bundle.simulations}
-                  visionConfigured={visionConfigured}
-                  deepseekConfigured={deepseekConfigured}
-                  onRefresh={handleRefreshActive}
-                />
-              )}
-              {contactTab === "profile" && (
-                <ContactProfileView
-                  key={bundle.contact.id}
-                  contact={bundle.contact}
-                  traits={bundle.traits}
-                  proposals={bundle.proposals}
-                  socialSnapshots={bundle.socialSnapshots || []}
-                  deepDivePolicy={deepDivePolicy}
-                  visionConfigured={visionConfigured}
-                  deepseekConfigured={deepseekConfigured}
-                  onRefresh={handleRefreshActive}
-                  onSelectContact={setSelectedContactId}
-                  onSelectSelf={() => {
-                    setActiveView("self");
-                    scrollMainIntoViewOnMobile();
-                  }}
-                />
-              )}
-              {contactTab === "memory" && (
-                <ContactMemoryView
-                  contact={bundle.contact}
-                  sessions={bundle.sessions}
-                  facts={bundle.facts}
-                  lessons={bundle.lessons}
-                  visionConfigured={visionConfigured}
-                  deepseekConfigured={deepseekConfigured}
-                  onRefresh={handleRefreshActive}
-                />
-              )}
-            </div>
+            </>
           ) : null}
         </div>
       </main>
+
+      {/* Modals */}
+      <NewContactModal
+        open={newContactOpen}
+        onClose={() => setNewContactOpen(false)}
+        onCreated={handleContactCreated}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDeleteContact}
+        title={deleteTarget ? `删除「${deleteTarget.nickname}」？` : "删除联系人"}
+        description="对方印象、聊天记录和参谋记录会一起删除，无法恢复。"
+        confirmLabel="删除"
+        tone="danger"
+      />
+
+      <ConfirmModal
+        open={leaveConfirmOpen}
+        onCancel={() => {
+          pendingLeaveActionRef.current = null;
+          setLeaveConfirmOpen(false);
+        }}
+        onConfirm={() => {
+          const action = pendingLeaveActionRef.current;
+          pendingLeaveActionRef.current = null;
+          settingsDirtyRef.current = false;
+          setLeaveConfirmOpen(false);
+          action?.();
+        }}
+        title="有未保存的设置"
+        description="离开后当前未保存的修改会丢失，确定离开？"
+        confirmLabel="放弃并离开"
+        tone="danger"
+      />
     </div>
   );
 }

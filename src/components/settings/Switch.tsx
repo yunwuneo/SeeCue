@@ -41,16 +41,16 @@ export function Switch({
       aria-describedby={descId}
       disabled={disabled}
       onClick={handleToggle}
-      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 disabled:cursor-not-allowed disabled:opacity-45 motion-safe:transition-colors ${
+      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border focus:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-45 motion-safe:transition-colors ${
         checked
-          ? "border-violet-400/50 bg-violet-500"
-          : "border-white/15 bg-white/[0.1]"
+          ? "border-accent/60 bg-accent"
+          : "border-line-strong bg-white/[0.08]"
       } ${className}`}
     >
       <span
         aria-hidden="true"
-        className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-white shadow motion-safe:transition-transform ${
-          checked ? "translate-x-[18px]" : "translate-x-[3px]"
+        className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full motion-safe:transition-transform ${
+          checked ? "translate-x-[18px] bg-canvas" : "translate-x-[3px] bg-zinc-300"
         }`}
       />
     </button>

@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Compass, Plus, Shirt, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
+import { cn } from "@/lib/cn";
 import type { SelfLifeProfile } from "@/types/domain";
+import { Button } from "./ui";
 
-interface SelfSocialPresenceCardProps {
+export interface SelfSocialPresenceCardProps {
   lifeProfile: SelfLifeProfile;
   onChange: (
     field: keyof Omit<SelfLifeProfile, "sourceSummary">,
@@ -12,6 +14,8 @@ interface SelfSocialPresenceCardProps {
   ) => void;
   dirtyFields: Set<string>;
   fieldOrigin: Record<string, "social" | "manual" | "distill">;
+  variant?: "card" | "bare";
+  highlightedFieldId?: string | null;
 }
 
 function isLifeProfileEmpty(lp: SelfLifeProfile): boolean {
@@ -26,6 +30,15 @@ function isLifeProfileEmpty(lp: SelfLifeProfile): boolean {
   );
 }
 
+function SocialDirtyMarker() {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[11px] text-accent">
+      <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
+      来自社媒 · 未保存
+    </span>
+  );
+}
+
 function ChipEditor({
   id,
   label,
@@ -33,6 +46,8 @@ function ChipEditor({
   maxItems,
   placeholder,
   fromSocialDirty,
+  highlighted,
+  variant,
   onChange,
 }: {
   id: string;
@@ -41,6 +56,8 @@ function ChipEditor({
   maxItems: number;
   placeholder: string;
   fromSocialDirty: boolean;
+  highlighted: boolean;
+  variant: "card" | "bare";
   onChange: (next: string[]) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -68,43 +85,22 @@ function ChipEditor({
 
   const dedupedValues = Array.from(new Set(values));
 
-  return (
-    <div
-      id={id}
-      className={`scroll-mt-8 rounded-xl border p-3 transition ${
-        fromSocialDirty
-          ? "border-sky-400/45 bg-sky-500/[0.06]"
-          : "border-white/[0.08] bg-[#0b0d12]/60"
-      }`}
-    >
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <label htmlFor={`${id}-input`} className="text-xs text-zinc-300">
-          {label}
-          <span className="ml-1.5 text-[10px] tabular-nums text-zinc-500">
-            {dedupedValues.length}/{maxItems}
-          </span>
-        </label>
-        {fromSocialDirty && (
-          <span className="rounded-md border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-            来自社媒 · 未保存
-          </span>
-        )}
-      </div>
-
+  const content = (
+    <>
       <div className="flex flex-wrap items-center gap-1.5">
         {dedupedValues.map((chip) => (
           <span
             key={chip}
-            className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[11px] text-zinc-100"
+            className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2 px-2 py-0.5 text-xs text-zinc-200"
           >
             <span>{chip}</span>
             <button
               type="button"
               onClick={() => onChange(dedupedValues.filter((v) => v !== chip))}
               aria-label={`移除 ${chip}`}
-              className="text-zinc-400 transition hover:text-rose-300"
+              className="text-zinc-500 transition-colors hover:text-rose-300"
             >
-              <X className="h-2.5 w-2.5" />
+              <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
             </button>
           </span>
         ))}
@@ -133,21 +129,76 @@ function ChipEditor({
                 if (draft.trim()) addTokens(draft);
               }}
               placeholder={placeholder}
-              className="w-full bg-transparent py-0.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none"
+              className="w-full rounded-md bg-transparent py-1 text-[13px] text-zinc-100 placeholder-zinc-600 focus:outline-none"
             />
             {draft.trim() && (
               <button
                 type="button"
                 onClick={() => addTokens(draft)}
                 aria-label="添加标签"
-                className="rounded bg-white/[0.08] p-0.5 text-zinc-300 hover:bg-white/[0.15]"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-line bg-surface-2 text-zinc-300 transition-colors hover:border-line-strong hover:text-zinc-100"
               >
-                <Plus className="h-3 w-3" />
+                <Plus className="size-3" strokeWidth={1.75} aria-hidden="true" />
               </button>
             )}
           </div>
         )}
       </div>
+      <div className="mt-1.5 flex items-center justify-between gap-2">
+        <span className="text-[11px] tabular-nums text-zinc-500">
+          {dedupedValues.length}/{maxItems}
+        </span>
+        {fromSocialDirty && <SocialDirtyMarker />}
+      </div>
+    </>
+  );
+
+  if (variant === "bare") {
+    return (
+      <div
+        id={id}
+        className={cn(
+          "scroll-mt-8 border-b border-line py-3.5 transition-colors sm:grid sm:grid-cols-[112px_1fr] sm:items-start sm:gap-3",
+          highlighted && "-mx-2 rounded-md bg-accent/[0.06] px-2 ring-1 ring-inset ring-accent/35"
+        )}
+      >
+        <label
+          htmlFor={`${id}-input`}
+          className="mb-1.5 block text-xs text-zinc-400 sm:mb-0 sm:pt-1"
+        >
+          {label}
+        </label>
+        <div
+          className={cn(
+            "min-w-0 rounded-md border px-2.5 py-1.5 transition-colors",
+            fromSocialDirty
+              ? "border-accent/45 bg-accent/[0.04]"
+              : "border-line bg-surface-2/60"
+          )}
+        >
+          {content}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      id={id}
+      className={cn(
+        "scroll-mt-8 rounded-md border p-3 transition-colors",
+        fromSocialDirty
+          ? "border-accent/45 bg-accent/[0.04]"
+          : "border-line bg-surface-2/50",
+        highlighted && "ring-1 ring-inset ring-accent/45"
+      )}
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <label htmlFor={`${id}-input`} className="text-xs text-zinc-300">
+          {label}
+        </label>
+      </div>
+      {content}
     </div>
   );
 }
@@ -157,6 +208,8 @@ export function SelfSocialPresenceCard({
   onChange,
   dirtyFields,
   fieldOrigin,
+  variant = "card",
+  highlightedFieldId = null,
 }: SelfSocialPresenceCardProps) {
   const empty = isLifeProfileEmpty(lifeProfile);
   const [manualOpen, setManualOpen] = useState(() => !empty);
@@ -172,240 +225,266 @@ export function SelfSocialPresenceCard({
   const isSocialDirty = (key: string) =>
     dirtyFields.has(key) && fieldOrigin[key] === "social";
 
-  const fieldRingClass = (key: string) =>
-    isSocialDirty(key)
-      ? "border-sky-400/45 bg-sky-500/[0.06] focus:border-sky-400/70"
-      : "border-white/10 bg-[#0b0d12] focus:border-sky-400/50";
+  const isHighlighted = (id: string) => highlightedFieldId === id;
+
+  const inputClass = (key: string) =>
+    cn(
+      "w-full rounded-md border px-3 py-1.5 text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-600 transition-colors focus:outline-none",
+      isSocialDirty(key)
+        ? "border-accent/45 bg-accent/[0.04] focus:border-accent/70"
+        : "border-line bg-surface-2/60 focus:border-accent/60"
+    );
+
+  const rowClass = (id: string) =>
+    cn(
+      "scroll-mt-8 transition-colors",
+      variant === "bare" &&
+        "border-b border-line py-3.5 sm:grid sm:grid-cols-[112px_1fr] sm:items-start sm:gap-3",
+      isHighlighted(id) &&
+        "-mx-2 rounded-md bg-accent/[0.06] px-2 ring-1 ring-inset ring-accent/35"
+    );
+
+  const wrapperClass =
+    variant === "card"
+      ? "space-y-4 rounded-lg border border-line bg-surface p-5"
+      : "space-y-2";
 
   return (
-    <div className="space-y-4 rounded-2xl border border-white/10 bg-[#12151e] p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Compass className="h-4 w-4 text-sky-400" />
-            社交展示面与生活特质（Social Presence）
-          </h2>
-          <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-            这是你在公开主页上呈现的一面，用于推演参谋脑寻找共鸣话题与判断对方对你的第一印象，不会改写你的私聊口语语气。
+    <div className={wrapperClass}>
+      <div
+        className={cn(
+          "flex flex-wrap items-baseline justify-between gap-2",
+          variant === "bare" ? "border-b border-line pb-3" : ""
+        )}
+      >
+        <div className="min-w-0">
+          <h2 className="text-sm font-medium text-zinc-100">公开形象</h2>
+          <p className="mt-0.5 text-xs text-zinc-500">
+            用于寻找共鸣话题与第一印象判断，不改写私聊口语。
           </p>
         </div>
         {lastMergedDateLabel && (
-          <span className="shrink-0 rounded-md border border-sky-400/25 bg-sky-500/10 px-2 py-0.5 text-[10px] tabular-nums text-sky-200">
-            最近融合于 {lastMergedDateLabel}
+          <span className="shrink-0 text-[11px] tabular-nums text-zinc-500">
+            最近融合 {lastMergedDateLabel}
           </span>
         )}
       </div>
 
       {!isExpanded ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-white/12 bg-[#0b0d12]/50 px-4 py-3 text-xs text-zinc-400">
-          <span>
-            还没有展示面信息。可在上方『社交媒体采集』自动生成，或手动补充。
-          </span>
-          <button
-            type="button"
-            onClick={() => setManualOpen(true)}
-            className="shrink-0 rounded-lg border border-sky-400/35 bg-sky-500/12 px-3 py-1 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/22"
-          >
+        <div
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-3 py-4 text-xs text-zinc-400",
+            variant === "card"
+              ? "rounded-md border border-dashed border-line-strong bg-surface-2/40 px-4"
+              : "border-b border-line"
+          )}
+        >
+          <span>还没有公开形象信息，可从「导入素材」采集社媒生成，或手动填写。</span>
+          <Button variant="subtle" size="sm" onClick={() => setManualOpen(true)}>
             手动填写
-          </button>
+          </Button>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className={variant === "bare" ? "" : "space-y-4"}>
           {/* Self Bio Summary */}
-          <div id="self-field-lifeProfile.selfBioSummary" className="scroll-mt-8">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label
-                htmlFor="self-input-lifeProfile.selfBioSummary"
-                className="text-xs text-zinc-400"
-              >
-                一句话立体自我定位
-              </label>
-              <div className="flex items-center gap-2">
-                {isSocialDirty("lifeProfile.selfBioSummary") && (
-                  <span className="rounded-md border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-                    来自社媒 · 未保存
-                  </span>
-                )}
-                <span className="text-[10px] tabular-nums text-zinc-500">
+          <div
+            id="self-field-lifeProfile.selfBioSummary"
+            className={rowClass("self-field-lifeProfile.selfBioSummary")}
+          >
+            <label
+              htmlFor="self-input-lifeProfile.selfBioSummary"
+              className={cn(
+                "block text-xs text-zinc-400",
+                variant === "bare" ? "mb-1.5 sm:mb-0 sm:pt-2" : "mb-1"
+              )}
+            >
+              自我定位
+            </label>
+            <div className="min-w-0">
+              <input
+                id="self-input-lifeProfile.selfBioSummary"
+                type="text"
+                maxLength={120}
+                value={lifeProfile.selfBioSummary}
+                onChange={(e) => onChange("selfBioSummary", e.target.value)}
+                placeholder="例如：外表松弛、骨子里较真的夜间摄影与咖啡爱好者"
+                className={inputClass("lifeProfile.selfBioSummary")}
+              />
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <span className="text-[11px] tabular-nums text-zinc-500">
                   {lifeProfile.selfBioSummary.length}/120
                 </span>
+                {isSocialDirty("lifeProfile.selfBioSummary") && (
+                  <SocialDirtyMarker />
+                )}
               </div>
             </div>
-            <input
-              id="self-input-lifeProfile.selfBioSummary"
-              type="text"
-              maxLength={120}
-              value={lifeProfile.selfBioSummary}
-              onChange={(e) => onChange("selfBioSummary", e.target.value)}
-              placeholder="例如：外表松弛感强、骨子里有点较真的夜间摄影与咖啡爱好者"
-              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none ${fieldRingClass(
-                "lifeProfile.selfBioSummary"
-              )}`}
-            />
           </div>
 
           {/* Chip Editors */}
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className={variant === "bare" ? "" : "grid gap-4 md:grid-cols-2"}>
             <ChipEditor
               id="self-field-lifeProfile.interests"
-              label="兴趣与生活方式标签"
+              label="兴趣与日常"
               values={lifeProfile.interests}
               maxItems={12}
               placeholder="输入后回车或逗号添加…"
               fromSocialDirty={isSocialDirty("lifeProfile.interests")}
+              highlighted={isHighlighted("self-field-lifeProfile.interests")}
+              variant={variant}
               onChange={(next) => onChange("interests", next)}
             />
             <ChipEditor
               id="self-field-lifeProfile.valueHighlights"
-              label="审美与价值观关键词"
+              label="审美与价值观"
               values={lifeProfile.valueHighlights}
               maxItems={8}
               placeholder="例如：松弛感、长期主义…"
               fromSocialDirty={isSocialDirty("lifeProfile.valueHighlights")}
+              highlighted={isHighlighted("self-field-lifeProfile.valueHighlights")}
+              variant={variant}
               onChange={(next) => onChange("valueHighlights", next)}
             />
           </div>
 
-          {/* Textarea grid */}
-          <div className="grid gap-4 md:grid-cols-2">
+          {/* Textarea fields */}
+          <div className={variant === "bare" ? "" : "grid gap-4 md:grid-cols-2"}>
             <div
               id="self-field-lifeProfile.appearanceAndStyle"
-              className="scroll-mt-8"
+              className={rowClass("self-field-lifeProfile.appearanceAndStyle")}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="self-input-lifeProfile.appearanceAndStyle"
-                  className="inline-flex items-center gap-1.5 text-xs text-zinc-400"
-                >
-                  <Shirt className="h-3.5 w-3.5 text-violet-300" />
-                  外在形象与穿搭气质
-                </label>
-                <div className="flex items-center gap-2">
-                  {isSocialDirty("lifeProfile.appearanceAndStyle") && (
-                    <span className="rounded-md border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-                      来自社媒 · 未保存
-                    </span>
-                  )}
-                  <span className="text-[10px] tabular-nums text-zinc-500">
+              <label
+                htmlFor="self-input-lifeProfile.appearanceAndStyle"
+                className={cn(
+                  "block text-xs text-zinc-400",
+                  variant === "bare" ? "mb-1.5 sm:mb-0 sm:pt-2" : "mb-1"
+                )}
+              >
+                外在穿搭
+              </label>
+              <div className="min-w-0">
+                <textarea
+                  id="self-input-lifeProfile.appearanceAndStyle"
+                  rows={2}
+                  maxLength={200}
+                  value={lifeProfile.appearanceAndStyle}
+                  onChange={(e) => onChange("appearanceAndStyle", e.target.value)}
+                  placeholder="例如：偏简约 Clean Fit，多低饱和色调，镜头感自然"
+                  className={inputClass("lifeProfile.appearanceAndStyle")}
+                />
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] tabular-nums text-zinc-500">
                     {lifeProfile.appearanceAndStyle.length}/200
                   </span>
+                  {isSocialDirty("lifeProfile.appearanceAndStyle") && (
+                    <SocialDirtyMarker />
+                  )}
                 </div>
               </div>
-              <textarea
-                id="self-input-lifeProfile.appearanceAndStyle"
-                rows={3}
-                maxLength={200}
-                value={lifeProfile.appearanceAndStyle}
-                onChange={(e) => onChange("appearanceAndStyle", e.target.value)}
-                placeholder="例如：偏简约 Clean Fit 穿搭，多黑白灰低饱和色调，镜头感自然"
-                className={`mt-1 w-full rounded-lg border px-3 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 focus:outline-none ${fieldRingClass(
-                  "lifeProfile.appearanceAndStyle"
-                )}`}
-              />
             </div>
 
-            <div id="self-field-lifeProfile.lifestyle" className="scroll-mt-8">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="self-input-lifeProfile.lifestyle"
-                  className="text-xs text-zinc-400"
-                >
-                  日常生活方式与节奏
-                </label>
-                <div className="flex items-center gap-2">
-                  {isSocialDirty("lifeProfile.lifestyle") && (
-                    <span className="rounded-md border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-                      来自社媒 · 未保存
-                    </span>
-                  )}
-                  <span className="text-[10px] tabular-nums text-zinc-500">
+            <div
+              id="self-field-lifeProfile.lifestyle"
+              className={rowClass("self-field-lifeProfile.lifestyle")}
+            >
+              <label
+                htmlFor="self-input-lifeProfile.lifestyle"
+                className={cn(
+                  "block text-xs text-zinc-400",
+                  variant === "bare" ? "mb-1.5 sm:mb-0 sm:pt-2" : "mb-1"
+                )}
+              >
+                生活节奏
+              </label>
+              <div className="min-w-0">
+                <textarea
+                  id="self-input-lifeProfile.lifestyle"
+                  rows={2}
+                  maxLength={200}
+                  value={lifeProfile.lifestyle}
+                  onChange={(e) => onChange("lifestyle", e.target.value)}
+                  placeholder="例如：工作日规律健身，周末喜欢探索城市小店与短途自驾"
+                  className={inputClass("lifeProfile.lifestyle")}
+                />
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] tabular-nums text-zinc-500">
                     {lifeProfile.lifestyle.length}/200
                   </span>
+                  {isSocialDirty("lifeProfile.lifestyle") && (
+                    <SocialDirtyMarker />
+                  )}
                 </div>
               </div>
-              <textarea
-                id="self-input-lifeProfile.lifestyle"
-                rows={3}
-                maxLength={200}
-                value={lifeProfile.lifestyle}
-                onChange={(e) => onChange("lifestyle", e.target.value)}
-                placeholder="例如：工作日规律健身，周末喜欢探索城市小店与短途自驾"
-                className={`mt-1 w-full rounded-lg border px-3 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 focus:outline-none ${fieldRingClass(
-                  "lifeProfile.lifestyle"
-                )}`}
-              />
             </div>
 
             <div
               id="self-field-lifeProfile.publicExpressionStyle"
-              className="scroll-mt-8"
+              className={rowClass("self-field-lifeProfile.publicExpressionStyle")}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="self-input-lifeProfile.publicExpressionStyle"
-                  className="text-xs text-zinc-400"
-                >
-                  公开社媒表达特点
-                </label>
-                <div className="flex items-center gap-2">
-                  {isSocialDirty("lifeProfile.publicExpressionStyle") && (
-                    <span className="rounded-md border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-                      来自社媒 · 未保存
-                    </span>
-                  )}
-                  <span className="text-[10px] tabular-nums text-zinc-500">
+              <label
+                htmlFor="self-input-lifeProfile.publicExpressionStyle"
+                className={cn(
+                  "block text-xs text-zinc-400",
+                  variant === "bare" ? "mb-1.5 sm:mb-0 sm:pt-2" : "mb-1"
+                )}
+              >
+                公开表达
+              </label>
+              <div className="min-w-0">
+                <textarea
+                  id="self-input-lifeProfile.publicExpressionStyle"
+                  rows={2}
+                  maxLength={160}
+                  value={lifeProfile.publicExpressionStyle}
+                  onChange={(e) =>
+                    onChange("publicExpressionStyle", e.target.value)
+                  }
+                  placeholder="例如：文案简短克制，偏好留白与冷幽默，很少情绪宣泄"
+                  className={inputClass("lifeProfile.publicExpressionStyle")}
+                />
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] tabular-nums text-zinc-500">
                     {lifeProfile.publicExpressionStyle.length}/160
                   </span>
+                  {isSocialDirty("lifeProfile.publicExpressionStyle") && (
+                    <SocialDirtyMarker />
+                  )}
                 </div>
               </div>
-              <textarea
-                id="self-input-lifeProfile.publicExpressionStyle"
-                rows={3}
-                maxLength={160}
-                value={lifeProfile.publicExpressionStyle}
-                onChange={(e) =>
-                  onChange("publicExpressionStyle", e.target.value)
-                }
-                placeholder="例如：文案简短克制，偏好留白与冷幽默，很少发长篇情绪宣泄"
-                className={`mt-1 w-full rounded-lg border px-3 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 focus:outline-none ${fieldRingClass(
-                  "lifeProfile.publicExpressionStyle"
-                )}`}
-              />
             </div>
 
             <div
               id="self-field-lifeProfile.publicImpression"
-              className="scroll-mt-8"
+              className={rowClass("self-field-lifeProfile.publicImpression")}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="self-input-lifeProfile.publicImpression"
-                  className="text-xs text-zinc-400"
-                >
-                  主页第一印象 / 反差感
-                </label>
-                <div className="flex items-center gap-2">
-                  {isSocialDirty("lifeProfile.publicImpression") && (
-                    <span className="rounded-md border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-                      来自社媒 · 未保存
-                    </span>
-                  )}
-                  <span className="text-[10px] tabular-nums text-zinc-500">
+              <label
+                htmlFor="self-input-lifeProfile.publicImpression"
+                className={cn(
+                  "block text-xs text-zinc-400",
+                  variant === "bare" ? "mb-1.5 sm:mb-0 sm:pt-2" : "mb-1"
+                )}
+              >
+                第一印象
+              </label>
+              <div className="min-w-0">
+                <textarea
+                  id="self-input-lifeProfile.publicImpression"
+                  rows={2}
+                  maxLength={200}
+                  value={lifeProfile.publicImpression}
+                  onChange={(e) => onChange("publicImpression", e.target.value)}
+                  placeholder="例如：初看有点高冷距离感，互动后其实很好聊"
+                  className={inputClass("lifeProfile.publicImpression")}
+                />
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] tabular-nums text-zinc-500">
                     {lifeProfile.publicImpression.length}/200
                   </span>
+                  {isSocialDirty("lifeProfile.publicImpression") && (
+                    <SocialDirtyMarker />
+                  )}
                 </div>
               </div>
-              <textarea
-                id="self-input-lifeProfile.publicImpression"
-                rows={3}
-                maxLength={200}
-                value={lifeProfile.publicImpression}
-                onChange={(e) => onChange("publicImpression", e.target.value)}
-                placeholder="例如：初看有点高冷有距离感，但互动后反差感很强、其实挺好聊"
-                className={`mt-1 w-full rounded-lg border px-3 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 focus:outline-none ${fieldRingClass(
-                  "lifeProfile.publicImpression"
-                )}`}
-              />
             </div>
           </div>
         </div>

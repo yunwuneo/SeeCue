@@ -2,9 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "NewMeet · 个性化社交沙盘与沟通参谋",
-  description:
-    "本地私有化社交 CRM 与多模式沟通推演工具：自我风格锚定、冷启动置信度画像与长期正负反馈闭环。",
+  title: "NewMeet · 聊天参谋与关系笔记",
+  description: "本地私密的聊天参谋、对方印象笔记与沟通复盘工具。",
 };
 
 export default function RootLayout({
@@ -13,8 +12,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-CN" className="dark">
-      <body className="min-h-screen bg-[#0b0d12] text-zinc-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+    <html lang="zh-CN" className="dark h-full">
+      <body className="h-screen supports-[height:100dvh]:h-dvh w-screen overflow-hidden bg-canvas text-zinc-100 antialiased selection:bg-accent/25 selection:text-zinc-100">
         {children}
       </body>
     </html>

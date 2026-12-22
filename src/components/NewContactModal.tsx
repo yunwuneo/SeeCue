@@ -1,0 +1,141 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { RELATIONSHIP_STAGES, type ContactRecord, type RelationshipStage } from "@/types/domain";
+import { Button, Modal } from "./ui";
+
+export interface NewContactModalProps {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (contact: ContactRecord) => Promise<void> | void;
+}
+
+export function NewContactModal({ open, onClose, onCreated }: NewContactModalProps) {
+  const [nickname, setNickname] = useState("");
+  const [stage, setStage] = useState<RelationshipStage>("initial");
+  const [goal, setGoal] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setNickname("");
+      setStage("initial");
+      setGoal("");
+      setError("");
+    }
+  }, [open]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = nickname.trim();
+    if (!trimmed) {
+      setError("请填写昵称或代号");
+      inputRef.current?.focus();
+      return;
+    }
+    setSubmitting(true);
+    setError("");
+    try {
+      const res = await fetch("/api/contacts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nickname: trimmed,
+          relationshipStage: stage,
+          currentGoal: goal.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.contact) {
+        setError(data.error || "创建失败，请重试");
+        return;
+      }
+      await onCreated(data.contact as ContactRecord);
+      onClose();
+    } catch {
+      setError("网络异常，请重试");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      onBeforeClose={() => !submitting}
+      title="新建联系人"
+      size="sm"
+      initialFocusRef={inputRef}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={submitting}>
+            取消
+          </Button>
+          <Button
+            type="submit"
+            form="new-contact-form"
+            variant="primary"
+            loading={submitting}
+          >
+            创建
+          </Button>
+        </>
+      }
+    >
+      <form id="new-contact-form" onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-1.5">
+          <label htmlFor="new-contact-nickname" className="block text-xs text-zinc-400">
+            昵称或代号
+          </label>
+          <input
+            ref={inputRef}
+            id="new-contact-nickname"
+            value={nickname}
+            onChange={(e) => {
+              setNickname(e.target.value);
+              if (error) setError("");
+            }}
+            placeholder="例如：林夕"
+            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-zinc-100 placeholder:text-zinc-600 focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="new-contact-stage" className="block text-xs text-zinc-400">
+            关系阶段
+          </label>
+          <select
+            id="new-contact-stage"
+            value={stage}
+            onChange={(e) => setStage(e.target.value as RelationshipStage)}
+            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-zinc-100 focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+          >
+            {RELATIONSHIP_STAGES.map((s) => (
+              <option key={s.value} value={s.value} className="bg-surface text-zinc-100">
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="new-contact-goal" className="block text-xs text-zinc-400">
+            当前目标（可选）
+          </label>
+          <input
+            id="new-contact-goal"
+            value={goal}
+            onChange={(e) => setGoal(e.target.value)}
+            placeholder="例如：自然破冰、约周末喝咖啡"
+            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-zinc-100 placeholder:text-zinc-600 focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+          />
+        </div>
+
+        {error && <p className="text-xs text-rose-400">{error}</p>}
+      </form>
+    </Modal>
+  );
+}

@@ -90,15 +90,15 @@ export function NumberStepper({
 
   return (
     <div className="inline-flex items-center gap-1.5">
-      <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/12 bg-[#0b0d12]">
+      <div className="inline-flex items-center overflow-hidden rounded-md border border-line-strong bg-surface-2">
         <button
           type="button"
           onClick={() => commitDelta(-step, true)}
           disabled={disabled || atMin}
           aria-label={`${ariaLabel}减 ${step}`}
-          className="flex h-8 w-8 items-center justify-center border-r border-white/10 text-zinc-300 transition hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400/70 disabled:cursor-not-allowed disabled:opacity-35"
+          className="flex h-8 w-8 items-center justify-center border-r border-line text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-35"
         >
-          <Minus className="h-3.5 w-3.5" />
+          <Minus className="h-3.5 w-3.5" strokeWidth={1.75} />
         </button>
         <input
           id={id}
@@ -115,16 +115,16 @@ export function NumberStepper({
           onChange={(e) => handleInputChange(e.target.value)}
           onBlur={handleBlur}
           onKeyDown={handleKeyDown}
-          className="h-8 w-12 bg-transparent text-center text-xs font-semibold tabular-nums text-white focus:bg-white/[0.04] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400/70 disabled:cursor-not-allowed disabled:opacity-50"
+          className="h-8 w-12 bg-transparent text-center text-xs font-semibold tabular-nums text-zinc-100 focus:bg-white/[0.04] focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
         />
         <button
           type="button"
           onClick={() => commitDelta(step, true)}
           disabled={disabled || atMax}
           aria-label={`${ariaLabel}加 ${step}`}
-          className="flex h-8 w-8 items-center justify-center border-l border-white/10 text-zinc-300 transition hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400/70 disabled:cursor-not-allowed disabled:opacity-35"
+          className="flex h-8 w-8 items-center justify-center border-l border-line text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-35"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
         </button>
       </div>
       {unit && <span className="text-[11px] text-zinc-500">{unit}</span>}

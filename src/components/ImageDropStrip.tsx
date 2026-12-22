@@ -3,6 +3,8 @@
 import { ImagePlus, X, AlertTriangle } from "lucide-react";
 import { fileToDataUrl } from "@/lib/image-paste";
 import { openSettings } from "@/lib/settings-nav";
+import { cn } from "@/lib/cn";
+import { Button } from "./ui";
 
 interface ImageDropStripProps {
   images: string[];
@@ -11,6 +13,7 @@ interface ImageDropStripProps {
   deepseekConfigured?: boolean;
   maxImages?: number;
   hintText?: string;
+  variant?: "default" | "compact";
 }
 
 export function ImageDropStrip({
@@ -20,6 +23,7 @@ export function ImageDropStrip({
   deepseekConfigured = false,
   maxImages = 4,
   hintText = "支持在上方输入框直接 Ctrl/⌘ + V 粘贴截图，或点此选择图片",
+  variant = "default",
 }: ImageDropStripProps) {
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []).slice(0, maxImages - images.length);
@@ -29,38 +33,73 @@ export function ImageDropStrip({
     e.target.value = "";
   };
 
+  const isCompact = variant === "compact";
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-300 transition hover:border-indigo-400/40 hover:bg-white/[0.06]">
-          <ImagePlus className="h-3.5 w-3.5 text-indigo-400" />
-          <span>添加截图 ({images.length}/{maxImages})</span>
+        <label
+          title={isCompact ? "也可以在输入框里直接粘贴" : undefined}
+          className={cn(
+            "inline-flex cursor-pointer items-center gap-1.5 rounded-md text-xs transition-colors focus-within:ring-1 focus-within:ring-accent/60",
+            isCompact
+              ? "h-7 px-2 text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+              : "h-8 border border-line bg-surface-2 px-3 text-zinc-300 hover:border-line-strong hover:text-zinc-100",
+            images.length >= maxImages && "cursor-not-allowed opacity-50"
+          )}
+        >
+          <ImagePlus
+            className={cn("size-3.5 shrink-0", isCompact ? "text-zinc-400" : "text-accent")}
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span className="tabular-nums">
+            {isCompact ? `截图 ${images.length}/${maxImages}` : `添加截图 (${images.length}/${maxImages})`}
+          </span>
           <input
             type="file"
             accept="image/*"
             multiple
-            className="hidden"
+            className="sr-only"
             onChange={handleFileChange}
             disabled={images.length >= maxImages}
           />
         </label>
-        <span className="text-[11px] text-zinc-500">{hintText}</span>
+        {!isCompact && <span className="text-[11px] text-zinc-500">{hintText}</span>}
       </div>
 
       {!visionConfigured && images.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-            <span>当前未配置可用的多模态视觉接口，截图解析不可用。</span>
+        isCompact ? (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200">
+            <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <AlertTriangle className="size-3.5 shrink-0 text-amber-400" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">看图功能未配置，截图暂时读不了</span>
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-xs text-amber-100 hover:bg-amber-500/15 hover:text-white"
+              onClick={() => openSettings(deepseekConfigured ? "vision" : "deepseek")}
+            >
+              去设置
+            </Button>
           </div>
-          <button
-            type="button"
-            onClick={() => openSettings(deepseekConfigured ? "vision" : "deepseek")}
-            className="shrink-0 font-medium text-amber-100 underline-offset-2 transition hover:text-white hover:underline"
-          >
-            去设置 →
-          </button>
-        </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-400" strokeWidth={1.75} aria-hidden="true" />
+              <span>当前未配置看图功能，截图暂时读不了。</span>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-xs text-amber-100 hover:bg-amber-500/15 hover:text-white"
+              onClick={() => openSettings(deepseekConfigured ? "vision" : "deepseek")}
+            >
+              去设置
+            </Button>
+          </div>
+        )
       )}
 
       {images.length > 0 && (
@@ -68,7 +107,10 @@ export function ImageDropStrip({
           {images.map((src, idx) => (
             <div
               key={idx}
-              className="group relative h-20 w-20 overflow-hidden rounded-lg border border-white/15 bg-black/40"
+              className={cn(
+                "group relative overflow-hidden rounded-md border border-line bg-surface-2",
+                isCompact ? "size-14" : "size-20"
+              )}
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -80,10 +122,10 @@ export function ImageDropStrip({
                 type="button"
                 onClick={() => onChange(images.filter((_, i) => i !== idx))}
                 aria-label="移除该截图"
-                className="absolute right-1 top-1 rounded-full bg-black/75 p-0.5 text-zinc-200 opacity-80 transition hover:bg-rose-500 hover:opacity-100"
+                className="absolute right-1 top-1 rounded-full bg-black/75 p-0.5 text-zinc-200 opacity-80 transition-colors hover:bg-rose-500 hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
                 title="移除截图"
               >
-                <X className="h-3 w-3" />
+                <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
           ))}

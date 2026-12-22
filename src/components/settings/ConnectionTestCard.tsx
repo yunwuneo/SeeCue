@@ -1,6 +1,7 @@
 "use client";
 
-import { AlertCircle, CheckCircle2, Loader2, PlugZap } from "lucide-react";
+import { AlertCircle, CheckCircle2, PlugZap } from "lucide-react";
+import { Button } from "@/components/ui";
 import type { EnvConnectionTestTargetResult } from "@/types/domain";
 
 interface ConnectionTestCardProps {
@@ -47,25 +48,17 @@ export function ConnectionTestCard({
         : null;
 
   return (
-    <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-white/[0.07] bg-[#0b0d12]/70 px-3 py-2.5">
-      <button
-        type="button"
+    <div className="flex flex-wrap items-center gap-2.5 rounded-md border border-line bg-surface-2/60 px-3 py-2">
+      <Button
+        variant="subtle"
+        size="sm"
+        icon={PlugZap}
+        loading={testing}
         disabled={disabled}
         onClick={onTest}
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-300 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-45"
       >
-        {testing ? (
-          <>
-            <Loader2 className="h-3.5 w-3.5 text-indigo-300 motion-safe:animate-spin" />
-            <span>正在连接 {host}…</span>
-          </>
-        ) : (
-          <>
-            <PlugZap className="h-3.5 w-3.5 text-indigo-300" />
-            <span>{label}</span>
-          </>
-        )}
-      </button>
+        {testing ? `正在连接 ${host}…` : label}
+      </Button>
 
       <div className="flex min-w-0 flex-wrap items-center gap-2" aria-live="polite">
         {!testing && disabledHint && (
@@ -74,22 +67,22 @@ export function ConnectionTestCard({
 
         {!testing && rateLimitError && (
           <div
-            className={`inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-200 ${
+            className={`inline-flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-200 ${
               hasUnsavedChanges ? "opacity-50" : ""
             }`}
           >
-            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" strokeWidth={1.75} />
             <span className="break-words [overflow-wrap:anywhere]">{rateLimitError}</span>
           </div>
         )}
 
         {!testing && !rateLimitError && result && result.ok && (
           <div
-            className={`inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] px-2.5 py-1 text-[11px] text-emerald-200 ${
+            className={`inline-flex flex-wrap items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/[0.08] px-2.5 py-1 text-[11px] text-emerald-200 ${
               hasUnsavedChanges ? "opacity-50" : ""
             }`}
           >
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" strokeWidth={1.75} />
             <span>
               连接正常 · <code className="font-mono">{result.model}</code>
               {typeof result.latencyMs === "number" && (
@@ -121,11 +114,14 @@ export function ConnectionTestCard({
 
         {!testing && !rateLimitError && result && !result.ok && (
           <div
-            className={`inline-flex max-w-full items-start gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-200 ${
+            className={`inline-flex max-w-full items-start gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-200 ${
               hasUnsavedChanges ? "opacity-50" : ""
             }`}
           >
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <AlertCircle
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400"
+              strokeWidth={1.75}
+            />
             <span className="break-words [overflow-wrap:anywhere]">{result.message}</span>
           </div>
         )}

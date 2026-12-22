@@ -7,9 +7,10 @@
 1. **自我体系（Self-Profile）**：结构化表达风格（`surfaceStyle` / `corePersona` / `antiPatterns`）+ 场景化 Few-shot 高光语料 + 可选真实生活画像（`lifeProfile`，支持本人社媒主页融合导入与人工逐条审阅合入），约束 AI 不 OOC、不油腻。
 2. **对方画像冷启动（Target Profile）**：支持社交媒体截图、文字输入，以及**社交媒体主页链接内建浏览器半自动采集**（抖音 / 小红书 / 微博，支持 `ownerType: "contact" | "self"` 双归属与选择性多模态深挖），生成原子化画像条目并强制标记为 `low / hypothesis`，随着真实聊天记录喂入动态升级或推翻。
 3. **多模式综合推演（Strategy & Simulation）**：
+   - 前台聚合为两大主场景（**实战参谋**［含策略生成与草稿排雷切换］/ **对话复盘**），底层保留 `coach` / `sandbox` / `postmortem` 三枚举零迁移向后兼容旧库与既有记录。
    - `coach`（目标导向实战参谋，两阶段流水线）：Stage 1 参谋脑（局势与潜台词拆解 + 2~3 档风险策略，按预算注入精简 `lifeProfile` 背景参考、严禁混入 `surfaceStyle`）→ Stage 2 替身嘴（注入完整自我体系与 `lifeProfile`，并明确私聊语言习惯对措辞拥有最高优先级，输出拟真分条台词）。
-   - `sandbox`（发前排雷沙盘）：输入草稿，模拟对方在高兴趣 / 平淡 / 敏感抵触基线下的反应与风险点。
-   - `postmortem`（上帝视角复盘）：定位情绪拐点、失分原因与可替代回应。
+   - `sandbox`（发前排雷沙盘）：支持 `draftMessage` 与 `inputContext`（聊天背景/截图）显式分离契约（同时向后兼容仅传 `inputContext` 的旧调用）。截图解析仅作用于 `inputContext` 聊天背景（保留 `system` 发送方与引用内容）；FTS5 召回与落库预览均以待测草稿优先（通过 `src/lib/simulation-utils.ts` 共享纯函数无损编解码）；Prompt 经 `<CHAT_CONTEXT>` 与 `<DRAFT_MESSAGE>` 定界防混淆与防注入，模拟高兴趣 / 平淡 / 敏感抵触基线下的反应与风险点。
+   - `postmortem`（上帝视角复盘）：定位情绪拐点、失分原因与可替代回应，并额外输出结构化 `suggestedLessons`（0~4 条，经 `MEMORY_LIMITS` 截断与规则指纹去重）。前端可一键调用 `POST /api/contacts/[id]/memory`，后端通过 `createEpisodicLessonIdempotent` 依据归一化指纹（`normalizeLessonRuleFingerprint`）幂等防重沉淀（新建返回 `201`，重复命中返回 `200` 且不递增 `evidence_count`）；`DELETE` 同步校验 `contact_id` 防越权删除。
 4. **长期记忆与反馈闭环（Memory & Feedback Loop）**：
    - 聊天归档后自动执行三联抽取：`memory_facts`（客观事实记忆，配合 FTS5 检索）、`episodic_lessons`（有效策略与踩雷记录 Playbook）、`profile_change_proposals`（画像修正 Diff 提案，人工确认合入防止漂移）。
 

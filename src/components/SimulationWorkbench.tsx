@@ -1,129 +1,336 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Compass,
-  FlaskConical,
-  Eye,
-  Send,
-  Copy,
-  Check,
-  AlertTriangle,
-  Sparkles,
-  Loader2,
-  ThumbsUp,
-  ThumbsDown,
-  Flame,
+  AlertCircle,
   History,
+  Info,
+  MessageSquareText,
+  RotateCcw,
+  ScanSearch,
+  Send,
 } from "lucide-react";
+import { cn } from "@/lib/cn";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
+import { OPEN_SETTINGS_EVENT, openSettings } from "@/lib/settings-nav";
+import {
+  clampString,
+  parseSandboxInputContext,
+  SIMULATE_LIMITS,
+} from "@/lib/simulation-utils";
+import {
+  ActionMenu,
+  Button,
+  SegmentedControl,
+  type TabItem,
+} from "./ui";
 import { ImageDropStrip } from "./ImageDropStrip";
+import { CoachResult } from "./workbench/CoachResult";
+import { SandboxResult } from "./workbench/SandboxResult";
+import { PostmortemResult } from "./workbench/PostmortemResult";
+import { HistoryDrawer } from "./workbench/HistoryDrawer";
+import {
+  FEEDBACK_PREFIX_BY_MODE,
+  formatShortDateTime,
+  formatShortTime,
+  getFeedbackOptions,
+  isModeInScene,
+  MODE_HINT,
+  MODE_LABEL,
+  POSTMORTEM_FOCUS_CHIPS,
+  type CoachDraft,
+  type LivePath,
+  type MobilePane,
+  type OriginMeta,
+  type PostmortemDraft,
+  type SandboxDraft,
+  type WorkbenchScene,
+} from "./workbench/types";
 import type {
-  CoachSimulationOutput,
+  CoachStrategyOption,
   ContactRecord,
-  PostmortemSimulationOutput,
-  SandboxSimulationOutput,
+  EpisodicLessonRecord,
   SimulationFeedback,
   SimulationMode,
   SimulationRecord,
 } from "@/types/domain";
 
 interface SimulationWorkbenchProps {
+  isVisible?: boolean;
   contact: ContactRecord;
   simulations: SimulationRecord[];
+  lessons?: EpisodicLessonRecord[];
+  traitsCount?: number;
+  factsCount?: number;
   visionConfigured: boolean;
   deepseekConfigured?: boolean;
   onRefresh: () => Promise<void>;
+  onNavigateTab?: (tab: "profile" | "memory") => void;
 }
 
-const MODE_META: Array<{
-  mode: SimulationMode;
-  label: string;
-  sub: string;
-  placeholder: string;
-  goalPlaceholder: string;
-  icon: typeof Compass;
-}> = [
-  {
-    mode: "coach",
-    label: "实战参谋（目标导向）",
-    sub: "局势与潜台词 → 3档策略 → 替身嘴拟真分条台词",
-    placeholder: "粘贴对方刚发来的消息或最近几轮聊天（支持直接 Cmd+V 粘贴微信截图）...",
-    goalPlaceholder: "可选目标：如“轻松接话并顺手试探周末是否有空”、“体面结束话题”",
-    icon: Compass,
-  },
-  {
-    mode: "sandbox",
-    label: "沙盘排雷（发前测试）",
-    sub: "模拟对方 3 种情绪基线下的可能反应，提前排雷",
-    placeholder: "输入你打算发出去的一句草稿消息（可附带前一句背景）...",
-    goalPlaceholder: "可选背景：如“担心这句话显得太刻意/暴露需求感”",
-    icon: FlaskConical,
-  },
-  {
-    mode: "postmortem",
-    label: "上帝视角复盘",
-    sub: "导入聊崩/卡壳记录，精准定位情绪拐点与替代回复",
-    placeholder: "粘贴刚才聊崩、突然冷场或感觉怪怪的那段完整对话...",
-    goalPlaceholder: "可选关注点：如“想知道是从哪一句开始对方回复变敷衍的”",
-    icon: Eye,
-  },
+const SCENE_ITEMS: Array<TabItem<WorkbenchScene>> = [
+  { value: "live", label: "实战参谋", icon: MessageSquareText },
+  { value: "review", label: "对话复盘", icon: ScanSearch },
 ];
 
-const FEEDBACK_TAGS: Array<{ value: SimulationFeedback; label: string; tone: string }> = [
-  { value: "adopted", label: "已采纳", tone: "text-indigo-300 border-indigo-400/40 bg-indigo-500/15" },
-  { value: "worked", label: "对方反应很好", tone: "text-emerald-300 border-emerald-400/40 bg-emerald-500/15" },
-  { value: "ooc", label: "不像我 / OOC", tone: "text-amber-300 border-amber-400/40 bg-amber-500/15" },
-  { value: "too_cringey", label: "有点油腻", tone: "text-rose-300 border-rose-400/40 bg-rose-500/15" },
-  { value: "backfired", label: "发完聊凉了", tone: "text-rose-300 border-rose-400/40 bg-rose-500/15" },
+const LIVE_PATH_ITEMS: Array<TabItem<LivePath>> = [
+  { value: "reply", label: "帮我想怎么回" },
+  { value: "draft", label: "测测草稿" },
 ];
+
+const MOBILE_PANE_ITEMS: Array<TabItem<MobilePane>> = [
+  { value: "input", label: "填写" },
+  { value: "result", label: "结果" },
+];
+
+const FIELD_LABEL_CLASS = "flex items-center gap-1.5 text-xs font-medium text-zinc-300";
+const TEXTAREA_BASE_CLASS =
+  "w-full resize-none rounded-lg border border-line bg-transparent px-3 py-2.5 text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-600 transition-colors focus:border-accent/50 focus:outline-none";
+const INPUT_BASE_CLASS =
+  "h-9 w-full rounded-lg border border-line bg-transparent px-3 text-[13px] text-zinc-100 placeholder-zinc-600 transition-colors focus:border-accent/50 focus:outline-none";
 
 export function SimulationWorkbench({
+  isVisible = true,
   contact,
   simulations,
+  lessons = [],
+  traitsCount = 0,
+  factsCount = 0,
   visionConfigured,
-  deepseekConfigured,
+  deepseekConfigured = false,
   onRefresh,
+  onNavigateTab,
 }: SimulationWorkbenchProps) {
-  const [mode, setMode] = useState<SimulationMode>("coach");
-  const [userGoal, setUserGoal] = useState("");
-  const [inputContext, setInputContext] = useState("");
-  const [images, setImages] = useState<string[]>([]);
+  const [scene, setScene] = useState<WorkbenchScene>("live");
+  const [livePath, setLivePath] = useState<LivePath>("reply");
+  const [mobilePane, setMobilePane] = useState<MobilePane>("input");
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  // Three completely independent drafts
+  const [coachDraft, setCoachDraft] = useState<CoachDraft>({
+    context: "",
+    goal: "",
+    images: [],
+  });
+  const [sandboxDraft, setSandboxDraft] = useState<SandboxDraft>({
+    draft: "",
+    background: "",
+    worry: "",
+    images: [],
+  });
+  const [postmortemDraft, setPostmortemDraft] = useState<PostmortemDraft>({
+    context: "",
+    focus: "",
+    images: [],
+  });
+
+  // Simulation execution & derived result state
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  const [activeSim, setActiveSim] = useState<SimulationRecord | null>(simulations[0] || null);
+  const [feedbackError, setFeedbackError] = useState("");
+  const [savingFeedback, setSavingFeedback] = useState(false);
+  const [activeSimId, setActiveSimId] = useState<string | null>(null);
+  const [pendingSim, setPendingSim] = useState<SimulationRecord | null>(null);
+  const [originMap, setOriginMap] = useState<Record<string, OriginMeta>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const currentModeMeta = MODE_META.find((m) => m.mode === mode)!;
+  const sandboxDraftRef = useRef<HTMLTextAreaElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
-  const handlePaste = async (e: React.ClipboardEvent) => {
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setHistoryOpen(false);
+    }
+  }, [isVisible]);
+
+  useEffect(() => {
+    const handleOpenSettings = () => {
+      setHistoryOpen(false);
+    };
+    window.addEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    return () => {
+      window.removeEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pendingSim && simulations.some((s) => s.id === pendingSim.id)) {
+      setPendingSim(null);
+    }
+  }, [pendingSim, simulations]);
+
+  const activeMode: SimulationMode =
+    scene === "review" ? "postmortem" : livePath === "draft" ? "sandbox" : "coach";
+
+  const allSims = useMemo(() => {
+    if (pendingSim && !simulations.some((s) => s.id === pendingSim.id)) {
+      return [pendingSim, ...simulations];
+    }
+    return simulations;
+  }, [pendingSim, simulations]);
+
+  const activeSim = useMemo(() => {
+    if (activeSimId) {
+      const matched = allSims.find((sim) => sim.id === activeSimId);
+      if (matched && isModeInScene(matched.mode, scene)) {
+        return matched;
+      }
+    }
+    return allSims.find((sim) => isModeInScene(sim.mode, scene)) ?? null;
+  }, [activeSimId, allSims, scene]);
+
+  const activeOriginSim = useMemo(() => {
+    if (!activeSim || activeSim.mode !== "sandbox") return null;
+    const meta = originMap[activeSim.id];
+    if (!meta) return null;
+    return allSims.find((sim) => sim.id === meta.originSimId) ?? null;
+  }, [activeSim, originMap, allSims]);
+
+  const canSubmit = useMemo(() => {
+    if (activeMode === "coach") {
+      return Boolean(coachDraft.context.trim() || coachDraft.images.length > 0);
+    }
+    if (activeMode === "sandbox") {
+      return Boolean(sandboxDraft.draft.trim());
+    }
+    return Boolean(postmortemDraft.context.trim() || postmortemDraft.images.length > 0);
+  }, [activeMode, coachDraft, sandboxDraft.draft, postmortemDraft]);
+
+  const submitLabel = running
+    ? activeMode === "coach"
+      ? "正在想…"
+      : activeMode === "sandbox"
+        ? "正在推演对方反应…"
+        : "正在复盘…"
+    : activeMode === "coach"
+      ? "生成回复"
+      : activeMode === "sandbox"
+        ? "开始排雷"
+        : "开始复盘";
+
+  const focusSandboxDraft = () => {
+    window.requestAnimationFrame(() => {
+      sandboxDraftRef.current?.focus();
+    });
+  };
+
+  const handleSceneChange = (nextScene: WorkbenchScene) => {
+    setScene(nextScene);
+    setError("");
+    setFeedbackError("");
+  };
+
+  const handleLivePathChange = (nextPath: LivePath) => {
+    setLivePath(nextPath);
+    setError("");
+  };
+
+  const handlePasteImages = async (
+    e: React.ClipboardEvent,
+    targetMode: SimulationMode
+  ) => {
     const pasted = await extractImagesFromClipboard(e);
-    if (pasted.length > 0) {
-      e.preventDefault();
-      setImages((prev) => [...prev, ...pasted].slice(0, 4));
+    if (pasted.length === 0) return;
+    e.preventDefault();
+    if (targetMode === "coach") {
+      setCoachDraft((prev) => ({ ...prev, images: [...prev.images, ...pasted].slice(0, 4) }));
+    } else if (targetMode === "sandbox") {
+      setSandboxDraft((prev) => ({ ...prev, images: [...prev.images, ...pasted].slice(0, 4) }));
+    } else {
+      setPostmortemDraft((prev) => ({
+        ...prev,
+        images: [...prev.images, ...pasted].slice(0, 4),
+      }));
     }
   };
 
   const handleRun = async () => {
-    if (!inputContext.trim() && images.length === 0) return;
+    if (running || !canSubmit) return;
     setRunning(true);
     setError("");
+    setFeedbackError("");
+
+    const modeAtSubmit = activeMode;
+    const sandboxOriginAtSubmit =
+      modeAtSubmit === "sandbox" && sandboxDraft.originSimId
+        ? {
+            originSimId: sandboxDraft.originSimId,
+            originLabel: sandboxDraft.originLabel,
+          }
+        : null;
+
+    const payload =
+      modeAtSubmit === "coach"
+        ? {
+            contactId: contact.id,
+            mode: "coach" as const,
+            inputContext: coachDraft.context,
+            userGoal: coachDraft.goal.trim() || undefined,
+            imageDataUrls: coachDraft.images.length > 0 ? coachDraft.images : undefined,
+          }
+        : modeAtSubmit === "sandbox"
+          ? {
+              contactId: contact.id,
+              mode: "sandbox" as const,
+              draftMessage: sandboxDraft.draft.trim(),
+              inputContext: sandboxDraft.background.trim(),
+              userGoal: sandboxDraft.worry.trim() || undefined,
+              imageDataUrls:
+                sandboxDraft.images.length > 0 ? sandboxDraft.images : undefined,
+            }
+          : {
+              contactId: contact.id,
+              mode: "postmortem" as const,
+              inputContext: postmortemDraft.context,
+              userGoal: postmortemDraft.focus.trim() || undefined,
+              imageDataUrls:
+                postmortemDraft.images.length > 0 ? postmortemDraft.images : undefined,
+            };
+
     try {
       const res = await fetch("/api/simulate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contactId: contact.id,
-          mode,
-          userGoal: userGoal.trim() || undefined,
-          inputContext,
-          imageDataUrls: images.length > 0 ? images : undefined,
-        }),
+        body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "推演失败");
-      setActiveSim(data.simulation);
-      setImages([]);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "推演失败");
+      }
+
+      const created: SimulationRecord = data.simulation;
+      setPendingSim(created);
+      setActiveSimId(created.id);
+      if (created.mode === "postmortem") {
+        setScene("review");
+      } else {
+        setScene("live");
+        setLivePath(created.mode === "sandbox" ? "draft" : "reply");
+      }
+      setMobilePane("result");
+
+      if (modeAtSubmit === "coach") {
+        setCoachDraft((prev) => ({ ...prev, images: [] }));
+      } else if (modeAtSubmit === "sandbox") {
+        setSandboxDraft((prev) => ({ ...prev, images: [] }));
+        if (sandboxOriginAtSubmit) {
+          setOriginMap((prev) => ({
+            ...prev,
+            [created.id]: sandboxOriginAtSubmit,
+          }));
+        }
+      } else {
+        setPostmortemDraft((prev) => ({ ...prev, images: [] }));
+      }
+
       await onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "推演失败");
@@ -132,522 +339,684 @@ export function SimulationWorkbench({
     }
   };
 
-  const handleCopyMessages = async (key: string, messages: string[]) => {
-    await navigator.clipboard.writeText(messages.join("\n"));
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1800);
-  };
-
-  const handleFeedback = async (simId: string, feedback: SimulationFeedback) => {
-    try {
-      await fetch("/api/simulate", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ simulationId: simId, userFeedback: feedback }),
-      });
-      if (activeSim?.id === simId) {
-        setActiveSim({ ...activeSim, userFeedback: feedback });
-      }
-      await onRefresh();
-    } catch {
-      // ignore
+  const handleKeyDownSubmit = (e: React.KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void handleRun();
     }
   };
 
+  const handleCopyMessages = async (key: string, messages: string[]) => {
+    try {
+      await navigator.clipboard.writeText(messages.join("\n"));
+      setCopiedKey(key);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedKey(null);
+        copyTimerRef.current = null;
+      }, 1800);
+    } catch {
+      setFeedbackError("复制失败，请手动复制");
+    }
+  };
+
+  const handleTestCoachOption = (option: CoachStrategyOption) => {
+    if (!activeSim) return;
+    setSandboxDraft({
+      draft: clampString(option.messages.join("\n"), SIMULATE_LIMITS.draftMessage),
+      background: clampString(activeSim.inputContext, SIMULATE_LIMITS.inputContext),
+      worry: clampString(activeSim.userGoal ?? "", SIMULATE_LIMITS.userGoal),
+      images: [],
+      originSimId: activeSim.id,
+      originLabel: option.riskLabel,
+    });
+    setScene("live");
+    setLivePath("draft");
+    setMobilePane("input");
+    setError("");
+    focusSandboxDraft();
+  };
+
+  const handleRetestRewrite = (messages: string[]) => {
+    const parsed = activeSim
+      ? parseSandboxInputContext(activeSim.inputContext)
+      : null;
+    setSandboxDraft((prev) => ({
+      ...prev,
+      draft: clampString(messages.join("\n"), SIMULATE_LIMITS.draftMessage),
+      background: parsed
+        ? clampString(parsed.chatContext, SIMULATE_LIMITS.inputContext)
+        : prev.background,
+      worry: activeSim
+        ? clampString(activeSim.userGoal ?? "", SIMULATE_LIMITS.userGoal)
+        : prev.worry,
+      images: [],
+      originSimId: undefined,
+      originLabel: undefined,
+    }));
+    setScene("live");
+    setLivePath("draft");
+    setMobilePane("input");
+    setError("");
+    focusSandboxDraft();
+  };
+
+  const handleFillBack = (sim: SimulationRecord) => {
+    setError("");
+    if (sim.mode === "coach") {
+      setCoachDraft({
+        context: clampString(sim.inputContext, SIMULATE_LIMITS.inputContext),
+        goal: clampString(sim.userGoal ?? "", SIMULATE_LIMITS.userGoal),
+        images: [],
+      });
+      setScene("live");
+      setLivePath("reply");
+      setMobilePane("input");
+      return;
+    }
+
+    if (sim.mode === "sandbox") {
+      const parsed = parseSandboxInputContext(sim.inputContext);
+      setSandboxDraft({
+        draft: clampString(parsed.draftMessage, SIMULATE_LIMITS.draftMessage),
+        background: clampString(parsed.chatContext, SIMULATE_LIMITS.inputContext),
+        worry: clampString(sim.userGoal ?? "", SIMULATE_LIMITS.userGoal),
+        images: [],
+        originSimId: undefined,
+        originLabel: undefined,
+      });
+      setScene("live");
+      setLivePath("draft");
+      setMobilePane("input");
+      focusSandboxDraft();
+      return;
+    }
+
+    setPostmortemDraft({
+      context: clampString(sim.inputContext, SIMULATE_LIMITS.inputContext),
+      focus: clampString(sim.userGoal ?? "", SIMULATE_LIMITS.userGoal),
+      images: [],
+    });
+    setScene("review");
+    setMobilePane("input");
+  };
+
+  const handleSelectHistory = (sim: SimulationRecord) => {
+    setActiveSimId(sim.id);
+    setFeedbackError("");
+    if (sim.mode === "postmortem") {
+      setScene("review");
+    } else {
+      setScene("live");
+      setLivePath(sim.mode === "sandbox" ? "draft" : "reply");
+    }
+    setMobilePane("result");
+  };
+
+  const handleFeedback = async (sim: SimulationRecord, next: SimulationFeedback) => {
+    if (savingFeedback) return;
+    const value: SimulationFeedback | null = sim.userFeedback === next ? null : next;
+    setSavingFeedback(true);
+    setFeedbackError("");
+    try {
+      const res = await fetch("/api/simulate", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ simulationId: sim.id, userFeedback: value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "保存反馈失败");
+      }
+      setPendingSim((prev) =>
+        prev && prev.id === sim.id ? { ...prev, userFeedback: value } : prev
+      );
+      await onRefresh();
+    } catch (e) {
+      setFeedbackError(e instanceof Error ? e.message : "保存反馈失败");
+    } finally {
+      setSavingFeedback(false);
+    }
+  };
+
+  const hasContextHistory = traitsCount > 0 || lessons.length > 0 || factsCount > 0;
+  const refsSummary = activeSim?.retrievedRefs
+    ? `参考了 ${activeSim.retrievedRefs.traitIds.length} 条印象、${activeSim.retrievedRefs.lessonIds.length} 条经验、${activeSim.retrievedRefs.factIds.length} 件记住的事、${activeSim.retrievedRefs.sampleIds.length} 条我的原话`
+    : null;
+
   return (
-    <div className="space-y-6">
-      {/* Mode Switcher */}
-      <div className="grid gap-3 md:grid-cols-3">
-        {MODE_META.map((m) => {
-          const Icon = m.icon;
-          const active = mode === m.mode;
-          return (
-            <button
-              key={m.mode}
-              onClick={() => setMode(m.mode)}
-              className={`rounded-2xl border p-4 text-left transition ${
-                active
-                  ? "border-indigo-400/60 bg-indigo-500/10 shadow-lg shadow-indigo-950/30"
-                  : "border-white/10 bg-[#12151e] hover:border-white/20"
-              }`}
-            >
-              <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                <Icon className={`h-4 w-4 ${active ? "text-indigo-400" : "text-zinc-400"}`} />
-                {m.label}
-              </div>
-              <p className="mt-1 text-xs text-zinc-400">{m.sub}</p>
-            </button>
-          );
-        })}
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
+      {/* Top Toolbar */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-4 md:px-5">
+        <SegmentedControl
+          ariaLabel="选择场景"
+          value={scene}
+          onChange={handleSceneChange}
+          items={SCENE_ITEMS}
+          disabled={running}
+        />
+
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={History}
+          aria-label="参谋记录"
+          disabled={running || allSims.length === 0}
+          onClick={() => setHistoryOpen(true)}
+        >
+          <span className="hidden sm:inline">记录</span>
+          <span className="tabular-nums text-zinc-500">{allSims.length}</span>
+        </Button>
       </div>
 
-      {/* Input Panel */}
-      <div className="space-y-3 rounded-2xl border border-white/10 bg-[#12151e] p-5">
-        <input
-          value={userGoal}
-          onChange={(e) => setUserGoal(e.target.value)}
-          placeholder={currentModeMeta.goalPlaceholder}
-          className="w-full rounded-xl border border-white/10 bg-[#0b0d12] px-3.5 py-2 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-400/50 focus:outline-none"
+      {/* Mobile Pane Switcher */}
+      <div className="flex h-9 shrink-0 items-center border-b border-line px-4 lg:hidden">
+        <SegmentedControl
+          ariaLabel="切换填写与结果"
+          size="sm"
+          value={mobilePane}
+          onChange={setMobilePane}
+          items={MOBILE_PANE_ITEMS}
+          className="w-full [&>button]:flex-1 [&>button]:justify-center"
         />
+      </div>
 
-        <textarea
-          rows={5}
-          value={inputContext}
-          onChange={(e) => setInputContext(e.target.value)}
-          onPaste={handlePaste}
-          placeholder={currentModeMeta.placeholder}
-          className="w-full rounded-xl border border-white/10 bg-[#0b0d12] px-3.5 py-3 text-sm leading-relaxed text-zinc-100 placeholder-zinc-500 focus:border-indigo-400/50 focus:outline-none"
-        />
+      {/* Main Split Workspace */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Pane: Input */}
+        <section
+          aria-label="填写内容"
+          className={cn(
+            "w-full shrink-0 flex-col overflow-hidden border-line lg:flex lg:w-[380px] lg:border-r xl:w-[420px]",
+            mobilePane === "input" ? "flex" : "hidden"
+          )}
+        >
+          {scene === "live" && (
+            <div className="flex h-11 shrink-0 items-center border-b border-line px-4">
+              <SegmentedControl
+                ariaLabel="选择实战方式"
+                size="sm"
+                value={livePath}
+                onChange={handleLivePathChange}
+                items={LIVE_PATH_ITEMS}
+                disabled={running}
+              />
+            </div>
+          )}
 
-        <ImageDropStrip
-          images={images}
-          onChange={setImages}
-          visionConfigured={visionConfigured}
-          deepseekConfigured={deepseekConfigured}
-        />
-
-        {error && (
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
-            {error}
-          </div>
-        )}
-
-        <div className="flex items-center justify-between pt-1">
-          <div className="text-xs text-zinc-500">
-            自动拼装：自我体系 + 对方分层画像（含低置信度隔离）+ 避坑 Playbook + FTS 事实记忆
-          </div>
-          <button
-            onClick={handleRun}
-            disabled={running || (!inputContext.trim() && images.length === 0)}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-400 disabled:opacity-40"
-          >
-            {running ? (
+          {/* Form Scroll Area */}
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
+            <p className="text-xs leading-relaxed text-zinc-500">
+              {MODE_HINT[activeMode]}
+            </p>
+            {activeMode === "coach" && (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {mode === "coach" ? "参谋脑 + 替身嘴 推演中..." : "沙盘推演中..."}
-              </>
-            ) : (
-              <>
-                <Send className="h-4 w-4" />
-                开始推演
+                <div className="space-y-2">
+                  <label htmlFor="wb-coach-context" className={FIELD_LABEL_CLASS}>
+                    最近的聊天
+                  </label>
+                  <textarea
+                    id="wb-coach-context"
+                    rows={8}
+                    maxLength={SIMULATE_LIMITS.inputContext}
+                    value={coachDraft.context}
+                    onChange={(e) =>
+                      setCoachDraft((prev) => ({ ...prev, context: e.target.value }))
+                    }
+                    onPaste={(e) => void handlePasteImages(e, "coach")}
+                    onKeyDown={handleKeyDownSubmit}
+                    placeholder="粘贴最近几轮聊天，也可以直接粘贴截图"
+                    className={TEXTAREA_BASE_CLASS}
+                  />
+                  <ImageDropStrip
+                    variant="compact"
+                    images={coachDraft.images}
+                    onChange={(images) => setCoachDraft((prev) => ({ ...prev, images }))}
+                    visionConfigured={visionConfigured}
+                    deepseekConfigured={deepseekConfigured}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label htmlFor="wb-coach-goal" className={FIELD_LABEL_CLASS}>
+                    <span>这次想达到什么</span>
+                    <span className="font-normal text-zinc-600">选填</span>
+                  </label>
+                  <input
+                    id="wb-coach-goal"
+                    type="text"
+                    maxLength={SIMULATE_LIMITS.userGoal}
+                    value={coachDraft.goal}
+                    onChange={(e) =>
+                      setCoachDraft((prev) => ({ ...prev, goal: e.target.value }))
+                    }
+                    onKeyDown={handleKeyDownSubmit}
+                    placeholder="比如：自然约到周末"
+                    className={INPUT_BASE_CLASS}
+                  />
+                </div>
               </>
             )}
-          </button>
-        </div>
-      </div>
 
-      {/* Active Result Viewer */}
-      {activeSim && (
-        <div className="space-y-4 rounded-2xl border border-white/10 bg-[#12151e] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-indigo-400" />
-              <span className="text-sm font-semibold text-white">
-                {activeSim.mode === "coach"
-                  ? "实战参谋输出"
-                  : activeSim.mode === "sandbox"
-                    ? "发前排雷沙盘结果"
-                    : "上帝视角复盘报告"}
-              </span>
-              {activeSim.retrievedRefs && (
-                <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] text-zinc-400">
-                  注入 {activeSim.retrievedRefs.traitIds.length} 画像 ·{" "}
-                  {activeSim.retrievedRefs.lessonIds.length} 实战规则 ·{" "}
-                  {activeSim.retrievedRefs.factIds.length} 事实 ·{" "}
-                  {activeSim.retrievedRefs.sampleIds.length} 语感切片
-                </span>
-              )}
-            </div>
-            <span className="text-[11px] text-zinc-500">
-              {new Date(activeSim.createdAt).toLocaleString("zh-CN")}
-            </span>
-          </div>
-
-          {activeSim.outputJson.mode === "coach" && (
-            <CoachResultView
-              output={activeSim.outputJson}
-              copiedKey={copiedKey}
-              onCopy={handleCopyMessages}
-            />
-          )}
-
-          {activeSim.outputJson.mode === "sandbox" && (
-            <SandboxResultView
-              output={activeSim.outputJson}
-              copiedKey={copiedKey}
-              onCopy={handleCopyMessages}
-            />
-          )}
-
-          {activeSim.outputJson.mode === "postmortem" && (
-            <PostmortemResultView output={activeSim.outputJson} />
-          )}
-
-          {/* Feedback Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-            <span className="text-xs text-zinc-400">这条推演的质量反馈（用于后续校准）：</span>
-            <div className="flex flex-wrap gap-1.5">
-              {FEEDBACK_TAGS.map((fb) => {
-                const selected = activeSim.userFeedback === fb.value;
-                return (
-                  <button
-                    key={fb.value}
-                    onClick={() => handleFeedback(activeSim.id, fb.value)}
-                    className={`rounded-lg border px-2.5 py-1 text-xs transition ${
-                      selected
-                        ? fb.tone
-                        : "border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/25 hover:text-zinc-200"
-                    }`}
-                  >
-                    {fb.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* History List */}
-      {simulations.length > 1 && (
-        <div className="rounded-2xl border border-white/10 bg-[#12151e] p-4">
-          <div className="mb-3 flex items-center gap-2 text-xs font-medium text-zinc-400">
-            <History className="h-3.5 w-3.5" />
-            最近推演记录（点击回看）
-          </div>
-          <div className="space-y-1.5">
-            {simulations.map((sim) => (
-              <button
-                key={sim.id}
-                onClick={() => setActiveSim(sim)}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition ${
-                  activeSim?.id === sim.id
-                    ? "bg-indigo-500/15 text-indigo-200"
-                    : "bg-[#0b0d12]/60 text-zinc-400 hover:bg-white/[0.05]"
-                }`}
-              >
-                <div className="flex items-center gap-2 truncate">
-                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase">
-                    {sim.mode}
-                  </span>
-                  <span className="truncate">{sim.inputContext.slice(0, 60)}</span>
-                </div>
-                <span className="ml-3 shrink-0 text-[11px] text-zinc-500">
-                  {new Date(sim.createdAt).toLocaleTimeString("zh-CN", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function CoachResultView({
-  output,
-  copiedKey,
-  onCopy,
-}: {
-  output: CoachSimulationOutput;
-  copiedKey: string | null;
-  onCopy: (key: string, msgs: string[]) => void;
-}) {
-  return (
-    <div className="space-y-5">
-      {/* Situation Analysis */}
-      <div className="grid gap-3 rounded-xl border border-white/10 bg-[#0b0d12] p-4 md:grid-cols-2">
-        <div>
-          <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-            表层意思 & 互动温度
-          </div>
-          <p className="mt-1 text-sm text-zinc-200">{output.situationAnalysis.surfaceMeaning}</p>
-          <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-xs text-indigo-300">
-            <Flame className="h-3 w-3" />
-            {output.situationAnalysis.emotionalTemperature}
-          </span>
-        </div>
-        <div>
-          <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-            潜台词拆解
-          </div>
-          <p className="mt-1 text-sm text-zinc-100">{output.situationAnalysis.subtext}</p>
-          {output.situationAnalysis.confidenceCaveat && (
-            <p className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200">
-              置信度提醒：{output.situationAnalysis.confidenceCaveat}
-            </p>
-          )}
-        </div>
-      </div>
-
-      {/* Anti-pitfall Alerts */}
-      {output.antiPitfallAlerts.length > 0 && (
-        <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.07] p-3.5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-300">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            本次避雷清单（来自历史踩雷库与关系边界）
-          </div>
-          <ul className="mt-2 space-y-1 text-xs text-rose-100/90">
-            {output.antiPitfallAlerts.map((a, i) => (
-              <li key={i}>• {a}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {/* 3 Risk-Tiered Strategy Cards */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        {output.options.map((opt, idx) => {
-          const badgeStyle =
-            opt.riskLevel === "conservative"
-              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-              : opt.riskLevel === "balanced"
-                ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/30"
-                : "bg-amber-500/15 text-amber-300 border-amber-500/30";
-          const copyId = `coach-${idx}`;
-          return (
-            <div
-              key={idx}
-              className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0b0d12]/80 p-4"
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${badgeStyle}`}>
-                    {opt.riskLabel}
-                  </span>
-                  <button
-                    onClick={() => onCopy(copyId, opt.messages)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-zinc-300 hover:border-indigo-400/50 hover:text-white"
-                  >
-                    {copiedKey === copyId ? (
-                      <>
-                        <Check className="h-3 w-3 text-emerald-400" />
-                        已复制
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" />
-                        复制台词
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div>
-                  <h3 className="text-sm font-semibold text-white">{opt.strategyName}</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-                    {opt.strategicIntent}
+            {activeMode === "sandbox" && (
+              <>
+                {sandboxDraft.originLabel && (
+                  <p className="text-xs text-zinc-500">
+                    已带入「{sandboxDraft.originLabel}」回法，可以先改再测
                   </p>
-                </div>
+                )}
 
-                {/* Simulated WeChat Bubbles */}
-                <div className="space-y-2 rounded-xl border border-white/5 bg-[#12151e] p-3">
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                    替身嘴 · 拟真分条发送
+                <div className="space-y-2">
+                  <label htmlFor="wb-sandbox-draft" className={FIELD_LABEL_CLASS}>
+                    我打算发的话
+                  </label>
+                  <div className="rounded-lg border border-accent/40 bg-accent/[0.04] p-2.5 transition-colors focus-within:border-accent/70">
+                    <textarea
+                      ref={sandboxDraftRef}
+                      id="wb-sandbox-draft"
+                      rows={3}
+                      maxLength={SIMULATE_LIMITS.draftMessage}
+                      value={sandboxDraft.draft}
+                      onChange={(e) =>
+                        setSandboxDraft((prev) => ({
+                          ...prev,
+                          draft: e.target.value,
+                          originSimId: undefined,
+                          originLabel: undefined,
+                        }))
+                      }
+                      onKeyDown={handleKeyDownSubmit}
+                      placeholder="把草稿贴这里，多条消息分行写"
+                      className="w-full resize-none border-0 bg-transparent text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-500 focus:outline-none"
+                    />
                   </div>
-                  {opt.messages.map((msg, mIdx) => (
-                    <div
-                      key={mIdx}
-                      className="ml-auto w-fit max-w-[95%] rounded-2xl rounded-tr-sm bg-emerald-600/25 px-3 py-2 text-sm text-emerald-50 ring-1 ring-emerald-500/30"
+                </div>
+
+                <div className="space-y-2 border-t border-line pt-4">
+                  <label
+                    htmlFor="wb-sandbox-background"
+                    className="flex items-center gap-1.5 text-xs font-medium text-zinc-500"
+                  >
+                    <span>刚才的聊天背景</span>
+                    <span className="font-normal text-zinc-600">选填</span>
+                  </label>
+                  <textarea
+                    id="wb-sandbox-background"
+                    rows={4}
+                    maxLength={SIMULATE_LIMITS.inputContext}
+                    value={sandboxDraft.background}
+                    onChange={(e) =>
+                      setSandboxDraft((prev) => ({ ...prev, background: e.target.value }))
+                    }
+                    onPaste={(e) => void handlePasteImages(e, "sandbox")}
+                    onKeyDown={handleKeyDownSubmit}
+                    placeholder="贴上前面几句，判断会更准"
+                    className={TEXTAREA_BASE_CLASS}
+                  />
+                  <ImageDropStrip
+                    variant="compact"
+                    images={sandboxDraft.images}
+                    onChange={(images) =>
+                      setSandboxDraft((prev) => ({ ...prev, images }))
+                    }
+                    visionConfigured={visionConfigured}
+                    deepseekConfigured={deepseekConfigured}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label
+                    htmlFor="wb-sandbox-worry"
+                    className="flex items-center gap-1.5 text-xs font-medium text-zinc-500"
+                  >
+                    <span>担心什么</span>
+                    <span className="font-normal text-zinc-600">选填</span>
+                  </label>
+                  <input
+                    id="wb-sandbox-worry"
+                    type="text"
+                    maxLength={SIMULATE_LIMITS.userGoal}
+                    value={sandboxDraft.worry}
+                    onChange={(e) =>
+                      setSandboxDraft((prev) => ({ ...prev, worry: e.target.value }))
+                    }
+                    onKeyDown={handleKeyDownSubmit}
+                    placeholder="比如：会不会太刻意"
+                    className={INPUT_BASE_CLASS}
+                  />
+                </div>
+              </>
+            )}
+
+            {activeMode === "postmortem" && (
+              <>
+                <div className="space-y-2">
+                  <label htmlFor="wb-pm-context" className={FIELD_LABEL_CLASS}>
+                    那段聊天
+                  </label>
+                  <textarea
+                    id="wb-pm-context"
+                    rows={9}
+                    maxLength={SIMULATE_LIMITS.inputContext}
+                    value={postmortemDraft.context}
+                    onChange={(e) =>
+                      setPostmortemDraft((prev) => ({ ...prev, context: e.target.value }))
+                    }
+                    onPaste={(e) => void handlePasteImages(e, "postmortem")}
+                    onKeyDown={handleKeyDownSubmit}
+                    placeholder="粘贴一段聊崩、冷场或聊得很顺的完整对话，支持贴截图"
+                    className={TEXTAREA_BASE_CLASS}
+                  />
+                  <ImageDropStrip
+                    variant="compact"
+                    images={postmortemDraft.images}
+                    onChange={(images) =>
+                      setPostmortemDraft((prev) => ({ ...prev, images }))
+                    }
+                    visionConfigured={visionConfigured}
+                    deepseekConfigured={deepseekConfigured}
+                  />
+                </div>
+
+                <div className="space-y-2.5">
+                  <label htmlFor="wb-pm-focus" className={FIELD_LABEL_CLASS}>
+                    <span>想弄清什么</span>
+                    <span className="font-normal text-zinc-600">选填</span>
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {POSTMORTEM_FOCUS_CHIPS.map((chip) => {
+                      const active = postmortemDraft.focus.trim() === chip;
+                      return (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() =>
+                            setPostmortemDraft((prev) => ({
+                              ...prev,
+                              focus: prev.focus.trim() === chip ? "" : chip,
+                            }))
+                          }
+                          className={cn(
+                            "rounded-md border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+                            active
+                              ? "border-line-strong bg-white/[0.08] text-zinc-100"
+                              : "border-line text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
+                          )}
+                        >
+                          {chip}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    id="wb-pm-focus"
+                    type="text"
+                    maxLength={SIMULATE_LIMITS.userGoal}
+                    value={postmortemDraft.focus}
+                    onChange={(e) =>
+                      setPostmortemDraft((prev) => ({ ...prev, focus: e.target.value }))
+                    }
+                    onKeyDown={handleKeyDownSubmit}
+                    placeholder="比如：从哪句开始对方变冷了"
+                    className={INPUT_BASE_CLASS}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Fixed Bottom Action Bar */}
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 py-3">
+            <div className="min-w-0 flex-1">
+              {error ? (
+                <div className="flex items-start gap-1.5 text-xs text-rose-300">
+                  <AlertCircle
+                    className="mt-0.5 size-3.5 shrink-0"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span className="line-clamp-2">{error}</span>
+                </div>
+              ) : !deepseekConfigured ? (
+                <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+                  <span className="truncate">AI 还没配置</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-xs text-zinc-300"
+                    onClick={() => openSettings("deepseek")}
+                  >
+                    去设置
+                  </Button>
+                </div>
+              ) : !hasContextHistory ? (
+                <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+                  <span className="truncate">暂无历史画像与记忆</span>
+                  {onNavigateTab && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs text-zinc-300"
+                      onClick={() => onNavigateTab("profile")}
                     >
-                      {msg}
-                    </div>
-                  ))}
+                      去补画像
+                    </Button>
+                  )}
                 </div>
-              </div>
-
-              <div className="mt-3 space-y-1 border-t border-white/10 pt-2.5 text-[11px] text-zinc-500">
-                <div>语感校验：{opt.toneNotes}</div>
-                <div>避坑核对：{opt.pitfallCheck}</div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function SandboxResultView({
-  output,
-  copiedKey,
-  onCopy,
-}: {
-  output: SandboxSimulationOutput;
-  copiedKey: string | null;
-  onCopy: (key: string, msgs: string[]) => void;
-}) {
-  const riskBadge =
-    output.draftDiagnosis.overallRisk === "low"
-      ? "bg-emerald-500/20 text-emerald-300"
-      : output.draftDiagnosis.overallRisk === "medium"
-        ? "bg-amber-500/20 text-amber-300"
-        : "bg-rose-500/20 text-rose-300";
-
-  return (
-    <div className="space-y-4">
-      <div className="rounded-xl border border-white/10 bg-[#0b0d12] p-4">
-        <div className="flex items-center gap-2">
-          <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${riskBadge}`}>
-            风险评级：{output.draftDiagnosis.overallRisk.toUpperCase()}
-          </span>
-          <span className="text-xs text-zinc-300">OOC 体检：{output.draftDiagnosis.oocCheck}</span>
-        </div>
-        <div className="mt-3 grid gap-3 md:grid-cols-2">
-          <div className="text-xs">
-            <div className="flex items-center gap-1 font-medium text-emerald-400">
-              <ThumbsUp className="h-3.5 w-3.5" /> 亮点
-            </div>
-            <ul className="mt-1 space-y-1 text-zinc-300">
-              {output.draftDiagnosis.strengths.map((s, i) => (
-                <li key={i}>• {s}</li>
-              ))}
-            </ul>
-          </div>
-          <div className="text-xs">
-            <div className="flex items-center gap-1 font-medium text-rose-400">
-              <ThumbsDown className="h-3.5 w-3.5" /> 隐患
-            </div>
-            <ul className="mt-1 space-y-1 text-zinc-300">
-              {output.draftDiagnosis.risks.map((r, i) => (
-                <li key={i}>• {r}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-3">
-        {output.branches.map((b, idx) => (
-          <div
-            key={idx}
-            className="space-y-3 rounded-2xl border border-white/10 bg-[#0b0d12]/80 p-4 text-xs"
-          >
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-white">{b.moodLabel}</span>
-              <span className="rounded bg-white/10 px-2 py-0.5 text-[11px] text-zinc-300">
-                概率 {b.probability}
-              </span>
-            </div>
-            <div className="space-y-1.5 rounded-xl bg-[#12151e] p-3">
-              <div className="text-[10px] text-zinc-500">对方可能回复</div>
-              {b.likelyReplies.map((r, i) => (
-                <div
-                  key={i}
-                  className="w-fit rounded-2xl rounded-tl-sm bg-white/10 px-3 py-1.5 text-sm text-zinc-100"
-                >
-                  {r}
-                </div>
-              ))}
-            </div>
-            <div className="text-zinc-300">
-              <span className="text-zinc-500">对方 OS：</span>
-              {b.innerThought}
-            </div>
-            <div className="text-amber-300/90">
-              <span className="text-zinc-500">风险提醒：</span>
-              {b.riskWarning}
-            </div>
-            <div className="text-emerald-300/90">
-              <span className="text-zinc-500">接招建议：</span>
-              {b.followUpTip}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {output.saferRewrite && output.saferRewrite.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.07] p-4">
-          <div className="space-y-1">
-            <div className="text-xs font-semibold text-emerald-300">推荐的更稳妥改写版</div>
-            <div className="flex flex-wrap gap-2">
-              {output.saferRewrite.map((line, i) => (
-                <span
-                  key={i}
-                  className="rounded-lg bg-emerald-500/20 px-3 py-1 text-sm text-emerald-50"
-                >
-                  {line}
-                </span>
-              ))}
-            </div>
-          </div>
-          <button
-            onClick={() => onCopy("safer", output.saferRewrite!)}
-            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/20"
-          >
-            {copiedKey === "safer" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            复制改写版
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function PostmortemResultView({ output }: { output: PostmortemSimulationOutput }) {
-  return (
-    <div className="space-y-4">
-      <div className="rounded-xl border border-white/10 bg-[#0b0d12] p-4 text-sm">
-        <div className="font-semibold text-white">核心总评：{output.overallVerdict}</div>
-        <div className="mt-1.5 text-xs text-zinc-400">情绪走势：{output.moodTrajectory}</div>
-      </div>
-
-      <div className="space-y-3">
-        {output.turningPoints.map((tp, idx) => {
-          const tagColor =
-            tp.impact === "positive"
-              ? "bg-emerald-500/20 text-emerald-300"
-              : tp.impact === "negative"
-                ? "bg-rose-500/20 text-rose-300"
-                : "bg-amber-500/20 text-amber-300";
-          return (
-            <div
-              key={idx}
-              className="space-y-2 rounded-xl border border-white/10 bg-[#0b0d12]/80 p-4 text-xs"
-            >
-              <div className="flex items-center gap-2">
-                <span className={`rounded px-2 py-0.5 font-medium ${tagColor}`}>
-                  {tp.impact === "positive"
-                    ? "加分节点"
-                    : tp.impact === "negative"
-                      ? "失分拐点"
-                      : "错失窗口"}
-                </span>
-                <span className="text-zinc-400">
-                  {tp.speaker === "self" ? "我方发言" : "对方发言"}
-                </span>
-              </div>
-              <blockquote className="border-l-2 border-indigo-500/60 pl-3 text-sm text-zinc-100">
-                “{tp.quote}”
-              </blockquote>
-              <p className="text-zinc-300">{tp.analysis}</p>
-              {tp.betterAlternative && tp.betterAlternative.length > 0 && (
-                <div className="rounded-lg bg-emerald-500/10 p-2.5 text-emerald-200">
-                  重来一次的更优回法：{tp.betterAlternative.join(" / ")}
-                </div>
+              ) : (
+                <p className="truncate text-xs text-zinc-500">
+                  会参考{" "}
+                  <span className="tabular-nums text-zinc-400">{traitsCount}</span>{" "}
+                  印象 ·{" "}
+                  <span className="tabular-nums text-zinc-400">{lessons.length}</span>{" "}
+                  经验 ·{" "}
+                  <span className="tabular-nums text-zinc-400">{factsCount}</span>{" "}
+                  记忆
+                </p>
               )}
             </div>
-          );
-        })}
+
+            <Button
+              variant="primary"
+              icon={Send}
+              loading={running}
+              disabled={!canSubmit || running}
+              title="Ctrl/⌘ + Enter 发送"
+              onClick={() => void handleRun()}
+            >
+              {submitLabel}
+            </Button>
+          </div>
+        </section>
+
+        {/* Right Pane: Result Canvas */}
+        <section
+          aria-label="推演结果"
+          className={cn(
+            "min-w-0 flex-1 flex-col overflow-hidden lg:flex",
+            mobilePane === "result" ? "flex" : "hidden"
+          )}
+        >
+          {activeSim ? (
+            <>
+              {/* Result Header */}
+              <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-5">
+                <div className="flex min-w-0 items-center gap-2 text-xs">
+                  <span className="shrink-0 font-medium text-zinc-200">
+                    {MODE_LABEL[activeSim.mode]}
+                  </span>
+                  <span className="text-zinc-600" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="shrink-0 tabular-nums text-zinc-500">
+                    {formatShortDateTime(activeSim.createdAt)}
+                  </span>
+                  {activeOriginSim && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 truncate px-2 text-xs text-zinc-400"
+                      onClick={() => {
+                        setActiveSimId(activeOriginSim.id);
+                        setScene("live");
+                        setLivePath("reply");
+                      }}
+                    >
+                      <span>来自「想怎么回」</span>
+                      <span className="tabular-nums">
+                        {formatShortTime(activeOriginSim.createdAt)}
+                      </span>
+                    </Button>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  {refsSummary && (
+                    <span
+                      tabIndex={0}
+                      title={refsSummary}
+                      aria-label={refsSummary}
+                      className="inline-flex size-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.04] hover:text-zinc-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                    >
+                      <Info className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </span>
+                  )}
+                  <ActionMenu
+                    label="结果操作"
+                    items={[
+                      {
+                        key: "fill-back",
+                        label: "填回输入框",
+                        icon: RotateCcw,
+                        disabled: running,
+                        onSelect: () => handleFillBack(activeSim),
+                      },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              {/* Result Scroll Area */}
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+                <div className="max-w-[760px] space-y-8">
+                  {activeSim.outputJson.mode === "coach" && (
+                    <CoachResult
+                      output={activeSim.outputJson}
+                      copiedKey={copiedKey}
+                      onCopy={handleCopyMessages}
+                      onTestDraft={handleTestCoachOption}
+                    />
+                  )}
+                  {activeSim.outputJson.mode === "sandbox" && (
+                    <SandboxResult
+                      output={activeSim.outputJson}
+                      copiedKey={copiedKey}
+                      onCopy={handleCopyMessages}
+                      onRetestRewrite={handleRetestRewrite}
+                    />
+                  )}
+                  {activeSim.outputJson.mode === "postmortem" && (
+                    <PostmortemResult
+                      key={activeSim.id}
+                      contactId={contact.id}
+                      output={activeSim.outputJson}
+                      lessons={lessons}
+                      copiedKey={copiedKey}
+                      onCopy={handleCopyMessages}
+                      onRefresh={onRefresh}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Feedback Strip */}
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5">
+                <div className="flex min-w-0 items-center gap-2 text-xs">
+                  <span className="shrink-0 text-zinc-500">
+                    {FEEDBACK_PREFIX_BY_MODE[activeSim.mode]}
+                  </span>
+                  {feedbackError && (
+                    <span className="truncate text-rose-300">{feedbackError}</span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {getFeedbackOptions(activeSim.mode).map((item) => {
+                    const selected = activeSim.userFeedback === item.value;
+                    return (
+                      <button
+                        key={item.value}
+                        type="button"
+                        disabled={savingFeedback}
+                        aria-pressed={selected}
+                        onClick={() => void handleFeedback(activeSim, item.value)}
+                        className={cn(
+                          "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50",
+                          selected
+                            ? "bg-white/[0.08] text-zinc-100"
+                            : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "size-1.5 rounded-full",
+                            selected ? item.dotClass : "bg-zinc-600"
+                          )}
+                        />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+              {scene === "review" ? (
+                <>
+                  <ScanSearch
+                    className="size-5 text-zinc-600"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <div className="max-w-xs space-y-1.5">
+                    <p className="text-sm font-medium text-zinc-300">对话复盘</p>
+                    <p className="text-xs leading-relaxed text-zinc-500">
+                      找出情绪拐点，一键把经验存进记忆。
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <MessageSquareText
+                    className="size-5 text-zinc-600"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <div className="max-w-xs space-y-1.5">
+                    <p className="text-sm font-medium text-zinc-300">实战参谋</p>
+                    <p className="text-xs leading-relaxed text-zinc-500">
+                      「帮我想怎么回」贴入对方消息出 3 档回法；「测测草稿」发前看对方可能的反应。
+                    </p>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </section>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-xl border border-white/10 bg-[#0b0d12] p-4 text-xs">
-          <div className="font-semibold text-indigo-300">值得沉淀的复盘结论</div>
-          <ul className="mt-2 space-y-1 text-zinc-300">
-            {output.extractedTakeaways.map((t, i) => (
-              <li key={i}>• {t}</li>
-            ))}
-          </ul>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-[#0b0d12] p-4 text-xs">
-          <div className="font-semibold text-emerald-300">下一步修复/破冰建议</div>
-          <p className="mt-2 leading-relaxed text-zinc-300">{output.nextStepAdvice}</p>
-        </div>
-      </div>
+      {/* History Drawer */}
+      <HistoryDrawer
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        simulations={allSims}
+        activeSimId={activeSim?.id ?? null}
+        onSelect={handleSelectHistory}
+      />
     </div>
   );
 }

@@ -3,15 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
-  AlertTriangle,
   ArrowDown,
   Bookmark,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   ExternalLink,
   EyeOff,
+  FilePlus2,
   Heart,
   Link2,
   Loader2,
@@ -24,7 +25,6 @@ import {
   ScanEye,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   ThumbsUp,
   Trash2,
   Undo2,
@@ -758,7 +758,7 @@ export function SocialCollectorPanel({
         if (!res.ok) {
           throw new Error(
             data.error ||
-              (isSelf ? "生成画像融合建议失败" : "生成冷启动画像失败")
+              (isSelf ? "生成画像融合建议失败" : "生成待验证印象失败")
           );
         }
         const updatedSnap: SocialSnapshotRecord =
@@ -816,7 +816,7 @@ export function SocialCollectorPanel({
             ? err.message
             : isSelf
               ? "生成画像融合建议失败"
-              : "生成冷启动画像失败";
+              : "生成待验证印象失败";
         const isConfigError =
           msg.includes("DEEPSEEK_API_KEY") ||
           msg.includes("API Key") ||
@@ -1390,8 +1390,8 @@ export function SocialCollectorPanel({
         : `将基于 ${parts.join(" + ")} 生成融合建议`;
     }
     return totalItems > 0
-      ? `将基于 ${parts.join(" + ")} 生成（共 ${totalItems} 条内容${deepDiveSuffix}），全部标记为低置信度待验证`
-      : `将基于 ${parts.join(" + ")} 生成，全部标记为低置信度待验证`;
+      ? `将基于 ${parts.join(" + ")} 生成（共 ${totalItems} 条内容${deepDiveSuffix}），全部标记为待验证印象`
+      : `将基于 ${parts.join(" + ")} 生成，全部标记为待验证印象`;
   }, [previewSnapshot, includeSections, excludedItemIds, supplementaryNote, isSelf]);
 
   const canSubmitBuild = useMemo(() => {
@@ -1440,7 +1440,7 @@ export function SocialCollectorPanel({
       {job && RUNNING_STATUSES.has(job.status) ? (
         <div className="space-y-3 motion-safe:animate-fade-up">
           {/* Collapsed single-line target bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0b0d12] px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
               <PlatformBadge platform={job.platform} />
               <span
@@ -1468,9 +1468,9 @@ export function SocialCollectorPanel({
                   type="button"
                   disabled={actionPending === "cancel"}
                   onClick={() => handleJobAction("cancel")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-zinc-400 transition hover:border-rose-400/40 hover:text-rose-200 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-line px-2.5 py-1 text-[11px] text-zinc-400 transition-colors hover:border-rose-400/40 hover:text-rose-200 disabled:opacity-50"
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3 w-3" strokeWidth={1.75} />
                   取消
                 </button>
               )}
@@ -1495,20 +1495,23 @@ export function SocialCollectorPanel({
                 <div
                   role="status"
                   aria-live="polite"
-                  className="rounded-xl border border-amber-500/30 border-l-2 border-l-amber-400 bg-amber-500/[0.08] p-4 text-xs motion-safe:animate-fade-up"
+                  className="rounded-lg border border-line bg-surface p-4 text-xs motion-safe:animate-fade-up"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex items-start gap-3">
-                      <div className="relative mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-300">
-                        <span className="absolute inline-flex h-8 w-8 rounded-lg bg-amber-400/25 opacity-75 motion-safe:animate-ping" />
-                        <WaitIcon className="relative h-4 w-4" />
+                      <div className="relative mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-zinc-300">
+                        <WaitIcon className="h-4 w-4" strokeWidth={1.75} />
+                        <span
+                          className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-amber-400"
+                          aria-hidden="true"
+                        />
                       </div>
                       <div className="space-y-1.5">
-                        <div className="font-semibold text-amber-100">
+                        <div className="font-medium text-zinc-100">
                           {waitMeta.title}
                         </div>
                         {job.waitMessage && (
-                          <p className="text-[11px] leading-relaxed text-amber-200/90">
+                          <p className="text-[11px] leading-relaxed text-zinc-400">
                             {job.waitMessage}
                           </p>
                         )}
@@ -1521,14 +1524,15 @@ export function SocialCollectorPanel({
                     </div>
                     <div
                       aria-hidden="true"
-                      className="shrink-0 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] tabular-nums text-amber-200"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[11px] tabular-nums text-zinc-300"
                     >
+                      <span className="size-1.5 rounded-full bg-amber-400" aria-hidden="true" />
                       已等待 {formatDuration(waitedMs)}
                     </div>
                   </div>
 
                   {waitedTooLong && (
-                    <div className="mt-3 rounded-lg border border-amber-500/25 bg-[#0b0d12]/60 px-3 py-1.5 text-[11px] text-amber-200/85">
+                    <div className="mt-3 rounded-md border border-line bg-surface-2/60 px-3 py-1.5 text-[11px] text-zinc-300">
                       已等待超过 5 分钟，任务仍保持活跃不会自动超时中止；如果该页面无法继续，也可以直接点击「直接采集当前页面」。
                     </div>
                   )}
@@ -1538,12 +1542,12 @@ export function SocialCollectorPanel({
                       type="button"
                       disabled={Boolean(actionPending)}
                       onClick={() => handleJobAction("resume")}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-indigo-400 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-canvas transition-colors hover:bg-accent-strong disabled:opacity-50"
                     >
                       {actionPending === "resume" ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
                       ) : (
-                        <Check className="h-3.5 w-3.5" />
+                        <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
                       )}
                       我已完成，继续采集
                     </button>
@@ -1551,10 +1555,10 @@ export function SocialCollectorPanel({
                       type="button"
                       disabled={Boolean(actionPending)}
                       onClick={() => handleJobAction("capture_current")}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-white/[0.04] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.08] disabled:opacity-50"
                     >
                       {actionPending === "capture_current" && (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
                       )}
                       直接采集当前页面
                     </button>
@@ -1562,7 +1566,7 @@ export function SocialCollectorPanel({
                       type="button"
                       disabled={Boolean(actionPending)}
                       onClick={() => handleJobAction("cancel")}
-                      className="ml-auto rounded-xl px-3 py-2 text-xs text-zinc-400 transition hover:text-rose-300 disabled:opacity-50"
+                      className="ml-auto rounded-md px-3 py-2 text-xs text-zinc-400 transition hover:text-rose-300 disabled:opacity-50"
                     >
                       取消任务
                     </button>
@@ -1589,24 +1593,24 @@ export function SocialCollectorPanel({
 
               return (
                 <div
-                  className={`relative overflow-hidden rounded-xl border px-3.5 py-2.5 text-xs ${
+                  className={`relative overflow-hidden rounded-lg border px-3.5 py-2.5 text-xs ${
                     isDeepDive
-                      ? "border-violet-400/30 bg-violet-500/[0.08] text-violet-100"
-                      : "border-indigo-400/20 bg-indigo-500/[0.06] text-indigo-100"
+                      ? "border-accent/35 bg-accent/[0.08] text-accent-strong"
+                      : "border-accent/25 bg-accent/[0.05] text-zinc-200"
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       {isDeepDive ? (
-                        <ScanEye className="h-3.5 w-3.5 shrink-0 text-violet-300 motion-safe:animate-pulse" />
+                        <ScanEye className="h-3.5 w-3.5 shrink-0 text-accent motion-safe:animate-pulse" strokeWidth={1.75} />
                       ) : (
-                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 text-accent motion-safe:animate-spin" strokeWidth={1.75} />
                       )}
                       <span className="truncate">
                         {getPhaseLabel(job.phase, job.platform)}
                       </span>
                       {isDeepDive && mp && mp.total > 0 && (
-                        <span className="shrink-0 tabular-nums text-violet-200/90">
+                        <span className="shrink-0 tabular-nums text-accent-strong/90">
                           （{mp.captured}/{mp.total} 条
                           {mp.framesCaptured > 0
                             ? ` · 已抓 ${mp.framesCaptured} 帧`
@@ -1618,7 +1622,7 @@ export function SocialCollectorPanel({
 
                     <div className="flex shrink-0 items-center gap-2">
                       {isDeepDive && mp?.currentItemTitle && (
-                        <span className="hidden max-w-[240px] truncate text-[11px] text-violet-200/75 md:inline">
+                        <span className="hidden max-w-[240px] truncate text-[11px] text-accent-strong/75 md:inline">
                           {mp.currentItemTitle}
                         </span>
                       )}
@@ -1632,7 +1636,7 @@ export function SocialCollectorPanel({
                           type="button"
                           disabled={actionPending === "skip_deep_dive"}
                           onClick={() => handleJobAction("skip_deep_dive")}
-                          className="rounded-lg border border-violet-300/35 bg-violet-500/15 px-2.5 py-1 text-[11px] font-medium text-violet-100 transition hover:bg-violet-500/25 disabled:opacity-50"
+                          className="rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 text-[11px] font-medium text-accent-strong transition-colors hover:bg-accent/25 disabled:opacity-50"
                         >
                           {actionPending === "skip_deep_dive"
                             ? "正在跳过…"
@@ -1651,7 +1655,7 @@ export function SocialCollectorPanel({
                       className="absolute inset-x-0 bottom-0 h-[2px] bg-white/[0.06]"
                     >
                       <div
-                        className={`h-full bg-violet-400 motion-safe:transition-[width] duration-500 ${
+                        className={`h-full bg-accent motion-safe:transition-[width] duration-500 ${
                           progressPct === null
                             ? "w-1/3 motion-safe:animate-pulse"
                             : ""
@@ -1673,10 +1677,10 @@ export function SocialCollectorPanel({
           {(actionError || startError) && (
             <div
               role="alert"
-              className="flex items-start justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
+              className="flex items-start justify-between gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-xs text-zinc-200"
             >
               <div className="flex items-start gap-2">
-                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-rose-400" aria-hidden="true" />
                 <span>{actionError || startError?.message}</span>
               </div>
               <button
@@ -1686,20 +1690,20 @@ export function SocialCollectorPanel({
                   setStartError(null);
                 }}
                 aria-label="关闭错误提示"
-                className="shrink-0 rounded p-0.5 text-rose-300/80 transition hover:bg-rose-500/20 hover:text-rose-100"
+                className="shrink-0 rounded p-0.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
               </button>
             </div>
           )}
 
           {/* Collapsible real-time log stream */}
           {job.logs.length > 0 && (
-            <details className="rounded-xl border border-white/8 bg-[#0b0d12]/70 px-3 py-2 text-[11px]">
-              <summary className="cursor-pointer select-none font-medium text-zinc-400 hover:text-zinc-200">
+            <details className="rounded-lg border border-line bg-surface-2/70 px-3 py-2 text-[11px]">
+              <summary className="cursor-pointer select-none font-medium tabular-nums text-zinc-400 hover:text-zinc-200">
                 实时采集日志（{job.logs.length} 条）
               </summary>
-              <div className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t border-white/8 pt-2 font-mono text-[10px]">
+              <div className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t border-line pt-2 font-mono text-[10px]">
                 {job.logs.map((entry, idx) => (
                   <div
                     key={`${entry.ts}-${idx}`}
@@ -1711,7 +1715,7 @@ export function SocialCollectorPanel({
                           : "text-zinc-400"
                     }
                   >
-                    <span className="mr-2 text-zinc-600">
+                    <span className="mr-2 tabular-nums text-zinc-600">
                       {new Date(entry.ts).toLocaleTimeString("zh-CN", {
                         hour12: false,
                       })}
@@ -1730,29 +1734,30 @@ export function SocialCollectorPanel({
           {builtResult && !previewExpanded && (
             <div className="space-y-3">
               <div
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
                   isSelf
-                    ? "border-indigo-400/30 bg-indigo-500/12 text-indigo-100"
+                    ? "border-accent/35 bg-accent/10 text-accent-strong"
                     : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
                 }`}
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <CheckCircle2
+                    strokeWidth={1.75}
                     className={`h-4 w-4 shrink-0 ${
-                      isSelf ? "text-indigo-300" : "text-emerald-400"
+                      isSelf ? "text-accent" : "text-emerald-400"
                     }`}
                   />
-                  <span className="font-medium">
+                  <span className="font-medium tabular-nums">
                     {isSelf
                       ? `已生成 ${builtResult.selfFusionCount ?? 0} 条画像融合建议`
-                      : `已生成 ${builtResult.createdTraitIds.length} 条待验证假设`}
+                      : `已生成 ${builtResult.createdTraitIds.length} 条待验证印象`}
                   </span>
                   {(() => {
                     const brief = formatSnapshotBrief(previewSnapshot);
                     return brief ? (
                       <span
                         className={`text-[11px] ${
-                          isSelf ? "text-indigo-200/80" : "text-emerald-300/80"
+                          isSelf ? "text-accent-strong/80" : "text-emerald-300/80"
                         }`}
                       >
                         · {brief}
@@ -1763,13 +1768,13 @@ export function SocialCollectorPanel({
                     <button
                       type="button"
                       onClick={onScrollToHypotheses}
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
                         isSelf
-                          ? "bg-indigo-500/25 text-indigo-100 hover:bg-indigo-500/35"
+                          ? "bg-accent/20 text-accent-strong hover:bg-accent/30"
                           : "bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"
                       }`}
                     >
-                      {isSelf ? "去审阅" : "查看"} <ArrowDown className="h-3 w-3" />
+                      {isSelf ? "去审阅" : "查看"} <ArrowDown className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   )}
                 </div>
@@ -1777,17 +1782,17 @@ export function SocialCollectorPanel({
                   <button
                     type="button"
                     onClick={() => setPreviewExpanded(true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b0d12]/60 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-white/[0.06]"
+                    className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2/60 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-white/[0.06]"
                   >
-                    展开采集快照
-                    <ChevronDown className="h-3 w-3" />
+                    展开采集记录
+                    <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
                   </button>
                   <button
                     type="button"
                     onClick={resetToIdle}
-                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/30 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
+                    className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-2.5 py-1 text-[11px] font-medium text-accent-strong hover:bg-accent/20"
                   >
-                    <Link2 className="h-3 w-3" />
+                    <Link2 className="h-3 w-3" strokeWidth={1.75} />
                     再采集一个主页
                   </button>
                 </div>
@@ -1804,12 +1809,12 @@ export function SocialCollectorPanel({
 
           {/* Expanded Snapshot Preview */}
           {previewExpanded && (
-            <div className="space-y-4 rounded-xl border border-white/10 bg-[#0b0d12]/70 p-4">
+            <div className="space-y-4 rounded-lg border border-line bg-surface-2/60 p-4">
               {/* Account Header */}
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex min-w-0 flex-1 items-start gap-3">
-                  {/* First-char gradient avatar (no remote hotlink images) */}
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/40 to-amber-500/30 text-lg font-bold text-white ring-1 ring-white/15">
+                  {/* First-char avatar (no remote hotlink images) */}
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-line-strong bg-surface text-lg font-medium text-zinc-200">
                     {(() => {
                       const displayName = (
                         previewSnapshot.profile.nickname ||
@@ -1834,7 +1839,7 @@ export function SocialCollectorPanel({
                         </span>
                       )}
                       {previewSnapshot.profile.verifiedText && (
-                        <span className="rounded border border-indigo-400/25 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                        <span className="rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent-strong">
                           {previewSnapshot.profile.verifiedText}
                         </span>
                       )}
@@ -1857,7 +1862,7 @@ export function SocialCollectorPanel({
                           <button
                             type="button"
                             onClick={() => setBioExpanded((v) => !v)}
-                            className="mt-0.5 text-[11px] text-indigo-300 hover:text-indigo-200"
+                            className="mt-0.5 text-[11px] text-accent hover:text-accent-strong"
                           >
                             {bioExpanded ? "收起简介" : "展开全文"}
                           </button>
@@ -1890,13 +1895,13 @@ export function SocialCollectorPanel({
                       }
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] text-zinc-300 transition hover:border-indigo-400/40 hover:text-white"
+                      className="inline-flex items-center gap-1 rounded-md border border-line bg-white/[0.03] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-accent/45 hover:text-white"
                     >
                       打开原主页
-                      <ExternalLink className="h-3 w-3" />
+                      <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
                     </a>
                   )}
-                  <span>
+                  <span className="tabular-nums">
                     采集于 {formatRelativeTime(previewSnapshot.createdAt)}
                   </span>
                 </div>
@@ -1909,7 +1914,7 @@ export function SocialCollectorPanel({
                 previewSnapshot.profile.nickname.trim() !==
                   contactObj.nickname.trim() &&
                 !dismissedNicknameSnapIds.has(previewSnapshot.id) && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-400/25 bg-indigo-500/[0.08] px-3 py-2 text-xs text-indigo-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/30 bg-accent/[0.06] px-3 py-2 text-xs text-zinc-200">
                     <span>
                       联系人名称是「{contactObj.nickname}」，改为「
                       <span className="font-semibold text-white">
@@ -1926,7 +1931,7 @@ export function SocialCollectorPanel({
                             previewSnapshot.profile.nickname!.trim()
                           )
                         }
-                        className="rounded-lg bg-indigo-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+                        className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-medium text-canvas hover:bg-accent-strong disabled:opacity-50"
                       >
                         {nicknameUpdating ? "更新中…" : "使用"}
                       </button>
@@ -1939,7 +1944,7 @@ export function SocialCollectorPanel({
                             return next;
                           })
                         }
-                        className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+                        className="rounded-md border border-line px-2.5 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
                       >
                         忽略
                       </button>
@@ -1953,7 +1958,7 @@ export function SocialCollectorPanel({
                   {previewSnapshot.profile.stats.map((st, idx) => (
                     <div
                       key={`${st.label}-${idx}`}
-                      className="rounded-xl border border-white/8 bg-[#12151e] px-3 py-1.5"
+                      className="rounded-md border border-line bg-surface px-3 py-1.5"
                     >
                       <div className="text-[10px] text-zinc-500">{st.label}</div>
                       <div className="text-xs font-semibold tabular-nums text-zinc-100">
@@ -1985,8 +1990,8 @@ export function SocialCollectorPanel({
                   );
                 if (warningSections.length === 0) return null;
                 return (
-                  <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3 py-2 text-[11px] text-amber-200">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <div className="flex items-start gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] text-zinc-300">
+                    <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
                     <span>
                       部分板块没读到：
                       {warningSections
@@ -1999,7 +2004,7 @@ export function SocialCollectorPanel({
                             }）`
                         )
                         .join("、")}
-                      ，可重新采集或先基于已读取内容建档。
+                      ，可重新采集或先基于已读取内容整理印象。
                     </span>
                   </div>
                 );
@@ -2008,7 +2013,7 @@ export function SocialCollectorPanel({
               {/* Section Tabs & Controls (locked while building) */}
               <fieldset disabled={building} className="min-w-0 space-y-4">
               <div className="space-y-3">
-                <div className="flex flex-nowrap gap-2 overflow-x-auto border-b border-white/10 pb-2.5">
+                <div className="flex flex-nowrap gap-2 overflow-x-auto border-b border-line pb-2.5">
                   {getVisibleSectionKeys(previewSnapshot.platform).map((key) => {
                     const sec = previewSnapshot.sections[key];
                     const label =
@@ -2024,10 +2029,10 @@ export function SocialCollectorPanel({
                     return (
                       <div
                         key={key}
-                        className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition ${
+                        className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
                           active
-                            ? "border-indigo-400/50 bg-indigo-500/15 text-white"
-                            : "border-white/10 bg-[#12151e] text-zinc-400 hover:text-zinc-200"
+                            ? "border-accent/50 bg-accent/15 text-zinc-100"
+                            : "border-line bg-surface text-zinc-400 hover:text-zinc-200"
                         }`}
                       >
                         {allowInclude && (
@@ -2040,9 +2045,9 @@ export function SocialCollectorPanel({
                                 [key]: e.target.checked,
                               }))
                             }
-                            aria-label={`纳入${label}参与建档`}
-                            title="勾选后纳入冷启动画像生成"
-                            className="h-3.5 w-3.5 cursor-pointer rounded border-white/25 bg-[#0b0d12] accent-amber-400 disabled:cursor-not-allowed"
+                            aria-label={`纳入${label}参与整理印象`}
+                            title="勾选后纳入待验证印象生成"
+                            className="h-3.5 w-3.5 cursor-pointer rounded border-line-strong bg-surface-2 accent-accent disabled:cursor-not-allowed"
                           />
                         )}
                         <button
@@ -2054,7 +2059,7 @@ export function SocialCollectorPanel({
                           className="flex items-center gap-1.5"
                         >
                           {key === "recommends" && (
-                            <ThumbsUp className="h-3 w-3 shrink-0 text-indigo-300" />
+                            <ThumbsUp className="h-3 w-3 shrink-0 text-accent" strokeWidth={1.75} />
                           )}
                           <span className="font-medium">{label}</span>
                           <span className="tabular-nums text-[11px] opacity-75">
@@ -2110,23 +2115,23 @@ export function SocialCollectorPanel({
                   return (
                     <div className="space-y-3">
                       <div
-                        className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-[11px] ${
+                        className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-[11px] ${
                           isRecommend
-                            ? "border-indigo-400/35 bg-indigo-500/15 text-indigo-200"
+                            ? "border-accent/35 bg-accent/12 text-accent-strong"
                             : isPref
-                              ? "border-indigo-400/20 bg-indigo-500/[0.07] text-indigo-200"
-                              : "border-white/8 bg-white/[0.025] text-zinc-400"
+                              ? "border-accent/25 bg-accent/[0.06] text-accent-strong"
+                              : "border-line bg-white/[0.025] text-zinc-400"
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           {isRecommend ? (
-                            <ThumbsUp className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                            <ThumbsUp className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
                           ) : safeActiveTab === "likes" ? (
-                            <Heart className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                            <Heart className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
                           ) : safeActiveTab === "favorites" ? (
-                            <Bookmark className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                            <Bookmark className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
                           ) : (
-                            <Megaphone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                            <Megaphone className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.75} />
                           )}
                           <span>
                             {isRecommend
@@ -2141,41 +2146,41 @@ export function SocialCollectorPanel({
                             type="button"
                             aria-pressed={onlyDeepDive}
                             onClick={() => setOnlyDeepDive((v) => !v)}
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium tabular-nums transition-colors ${
                               onlyDeepDive
-                                ? "border-violet-400/45 bg-violet-500/22 text-violet-100"
-                                : "border-violet-400/25 bg-violet-500/10 text-violet-200 hover:bg-violet-500/18"
+                                ? "border-accent/50 bg-accent/20 text-accent-strong"
+                                : "border-accent/30 bg-accent/10 text-accent hover:bg-accent/15"
                             }`}
                           >
-                            <ScanEye className="h-2.5 w-2.5 text-violet-300" />
+                            <ScanEye className="h-2.5 w-2.5 text-accent" strokeWidth={1.75} />
                             仅看深挖 ({deepDiveInSection})
                           </button>
                         )}
                       </div>
 
                       {sectionExcludedFromBuild && (
-                        <div className="flex items-center gap-2 rounded-lg border border-dashed border-white/15 bg-white/[0.02] px-3 py-1.5 text-[11px] text-zinc-400">
-                          <EyeOff className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                          <span>此板块未纳入本次建档</span>
+                        <div className="flex items-center gap-2 rounded-md border border-dashed border-line-strong bg-white/[0.02] px-3 py-1.5 text-[11px] text-zinc-400">
+                          <EyeOff className="h-3.5 w-3.5 shrink-0 text-zinc-500" strokeWidth={1.75} />
+                          <span>此板块未纳入本次整理印象</span>
                         </div>
                       )}
 
                       {sec.items.length === 0 ? (
                         <div
-                          className={`flex flex-col items-center justify-center rounded-xl border px-4 py-8 text-center text-xs text-zinc-400 ${
+                          className={`flex flex-col items-center justify-center rounded-lg border px-4 py-8 text-center text-xs text-zinc-400 ${
                             sec.status === "private"
-                              ? "border-white/10 bg-white/[0.03]"
-                              : "border-dashed border-white/10"
+                              ? "border-line bg-white/[0.03]"
+                              : "border-dashed border-line"
                           }`}
                         >
                           {sec.status === "private" ? (
-                            <Lock className="mb-2 h-5 w-5 text-zinc-400" />
+                            <Lock className="mb-2 h-5 w-5 text-zinc-400" strokeWidth={1.75} />
                           ) : sec.status === "login_required" ? (
-                            <Lock className="mb-2 h-5 w-5 text-amber-400/80" />
+                            <Lock className="mb-2 h-5 w-5 text-amber-400/80" strokeWidth={1.75} />
                           ) : sec.status === "failed" ? (
-                            <XCircle className="mb-2 h-5 w-5 text-rose-400/80" />
+                            <XCircle className="mb-2 h-5 w-5 text-rose-400/80" strokeWidth={1.75} />
                           ) : (
-                            <AlertCircle className="mb-2 h-5 w-5 text-zinc-500" />
+                            <AlertCircle className="mb-2 h-5 w-5 text-zinc-500" strokeWidth={1.75} />
                           )}
                           <div className="font-medium text-zinc-300">
                             {sec.status === "private"
@@ -2195,7 +2200,7 @@ export function SocialCollectorPanel({
                           </div>
                           {sec.status === "private" ? (
                             <p className="mt-1 max-w-md text-[11px] text-zinc-500">
-                              这属于对方的正常隐私设置，不是采集错误，不影响其他板块建档。
+                              这属于对方的正常隐私设置，不是采集错误，不影响其他板块整理印象。
                             </p>
                           ) : (
                             sec.statusMessage && (
@@ -2231,12 +2236,12 @@ export function SocialCollectorPanel({
                               return (
                                 <div
                                   key={item.id}
-                                  className={`group relative flex flex-col justify-between gap-2 rounded-xl border p-3 text-xs transition ${
+                                  className={`group relative flex flex-col justify-between gap-2 rounded-lg border p-3 text-xs transition-colors ${
                                     excluded
-                                      ? "border-dashed border-white/10 bg-white/[0.01]"
+                                      ? "border-dashed border-line bg-white/[0.01]"
                                       : isDeepDiveItem
-                                        ? "border-violet-400/35 bg-violet-500/[0.04] hover:border-violet-400/50"
-                                        : "border-white/10 bg-[#12151e] hover:border-white/20"
+                                        ? "border-accent/35 bg-accent/[0.04] hover:border-accent/55"
+                                        : "border-line bg-surface hover:border-line-strong"
                                   }`}
                                 >
                                   <button
@@ -2244,23 +2249,23 @@ export function SocialCollectorPanel({
                                     onClick={() => toggleExcludeItem(item.id)}
                                     title={
                                       excluded
-                                        ? "恢复纳入建档"
+                                        ? "恢复纳入整理印象"
                                         : "剔除此条噪声内容"
                                     }
                                     className={`absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] transition ${
                                       excluded
                                         ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-200 opacity-100 hover:bg-emerald-500/25"
-                                        : "border-white/10 bg-[#0b0d12]/90 text-zinc-400 opacity-100 hover:border-rose-400/40 hover:text-rose-200 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                                        : "border-line bg-surface-2/90 text-zinc-400 opacity-100 hover:border-rose-400/40 hover:text-rose-200 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
                                     }`}
                                   >
                                     {excluded ? (
                                       <>
-                                        <Undo2 className="h-2.5 w-2.5" />
+                                        <Undo2 className="h-2.5 w-2.5" strokeWidth={1.75} />
                                         <span>恢复</span>
                                       </>
                                     ) : (
                                       <>
-                                        <Trash2 className="h-2.5 w-2.5" />
+                                        <Trash2 className="h-2.5 w-2.5" strokeWidth={1.75} />
                                         <span>剔除</span>
                                       </>
                                     )}
@@ -2342,7 +2347,7 @@ export function SocialCollectorPanel({
 
                                   {excluded && isDeepDiveItem && (
                                     <div className="text-[10px] text-zinc-500">
-                                      已剔除：不参与建档，也不会送去视觉分析
+                                      已剔除：不参与整理印象，也不会送去视觉分析
                                     </div>
                                   )}
 
@@ -2362,7 +2367,7 @@ export function SocialCollectorPanel({
                                       )}
                                       {item.likesText && (
                                         <span className="inline-flex items-center gap-0.5 tabular-nums">
-                                          <Heart className="h-2.5 w-2.5" />
+                                          <Heart className="h-2.5 w-2.5" strokeWidth={1.75} />
                                           {item.likesText}
                                         </span>
                                       )}
@@ -2372,11 +2377,11 @@ export function SocialCollectorPanel({
                                         href={item.url}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="text-zinc-500 hover:text-indigo-300"
+                                        className="text-zinc-500 hover:text-accent"
                                         title="查看原内容"
                                         aria-label="查看原内容"
                                       >
-                                        <ExternalLink className="h-3 w-3" />
+                                        <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
                                       </a>
                                     )}
                                   </div>
@@ -2395,17 +2400,23 @@ export function SocialCollectorPanel({
                                     [safeActiveTab]: !prev[safeActiveTab],
                                   }))
                                 }
-                                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[11px] text-zinc-300 transition hover:bg-white/[0.07]"
+                                className="inline-flex items-center gap-1 rounded-md border border-line bg-white/[0.03] px-3 py-1.5 text-[11px] tabular-nums text-zinc-300 transition-colors hover:bg-white/[0.07]"
                               >
                                 {showAll ? (
                                   <>
-                                    <ChevronUp className="h-3.5 w-3.5" />
+                                    <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
                                     收起列表
                                   </>
                                 ) : (
                                   <>
-                                    <ChevronDown className="h-3.5 w-3.5" />
-                                    展开全部 {filteredItems.length} 条
+                                    <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                    <span>
+                                      展开全部{" "}
+                                      <span className="tabular-nums">
+                                        {filteredItems.length}
+                                      </span>{" "}
+                                      条
+                                    </span>
                                   </>
                                 )}
                               </button>
@@ -2420,10 +2431,10 @@ export function SocialCollectorPanel({
 
               {/* Building skeleton */}
               {building && (
-                <div className="space-y-2.5 rounded-xl border border-amber-500/20 bg-amber-500/[0.04] p-3.5">
-                  <div className="flex items-center gap-2 text-xs text-amber-200">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
-                    正在结合展示面与偏好信号提炼低置信度画像假设…
+                <div className="space-y-2.5 rounded-lg border border-line bg-surface p-3.5">
+                  <div className="flex items-center gap-2 text-xs text-zinc-300">
+                    <Loader2 className="h-3.5 w-3.5 text-accent motion-safe:animate-spin" strokeWidth={1.75} />
+                    正在结合展示面与偏好信号整理待验证印象…
                   </div>
                   <div className="grid gap-2 sm:grid-cols-3">
                     {[0, 1, 2].map((idx) => (
@@ -2440,31 +2451,22 @@ export function SocialCollectorPanel({
               {buildError && (
                 <div
                   role="alert"
-                  className={`flex flex-wrap items-start justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs ${
-                    buildErrorIsConfig
-                      ? "border-amber-500/35 bg-amber-500/[0.09] text-amber-100"
-                      : "border-rose-500/30 bg-rose-500/10 text-rose-200"
-                  }`}
+                  className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2.5 text-xs text-zinc-200"
                 >
                   <div className="flex min-w-0 flex-1 items-start gap-2">
-                    {buildErrorIsConfig ? (
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                    ) : (
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                    )}
+                    <span
+                      className={`mt-1.5 size-1.5 shrink-0 rounded-full ${
+                        buildErrorIsConfig ? "bg-amber-400" : "bg-rose-400"
+                      }`}
+                      aria-hidden="true"
+                    />
                     <div>
-                      <div className="font-medium">
+                      <div className="font-medium text-zinc-100">
                         {buildErrorIsConfig
                           ? "尚未配置 AI 模型密钥（采集内容已安全保存）"
-                          : "画像生成失败（采集内容已安全保存）"}
+                          : "待验证印象生成失败（采集内容已安全保存）"}
                       </div>
-                      <p
-                        className={`mt-0.5 leading-relaxed ${
-                          buildErrorIsConfig
-                            ? "text-amber-200/90"
-                            : "text-rose-200/90"
-                        }`}
-                      >
+                      <p className="mt-0.5 leading-relaxed text-zinc-400">
                         {buildError}
                       </p>
                     </div>
@@ -2473,16 +2475,17 @@ export function SocialCollectorPanel({
                     <button
                       type="button"
                       onClick={() => openSettings("deepseek")}
-                      className="shrink-0 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/30"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-line-strong bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.08]"
                     >
-                      去设置 →
+                      <span>去设置</span>
+                      <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   )}
                 </div>
               )}
 
               {/* Bottom Build Control Bar */}
-              <div className="space-y-3 border-t border-white/10 pt-3.5">
+              <div className="space-y-3 border-t border-line pt-3.5">
                 {!isSelf && (
                   <div className="flex flex-wrap items-center gap-3">
                     <div className="relative min-w-[220px] flex-1">
@@ -2492,7 +2495,7 @@ export function SocialCollectorPanel({
                         value={supplementaryNote}
                         onChange={(e) => setSupplementaryNote(e.target.value)}
                         placeholder="可选观察备注（最多 120 字），如：共同朋友提到她本人很慢热"
-                        className="w-full rounded-xl border border-white/10 bg-[#12151e] px-3 py-2 pr-14 text-xs text-zinc-100 placeholder-zinc-500 focus:border-amber-400/50 focus:outline-none"
+                        className="w-full rounded-md border border-line bg-surface px-3 py-2 pr-14 text-xs text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
                       />
                       <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] tabular-nums text-zinc-500">
                         {supplementaryNote.length}/120
@@ -2505,16 +2508,16 @@ export function SocialCollectorPanel({
                           type="checkbox"
                           checked={replaceExisting}
                           onChange={(e) => setReplaceExisting(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-white/25 bg-[#0b0d12] accent-amber-400"
+                          className="h-3.5 w-3.5 rounded border-line-strong bg-surface-2 accent-accent"
                         />
-                        <span>替换此快照之前生成的待验证假设</span>
+                        <span>替换此采集记录之前生成的待验证印象</span>
                       </label>
                     )}
                   </div>
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-[11px] text-zinc-400">
+                  <span className="text-[11px] tabular-nums text-zinc-400">
                     {buildSummaryText}
                   </span>
 
@@ -2528,7 +2531,7 @@ export function SocialCollectorPanel({
                           setPreviewSnapshot(null);
                         }
                       }}
-                      className="rounded-xl border border-white/10 px-3 py-2 text-xs text-zinc-400 transition hover:text-zinc-200 disabled:opacity-40"
+                      className="rounded-md border border-line px-3 py-2 text-xs text-zinc-400 transition-colors hover:text-zinc-200 disabled:opacity-40"
                     >
                       收起
                     </button>
@@ -2548,9 +2551,9 @@ export function SocialCollectorPanel({
                           100
                         );
                       }}
-                      className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-zinc-300 transition hover:bg-white/[0.08] disabled:opacity-40"
+                      className="inline-flex items-center gap-1 rounded-md border border-line bg-white/[0.03] px-3 py-2 text-xs text-zinc-300 transition-colors hover:bg-white/[0.08] disabled:opacity-40"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
+                      <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
                       重新采集
                     </button>
                     <button
@@ -2564,24 +2567,20 @@ export function SocialCollectorPanel({
                           replace: replaceExisting,
                         })
                       }
-                      className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold ring-1 transition disabled:opacity-40 ${
-                        isSelf
-                          ? "bg-indigo-500/20 text-indigo-100 ring-indigo-400/50 hover:bg-indigo-500/30"
-                          : "bg-amber-500/20 text-amber-200 ring-amber-400/50 hover:bg-amber-500/30"
-                      }`}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-accent px-4 py-2 text-xs font-medium text-canvas transition-colors hover:bg-accent-strong disabled:opacity-40"
                     >
                       {building ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
                       ) : (
-                        <Sparkles className="h-3.5 w-3.5" />
+                        <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                       )}
                       {building
                         ? isSelf
                           ? "生成融合建议中…"
-                          : "生成画像中…"
+                          : "生成印象中…"
                         : isSelf
                           ? "生成画像融合建议"
-                          : "一键建立冷启动画像"}
+                          : "生成待验证印象"}
                     </button>
                   </div>
                 </div>
@@ -2595,7 +2594,7 @@ export function SocialCollectorPanel({
         <div className="space-y-3">
           {/* Compact recap bar when snapshots exist */}
           {latestSnapshot && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#0b0d12]/65 px-3 py-2 text-[11px] text-zinc-400">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-2/60 px-3 py-2 text-[11px] text-zinc-400">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="text-zinc-500">上次采集：</span>
                 <PlatformBadge platform={latestSnapshot.platform} />
@@ -2604,7 +2603,7 @@ export function SocialCollectorPanel({
                     latestSnapshot.profile.handle ||
                     "未识别昵称"}
                 </span>
-                <span className="text-zinc-500">
+                <span className="tabular-nums text-zinc-500">
                   {formatRelativeTime(
                     latestSnapshot.updatedAt || latestSnapshot.createdAt
                   )}
@@ -2614,7 +2613,7 @@ export function SocialCollectorPanel({
                 <button
                   type="button"
                   onClick={() => loadSnapshotIntoPreview(latestSnapshot, true)}
-                  className="text-indigo-300 transition hover:text-indigo-200"
+                  className="text-accent transition-colors hover:text-accent-strong"
                 >
                   查看采集内容
                 </button>
@@ -2661,9 +2660,9 @@ export function SocialCollectorPanel({
                     setStartError(null);
                     textareaRef.current?.focus();
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/30 bg-indigo-500/12 px-2.5 py-1 text-[11px] font-medium text-indigo-200 transition hover:bg-indigo-500/22"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-accent/35 bg-accent/10 px-2.5 py-1 text-[11px] font-medium text-accent-strong transition-colors hover:bg-accent/20"
                 >
-                  <UserCircle2 className="h-3 w-3 text-indigo-300" />
+                  <UserCircle2 className="h-3 w-3 text-accent" strokeWidth={1.75} />
                   填入我的抖音主页（/user/self）
                 </button>
               </div>
@@ -2689,7 +2688,7 @@ export function SocialCollectorPanel({
                     ? "直接粘贴你自己的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始采集）…"
                     : "直接粘贴对方的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始采集）…"
                 }
-                className="w-full rounded-xl border border-white/10 bg-[#0b0d12] px-3.5 py-2.5 pr-9 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-400/50 focus:outline-none"
+                className="w-full rounded-md border border-line bg-surface-2 px-3.5 py-2.5 pr-9 text-sm text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
               />
               {inputText && (
                 <button
@@ -2704,7 +2703,7 @@ export function SocialCollectorPanel({
                   title="清空输入"
                   aria-label="清空输入"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </button>
               )}
             </div>
@@ -2713,7 +2712,7 @@ export function SocialCollectorPanel({
             {parseResult && (
               <div className="space-y-2">
                 {parseResult.parsed ? (
-                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#0b0d12]/80 px-3 py-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-surface-2/80 px-3 py-2 text-[11px]">
                     <PlatformBadge platform={parseResult.parsed.platform} />
                     <span
                       className="max-w-[340px] truncate font-mono text-zinc-300"
@@ -2723,18 +2722,18 @@ export function SocialCollectorPanel({
                     </span>
                     {parseResult.parsed.extractedFromShareText && (
                       <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                        <Check className="h-2.5 w-2.5" />
+                        <Check className="h-2.5 w-2.5" strokeWidth={1.75} />
                         已从分享文案中提取
                       </span>
                     )}
                     {parseResult.parsed.removedTrackingParamsCount > 0 && (
-                      <span className="rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                      <span className="rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[10px] tabular-nums text-zinc-400">
                         已清理 {parseResult.parsed.removedTrackingParamsCount}{" "}
                         个追踪参数
                       </span>
                     )}
                     {parseResult.parsed.isShortLink && (
-                      <span className="rounded-md bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                      <span className="rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-strong">
                         短链将在采集时自动跳转解析
                       </span>
                     )}
@@ -2746,8 +2745,8 @@ export function SocialCollectorPanel({
                   </div>
                 ) : (
                   parseResult.error && (
-                    <div className="flex items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-[11px] text-amber-200">
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    <div className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] text-zinc-300">
+                      <span className="size-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
                       <span>{parseResult.error}</span>
                     </div>
                   )
@@ -2756,7 +2755,7 @@ export function SocialCollectorPanel({
                 {/* Multi-URL switcher */}
                 {parseResult.candidates.length > 1 && (
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <span className="text-zinc-500">
+                    <span className="tabular-nums text-zinc-500">
                       检测到 {parseResult.candidates.length} 个链接：
                     </span>
                     {parseResult.candidates.map((cand, idx) => (
@@ -2764,10 +2763,10 @@ export function SocialCollectorPanel({
                         key={`${cand}-${idx}`}
                         type="button"
                         onClick={() => setSelectedIndex(idx)}
-                        className={`max-w-[220px] truncate rounded-lg border px-2 py-0.5 font-mono text-[10px] transition ${
+                        className={`max-w-[220px] truncate rounded-md border px-2 py-0.5 font-mono text-[10px] tabular-nums transition-colors ${
                           idx === parseResult.selectedIndex
-                            ? "border-indigo-400/50 bg-indigo-500/20 text-indigo-100"
-                            : "border-white/10 bg-white/[0.03] text-zinc-400 hover:text-zinc-200"
+                            ? "border-accent/50 bg-accent/15 text-accent-strong"
+                            : "border-line bg-white/[0.03] text-zinc-400 hover:text-zinc-200"
                         }`}
                         title={cand}
                       >
@@ -2779,8 +2778,8 @@ export function SocialCollectorPanel({
 
                 {/* Anti-mixup gentle warning */}
                 {mixupWarning && (
-                  <div className="flex items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-[11px] text-amber-200">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <div className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] text-zinc-300">
+                    <span className="size-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
                     <span>{mixupWarning}</span>
                   </div>
                 )}
@@ -2790,19 +2789,20 @@ export function SocialCollectorPanel({
 
           {/* Browser status fetch error banner (distinct from browser not installed) */}
           {!browser && browserStatusError && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.07] px-3.5 py-2.5 text-xs text-amber-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-xs text-zinc-200">
               <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                <span className="size-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
                 <span>浏览器状态获取失败，无法确认本机内建浏览器是否就绪。</span>
               </div>
               <button
                 type="button"
                 onClick={onRefreshBrowser}
                 disabled={browserChecking}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line-strong bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.08] disabled:opacity-50"
               >
                 <RefreshCw
-                  className={`h-3 w-3 ${browserChecking ? "animate-spin" : ""}`}
+                  className={`h-3 w-3 ${browserChecking ? "motion-safe:animate-spin" : ""}`}
+                  strokeWidth={1.75}
                 />
                 点此重试
               </button>
@@ -2811,18 +2811,18 @@ export function SocialCollectorPanel({
 
           {/* No browser guide state */}
           {isBrowserUnavailable && (
-            <div className="space-y-2.5 rounded-xl border border-amber-500/30 bg-amber-500/[0.08] p-4 text-xs text-amber-100">
+            <div className="space-y-2.5 rounded-lg border border-line bg-surface p-4 text-xs text-zinc-200">
               <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
                 <div className="space-y-1.5">
-                  <div className="font-semibold text-amber-100">
+                  <div className="font-medium text-zinc-100">
                     暂未检测到可用的本地浏览器内核
                   </div>
-                  <p className="text-[11px] leading-relaxed text-amber-200/90">
+                  <p className="text-[11px] leading-relaxed text-zinc-400">
                     内建浏览器采集会借用你本机已安装的 Chrome / Edge / Chromium
                     内核，并使用独立数据目录，不会读取或改动你的日常浏览器数据。
                   </p>
-                  <div className="rounded-lg border border-amber-500/20 bg-[#0b0d12]/70 p-2.5 text-[11px] leading-relaxed text-zinc-300">
+                  <div className="rounded-md border border-line bg-surface-2/60 p-2.5 text-[11px] leading-relaxed text-zinc-300">
                     <div>配置方法：</div>
                     <ol className="mt-1 list-inside list-decimal space-y-0.5">
                       <li>安装 Google Chrome 或 Microsoft Edge</li>
@@ -2831,33 +2831,35 @@ export function SocialCollectorPanel({
                     </ol>
                   </div>
                   {browser?.hint && (
-                    <p className="text-[10px] text-amber-300/80">{browser.hint}</p>
+                    <p className="text-[10px] text-zinc-400">{browser.hint}</p>
                   )}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 pl-6">
+              <div className="flex flex-wrap items-center gap-2 pl-4">
                 <button
                   type="button"
                   onClick={onRefreshBrowser}
                   disabled={browserChecking}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.08] disabled:opacity-50"
                 >
                   <RefreshCw
-                    className={`h-3 w-3 ${browserChecking ? "animate-spin" : ""}`}
+                    className={`h-3 w-3 ${browserChecking ? "motion-safe:animate-spin" : ""}`}
+                    strokeWidth={1.75}
                   />
                   重新检测
                 </button>
                 <button
                   type="button"
                   onClick={() => openSettings("browser")}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25"
+                  className="inline-flex items-center gap-0.5 rounded-md border border-line-strong bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.08]"
                 >
-                  去设置 →
+                  <span>去设置</span>
+                  <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
                 </button>
                 <button
                   type="button"
                   onClick={onSwitchToManual}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-white/[0.08]"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-line bg-transparent px-3 py-1.5 text-[11px] text-zinc-300 hover:bg-white/[0.06]"
                 >
                   改用文案 / 截图录入
                 </button>
@@ -2867,24 +2869,24 @@ export function SocialCollectorPanel({
 
           {/* Error Card */}
           {showErrorCard && (
-            <div className="space-y-2.5 rounded-xl border border-rose-500/30 bg-rose-500/[0.08] p-3.5 text-xs text-rose-100">
+            <div className="space-y-2.5 rounded-lg border border-line bg-surface p-3.5 text-xs text-zinc-200">
               <div className="flex items-start gap-2.5">
-                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-rose-400" aria-hidden="true" />
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="font-semibold text-rose-100">
+                  <div className="font-medium text-zinc-100">
                     {errorMeta.title}
                   </div>
-                  <p className="text-[11px] leading-relaxed text-rose-200/90">
+                  <p className="text-[11px] leading-relaxed text-zinc-400">
                     {errorMessage}
                   </p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 pl-6">
+              <div className="flex flex-wrap items-center gap-2 pl-4">
                 {errorMeta.canCloseAndRetry && (
                   <button
                     type="button"
                     onClick={handleCloseBrowserAndRetry}
-                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-rose-500"
+                    className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-transparent px-3 py-1.5 text-[11px] font-medium text-rose-300 transition-colors hover:bg-rose-500/10"
                   >
                     关闭内建浏览器并重试
                   </button>
@@ -2897,9 +2899,9 @@ export function SocialCollectorPanel({
                         inputText.trim() ? undefined : job?.inputUrl
                       )
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-400/35 bg-rose-500/15 px-3 py-1.5 text-[11px] font-medium text-rose-100 hover:bg-rose-500/25"
+                    className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.08]"
                   >
-                    <RotateCcw className="h-3 w-3" />
+                    <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
                     重试
                   </button>
                 )}
@@ -2926,7 +2928,7 @@ export function SocialCollectorPanel({
                         0
                       );
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-white/[0.08]"
+                    className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-white/[0.04] px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-white/[0.08]"
                   >
                     修改链接
                   </button>
@@ -2945,7 +2947,7 @@ export function SocialCollectorPanel({
                           onSelectContact?.(busyOtherContact.contactId);
                         }
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[11px] text-amber-100 hover:bg-amber-500/25"
+                      className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-surface-2 px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-white/[0.08]"
                     >
                       查看「{busyOtherContact.contactNickname}」
                     </button>
@@ -2991,27 +2993,27 @@ export function SocialCollectorPanel({
                     onClick={() =>
                       setSections((prev) => ({ ...prev, [key]: !prev[key] }))
                     }
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
                       disabled
-                        ? "cursor-not-allowed border-white/5 bg-white/[0.015] text-zinc-600 line-through"
+                        ? "cursor-not-allowed border-line bg-white/[0.015] text-zinc-600 line-through"
                         : checked
-                          ? "border-indigo-400/45 bg-indigo-500/15 font-medium text-indigo-100"
-                          : "border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
+                          ? "border-accent/45 bg-accent/15 font-medium text-accent-strong"
+                          : "border-line bg-white/[0.03] text-zinc-400 hover:border-line-strong hover:text-zinc-200"
                     }`}
                   >
                     <span
                       className={`flex h-3.5 w-3.5 items-center justify-center rounded border ${
                         disabled
-                          ? "border-white/10"
+                          ? "border-line"
                           : checked
-                            ? "border-indigo-400 bg-indigo-500 text-white"
-                            : "border-white/20 bg-transparent"
+                            ? "border-accent bg-accent text-canvas"
+                            : "border-line-strong bg-transparent"
                       }`}
                     >
-                      {checked && <Check className="h-2.5 w-2.5" />}
+                      {checked && <Check className="h-2.5 w-2.5" strokeWidth={2.25} />}
                     </span>
                     {isRecommends && (
-                      <ThumbsUp className="h-3 w-3 shrink-0 text-indigo-300" />
+                      <ThumbsUp className="h-3 w-3 shrink-0 text-accent" strokeWidth={1.75} />
                     )}
                     <span>{secMeta.label}</span>
                   </button>
@@ -3024,16 +3026,17 @@ export function SocialCollectorPanel({
                     type="checkbox"
                     checked={autoBuild}
                     onChange={(e) => toggleAutoBuild(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-white/20 bg-[#0b0d12] accent-indigo-400"
+                    className="h-3.5 w-3.5 rounded border-line-strong bg-surface-2 accent-accent"
                   />
-                  <span>采集后自动建档</span>
+                  <span>采集后自动整理印象</span>
                 </label>
               )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               {busyOtherContact && (
-                <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] text-zinc-300">
+                  <span className="size-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
                   <span>
                     内建浏览器正在为「{busyOtherContact.contactNickname}」采集
                   </span>
@@ -3066,12 +3069,12 @@ export function SocialCollectorPanel({
                   !parseResult?.parsed
                 }
                 onClick={() => handleStartCollect()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-2 text-xs font-medium text-white transition hover:bg-indigo-400 disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-md bg-accent px-4 py-2 text-xs font-medium text-canvas transition-colors hover:bg-accent-strong disabled:opacity-40"
               >
                 {starting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
                 ) : (
-                  <Link2 className="h-3.5 w-3.5" />
+                  <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                 )}
                 {starting ? "正在打开浏览器…" : "打开内建浏览器采集"}
               </button>
@@ -3080,7 +3083,7 @@ export function SocialCollectorPanel({
 
           {/* Privacy footnote */}
           <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-zinc-500">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500/70" />
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-zinc-500" strokeWidth={1.75} />
             <span>
               {isSelf
                 ? "只读取你主页公开可见（或当前登录账号可见）的内容，原始数据与登录态仅保存在本机。"
@@ -3094,7 +3097,7 @@ export function SocialCollectorPanel({
       {!onShowNicknameToast && localToast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2.5 rounded-xl border border-white/15 bg-[#181c28] px-4 py-2.5 text-xs text-zinc-100 shadow-2xl shadow-black/60 motion-safe:animate-fade-up sm:flex-nowrap sm:gap-3"
+          className="fixed bottom-5 right-5 z-50 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2.5 rounded-lg border border-line-strong bg-surface-2 px-4 py-2.5 text-xs text-zinc-100 motion-safe:animate-fade-up sm:flex-nowrap sm:gap-3"
         >
           <span className="min-w-0 break-words">{localToast.message}</span>
           {localToast.previousNickname && (
@@ -3106,9 +3109,9 @@ export function SocialCollectorPanel({
                   previousNickname: localToast.previousNickname!,
                 })
               }
-              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.08] px-2 py-0.5 font-medium text-indigo-300 transition hover:bg-white/[0.15] hover:text-indigo-200"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.08] px-2 py-0.5 font-medium text-accent transition-colors hover:bg-white/[0.14] hover:text-accent-strong"
             >
-              <Undo2 className="h-3 w-3" />
+              <Undo2 className="h-3 w-3" strokeWidth={1.75} />
               撤销
             </button>
           )}
@@ -3118,7 +3121,7 @@ export function SocialCollectorPanel({
             className="shrink-0 text-zinc-500 hover:text-zinc-200"
             aria-label="关闭提示"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
         </div>
       )}

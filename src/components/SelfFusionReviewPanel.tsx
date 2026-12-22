@@ -6,9 +6,10 @@ import {
   ChevronDown,
   ChevronUp,
   Pencil,
+  Plus,
   ScanEye,
-  Sparkles,
 } from "lucide-react";
+import { cn } from "@/lib/cn";
 import {
   ALL_SOCIAL_SECTION_KEYS,
   type SelfSocialFusionDraft,
@@ -17,6 +18,7 @@ import {
 } from "@/types/domain";
 import { MediaThumbStrip } from "./social-deepdive-ui";
 import { formatRelativeTime, PlatformBadge } from "./social-ui";
+import { Button, UnderlineTabs } from "./ui";
 
 export type FusionScalarMode = "replace" | "merge";
 
@@ -86,14 +88,14 @@ function computeMergedScalar(current: string, suggested: string): string {
 }
 
 function getGroupTitle(field: SelfSocialFusionSuggestionItem["field"]): string {
-  if (field.startsWith("lifeProfile.")) return "社交展示面与生活特质";
-  if (field.startsWith("corePersona.")) return "底色特征";
-  return "油腻雷区";
+  if (field.startsWith("lifeProfile.")) return "公开形象";
+  if (field.startsWith("corePersona.")) return "性格底色";
+  return "雷区";
 }
 
 function getGroupOrder(title: string): number {
-  if (title === "社交展示面与生活特质") return 0;
-  if (title === "底色特征") return 1;
+  if (title === "公开形象") return 0;
+  if (title === "性格底色") return 1;
   return 2;
 }
 
@@ -127,9 +129,7 @@ function buildInitialItemStates(
       mode: item.changeType === "supplement" ? "merge" : "replace",
       editedValue: scalarText,
       editing: false,
-      selectedChips: new Set(
-        isArray && defaultChecked ? newChips : []
-      ),
+      selectedChips: new Set(isArray && defaultChecked ? newChips : []),
       evidenceOpen: false,
     };
   });
@@ -293,451 +293,434 @@ export function SelfFusionReviewPanel({
   const changeBadge = (changeType: SelfSocialFusionSuggestionItem["changeType"]) => {
     if (changeType === "add") {
       return (
-        <span className="rounded-md border border-emerald-500/25 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+        <span className="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
           新增
         </span>
       );
     }
     if (changeType === "supplement") {
       return (
-        <span className="rounded-md border border-sky-400/30 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
+        <span className="rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent">
           补充
         </span>
       );
     }
     return (
-      <span className="rounded-md border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+      <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
         冲突
       </span>
     );
   };
 
   return (
-    <div
-      id="self-fusion-review"
-      className="scroll-mt-6 space-y-4 rounded-2xl border border-indigo-400/30 bg-[#12151e] p-5 shadow-lg shadow-black/20 motion-safe:animate-fade-up"
-    >
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-1.5">
+    <div id="self-fusion-review" className="flex min-h-full flex-col">
+      {/* Header summary & quick actions */}
+      <div className="space-y-3 border-b border-line pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <Sparkles className="h-4 w-4 shrink-0 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-white">
-              社媒画像融合建议审阅
-            </h2>
             <PlatformBadge platform={snapshot.platform} />
-            <span className="text-[11px] text-zinc-500">
+            <span className="text-[11px] tabular-nums text-zinc-500">
               采集于 {formatRelativeTime(snapshot.updatedAt || snapshot.createdAt)}
             </span>
             {deepDiveCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-violet-400/30 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
-                <ScanEye className="h-2.5 w-2.5 text-violet-300" />
+              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] tabular-nums text-zinc-300">
+                <ScanEye className="size-3 text-zinc-400" strokeWidth={1.75} aria-hidden="true" />
                 含 {deepDiveCount} 条视觉深挖
               </span>
             )}
           </div>
 
-          {draft.personaSummaryNote && (
-            <p className="rounded-xl border border-white/[0.08] bg-[#0b0d12]/70 px-3 py-2 text-xs leading-relaxed text-zinc-300">
-              {draft.personaSummaryNote}
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onClose && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={applying}
+                onClick={onClose}
+              >
+                暂存
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={applying}
+              onClick={onDismiss}
+            >
+              忽略本次
+            </Button>
+            <Button
+              variant="subtle"
+              size="sm"
+              icon={Check}
+              disabled={applying || recommendedCount === 0}
+              title="仅采纳非冲突、非雷区且非待验证的推荐项"
+              onClick={() => onApply(buildSelections(true))}
+            >
+              采纳推荐
+            </Button>
+          </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {onClose && (
-            <button
-              type="button"
-              disabled={applying}
-              onClick={onClose}
-              className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-300 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
-            >
-              稍后处理
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={applying}
-            onClick={onDismiss}
-            className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-400 transition hover:bg-white/[0.05] hover:text-zinc-200 disabled:opacity-40"
-          >
-            忽略本次
-          </button>
-          <button
-            type="button"
-            disabled={applying || recommendedCount === 0}
-            title="仅采纳非冲突、非雷区且非低置信度的推荐项"
-            onClick={() => onApply(buildSelections(true))}
-            className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/40 bg-indigo-500/20 px-3 py-1.5 text-xs font-medium text-indigo-100 transition hover:bg-indigo-500/30 disabled:opacity-40"
-          >
-            <Check className="h-3.5 w-3.5" />
-            采纳全部推荐项
-          </button>
-        </div>
+        {draft.personaSummaryNote && (
+          <p className="border-l-2 border-accent/40 pl-3 text-xs leading-relaxed text-zinc-300">
+            {draft.personaSummaryNote}
+          </p>
+        )}
       </div>
 
-      {/* Filter badges */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-3">
-        <button
-          type="button"
-          aria-pressed={filter === "all"}
-          onClick={() => setFilter("all")}
-          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-            filter === "all"
-              ? "border-indigo-400/45 bg-indigo-500/20 text-indigo-100"
-              : "border-white/10 bg-white/[0.03] text-zinc-400 hover:text-zinc-200"
-          }`}
-        >
-          全部 ({draft.suggestions.length})
-        </button>
-        <button
-          type="button"
-          aria-pressed={filter === "add"}
-          onClick={() => setFilter((f) => (f === "add" ? "all" : "add"))}
-          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-            filter === "add"
-              ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-100"
-              : "border-emerald-500/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15"
-          }`}
-        >
-          新增 ({counts.add})
-        </button>
-        <button
-          type="button"
-          aria-pressed={filter === "supplement"}
-          onClick={() =>
-            setFilter((f) => (f === "supplement" ? "all" : "supplement"))
-          }
-          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-            filter === "supplement"
-              ? "border-sky-400/50 bg-sky-500/22 text-sky-100"
-              : "border-sky-400/25 bg-sky-500/10 text-sky-200 hover:bg-sky-500/15"
-          }`}
-        >
-          补充 ({counts.supplement})
-        </button>
-        <button
-          type="button"
-          aria-pressed={filter === "conflict"}
-          onClick={() =>
-            setFilter((f) => (f === "conflict" ? "all" : "conflict"))
-          }
-          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-            filter === "conflict"
-              ? "border-amber-400/50 bg-amber-500/22 text-amber-100"
-              : "border-amber-500/25 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
-          }`}
-        >
-          冲突 ({counts.conflict})
-        </button>
+      {/* Filter tabs */}
+      <div className="border-b border-line">
+        <UnderlineTabs<ChangeFilter>
+          value={filter}
+          onChange={setFilter}
+          ariaLabel="筛选融合建议"
+          size="sm"
+          items={[
+            { value: "all", label: "全部", count: draft.suggestions.length },
+            { value: "add", label: "新增", count: counts.add },
+            { value: "supplement", label: "补充", count: counts.supplement },
+            { value: "conflict", label: "冲突", count: counts.conflict },
+          ]}
+        />
       </div>
 
       {/* Grouped suggestions */}
-      {draft.suggestions.length === 0 ? (
-        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-4 py-8 text-center text-xs text-emerald-200">
-          你的社媒表达与现有档案高度一致，暂无需要补充的新项
-        </div>
-      ) : grouped.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/10 py-8 text-center text-xs text-zinc-500">
-          当前筛选下没有建议项。
-        </div>
-      ) : (
-        <div className="space-y-5">
-          {grouped.map(([groupTitle, entries]) => (
-            <div key={groupTitle} className="space-y-2.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                {groupTitle}
-              </div>
+      <div className="flex-1 py-4">
+        {draft.suggestions.length === 0 ? (
+          <div className="py-10 text-center text-xs text-zinc-400">
+            你的社媒表达与现有档案一致，暂无需要补充的新项。
+          </div>
+        ) : grouped.length === 0 ? (
+          <div className="py-10 text-center text-xs text-zinc-500">
+            当前筛选下没有建议项。
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {grouped.map(([groupTitle, entries]) => (
+              <div key={groupTitle}>
+                <div className="border-b border-line pb-1.5 text-[11px] font-medium text-zinc-500">
+                  {groupTitle}
+                </div>
 
-              <div className="space-y-2.5">
-                {entries.map(({ item, key }) => {
-                  const st = states[key];
-                  if (!st) return null;
-                  const isArray = isArraySuggestion(item);
-                  const currentStr = Array.isArray(item.currentValue)
-                    ? item.currentValue.join("、")
-                    : item.currentValue;
-                  const hasExisting = Boolean(currentStr.trim());
-                  const hasEvidence = Boolean(
-                    item.reason ||
-                      (item.evidenceQuotes && item.evidenceQuotes.length > 0) ||
-                      (item.evidenceAssetIds && item.evidenceAssetIds.length > 0)
-                  );
-                  const mergedPreview =
-                    !isArray && hasExisting && st.mode === "merge"
-                      ? computeMergedScalar(currentStr, st.editedValue)
-                      : null;
+                <div className="divide-y divide-line">
+                  {entries.map(({ item, key }) => {
+                    const st = states[key];
+                    if (!st) return null;
+                    const isArray = isArraySuggestion(item);
+                    const currentStr = Array.isArray(item.currentValue)
+                      ? item.currentValue.join("、")
+                      : item.currentValue;
+                    const hasExisting = Boolean(currentStr.trim());
+                    const hasEvidence = Boolean(
+                      item.reason ||
+                        (item.evidenceQuotes && item.evidenceQuotes.length > 0) ||
+                        (item.evidenceAssetIds && item.evidenceAssetIds.length > 0)
+                    );
+                    const mergedPreview =
+                      !isArray && hasExisting && st.mode === "merge"
+                        ? computeMergedScalar(currentStr, st.editedValue)
+                        : null;
 
-                  const currentArr = toStringArray(item.currentValue);
-                  const currentSet = new Set(currentArr);
-                  const suggestedNewChips = toStringArray(
-                    item.suggestedValue
-                  ).filter((c) => !currentSet.has(c));
+                    const currentArr = toStringArray(item.currentValue);
+                    const currentSet = new Set(currentArr);
+                    const suggestedNewChips = toStringArray(
+                      item.suggestedValue
+                    ).filter((c) => !currentSet.has(c));
 
-                  return (
-                    <div
-                      key={key}
-                      className={`rounded-xl border p-3.5 text-xs transition ${
-                        item.usedVisualDeepDive
-                          ? "border-violet-400/30 bg-violet-500/[0.04]"
-                          : "border-white/10 bg-[#0b0d12]/70"
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {!isArray && (
-                            <input
-                              type="checkbox"
-                              checked={st.checked}
-                              onChange={(e) =>
-                                updateState(key, { checked: e.target.checked })
-                              }
-                              aria-label={`采纳 ${item.label}`}
-                              className="h-3.5 w-3.5 cursor-pointer rounded border-white/25 bg-[#0b0d12] accent-indigo-400"
-                            />
-                          )}
-                          <span className="font-semibold text-white">
-                            {item.label}
-                          </span>
-                          {changeBadge(item.changeType)}
-                          {item.confidence === "low" && (
-                            <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-400">
-                              低置信度
-                            </span>
-                          )}
-                          {item.usedVisualDeepDive && (
-                            <span className="inline-flex items-center gap-1 rounded-md border border-violet-400/30 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
-                              <ScanEye className="h-2.5 w-2.5 text-violet-300" />
-                              视觉深挖
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          {!isArray && hasExisting && (
-                            <div
-                              role="group"
-                              aria-label={`${item.label} 合入方式`}
-                              className="inline-flex overflow-hidden rounded-md border border-white/12 bg-[#12151e] text-[10px]"
-                            >
-                              <button
-                                type="button"
-                                aria-pressed={st.mode === "replace"}
-                                onClick={() =>
-                                  updateState(key, {
-                                    mode: "replace",
-                                    checked: st.editedValue.trim() !== "",
-                                  })
+                    return (
+                      <div key={key} className="py-3.5 text-xs">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!isArray && (
+                              <input
+                                type="checkbox"
+                                checked={st.checked}
+                                onChange={(e) =>
+                                  updateState(key, { checked: e.target.checked })
                                 }
-                                className={`px-2 py-0.5 transition ${
-                                  st.mode === "replace"
-                                    ? "bg-indigo-500/30 text-indigo-100"
-                                    : "text-zinc-400 hover:text-zinc-200"
-                                }`}
-                              >
-                                替换
-                              </button>
-                              <button
-                                type="button"
-                                aria-pressed={st.mode === "merge"}
-                                onClick={() =>
-                                  updateState(key, {
-                                    mode: "merge",
-                                    checked: st.editedValue.trim() !== "",
-                                  })
-                                }
-                                className={`px-2 py-0.5 transition ${
-                                  st.mode === "merge"
-                                    ? "bg-sky-500/30 text-sky-100"
-                                    : "text-zinc-400 hover:text-zinc-200"
-                                }`}
-                              >
-                                并入
-                              </button>
-                            </div>
-                          )}
-
-                          {!isArray && (
-                            <button
-                              type="button"
-                              aria-label={
-                                st.editing
-                                  ? `完成编辑：${item.label}`
-                                  : `编辑建议值：${item.label}`
-                              }
-                              onClick={() =>
-                                updateState(key, { editing: !st.editing })
-                              }
-                              className="rounded-md border border-white/10 p-1 text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100"
-                              title={st.editing ? "完成" : "编辑建议值"}
-                            >
-                              {st.editing ? (
-                                <Check className="h-3 w-3 text-emerald-300" />
-                              ) : (
-                                <Pencil className="h-3 w-3" />
-                              )}
-                            </button>
-                          )}
-
-                          {hasEvidence && (
-                            <button
-                              type="button"
-                              aria-expanded={st.evidenceOpen}
-                              onClick={() =>
-                                updateState(key, {
-                                  evidenceOpen: !st.evidenceOpen,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-0.5 text-[10px] text-zinc-400 transition hover:text-zinc-200"
-                            >
-                              查看依据
-                              {st.evidenceOpen ? (
-                                <ChevronUp className="h-2.5 w-2.5" />
-                              ) : (
-                                <ChevronDown className="h-2.5 w-2.5" />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Body: Array chips or Scalar comparison */}
-                      <div className="mt-2.5 space-y-2">
-                        {isArray ? (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {currentArr.map((c) => (
-                              <span
-                                key={`cur-${c}`}
-                                className="rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[11px] text-zinc-400"
-                              >
-                                {c}
+                                aria-label={`采纳 ${item.label}`}
+                                className="size-3.5 cursor-pointer rounded border-line-strong bg-surface-2 accent-accent"
+                              />
+                            )}
+                            <span className="font-medium text-zinc-100">
+                              {item.label}
+                            </span>
+                            {changeBadge(item.changeType)}
+                            {item.confidence === "low" && (
+                              <span className="rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                                待验证
                               </span>
-                            ))}
-                            {suggestedNewChips.map((chip) => {
-                              const picked = st.selectedChips.has(chip);
-                              return (
-                                <button
-                                  key={`new-${chip}`}
-                                  type="button"
-                                  aria-pressed={picked}
-                                  onClick={() => toggleChip(key, chip)}
-                                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
-                                    picked
-                                      ? "border-emerald-400/55 bg-emerald-500/20 text-emerald-100"
-                                      : "border-dashed border-emerald-500/35 bg-transparent text-emerald-300/75 hover:bg-emerald-500/10"
-                                  }`}
-                                >
-                                  <span>{picked ? "✓" : "+"}</span>
-                                  <span>{chip}</span>
-                                </button>
-                              );
-                            })}
-                            {suggestedNewChips.length === 0 && (
-                              <span className="text-[11px] text-zinc-500">
-                                建议项均已存在于当前档案中
+                            )}
+                            {item.usedVisualDeepDive && (
+                              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                                <ScanEye
+                                  className="size-2.5 text-zinc-400"
+                                  strokeWidth={1.75}
+                                  aria-hidden="true"
+                                />
+                                视觉深挖
                               </span>
                             )}
                           </div>
-                        ) : (
-                          <>
-                            {hasExisting && (
-                              <div className="text-[11px] text-zinc-500">
-                                <span className="mr-1.5">现有：</span>
-                                <span className="text-zinc-400">{currentStr}</span>
+
+                          <div className="flex items-center gap-1.5">
+                            {!isArray && hasExisting && (
+                              <div
+                                role="group"
+                                aria-label={`${item.label} 合入方式`}
+                                className="inline-flex overflow-hidden rounded-md border border-line bg-surface-2 text-[11px]"
+                              >
+                                <button
+                                  type="button"
+                                  aria-pressed={st.mode === "replace"}
+                                  onClick={() =>
+                                    updateState(key, {
+                                      mode: "replace",
+                                      checked: st.editedValue.trim() !== "",
+                                    })
+                                  }
+                                  className={cn(
+                                    "px-2 py-0.5 transition-colors",
+                                    st.mode === "replace"
+                                      ? "bg-white/[0.1] text-zinc-100"
+                                      : "text-zinc-500 hover:text-zinc-200"
+                                  )}
+                                >
+                                  替换
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-pressed={st.mode === "merge"}
+                                  onClick={() =>
+                                    updateState(key, {
+                                      mode: "merge",
+                                      checked: st.editedValue.trim() !== "",
+                                    })
+                                  }
+                                  className={cn(
+                                    "px-2 py-0.5 transition-colors",
+                                    st.mode === "merge"
+                                      ? "bg-accent/20 text-accent"
+                                      : "text-zinc-500 hover:text-zinc-200"
+                                  )}
+                                >
+                                  并入
+                                </button>
                               </div>
                             )}
 
-                            {st.editing ? (
-                              <textarea
-                                rows={2}
-                                autoFocus
-                                aria-label={`编辑 ${item.label} 的建议值`}
-                                value={st.editedValue}
-                                onChange={(e) => {
-                                  const nextVal = e.target.value;
+                            {!isArray && (
+                              <button
+                                type="button"
+                                aria-label={
+                                  st.editing
+                                    ? `完成编辑：${item.label}`
+                                    : `编辑建议值：${item.label}`
+                                }
+                                onClick={() =>
+                                  updateState(key, { editing: !st.editing })
+                                }
+                                className="inline-flex size-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
+                                title={st.editing ? "完成" : "编辑建议值"}
+                              >
+                                {st.editing ? (
+                                  <Check
+                                    className="size-3.5 text-emerald-300"
+                                    strokeWidth={1.75}
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Pencil
+                                    className="size-3.5"
+                                    strokeWidth={1.75}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </button>
+                            )}
+
+                            {hasEvidence && (
+                              <button
+                                type="button"
+                                aria-expanded={st.evidenceOpen}
+                                onClick={() =>
                                   updateState(key, {
-                                    editedValue: nextVal,
-                                    checked: nextVal.trim() !== "",
-                                  });
-                                }}
-                                className="w-full rounded-lg border border-indigo-400/40 bg-[#12151e] px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none"
-                              />
-                            ) : (
-                              <div className="text-[11px] leading-relaxed text-zinc-100">
-                                <span className="mr-1.5 text-indigo-300">
-                                  建议：
-                                </span>
-                                {st.editedValue}
-                              </div>
+                                    evidenceOpen: !st.evidenceOpen,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-400 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
+                              >
+                                依据
+                                {st.evidenceOpen ? (
+                                  <ChevronUp
+                                    className="size-3"
+                                    strokeWidth={1.75}
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <ChevronDown
+                                    className="size-3"
+                                    strokeWidth={1.75}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </button>
                             )}
+                          </div>
+                        </div>
 
-                            {mergedPreview && (
-                              <div className="rounded-lg border border-sky-400/20 bg-sky-500/[0.06] px-2.5 py-1.5 text-[11px] leading-relaxed text-sky-100">
-                                <span className="mr-1.5 text-sky-300">
-                                  并入结果预览：
+                        {/* Body */}
+                        <div className="mt-2.5 space-y-2 pl-0.5">
+                          {isArray ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {currentArr.map((c) => (
+                                <span
+                                  key={`cur-${c}`}
+                                  className="rounded-md border border-line bg-surface-2/60 px-2 py-0.5 text-[11px] text-zinc-400"
+                                >
+                                  {c}
                                 </span>
-                                {mergedPreview}
+                              ))}
+                              {suggestedNewChips.map((chip) => {
+                                const picked = st.selectedChips.has(chip);
+                                return (
+                                  <button
+                                    key={`new-${chip}`}
+                                    type="button"
+                                    aria-pressed={picked}
+                                    onClick={() => toggleChip(key, chip)}
+                                    className={cn(
+                                      "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                                      picked
+                                        ? "border-accent/50 bg-accent/15 text-accent"
+                                        : "border-dashed border-line-strong bg-transparent text-zinc-400 hover:border-accent/40 hover:text-zinc-200"
+                                    )}
+                                  >
+                                    {picked ? (
+                                      <Check
+                                        className="size-3"
+                                        strokeWidth={1.75}
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <Plus
+                                        className="size-3"
+                                        strokeWidth={1.75}
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <span>{chip}</span>
+                                  </button>
+                                );
+                              })}
+                              {suggestedNewChips.length === 0 && (
+                                <span className="text-[11px] text-zinc-500">
+                                  建议项均已存在于当前档案中
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <>
+                              {hasExisting && (
+                                <div className="text-xs text-zinc-500">
+                                  <span className="mr-1.5">现有：</span>
+                                  <span className="text-zinc-400">{currentStr}</span>
+                                </div>
+                              )}
+
+                              {st.editing ? (
+                                <textarea
+                                  rows={2}
+                                  autoFocus
+                                  aria-label={`编辑 ${item.label} 的建议值`}
+                                  value={st.editedValue}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
+                                    updateState(key, {
+                                      editedValue: nextVal,
+                                      checked: nextVal.trim() !== "",
+                                    });
+                                  }}
+                                  className="w-full rounded-md border border-accent/50 bg-surface-2 px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none"
+                                />
+                              ) : (
+                                <div className="text-xs leading-relaxed text-zinc-100">
+                                  <span className="mr-1.5 text-accent">建议：</span>
+                                  {st.editedValue}
+                                </div>
+                              )}
+
+                              {mergedPreview && (
+                                <div className="border-l-2 border-accent/40 bg-accent/[0.04] px-2.5 py-1.5 text-xs leading-relaxed text-zinc-200">
+                                  <span className="mr-1.5 text-accent">并入预览：</span>
+                                  {mergedPreview}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+
+                        {/* Expandable evidence */}
+                        {st.evidenceOpen && hasEvidence && (
+                          <div className="mt-2.5 space-y-2 border-t border-line pt-2.5 text-[11px] text-zinc-400 motion-safe:animate-fade-up">
+                            {item.reason && (
+                              <div>
+                                <span className="text-zinc-500">依据：</span>
+                                {item.reason}
                               </div>
                             )}
-                          </>
+                            {item.evidenceQuotes &&
+                              item.evidenceQuotes.length > 0 && (
+                                <ul className="list-inside list-disc space-y-0.5 text-zinc-400">
+                                  {item.evidenceQuotes.map((q, qi) => (
+                                    <li key={qi} className="leading-relaxed">
+                                      “{q}”
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            {item.evidenceAssetIds &&
+                              item.evidenceAssetIds.length > 0 && (
+                                <MediaThumbStrip
+                                  capturedAssetIds={item.evidenceAssetIds}
+                                  itemTitle={item.label}
+                                  max={6}
+                                  size="xs"
+                                />
+                              )}
+                          </div>
                         )}
                       </div>
-
-                      {/* Expandable evidence */}
-                      {st.evidenceOpen && hasEvidence && (
-                        <div className="mt-2.5 space-y-2 border-t border-white/[0.08] pt-2.5 text-[11px] text-zinc-400 motion-safe:animate-fade-up">
-                          {item.reason && (
-                            <div>
-                              <span className="text-zinc-500">融合依据：</span>
-                              {item.reason}
-                            </div>
-                          )}
-                          {item.evidenceQuotes &&
-                            item.evidenceQuotes.length > 0 && (
-                              <ul className="list-inside list-disc space-y-0.5 text-zinc-400">
-                                {item.evidenceQuotes.map((q, qi) => (
-                                  <li key={qi} className="leading-relaxed">
-                                    “{q}”
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          {item.evidenceAssetIds &&
-                            item.evidenceAssetIds.length > 0 && (
-                              <MediaThumbStrip
-                                capturedAssetIds={item.evidenceAssetIds}
-                                itemTitle={item.label}
-                                max={6}
-                                size="xs"
-                              />
-                            )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Sticky Bottom Action Bar */}
-      <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-400/35 bg-[#12151e]/95 px-4 py-3 shadow-2xl shadow-black/60 backdrop-blur-md">
-        <span className="text-xs text-zinc-300">
-          已选 <strong className="tabular-nums text-white">{selectedCount}</strong>{" "}
+      <div className="sticky -bottom-4 -mx-4 mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-4 py-3">
+        <span className="text-xs text-zinc-400">
+          已选{" "}
+          <span className="font-medium tabular-nums text-zinc-100">
+            {selectedCount}
+          </span>{" "}
           / <span className="tabular-nums">{draft.suggestions.length}</span> 项 ·
-          合入后仍需点『保存档案』才会写入
+          合入后记得点「保存」
         </span>
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="sm"
+          icon={Check}
+          loading={applying}
           disabled={applying || selectedCount === 0}
           onClick={() => onApply(buildSelections(false))}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-400 disabled:opacity-40"
         >
-          <Check className="h-3.5 w-3.5" />
-          {applying ? "合入中…" : "合入所选到草稿"}
-        </button>
+          {applying ? "合入中…" : "合入所选"}
+        </Button>
       </div>
     </div>
   );

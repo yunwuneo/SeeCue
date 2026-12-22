@@ -42,8 +42,9 @@ const TIER_PRESETS: Array<{ label: string; value: number }> = [
 type SaveState = "idle" | "saving" | "saved" | "error";
 
 interface SocialDeepDiveSectionProps {
-  expanded: boolean;
-  onToggle: () => void;
+  variant?: "accordion" | "panel";
+  expanded?: boolean;
+  onToggle?: () => void;
   highlighted?: boolean;
   sectionRef?: React.Ref<HTMLElement>;
   onJumpToVision: () => void;
@@ -76,7 +77,8 @@ function formatSummarySubtitle(s: SocialMediaAnalysisSettings): string {
 }
 
 export function SocialDeepDiveSection({
-  expanded,
+  variant = "accordion",
+  expanded = true,
   onToggle,
   highlighted = false,
   sectionRef,
@@ -425,8 +427,9 @@ export function SocialDeepDiveSection({
     <>
       <SettingsSection
         id="social"
+        variant={variant}
         sectionRef={sectionRef}
-        icon={<ScanEye className="h-4 w-4 text-violet-400" />}
+        icon={<ScanEye className="h-4 w-4 text-accent" strokeWidth={1.75} />}
         title="社媒采集与多模态深挖"
         subtitle={
           loading && !snapshot
@@ -442,30 +445,30 @@ export function SocialDeepDiveSection({
       >
         {loading && !snapshot ? (
           <div className="flex items-center gap-2 py-4 text-xs text-zinc-400">
-            <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
             正在读取应用偏好…
           </div>
         ) : loadError && !snapshot ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
             <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" strokeWidth={1.75} />
               <span>{loadError}</span>
             </div>
             <button
               type="button"
               onClick={() => void fetchAppSettings()}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium hover:bg-rose-500/25"
+              className="inline-flex items-center gap-1 rounded-md border border-rose-400/30 bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium hover:bg-rose-500/25"
             >
-              <RefreshCw className="h-3 w-3" />
+              <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
               重试
             </button>
           </div>
         ) : (
           <div className="space-y-4">
             {/* Storage note bar + live save status */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#0b0d12]/70 px-3.5 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface-2/60 px-3.5 py-2 text-[11px]">
               <div className="flex min-w-0 items-center gap-2 text-zinc-400">
-                <Database className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                <Database className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
                 <span>
                   应用偏好 · 保存在本地数据库（不写入{" "}
                   <code className="font-mono text-zinc-300">.env.local</code>
@@ -474,13 +477,13 @@ export function SocialDeepDiveSection({
               </div>
               <div className="shrink-0">
                 {saveState === "saving" ? (
-                  <span className="inline-flex items-center gap-1 text-indigo-300">
-                    <Loader2 className="h-3 w-3 motion-safe:animate-spin" />
+                  <span className="inline-flex items-center gap-1 text-accent">
+                    <Loader2 className="h-3 w-3 motion-safe:animate-spin" strokeWidth={1.75} />
                     保存中…
                   </span>
                 ) : saveState === "saved" ? (
                   <span className="inline-flex items-center gap-1 text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3" />
+                    <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
                     已自动保存
                   </span>
                 ) : saveState === "error" ? (
@@ -491,10 +494,10 @@ export function SocialDeepDiveSection({
                         void persistSettings(pendingRetryPatch);
                       }
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 font-medium text-rose-200 transition hover:bg-rose-500/25"
+                    className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 font-medium text-rose-200 transition-colors hover:bg-rose-500/25"
                     title={saveError || "保存失败"}
                   >
-                    <AlertCircle className="h-3 w-3" />
+                    <AlertCircle className="h-3 w-3" strokeWidth={1.75} />
                     保存失败 · 重试
                   </button>
                 ) : (
@@ -506,14 +509,14 @@ export function SocialDeepDiveSection({
             {saveState === "error" && saveError && (
               <div
                 role="alert"
-                className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200"
+                className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200"
               >
                 {saveError}（已回滚至上次保存的值）
               </div>
             )}
 
             {/* 1. Master switch */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#0b0d12]/50 p-3.5">
+            <div className="rounded-md border border-line bg-surface-2/40 p-3.5">
               <Switch
                 id="social-deepdive-enabled"
                 checked={settings.enabled}
@@ -527,7 +530,7 @@ export function SocialDeepDiveSection({
 
             {/* 2. maxItemsPerSnapshot (only disabled by master switch, never locked when value is 0) */}
             <div
-              className={`space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0b0d12]/50 p-3.5 transition-opacity ${
+              className={`space-y-2.5 rounded-md border border-line bg-surface-2/40 p-3.5 transition-opacity ${
                 !settings.enabled ? "opacity-45" : ""
               }`}
             >
@@ -583,10 +586,10 @@ export function SocialDeepDiveSection({
                           maxItemsPerSnapshot: preset.value,
                         }))
                       }
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed ${
+                      className={`rounded-md border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors disabled:cursor-not-allowed ${
                         active
-                          ? "border-violet-400/45 bg-violet-500/18 text-violet-100"
-                          : "border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
+                          ? "border-accent/45 bg-accent/15 text-accent-strong"
+                          : "border-line bg-white/[0.03] text-zinc-400 hover:border-line-strong hover:text-zinc-200"
                       }`}
                     >
                       {preset.label}
@@ -596,9 +599,9 @@ export function SocialDeepDiveSection({
                 {!isPresetMatch && (
                   <span
                     aria-live="polite"
-                    className="ml-1 inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 text-[10px] font-medium text-violet-200"
+                    className="ml-1 inline-flex items-center gap-1 rounded-full bg-accent/12 px-2 py-0.5 text-[10px] font-medium tabular-nums text-accent-strong"
                   >
-                    <span className="h-1.5 w-1.5 rounded-full bg-violet-300" aria-hidden="true" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
                     当前自定义：{settings.maxItemsPerSnapshot} 条
                   </span>
                 )}
@@ -611,7 +614,7 @@ export function SocialDeepDiveSection({
               )}
               {settings.enabled && settings.maxItemsPerSnapshot >= 8 && (
                 <p className="flex items-center gap-1.5 text-[11px] text-amber-300/90">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                   深度档位会明显增加采集耗时与视觉模型调用
                 </p>
               )}
@@ -624,7 +627,7 @@ export function SocialDeepDiveSection({
             >
 
               {/* 3. maxImagesPerItem */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0b0d12]/50 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2/40 p-3.5">
                 <div>
                   <div className="text-xs font-medium text-zinc-100">
                     单条图文最大分析图数
@@ -636,7 +639,7 @@ export function SocialDeepDiveSection({
                 <div
                   role="group"
                   aria-label="单条图文最大分析图数"
-                  className="inline-flex overflow-hidden rounded-lg border border-white/12 bg-[#0b0d12]"
+                  className="inline-flex overflow-hidden rounded-md border border-line-strong bg-surface-2"
                 >
                   {[1, 2, 3, 4].map((num) => {
                     const active = settings.maxImagesPerItem === num;
@@ -651,9 +654,9 @@ export function SocialDeepDiveSection({
                             maxImagesPerItem: num,
                           }))
                         }
-                        className={`h-8 w-9 border-r border-white/10 text-xs font-medium tabular-nums transition last:border-r-0 ${
+                        className={`h-8 w-9 border-r border-line text-xs font-medium tabular-nums transition-colors last:border-r-0 ${
                           active
-                            ? "bg-violet-500/25 text-violet-100"
+                            ? "bg-accent/20 text-accent-strong"
                             : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
                         }`}
                       >
@@ -665,7 +668,7 @@ export function SocialDeepDiveSection({
               </div>
 
               {/* 4. Video frame capture */}
-              <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#0b0d12]/50 p-3.5">
+              <div className="space-y-3 rounded-md border border-line bg-surface-2/40 p-3.5">
                 <Switch
                   id="social-deepdive-video"
                   checked={settings.enableVideoFrameCapture}
@@ -680,14 +683,14 @@ export function SocialDeepDiveSection({
                   description="开启后在视频播放时抽取多帧画面，避免仅凭封面漏掉穿搭、场景与氛围线索。"
                 />
                 {settings.enableVideoFrameCapture && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
                     <span className="text-[11px] text-zinc-400">
                       单条视频最大抽帧数
                     </span>
                     <div
                       role="group"
                       aria-label="单条视频最大抽帧数"
-                      className="inline-flex overflow-hidden rounded-lg border border-white/12 bg-[#0b0d12]"
+                      className="inline-flex overflow-hidden rounded-md border border-line-strong bg-surface-2"
                     >
                       {[1, 2, 3, 4].map((num) => {
                         const active = settings.maxFramesPerVideo === num;
@@ -702,9 +705,9 @@ export function SocialDeepDiveSection({
                                 maxFramesPerVideo: num,
                               }))
                             }
-                            className={`h-7 w-9 border-r border-white/10 text-xs font-medium tabular-nums transition last:border-r-0 ${
+                            className={`h-7 w-9 border-r border-line text-xs font-medium tabular-nums transition-colors last:border-r-0 ${
                               active
-                                ? "bg-violet-500/25 text-violet-100"
+                                ? "bg-accent/20 text-accent-strong"
                                 : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
                             }`}
                           >
@@ -718,7 +721,7 @@ export function SocialDeepDiveSection({
               </div>
 
               {/* 5. AI rerank */}
-              <div className="rounded-xl border border-white/[0.08] bg-[#0b0d12]/50 p-3.5">
+              <div className="rounded-md border border-line bg-surface-2/40 p-3.5">
                 <Switch
                   id="social-deepdive-ai-select"
                   checked={settings.useAiSelection}
@@ -735,12 +738,12 @@ export function SocialDeepDiveSection({
               </div>
             </fieldset>
 
-            {/* Bottom estimation card */}
-            <div className="space-y-2.5 rounded-xl border border-violet-400/20 bg-violet-500/[0.06] p-3.5 text-xs">
+            {/* Bottom estimation bar */}
+            <div className="space-y-2.5 rounded-md border border-accent/25 bg-accent/[0.05] p-3.5 text-xs">
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
                   <div className="text-[10px] text-zinc-400">单次画面总数上限</div>
-                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-violet-100">
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-zinc-100">
                     {estimate.maxAssets} 张
                     <span className="ml-1 text-[10px] font-normal text-zinc-500">
                       （封顶 24）
@@ -749,13 +752,13 @@ export function SocialDeepDiveSection({
                 </div>
                 <div>
                   <div className="text-[10px] text-zinc-400">视觉模型调用上限</div>
-                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-violet-100">
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-zinc-100">
                     ≤ {estimate.maxVisionCalls} 次
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] text-zinc-400">预估额外耗时</div>
-                  <div className="mt-0.5 text-sm font-semibold text-zinc-100">
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-zinc-100">
                     {estimate.timeRange}
                   </div>
                   <div className="mt-0.5 text-[10px] text-zinc-500">
@@ -764,10 +767,10 @@ export function SocialDeepDiveSection({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] pt-2.5 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-[11px]">
                 {aiVisionAvailable ? (
                   <span className="inline-flex items-center gap-1.5 text-emerald-300">
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     当前视觉模型就绪：
                     <code className="font-mono text-emerald-200">
                       {visionModel}
@@ -776,16 +779,16 @@ export function SocialDeepDiveSection({
                 ) : (
                   <>
                     <span className="inline-flex items-center gap-1.5 text-amber-200">
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" strokeWidth={1.75} />
                       视觉模型未就绪：采集时仍会抓取画面留档，但建档阶段将自动退回纯文本分析。
                     </span>
                     <button
                       type="button"
                       onClick={onJumpToVision}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 font-medium text-amber-100 transition hover:bg-amber-500/25"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 font-medium text-amber-100 transition-colors hover:bg-amber-500/25"
                     >
                       去配置视觉接口
-                      <ArrowUp className="h-3 w-3" />
+                      <ArrowUp className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   </>
                 )}
@@ -822,15 +825,15 @@ export function SocialDeepDiveSection({
               scheduleUndoDismiss();
             }
           }}
-          className="fixed bottom-5 right-5 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border border-white/15 bg-[#181c28] px-4 py-2.5 text-xs text-zinc-100 shadow-2xl shadow-black/60 motion-safe:animate-fade-up"
+          className="fixed bottom-5 right-5 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-lg border border-line-strong bg-surface-2 px-4 py-2.5 text-xs text-zinc-100 motion-safe:animate-fade-up"
         >
           <span>已将社媒视觉深挖偏好恢复为默认值</span>
           <button
             type="button"
             onClick={handleUndoReset}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.08] px-2 py-0.5 font-medium text-violet-200 transition hover:bg-white/[0.15]"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.08] px-2 py-0.5 font-medium text-accent transition-colors hover:bg-white/[0.14] hover:text-accent-strong"
           >
-            <Undo2 className="h-3 w-3" />
+            <Undo2 className="h-3 w-3" strokeWidth={1.75} />
             撤销
           </button>
           <button
@@ -839,7 +842,7 @@ export function SocialDeepDiveSection({
             aria-label="关闭提示"
             className="text-zinc-500 hover:text-zinc-200"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
         </div>
       )}

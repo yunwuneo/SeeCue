@@ -167,6 +167,14 @@ export const SandboxOutputSchema = z.object({
   saferRewrite: z.array(z.string()).optional(),
 });
 
+export const PostmortemSuggestedLessonSchema = z.object({
+  polarity: z.enum(["positive", "negative"]),
+  scenarioTag: z.string().trim().min(1),
+  triggerAction: z.string().trim().min(1),
+  targetReaction: z.string().trim().min(1),
+  actionableRule: z.string().trim().min(1),
+});
+
 export const PostmortemOutputSchema = z.object({
   mode: z.literal("postmortem").default("postmortem"),
   overallVerdict: z.string(),
@@ -181,6 +189,7 @@ export const PostmortemOutputSchema = z.object({
     })
   ),
   extractedTakeaways: z.array(z.string()).default([]),
+  suggestedLessons: z.array(PostmortemSuggestedLessonSchema).max(6).default([]),
   nextStepAdvice: z.string(),
 });
 

@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { getDb, getUploadDir } from "./index";
 import { isAllowedPlatformUrl } from "@/lib/social/url-client";
+import { normalizeLessonRuleFingerprint } from "@/lib/simulation-utils";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
   CachedSocialItemVisualInsight,
@@ -1213,8 +1214,15 @@ function mapFact(row: Record<string, unknown>): MemoryFactRecord {
   };
 }
 
-export function deleteMemoryFact(id: string): void {
+export function deleteMemoryFact(id: string, contactId?: string): void {
   const db = getDb();
+  if (contactId) {
+    db.prepare("DELETE FROM memory_facts WHERE id = ? AND contact_id = ?").run(
+      id,
+      contactId
+    );
+    return;
+  }
   db.prepare("DELETE FROM memory_facts WHERE id = ?").run(id);
 }
 
@@ -1396,8 +1404,85 @@ export function getTopLessonsForContext(
   };
 }
 
-export function deleteEpisodicLesson(id: string): void {
+export function createEpisodicLessonIdempotent(input: {
+  contactId: string;
+  polarity: "positive" | "negative";
+  scenarioTag: string;
+  triggerAction: string;
+  targetReaction: string;
+  actionableRule: string;
+  sourceSessionId?: string | null;
+}): { lesson: EpisodicLessonRecord; deduplicated: boolean } {
   const db = getDb();
+  const fingerprint = normalizeLessonRuleFingerprint(
+    input.polarity,
+    input.actionableRule
+  );
+  const existingRows = db
+    .prepare(
+      `SELECT * FROM episodic_lessons
+       WHERE contact_id = ? AND polarity = ?
+       ORDER BY created_at DESC`
+    )
+    .all(input.contactId, input.polarity) as Record<string, unknown>[];
+
+  for (const row of existingRows) {
+    const existing = mapLesson(row);
+    if (
+      normalizeLessonRuleFingerprint(existing.polarity, existing.actionableRule) ===
+      fingerprint
+    ) {
+      return { lesson: existing, deduplicated: true };
+    }
+  }
+
+  const id = newId("lsn");
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO episodic_lessons
+     (id, contact_id, polarity, scenario_tag, trigger_action, target_reaction, actionable_rule, evidence_count, source_session_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+  ).run(
+    id,
+    input.contactId,
+    input.polarity,
+    input.scenarioTag,
+    input.triggerAction,
+    input.targetReaction,
+    input.actionableRule,
+    input.sourceSessionId || null,
+    now
+  );
+  db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(
+    now,
+    input.contactId
+  );
+
+  return {
+    lesson: {
+      id,
+      contactId: input.contactId,
+      polarity: input.polarity,
+      scenarioTag: input.scenarioTag,
+      triggerAction: input.triggerAction,
+      targetReaction: input.targetReaction,
+      actionableRule: input.actionableRule,
+      evidenceCount: 1,
+      sourceSessionId: input.sourceSessionId || null,
+      createdAt: now,
+    },
+    deduplicated: false,
+  };
+}
+
+export function deleteEpisodicLesson(id: string, contactId?: string): void {
+  const db = getDb();
+  if (contactId) {
+    db.prepare(
+      "DELETE FROM episodic_lessons WHERE id = ? AND contact_id = ?"
+    ).run(id, contactId);
+    return;
+  }
   db.prepare("DELETE FROM episodic_lessons WHERE id = ?").run(id);
 }
 
@@ -1489,18 +1574,28 @@ export function updateSimulationFeedback(
     feedbackNote?: string | null;
   }
 ): void {
+  const sets: string[] = [];
+  const params: Array<string | number | null> = [];
+
+  if (patch.selectedOptionIdx !== undefined) {
+    sets.push("selected_option_idx = ?");
+    params.push(patch.selectedOptionIdx);
+  }
+  if (patch.userFeedback !== undefined) {
+    sets.push("user_feedback = ?");
+    params.push(patch.userFeedback);
+  }
+  if (patch.feedbackNote !== undefined) {
+    sets.push("feedback_note = ?");
+    params.push(patch.feedbackNote);
+  }
+
+  if (sets.length === 0) return;
+
   const db = getDb();
-  db.prepare(
-    `UPDATE simulations
-     SET selected_option_idx = COALESCE(?, selected_option_idx),
-         user_feedback = COALESCE(?, user_feedback),
-         feedback_note = COALESCE(?, feedback_note)
-     WHERE id = ?`
-  ).run(
-    patch.selectedOptionIdx ?? null,
-    patch.userFeedback ?? null,
-    patch.feedbackNote ?? null,
-    id
+  params.push(id);
+  db.prepare(`UPDATE simulations SET ${sets.join(", ")} WHERE id = ?`).run(
+    ...params
   );
 }
 

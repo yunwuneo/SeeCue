@@ -2,18 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Sparkles,
-  Save,
-  Plus,
-  Trash2,
-  ShieldBan,
-  MessageSquareQuote,
-  CheckCircle2,
-  Loader2,
   Link2,
+  Loader2,
+  MessageSquare,
+  Plus,
+  Save,
+  Trash2,
   Undo2,
+  Upload,
+  X,
 } from "lucide-react";
-import { APP_SETTINGS_UPDATED_EVENT } from "@/lib/settings-nav";
+import { cn } from "@/lib/cn";
+import {
+  APP_SETTINGS_UPDATED_EVENT,
+  OPEN_SETTINGS_EVENT,
+} from "@/lib/settings-nav";
 import type {
   AppSettingsSnapshot,
   SelfLifeProfile,
@@ -34,6 +37,14 @@ import { SelfSocialPresenceCard } from "./SelfSocialPresenceCard";
 import { SocialCollectorPanel } from "./SocialCollectorPanel";
 import { SocialSnapshotHistory } from "./SocialSnapshotHistory";
 import { BrowserStatusPill, getScrollBehavior } from "./social-ui";
+import {
+  ActionMenu,
+  Button,
+  Drawer,
+  Modal,
+  SegmentedControl,
+  UnderlineTabs,
+} from "./ui";
 
 const SCENARIO_OPTIONS = ["破冰", "调侃", "拉扯", "拒绝", "日常", "职场"];
 const INTAKE_MODE_STORAGE_KEY = "newmeet.self.intakeMode";
@@ -45,17 +56,19 @@ const RUNNING_JOB_STATUSES = new Set([
 ]);
 
 type IntakeMode = "chat" | "social";
+type ProfileTab = "style" | "anti" | "presence" | "samples";
 type FieldOrigin = "social" | "manual" | "distill";
 
-const EMPTY_LIFE_PROFILE: SelfLifeProfile = {
-  interests: [],
-  lifestyle: "",
-  appearanceAndStyle: "",
-  publicExpressionStyle: "",
-  publicImpression: "",
-  valueHighlights: [],
-  selfBioSummary: "",
-};
+const STYLE_KEYS = [
+  "surfaceStyle.sentenceLength",
+  "surfaceStyle.chunkingHabit",
+  "surfaceStyle.punctuationHabit",
+  "surfaceStyle.catchphrases",
+  "surfaceStyle.emojiHabit",
+  "corePersona.humorStyle",
+  "corePersona.expressionBoundary",
+  "corePersona.socialVibe",
+];
 
 function ensureLifeProfile(lp?: Partial<SelfLifeProfile> | null): SelfLifeProfile {
   return {
@@ -104,9 +117,19 @@ function mergeUniqueStrings(
   return out;
 }
 
+function SocialDirtyMarker() {
+  return (
+    <span className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-accent">
+      <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
+      来自社媒 · 未保存
+    </span>
+  );
+}
+
 interface SelfProfileViewProps {
   deepDivePolicy?: SocialMediaAnalysisSettings | null;
   visionConfigured?: boolean;
+  isVisible?: boolean;
   onSelectContact?: (contactId: string) => void;
 }
 
@@ -123,6 +146,7 @@ interface UndoFusionState {
 export function SelfProfileView({
   deepDivePolicy: propDeepDivePolicy,
   visionConfigured: propVisionConfigured,
+  isVisible = true,
   onSelectContact,
 }: SelfProfileViewProps) {
   const [profile, setProfile] = useState<SelfProfileRecord | null>(null);
@@ -134,6 +158,50 @@ export function SelfProfileView({
   const [saving, setSaving] = useState(false);
   const [savedTip, setSavedTip] = useState("");
   const [error, setError] = useState("");
+
+  // Active tab & overlays
+  const [activeTab, setActiveTab] = useState<ProfileTab>("style");
+  const [intakeOpen, setIntakeOpen] = useState(false);
+  const [fusionDrawerOpen, setFusionDrawerOpen] = useState(false);
+  const [addSampleOpen, setAddSampleOpen] = useState(false);
+  const [addingSample, setAddingSample] = useState(false);
+  const [selectedSample, setSelectedSample] = useState<StyleSampleRecord | null>(
+    null
+  );
+
+  const closeAllOverlays = useCallback(() => {
+    setIntakeOpen(false);
+    setFusionDrawerOpen(false);
+    setAddSampleOpen(false);
+    setSelectedSample(null);
+  }, []);
+
+  useEffect(() => {
+    if (!isVisible) {
+      closeAllOverlays();
+    }
+  }, [isVisible, closeAllOverlays]);
+
+  useEffect(() => {
+    const handleOpenSettings = () => closeAllOverlays();
+    window.addEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    return () => {
+      window.removeEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    };
+  }, [closeAllOverlays]);
+
+  const handleNavigateContact = useCallback(
+    (contactId: string) => {
+      closeAllOverlays();
+      onSelectContact?.(contactId);
+    },
+    [closeAllOverlays, onSelectContact]
+  );
+  const [highlightedFieldId, setHighlightedFieldId] = useState<string | null>(
+    null
+  );
+  const highlightTimerRef = useRef<number | null>(null);
+  const savedTipTimerRef = useRef<number | null>(null);
 
   // Local fallback app settings when rendered without AppShell props
   const [localPolicy, setLocalPolicy] =
@@ -191,7 +259,7 @@ export function SelfProfileView({
     null | "collecting" | "waiting_for_user"
   >(null);
 
-  // Snapshot history -> Collector panel bridge
+  // Snapshot history to Collector panel bridge
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [rebuildingSnapshotId, setRebuildingSnapshotId] = useState<
     string | null
@@ -234,7 +302,27 @@ export function SelfProfileView({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      if (savedTipTimerRef.current !== null) {
+        window.clearTimeout(savedTipTimerRef.current);
+      }
     };
+  }, []);
+
+  const flashSavedTip = useCallback((text: string, durationMs = 2800) => {
+    if (savedTipTimerRef.current !== null) {
+      window.clearTimeout(savedTipTimerRef.current);
+      savedTipTimerRef.current = null;
+    }
+    setSavedTip(text);
+    if (durationMs > 0) {
+      savedTipTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setSavedTip("");
+        savedTipTimerRef.current = null;
+      }, durationMs);
+    }
   }, []);
 
   // Restore saved intake mode
@@ -307,7 +395,7 @@ export function SelfProfileView({
       setDirtyFields(new Set());
       setFieldOrigin({});
 
-      // Automatically surface most recent pending fusion draft
+      // Surface most recent pending fusion draft in the conditional hint bar
       const pendingSnap = snaps.find(
         (s) => s.summary?.selfFusion?.status === "pending"
       );
@@ -458,6 +546,38 @@ export function SelfProfileView({
       (busyOtherContact && RUNNING_JOB_STATUSES.has(busyOtherContact.status))
   );
 
+  const patchSnapshotFusionStatus = async (
+    snapshotId: string,
+    fusionStatus: "pending" | "merged" | "dismissed",
+    mergedCount?: number
+  ) => {
+    try {
+      const res = await fetch(
+        `/api/self-profile/social-collect/snapshots/${encodeURIComponent(snapshotId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fusionStatus,
+            ...(mergedCount !== undefined ? { mergedCount } : {}),
+          }),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data.snapshot && mountedRef.current) {
+          setSocialSnapshots((prev) =>
+            prev.map((s) => (s.id === snapshotId ? data.snapshot : s))
+          );
+          return data.snapshot as SocialSnapshotRecord;
+        }
+      }
+    } catch {
+      // non-fatal status patch error
+    }
+    return null;
+  };
+
   const handleSaveProfile = async () => {
     if (!profile) return;
     setSaving(true);
@@ -524,10 +644,7 @@ export function SelfProfileView({
         );
       }
 
-      setSavedTip("已保存到本地数据库");
-      setTimeout(() => {
-        if (mountedRef.current) setSavedTip("");
-      }, 2500);
+      flashSavedTip("已保存");
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败");
     } finally {
@@ -546,7 +663,7 @@ export function SelfProfileView({
         body: JSON.stringify({ rawChatText: rawChats }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "风格蒸馏失败");
+      if (!res.ok) throw new Error(data.error || "分析失败");
 
       const d = data.distilled;
       setProfile({
@@ -560,35 +677,30 @@ export function SelfProfileView({
       setSuggestedSamples(d.suggestedSamples || []);
       const nextDirty = new Set(dirtyFields);
       const nextOrigin = { ...fieldOrigin };
-      for (const k of [
-        "surfaceStyle.sentenceLength",
-        "surfaceStyle.chunkingHabit",
-        "surfaceStyle.punctuationHabit",
-        "surfaceStyle.catchphrases",
-        "surfaceStyle.emojiHabit",
-        "corePersona.humorStyle",
-        "corePersona.expressionBoundary",
-        "corePersona.socialVibe",
-        "antiPatterns",
-      ]) {
+      for (const k of [...STYLE_KEYS, "antiPatterns"]) {
         nextDirty.add(k);
         nextOrigin[k] = "distill";
       }
       setDirtyFields(nextDirty);
       setFieldOrigin(nextOrigin);
       setUndoFusionState(null);
-      setSavedTip("已由 DeepSeek 蒸馏填充到下方表单，请微调后点“保存档案”");
+      flashSavedTip("已填充到草稿，确认后点击「保存」", 0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "风格蒸馏失败");
+      setError(e instanceof Error ? e.message : "分析失败");
     } finally {
       setDistilling(false);
     }
   };
 
-  const handleAddSample = async (sampleInput = newSample) => {
-    if (!sampleInput.contextPrompt.trim() || !sampleInput.myActualReply.trim())
-      return;
+  const handleAddSample = async (
+    sampleInput = newSample,
+    fromModal = false
+  ): Promise<boolean> => {
+    if (!sampleInput.contextPrompt.trim() || !sampleInput.myActualReply.trim()) {
+      return false;
+    }
     setError("");
+    if (fromModal) setAddingSample(true);
     try {
       const res = await fetch("/api/self-profile/samples", {
         method: "POST",
@@ -598,16 +710,22 @@ export function SelfProfileView({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "新增失败");
       setSamples((prev) => [data.sample, ...prev]);
-      if (sampleInput === newSample) {
+      if (fromModal) {
         setNewSample({
           scenarioTag: "调侃",
           contextPrompt: "",
           myActualReply: "",
           whyItWorks: "",
         });
+        setAddSampleOpen(false);
+        flashSavedTip("已添加至我的原话");
       }
+      return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "新增切片失败");
+      setError(e instanceof Error ? e.message : "新增失败");
+      return false;
+    } finally {
+      if (fromModal) setAddingSample(false);
     }
   };
 
@@ -617,26 +735,49 @@ export function SelfProfileView({
         method: "DELETE",
       });
       setSamples((prev) => prev.filter((s) => s.id !== id));
+      setSelectedSample((prev) => (prev?.id === id ? null : prev));
     } catch {
       // ignore
     }
   };
 
-  const scrollToFusionReview = useCallback(() => {
+  const jumpToField = useCallback((fieldId: string) => {
+    if (fieldId.startsWith("self-field-lifeProfile.")) {
+      setActiveTab("presence");
+    } else if (fieldId === "self-field-antiPatterns") {
+      setActiveTab("anti");
+    } else {
+      setActiveTab("style");
+    }
+
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+
     window.setTimeout(() => {
-      document
-        .getElementById("self-fusion-review")
-        ?.scrollIntoView({ behavior: getScrollBehavior(), block: "start" });
-    }, 60);
+      const el = document.getElementById(fieldId);
+      el?.scrollIntoView({ behavior: getScrollBehavior(), block: "center" });
+      setHighlightedFieldId(fieldId);
+      highlightTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setHighlightedFieldId(null);
+        highlightTimerRef.current = null;
+      }, 2200);
+    }, 100);
+  }, []);
+
+  const openFusionDrawer = useCallback(() => {
+    setIntakeOpen(false);
+    setFusionDrawerOpen(true);
   }, []);
 
   const handleSelfFusionReady = useCallback(
     (snapshot: SocialSnapshotRecord, draft: SelfSocialFusionDraft) => {
       setCollapsedFusionBar(null);
       setActiveFusion({ snapshot, draft });
-      scrollToFusionReview();
+      setIntakeOpen(false);
+      setFusionDrawerOpen(true);
     },
-    [scrollToFusionReview]
+    []
   );
 
   const handleOpenSelfFusionFromHistory = useCallback(
@@ -645,45 +786,16 @@ export function SelfProfileView({
       if (!draft) return;
       setCollapsedFusionBar(null);
       setActiveFusion({ snapshot, draft });
-      scrollToFusionReview();
+      setIntakeOpen(false);
+      setFusionDrawerOpen(true);
     },
-    [scrollToFusionReview]
+    []
   );
 
-  const patchSnapshotFusionStatus = async (
-    snapshotId: string,
-    fusionStatus: "pending" | "merged" | "dismissed",
-    mergedCount?: number
-  ) => {
-    try {
-      const res = await fetch(
-        `/api/self-profile/social-collect/snapshots/${encodeURIComponent(snapshotId)}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            fusionStatus,
-            ...(mergedCount !== undefined ? { mergedCount } : {}),
-          }),
-        }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        if (data.snapshot && mountedRef.current) {
-          setSocialSnapshots((prev) =>
-            prev.map((s) => (s.id === snapshotId ? data.snapshot : s))
-          );
-          return data.snapshot as SocialSnapshotRecord;
-        }
-      }
-    } catch {
-      // non-fatal status patch error
-    }
-    return null;
-  };
-
   const handleApplyFusion = (selections: AppliedFusionSelection[]) => {
-    if (!profile || !activeFusion || selections.length === 0 || applyingFusion) return;
+    if (!profile || !activeFusion || selections.length === 0 || applyingFusion) {
+      return;
+    }
     setApplyingFusion(true);
 
     try {
@@ -866,26 +978,22 @@ export function SelfProfileView({
       setDirtyFields(nextDirty);
       setFieldOrigin(nextOrigin);
 
-      // Delay PATCH merged until user explicitly clicks "保存档案"
+      // Delay PATCH merged until user explicitly clicks "保存"
       setPendingMergedSnapshot({
         snapshotId: snapshot.id,
         mergedCount: selections.length,
       });
 
       setActiveFusion(null);
+      setFusionDrawerOpen(false);
       setCollapsedFusionBar({
         snapshot,
         draft,
         mergedCount: selections.length,
       });
-      setSavedTip(`已合入 ${selections.length} 项到草稿，请核对后点击「保存档案」`);
 
       if (touchedFieldIds[0]) {
-        window.setTimeout(() => {
-          document
-            .getElementById(touchedFieldIds[0])
-            ?.scrollIntoView({ behavior: getScrollBehavior(), block: "center" });
-        }, 100);
+        jumpToField(touchedFieldIds[0]);
       }
     } finally {
       setApplyingFusion(false);
@@ -907,10 +1015,7 @@ export function SelfProfileView({
       setPendingMergedSnapshot(null);
     }
 
-    setSavedTip("已撤销本次社媒合入");
-    setTimeout(() => {
-      if (mountedRef.current) setSavedTip("");
-    }, 2500);
+    flashSavedTip("已撤销本次合入");
 
     const restoredSnap = wasDeferredOnly
       ? null
@@ -931,6 +1036,7 @@ export function SelfProfileView({
     if (!activeFusion) return;
     const snapId = activeFusion.snapshot.id;
     setActiveFusion(null);
+    setFusionDrawerOpen(false);
     if (pendingMergedSnapshot?.snapshotId === snapId) {
       setPendingMergedSnapshot(null);
       setCollapsedFusionBar(null);
@@ -940,6 +1046,7 @@ export function SelfProfileView({
 
   const handleViewSnapshot = (snapshot: SocialSnapshotRecord) => {
     handleIntakeModeChange("social");
+    setIntakeOpen(true);
     reqNonceRef.current += 1;
     setExternalPreviewReq({ snapshot, nonce: reqNonceRef.current });
   };
@@ -949,6 +1056,7 @@ export function SelfProfileView({
     replaceExisting: boolean
   ) => {
     handleIntakeModeChange("social");
+    setIntakeOpen(true);
     reqNonceRef.current += 1;
     setExternalRebuildReq({
       snapshot,
@@ -959,6 +1067,7 @@ export function SelfProfileView({
 
   const handleRecollectUrl = (url: string) => {
     handleIntakeModeChange("social");
+    setIntakeOpen(true);
     reqNonceRef.current += 1;
     setExternalFillUrlReq({ url, nonce: reqNonceRef.current });
   };
@@ -966,593 +1075,990 @@ export function SelfProfileView({
   const isSocialDirty = (key: string) =>
     dirtyFields.has(key) && fieldOrigin[key] === "social";
 
-  const coreFieldClass = (key: string) =>
-    isSocialDirty(key)
-      ? "border-sky-400/45 bg-sky-500/[0.06] focus:border-sky-400/70"
-      : "border-white/10 bg-[#0b0d12] focus:border-indigo-400/50";
+  const getTabDot = (tab: ProfileTab): "accent" | "amber" | undefined => {
+    const keys =
+      tab === "style"
+        ? STYLE_KEYS
+        : tab === "anti"
+          ? ["antiPatterns"]
+          : tab === "presence"
+            ? Array.from(dirtyFields).filter((k) => k.startsWith("lifeProfile."))
+            : [];
+    if (keys.some((k) => dirtyFields.has(k) && fieldOrigin[k] === "social")) {
+      return "accent";
+    }
+    if (keys.some((k) => dirtyFields.has(k))) {
+      return "amber";
+    }
+    return undefined;
+  };
+
+  const inputClass = (key: string) =>
+    cn(
+      "w-full rounded-md border px-3 py-1.5 text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-600 transition-colors focus:outline-none",
+      isSocialDirty(key)
+        ? "border-accent/45 bg-accent/[0.04] focus:border-accent/70"
+        : "border-line bg-surface-2/60 focus:border-accent/60"
+    );
+
+  const formRowClass = (id: string) =>
+    cn(
+      "scroll-mt-8 border-b border-line py-3 transition-colors sm:grid sm:grid-cols-[96px_1fr] sm:items-start sm:gap-2",
+      highlightedFieldId === id &&
+        "-mx-2 rounded-md bg-accent/[0.06] px-2 ring-1 ring-inset ring-accent/35"
+    );
 
   if (loading || !profile) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-zinc-400">
-        <Loader2 className="mr-2 h-4 w-4 motion-safe:animate-spin" />
-        加载自我表达体系...
+      <div className="flex h-full min-h-0 flex-col items-center justify-center bg-canvas text-xs text-zinc-500">
+        <Loader2
+          className="mb-2 size-4 motion-safe:animate-spin"
+          strokeWidth={1.75}
+          aria-hidden="true"
+        />
+        <span>加载我的风格…</span>
       </div>
     );
   }
 
-  return (
-    <div className="mx-auto max-w-5xl space-y-6 pb-16">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">
-            模块一 · 自我体系（Self-Profile）
-          </h1>
-          <p className="mt-1 text-sm text-zinc-400">
-            锚定你的真实表达习惯、公开社交展示面与绝对油腻雷区，确保“替身嘴”生成的每条台词都不 OOC、不带 AI 味。
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          {dirtyFields.size > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/35 bg-sky-500/12 px-2.5 py-1 text-[11px] font-medium text-sky-200">
-              <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
-              {dirtyFields.size} 项待保存
-            </span>
-          )}
-          {savedTip && (
-            <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {savedTip}
-            </span>
-          )}
-          <button
-            onClick={handleSaveProfile}
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-400 disabled:opacity-50"
-          >
-            {saving ? (
-              <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            保存档案
-          </button>
-        </div>
-      </div>
+  const antiLineCount = antiPatternsInput
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean).length;
 
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
+      {/* Fixed Header */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4 md:px-6">
+        <div className="flex min-w-0 items-baseline gap-2.5">
+          <h1 className="shrink-0 text-base font-medium text-zinc-100">
+            我的风格
+          </h1>
+          <span className="hidden truncate text-xs text-zinc-500 sm:inline">
+            AI 照着这里说话
+          </span>
+          {dirtyFields.size > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-amber-300/90">
+              <span
+                className="size-1.5 rounded-full bg-amber-400"
+                aria-hidden="true"
+              />
+              未保存
+              <span className="tabular-nums text-amber-300/70">
+                {dirtyFields.size}
+              </span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={Upload}
+            onClick={() => setIntakeOpen(true)}
+            className="relative"
+          >
+            <span>导入素材</span>
+            {collectorJobStatus && (
+              <span
+                aria-label={
+                  collectorJobStatus === "waiting_for_user"
+                    ? "采集任务等待你操作"
+                    : "正在后台采集中"
+                }
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  collectorJobStatus === "waiting_for_user"
+                    ? "bg-amber-400"
+                    : "bg-accent"
+                )}
+              />
+            )}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={Save}
+            loading={saving}
+            disabled={dirtyFields.size === 0 && !saving}
+            onClick={handleSaveProfile}
+          >
+            保存
+          </Button>
+        </div>
+      </header>
+
+      {/* Conditional single-line notice rows */}
       {error && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-          {error}
+        <div
+          role="alert"
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-xs text-rose-300 md:px-6"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-rose-400"
+              aria-hidden="true"
+            />
+            <span className="truncate">{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setError("")}
+            aria-label="关闭错误提示"
+            className="shrink-0 text-zinc-500 transition-colors hover:text-zinc-200"
+          >
+            <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
         </div>
       )}
 
-      {/* Unified Intake Card: Chat Distillation | Social Collection */}
-      <div className="space-y-4 rounded-2xl border border-indigo-500/25 bg-[#12151e] p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Sparkles className="h-4 w-4 text-indigo-400" />
-              个人画像采集与蒸馏
-            </h2>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              {intakeMode === "chat"
-                ? "粘贴几段你和朋友/暧昧对象的真实聊天记录（建议标出“我:”），DeepSeek 会自动提炼句长、口癖、幽默方式与高光切片。"
-                : "采集你自己的抖音/小红书/微博公开主页（含选择性视觉深挖），生成非破坏式画像融合建议供你逐项审阅。"}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="tablist"
-              aria-label="自我画像录入方式"
-              className="inline-flex items-center rounded-xl border border-white/10 bg-[#0b0d12] p-0.5 text-xs"
-            >
-              <button
-                id="self-intake-tab-chat"
-                type="button"
-                role="tab"
-                aria-selected={intakeMode === "chat"}
-                aria-controls="self-intake-panel-chat"
-                onClick={() => handleIntakeModeChange("chat")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                  intakeMode === "chat"
-                    ? "bg-indigo-500/25 text-indigo-100 ring-1 ring-indigo-400/35"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                <Sparkles className="h-3 w-3" />
-                聊天记录蒸馏
-              </button>
-              <button
-                id="self-intake-tab-social"
-                type="button"
-                role="tab"
-                aria-selected={intakeMode === "social"}
-                aria-controls="self-intake-panel-social"
-                onClick={() => handleIntakeModeChange("social")}
-                className={`relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                  intakeMode === "social"
-                    ? "bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/35"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                <Link2 className="h-3 w-3" />
-                社交媒体采集
-                {collectorJobStatus && (
-                  <>
-                    <span className="sr-only">
-                      {collectorJobStatus === "waiting_for_user"
-                        ? "（采集任务等待你操作）"
-                        : "（正在后台采集中）"}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className="relative ml-0.5 flex h-2 w-2 shrink-0"
-                      title={
-                        collectorJobStatus === "waiting_for_user"
-                          ? "采集任务等待你操作"
-                          : "正在后台采集中"
-                      }
-                    >
-                      {collectorJobStatus === "waiting_for_user" && (
-                        <span className="absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75 motion-safe:animate-ping" />
-                      )}
-                      <span
-                        className={`relative inline-flex h-2 w-2 rounded-full ${
-                          collectorJobStatus === "waiting_for_user"
-                            ? "bg-amber-400"
-                            : "bg-indigo-400"
-                        }`}
-                      />
-                    </span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {intakeMode === "social" && (
-              <BrowserStatusPill
-                browser={browser}
-                checking={browserChecking}
-                statusError={browserStatusError}
-                busyOtherJob={busyOtherContact}
-                hasActiveJob={hasAnyActiveJob}
-                closingBrowser={closingBrowser}
-                onRefreshBrowser={handleRefreshBrowser}
-                onCloseBrowser={handleCloseBrowser}
-                onSelectContact={onSelectContact}
-              />
-            )}
-          </div>
-        </div>
-
-        {/* Social Collector (kept mounted via hidden so active jobs keep polling) */}
-        <div
-          id="self-intake-panel-social"
-          role="tabpanel"
-          aria-labelledby="self-intake-tab-social"
-          className={intakeMode === "social" ? "block" : "hidden"}
-        >
-          <SocialCollectorPanel
-            owner={{
-              type: "self",
-              profileId: profile.id,
-              displayName: profile.name,
-            }}
-            snapshots={socialSnapshots}
-            browser={browser}
-            browserChecking={browserChecking}
-            browserStatusError={browserStatusError}
-            busyOtherContact={busyOtherContact}
-            deepDivePolicy={effectivePolicy}
-            visionConfigured={effectiveVisionConfigured}
-            onStatusSync={handleStatusSync}
-            onRefreshBrowser={handleRefreshBrowser}
-            onCloseBrowser={handleCloseBrowser}
-            onSwitchToManual={() => handleIntakeModeChange("chat")}
-            onSelectContact={onSelectContact}
-            onRefreshBundle={refreshSnapshotsOnly}
-            onSelfFusionReady={handleSelfFusionReady}
-            onScrollToHypotheses={scrollToFusionReview}
-            onPreviewOpenChange={setIsPreviewOpen}
-            onJobStatusChange={setCollectorJobStatus}
-            externalPreviewRequest={externalPreviewReq}
-            externalRebuildRequest={externalRebuildReq}
-            externalFillUrlRequest={externalFillUrlReq}
-            onRebuildingChange={setRebuildingSnapshotId}
-          />
-        </div>
-
-        {/* Chat Distillation Panel */}
-        {intakeMode === "chat" && (
-          <div
-            id="self-intake-panel-chat"
-            role="tabpanel"
-            aria-labelledby="self-intake-tab-chat"
-            className="space-y-3 motion-safe:animate-fade-up"
-          >
-            <textarea
-              value={rawChats}
-              onChange={(e) => setRawChats(e.target.value)}
-              rows={4}
-              placeholder={`示例：\n朋友：周末干嘛去\n我：大概率在家当咸鱼\n我：除非有人请喝冰美式\n朋友：你可真好打发\n我：那叫情绪价值门槛低`}
-              className="w-full rounded-xl border border-white/10 bg-[#0b0d12]/80 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 focus:border-indigo-400/60 focus:outline-none"
+      {activeFusion && !fusionDrawerOpen && (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-xs text-zinc-400 md:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-accent"
+              aria-hidden="true"
             />
-            <div className="flex justify-end">
-              <button
-                onClick={handleDistill}
+            <span className="truncate">
+              社媒采集有{" "}
+              <span className="tabular-nums text-zinc-200">
+                {activeFusion.draft.suggestions.length}
+              </span>{" "}
+              项可合入
+            </span>
+          </div>
+          <Button variant="ghost" size="sm" onClick={openFusionDrawer}>
+            查看
+          </Button>
+        </div>
+      )}
+
+      {!activeFusion && collapsedFusionBar && (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-xs text-zinc-400 md:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-emerald-400"
+              aria-hidden="true"
+            />
+            <span className="truncate">
+              已合入{" "}
+              <span className="tabular-nums text-zinc-200">
+                {collapsedFusionBar.mergedCount}
+              </span>{" "}
+              项，记得保存
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {undoFusionState &&
+              undoFusionState.snapshotId === collapsedFusionBar.snapshot.id && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={Undo2}
+                  onClick={handleUndoFusion}
+                >
+                  撤销
+                </Button>
+              )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setActiveFusion({
+                  snapshot: collapsedFusionBar.snapshot,
+                  draft: collapsedFusionBar.draft,
+                });
+                setCollapsedFusionBar(null);
+                setIntakeOpen(false);
+                setFusionDrawerOpen(true);
+              }}
+            >
+              重新查看
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {savedTip && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 text-xs text-zinc-400 md:px-6">
+          <span
+            className="size-1.5 shrink-0 rounded-full bg-emerald-400"
+            aria-hidden="true"
+          />
+          <span>{savedTip}</span>
+        </div>
+      )}
+
+      {/* Secondary Navigation */}
+      <nav className="shrink-0 border-b border-line px-4 md:px-6">
+        <UnderlineTabs<ProfileTab>
+          value={activeTab}
+          onChange={setActiveTab}
+          ariaLabel="我的风格分区"
+          size="sm"
+          items={[
+            { value: "style", label: "说话方式", dot: getTabDot("style") },
+            { value: "anti", label: "雷区", dot: getTabDot("anti") },
+            { value: "presence", label: "公开形象", dot: getTabDot("presence") },
+            { value: "samples", label: "我的原话", count: samples.length },
+          ]}
+        />
+      </nav>
+
+      {/* Main Scrollable Content */}
+      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-6">
+        <div className="max-w-3xl">
+          {activeTab === "style" && (
+            <div className="space-y-8">
+              {/* Group 1: 说话习惯 */}
+              <section>
+                <h2 className="border-b border-line pb-2 text-xs font-medium text-zinc-500">
+                  说话习惯
+                </h2>
+                <div>
+                  <div
+                    id="self-field-surfaceStyle.sentenceLength"
+                    className={formRowClass("self-field-surfaceStyle.sentenceLength")}
+                  >
+                    <label
+                      htmlFor="self-input-surfaceStyle.sentenceLength"
+                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                    >
+                      句长
+                    </label>
+                    <div className="min-w-0">
+                      <input
+                        id="self-input-surfaceStyle.sentenceLength"
+                        value={profile.surfaceStyle.sentenceLength}
+                        onChange={(e) => {
+                          setProfile({
+                            ...profile,
+                            surfaceStyle: {
+                              ...profile.surfaceStyle,
+                              sentenceLength: e.target.value,
+                            },
+                          });
+                          markFieldDirty("surfaceStyle.sentenceLength");
+                        }}
+                        placeholder="例如：偏短句，很少写长段落"
+                        className={inputClass("surfaceStyle.sentenceLength")}
+                      />
+                      {isSocialDirty("surfaceStyle.sentenceLength") && (
+                        <SocialDirtyMarker />
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    id="self-field-surfaceStyle.chunkingHabit"
+                    className={formRowClass("self-field-surfaceStyle.chunkingHabit")}
+                  >
+                    <label
+                      htmlFor="self-input-surfaceStyle.chunkingHabit"
+                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                    >
+                      分条习惯
+                    </label>
+                    <div className="min-w-0">
+                      <input
+                        id="self-input-surfaceStyle.chunkingHabit"
+                        value={profile.surfaceStyle.chunkingHabit}
+                        onChange={(e) => {
+                          setProfile({
+                            ...profile,
+                            surfaceStyle: {
+                              ...profile.surfaceStyle,
+                              chunkingHabit: e.target.value,
+                            },
+                          });
+                          markFieldDirty("surfaceStyle.chunkingHabit");
+                        }}
+                        placeholder="例如：习惯连发两三条短消息"
+                        className={inputClass("surfaceStyle.chunkingHabit")}
+                      />
+                      {isSocialDirty("surfaceStyle.chunkingHabit") && (
+                        <SocialDirtyMarker />
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    id="self-field-surfaceStyle.punctuationHabit"
+                    className={formRowClass(
+                      "self-field-surfaceStyle.punctuationHabit"
+                    )}
+                  >
+                    <label
+                      htmlFor="self-input-surfaceStyle.punctuationHabit"
+                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                    >
+                      标点习惯
+                    </label>
+                    <div className="min-w-0">
+                      <input
+                        id="self-input-surfaceStyle.punctuationHabit"
+                        value={profile.surfaceStyle.punctuationHabit}
+                        onChange={(e) => {
+                          setProfile({
+                            ...profile,
+                            surfaceStyle: {
+                              ...profile.surfaceStyle,
+                              punctuationHabit: e.target.value,
+                            },
+                          });
+                          markFieldDirty("surfaceStyle.punctuationHabit");
+                        }}
+                        placeholder="例如：几乎不打句号，偶尔用空格断开"
+                        className={inputClass("surfaceStyle.punctuationHabit")}
+                      />
+                      {isSocialDirty("surfaceStyle.punctuationHabit") && (
+                        <SocialDirtyMarker />
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    id="self-field-surfaceStyle.catchphrases"
+                    className={formRowClass("self-field-surfaceStyle.catchphrases")}
+                  >
+                    <label
+                      htmlFor="self-input-surfaceStyle.catchphrases"
+                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                    >
+                      高频口头禅
+                    </label>
+                    <div className="min-w-0">
+                      <input
+                        id="self-input-surfaceStyle.catchphrases"
+                        value={catchphrasesInput}
+                        onChange={(e) => {
+                          setCatchphrasesInput(e.target.value);
+                          markFieldDirty("surfaceStyle.catchphrases");
+                        }}
+                        placeholder="用逗号或顿号分隔"
+                        className={inputClass("surfaceStyle.catchphrases")}
+                      />
+                      {isSocialDirty("surfaceStyle.catchphrases") && (
+                        <SocialDirtyMarker />
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    id="self-field-surfaceStyle.emojiHabit"
+                    className={formRowClass("self-field-surfaceStyle.emojiHabit")}
+                  >
+                    <label
+                      htmlFor="self-input-surfaceStyle.emojiHabit"
+                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                    >
+                      表情习惯
+                    </label>
+                    <div className="min-w-0">
+                      <input
+                        id="self-input-surfaceStyle.emojiHabit"
+                        value={profile.surfaceStyle.emojiHabit}
+                        onChange={(e) => {
+                          setProfile({
+                            ...profile,
+                            surfaceStyle: {
+                              ...profile.surfaceStyle,
+                              emojiHabit: e.target.value,
+                            },
+                          });
+                          markFieldDirty("surfaceStyle.emojiHabit");
+                        }}
+                        placeholder="例如：极少用表情，偶尔发一个狗头"
+                        className={inputClass("surfaceStyle.emojiHabit")}
+                      />
+                      {isSocialDirty("surfaceStyle.emojiHabit") && (
+                        <SocialDirtyMarker />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Group 2: 性格底色 */}
+              <section>
+                <h2 className="border-b border-line pb-2 text-xs font-medium text-zinc-500">
+                  性格底色
+                </h2>
+                <div>
+                  <div
+                    id="self-field-corePersona.humorStyle"
+                    className={formRowClass("self-field-corePersona.humorStyle")}
+                  >
+                    <label
+                      htmlFor="self-input-corePersona.humorStyle"
+                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                    >
+                      幽默方式
+                    </label>
+                    <div className="min-w-0">
+                      <input
+                        id="self-input-corePersona.humorStyle"
+                        value={profile.corePersona.humorStyle}
+                        onChange={(e) => {
+                          setProfile({
+                            ...profile,
+                            corePersona: {
+                              ...profile.corePersona,
+                              humorStyle: e.target.value,
+                            },
+                          });
+                          markFieldDirty("corePersona.humorStyle");
+                        }}
+                        placeholder="例如：冷幽默、轻度自嘲"
+                        className={inputClass("corePersona.humorStyle")}
+                      />
+                      {isSocialDirty("corePersona.humorStyle") && (
+                        <SocialDirtyMarker />
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    id="self-field-corePersona.expressionBoundary"
+                    className={formRowClass(
+                      "self-field-corePersona.expressionBoundary"
+                    )}
+                  >
+                    <label
+                      htmlFor="self-input-corePersona.expressionBoundary"
+                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                    >
+                      表达边界
+                    </label>
+                    <div className="min-w-0">
+                      <input
+                        id="self-input-corePersona.expressionBoundary"
+                        value={profile.corePersona.expressionBoundary}
+                        onChange={(e) => {
+                          setProfile({
+                            ...profile,
+                            corePersona: {
+                              ...profile.corePersona,
+                              expressionBoundary: e.target.value,
+                            },
+                          });
+                          markFieldDirty("corePersona.expressionBoundary");
+                        }}
+                        placeholder="例如：不开低俗玩笑，不过度说教"
+                        className={inputClass("corePersona.expressionBoundary")}
+                      />
+                      {isSocialDirty("corePersona.expressionBoundary") && (
+                        <SocialDirtyMarker />
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    id="self-field-corePersona.socialVibe"
+                    className={formRowClass("self-field-corePersona.socialVibe")}
+                  >
+                    <label
+                      htmlFor="self-input-corePersona.socialVibe"
+                      className="mb-1 block text-xs text-zinc-400 sm:mb-0 sm:pt-2"
+                    >
+                      整体气质
+                    </label>
+                    <div className="min-w-0">
+                      <textarea
+                        id="self-input-corePersona.socialVibe"
+                        rows={3}
+                        value={profile.corePersona.socialVibe}
+                        onChange={(e) => {
+                          setProfile({
+                            ...profile,
+                            corePersona: {
+                              ...profile.corePersona,
+                              socialVibe: e.target.value,
+                            },
+                          });
+                          markFieldDirty("corePersona.socialVibe");
+                        }}
+                        placeholder="描述你平时聊天的松弛感、分寸和节奏"
+                        className={inputClass("corePersona.socialVibe")}
+                      />
+                      {isSocialDirty("corePersona.socialVibe") && (
+                        <SocialDirtyMarker />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === "anti" && (
+            <section
+              id="self-field-antiPatterns"
+              className={cn(
+                "scroll-mt-8 space-y-3 transition-colors",
+                highlightedFieldId === "self-field-antiPatterns" &&
+                  "-mx-2 rounded-md bg-accent/[0.06] px-2 py-2 ring-1 ring-inset ring-accent/35"
+              )}
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="self-input-antiPatterns"
+                    className="text-sm font-medium text-zinc-100"
+                  >
+                    绝对雷区
+                  </label>
+                  <p className="mt-0.5 text-xs text-zinc-500">
+                    每行一条，AI 绝不会这样说
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  {isSocialDirty("antiPatterns") && <SocialDirtyMarker />}
+                  <span className="text-[11px] tabular-nums text-zinc-500">
+                    {antiLineCount} 条
+                  </span>
+                </div>
+              </div>
+              <textarea
+                id="self-input-antiPatterns"
+                rows={12}
+                value={antiPatternsInput}
+                onChange={(e) => {
+                  setAntiPatternsInput(e.target.value);
+                  markFieldDirty("antiPatterns");
+                }}
+                placeholder={"例如：\n不要用「亲爱的」「宝宝」\n不要发超过三行的鸡汤\n不要过度用感叹号和波浪号"}
+                className={inputClass("antiPatterns")}
+              />
+            </section>
+          )}
+
+          {activeTab === "presence" && (
+            <SelfSocialPresenceCard
+              variant="bare"
+              lifeProfile={ensureLifeProfile(profile.lifeProfile)}
+              dirtyFields={dirtyFields}
+              fieldOrigin={fieldOrigin}
+              highlightedFieldId={highlightedFieldId}
+              onChange={(field, value) => {
+                setProfile((prev) => {
+                  if (!prev) return prev;
+                  return {
+                    ...prev,
+                    lifeProfile: {
+                      ...ensureLifeProfile(prev.lifeProfile),
+                      [field]: value,
+                    },
+                  };
+                });
+                markFieldDirty(`lifeProfile.${field}`);
+              }}
+            />
+          )}
+
+          {activeTab === "samples" && (
+            <section>
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="flex items-baseline gap-2">
+                  <h2 className="text-sm font-medium text-zinc-100">我的原话</h2>
+                  <span className="text-xs tabular-nums text-zinc-500">
+                    {samples.length}
+                  </span>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={Plus}
+                  onClick={() => setAddSampleOpen(true)}
+                >
+                  添加
+                </Button>
+              </div>
+
+              {samples.length === 0 ? (
+                <div className="border-t border-line py-12 text-center">
+                  <p className="text-xs text-zinc-500">
+                    还没有我的原话。录入几条你满意的回复，AI 会更像你说话。
+                  </p>
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    icon={Plus}
+                    onClick={() => setAddSampleOpen(true)}
+                    className="mt-3"
+                  >
+                    添加我的原话
+                  </Button>
+                </div>
+              ) : (
+                <div className="divide-y divide-line border-y border-line">
+                  {samples.map((s) => (
+                    <div
+                      key={s.id}
+                      onClick={() => setSelectedSample(s)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedSample(s);
+                        }
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-white/[0.025] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="shrink-0 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] text-zinc-300">
+                            {s.scenarioTag}
+                          </span>
+                          <span className="truncate text-xs text-zinc-400">
+                            对方：{s.contextPrompt}
+                          </span>
+                        </div>
+                        <div className="truncate text-[13px] text-zinc-100">
+                          我：{s.myActualReply}
+                        </div>
+                      </div>
+                      <div
+                        className="shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                      >
+                        <ActionMenu
+                          label="我的原话操作"
+                          items={[
+                            {
+                              key: "delete",
+                              label: "删除",
+                              icon: Trash2,
+                              tone: "danger",
+                              onSelect: () => handleDeleteSample(s.id),
+                            },
+                          ]}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      </main>
+
+      {/* 「学习我的风格」 Drawer (keepMounted so social polling persists) */}
+      <Drawer
+        open={intakeOpen}
+        onClose={() => setIntakeOpen(false)}
+        title="学习我的风格"
+        width="xl"
+        keepMounted
+        headerActions={
+          intakeMode === "social" ? (
+            <BrowserStatusPill
+              browser={browser}
+              checking={browserChecking}
+              statusError={browserStatusError}
+              busyOtherJob={busyOtherContact}
+              hasActiveJob={hasAnyActiveJob}
+              closingBrowser={closingBrowser}
+              onRefreshBrowser={handleRefreshBrowser}
+              onCloseBrowser={handleCloseBrowser}
+              onSelectContact={onSelectContact ? handleNavigateContact : undefined}
+            />
+          ) : undefined
+        }
+        footer={
+          intakeMode === "chat" ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setIntakeOpen(false)}>
+                关闭
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={distilling}
                 disabled={distilling || rawChats.trim().length < 20}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-500/20 px-3.5 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/30 disabled:opacity-40"
+                onClick={handleDistill}
               >
-                {distilling ? (
-                  <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                {distilling ? "DeepSeek 蒸馏中..." : "AI 蒸馏自我风格"}
-              </button>
+                {distilling ? "分析中…" : "开始分析"}
+              </Button>
+            </>
+          ) : undefined
+        }
+      >
+        <div className="space-y-4">
+          <SegmentedControl<IntakeMode>
+            value={intakeMode}
+            onChange={handleIntakeModeChange}
+            ariaLabel="导入素材方式"
+            size="sm"
+            items={[
+              { value: "chat", label: "聊天记录", icon: MessageSquare },
+              {
+                value: "social",
+                label: "社媒主页",
+                icon: Link2,
+                dot: collectorJobStatus
+                  ? collectorJobStatus === "waiting_for_user"
+                    ? "amber"
+                    : "accent"
+                  : undefined,
+              },
+            ]}
+          />
+
+          {/* Chat Distillation Panel */}
+          {intakeMode === "chat" && (
+            <div className="space-y-4 motion-safe:animate-fade-up">
+              <p className="text-xs text-zinc-500">
+                粘贴几段历史聊天（建议标出「我：」），自动提炼说话方式与可收入「我的原话」的句子。
+              </p>
+              <textarea
+                value={rawChats}
+                onChange={(e) => setRawChats(e.target.value)}
+                rows={8}
+                placeholder={`示例：\n朋友：周末干嘛去\n我：大概率在家当咸鱼\n我：除非有人请喝冰美式\n朋友：你可真好打发\n我：那叫情绪价值门槛低`}
+                className="w-full rounded-md border border-line bg-surface-2/60 px-3 py-2 text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-600 focus:border-accent/60 focus:outline-none"
+              />
+
+              {suggestedSamples.length > 0 && (
+                <div className="border-t border-line pt-4">
+                  <div className="mb-2 flex items-baseline gap-2">
+                    <h3 className="text-xs font-medium text-zinc-300">
+                      挑出的好句子
+                    </h3>
+                    <span className="text-[11px] tabular-nums text-zinc-500">
+                      {suggestedSamples.length}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-line border-t border-line">
+                    {suggestedSamples.map((s, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-start justify-between gap-3 py-3 text-xs"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <span className="inline-block rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] text-zinc-300">
+                            {s.scenarioTag}
+                          </span>
+                          <div className="text-zinc-400">
+                            对方：{s.contextPrompt}
+                          </div>
+                          <div className="text-zinc-100">我：{s.myActualReply}</div>
+                          {s.whyItWorks && (
+                            <div className="text-[11px] text-zinc-500">
+                              要点：{s.whyItWorks}
+                            </div>
+                          )}
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={Plus}
+                          onClick={async () => {
+                            const ok = await handleAddSample(s, false);
+                            if (ok) {
+                              setSuggestedSamples((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              );
+                            }
+                          }}
+                        >
+                          收入我的原话
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Social Collector Panel (kept mounted via hidden so active jobs keep polling) */}
+          <div className={intakeMode === "social" ? "space-y-5" : "hidden"}>
+            <SocialCollectorPanel
+              owner={{
+                type: "self",
+                profileId: profile.id,
+                displayName: profile.name,
+              }}
+              snapshots={socialSnapshots}
+              browser={browser}
+              browserChecking={browserChecking}
+              browserStatusError={browserStatusError}
+              busyOtherContact={busyOtherContact}
+              deepDivePolicy={effectivePolicy}
+              visionConfigured={effectiveVisionConfigured}
+              onStatusSync={handleStatusSync}
+              onRefreshBrowser={handleRefreshBrowser}
+              onCloseBrowser={handleCloseBrowser}
+              onSwitchToManual={() => handleIntakeModeChange("chat")}
+              onSelectContact={onSelectContact ? handleNavigateContact : undefined}
+              onRefreshBundle={refreshSnapshotsOnly}
+              onSelfFusionReady={handleSelfFusionReady}
+              onScrollToHypotheses={openFusionDrawer}
+              onPreviewOpenChange={setIsPreviewOpen}
+              onJobStatusChange={setCollectorJobStatus}
+              externalPreviewRequest={externalPreviewReq}
+              externalRebuildRequest={externalRebuildReq}
+              externalFillUrlRequest={externalFillUrlReq}
+              onRebuildingChange={setRebuildingSnapshotId}
+            />
+
+            <SocialSnapshotHistory
+              contactId="self"
+              ownerType="self"
+              snapshots={socialSnapshots}
+              isPreviewOpen={isPreviewOpen && intakeMode === "social"}
+              onViewSnapshot={handleViewSnapshot}
+              onRebuildSnapshot={handleRebuildSnapshot}
+              onRecollectUrl={handleRecollectUrl}
+              onOpenSelfFusion={handleOpenSelfFusionFromHistory}
+              rebuildingSnapshotId={rebuildingSnapshotId}
+            />
+          </div>
+        </div>
+      </Drawer>
+
+      {/* 「社媒形象融合」 Drawer */}
+      <Drawer
+        open={fusionDrawerOpen && Boolean(activeFusion)}
+        onClose={() => {
+          setFusionDrawerOpen(false);
+          flashSavedTip("已暂存待合入，稍后可点顶部提示继续查看");
+        }}
+        title="社媒形象融合"
+        width="xl"
+      >
+        {activeFusion && (
+          <SelfFusionReviewPanel
+            snapshot={activeFusion.snapshot}
+            draft={activeFusion.draft}
+            applying={applyingFusion}
+            onApply={handleApplyFusion}
+            onDismiss={handleDismissFusion}
+            onClose={() => {
+              setFusionDrawerOpen(false);
+              flashSavedTip("已暂存待合入，稍后可点顶部提示继续查看");
+            }}
+          />
+        )}
+      </Drawer>
+
+      {/* 我的原话详情 Drawer */}
+      <Drawer
+        open={Boolean(selectedSample)}
+        onClose={() => setSelectedSample(null)}
+        title="我的原话详情"
+        width="md"
+        footer={
+          selectedSample ? (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={Trash2}
+                onClick={() => handleDeleteSample(selectedSample.id)}
+                className="text-rose-300 hover:bg-rose-500/10 hover:text-rose-200"
+              >
+                删除
+              </Button>
+              <Button
+                variant="subtle"
+                size="sm"
+                onClick={() => setSelectedSample(null)}
+              >
+                关闭
+              </Button>
+            </>
+          ) : undefined
+        }
+      >
+        {selectedSample && (
+          <div className="space-y-4">
+            <div className="border-b border-line pb-3">
+              <div className="mb-1 text-[11px] text-zinc-500">场景</div>
+              <span className="inline-block rounded border border-line bg-surface-2 px-2 py-0.5 text-xs text-zinc-200">
+                {selectedSample.scenarioTag}
+              </span>
             </div>
 
-            {suggestedSamples.length > 0 && (
-              <div className="space-y-2 border-t border-white/10 pt-4">
-                <div className="text-xs font-medium text-indigo-300">
-                  AI 从文本中挑出的高光 Few-shot 候选（点击即可加入下方语料库）：
-                </div>
-                {suggestedSamples.map((s, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-start justify-between gap-3 rounded-xl border border-white/10 bg-[#0b0d12]/70 p-3 text-xs"
-                  >
-                    <div className="space-y-1">
-                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] text-indigo-300">
-                        {s.scenarioTag}
-                      </span>
-                      <div className="text-zinc-400">
-                        对方/背景：{s.contextPrompt}
-                      </div>
-                      <div className="text-zinc-100">我：{s.myActualReply}</div>
-                      <div className="text-zinc-500">要点：{s.whyItWorks}</div>
-                    </div>
-                    <button
-                      onClick={async () => {
-                        await handleAddSample(s);
-                        setSuggestedSamples((prev) =>
-                          prev.filter((_, i) => i !== idx)
-                        );
-                      }}
-                      className="shrink-0 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-emerald-300 hover:bg-emerald-500/30"
-                    >
-                      + 收入语料库
-                    </button>
-                  </div>
-                ))}
+            <div className="border-b border-line pb-3">
+              <div className="mb-1 text-[11px] text-zinc-500">
+                对方说 / 当时背景
+              </div>
+              <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-zinc-200">
+                {selectedSample.contextPrompt}
+              </p>
+            </div>
+
+            <div className="border-b border-line pb-3">
+              <div className="mb-1 text-[11px] text-zinc-500">我的真实回复</div>
+              <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-zinc-100">
+                {selectedSample.myActualReply}
+              </p>
+            </div>
+
+            {selectedSample.whyItWorks && (
+              <div>
+                <div className="mb-1 text-[11px] text-zinc-500">风格要点</div>
+                <p className="whitespace-pre-wrap text-xs leading-relaxed text-zinc-400">
+                  {selectedSample.whyItWorks}
+                </p>
               </div>
             )}
           </div>
         )}
+      </Drawer>
 
-        {/* Snapshot History (self mode) */}
-        <SocialSnapshotHistory
-          contactId="self"
-          ownerType="self"
-          snapshots={socialSnapshots}
-          isPreviewOpen={isPreviewOpen && intakeMode === "social"}
-          onViewSnapshot={handleViewSnapshot}
-          onRebuildSnapshot={handleRebuildSnapshot}
-          onRecollectUrl={handleRecollectUrl}
-          onOpenSelfFusion={handleOpenSelfFusionFromHistory}
-          rebuildingSnapshotId={rebuildingSnapshotId}
-        />
-      </div>
-
-      {/* Fusion Review Panel or Collapsed Summary Bar */}
-      {activeFusion ? (
-        <SelfFusionReviewPanel
-          snapshot={activeFusion.snapshot}
-          draft={activeFusion.draft}
-          applying={applyingFusion}
-          onApply={handleApplyFusion}
-          onDismiss={handleDismissFusion}
-          onClose={() => {
-            setActiveFusion(null);
-            setSavedTip("已暂存待审阅，稍后可在历史采集记录中继续处理");
-            setTimeout(() => {
-              if (mountedRef.current) setSavedTip("");
-            }, 3000);
-          }}
-        />
-      ) : (
-        collapsedFusionBar && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-4 py-2.5 text-xs text-emerald-200 motion-safe:animate-fade-up">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span>
-                已合入 {collapsedFusionBar.mergedCount} 项到草稿（记得点击右上角「保存档案」写入）
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              {undoFusionState &&
-                undoFusionState.snapshotId === collapsedFusionBar.snapshot.id && (
-                  <button
-                    type="button"
-                    onClick={handleUndoFusion}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-zinc-100 transition hover:bg-white/[0.12]"
-                  >
-                    <Undo2 className="h-3 w-3" />
-                    撤销合入
-                  </button>
-                )}
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveFusion({
-                    snapshot: collapsedFusionBar.snapshot,
-                    draft: collapsedFusionBar.draft,
-                  });
-                  setCollapsedFusionBar(null);
-                  scrollToFusionReview();
-                }}
-                className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/25"
-              >
-                重新审阅
-              </button>
-            </div>
-          </div>
-        )
-      )}
-
-      {/* Structured Persona Editor */}
-      <div className="grid gap-5 md:grid-cols-2">
-        <div className="space-y-4 rounded-2xl border border-white/10 bg-[#12151e] p-5">
-          <h2 className="text-sm font-semibold text-white">
-            表层语言习惯（Surface Style）
-          </h2>
-
+      {/* 「添加我的原话」 Modal */}
+      <Modal
+        open={addSampleOpen}
+        onClose={() => setAddSampleOpen(false)}
+        title="添加我的原话"
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setAddSampleOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={addingSample}
+              disabled={
+                addingSample ||
+                !newSample.contextPrompt.trim() ||
+                !newSample.myActualReply.trim()
+              }
+              onClick={() => handleAddSample(newSample, true)}
+            >
+              添加
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
           <div>
-            <label className="text-xs text-zinc-400">句长偏好</label>
-            <input
-              value={profile.surfaceStyle.sentenceLength}
-              onChange={(e) => {
-                setProfile({
-                  ...profile,
-                  surfaceStyle: {
-                    ...profile.surfaceStyle,
-                    sentenceLength: e.target.value,
-                  },
-                });
-                markFieldDirty("surfaceStyle.sentenceLength");
-              }}
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 text-sm text-zinc-100 focus:border-indigo-400/50 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs text-zinc-400">
-              分条发送习惯（极其影响拟真度）
+            <label
+              htmlFor="new-sample-scenario"
+              className="mb-1 block text-xs text-zinc-400"
+            >
+              场景标签
             </label>
-            <input
-              value={profile.surfaceStyle.chunkingHabit}
-              onChange={(e) => {
-                setProfile({
-                  ...profile,
-                  surfaceStyle: {
-                    ...profile.surfaceStyle,
-                    chunkingHabit: e.target.value,
-                  },
-                });
-                markFieldDirty("surfaceStyle.chunkingHabit");
-              }}
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 text-sm text-zinc-100 focus:border-indigo-400/50 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs text-zinc-400">标点与换行习惯</label>
-            <input
-              value={profile.surfaceStyle.punctuationHabit}
-              onChange={(e) => {
-                setProfile({
-                  ...profile,
-                  surfaceStyle: {
-                    ...profile.surfaceStyle,
-                    punctuationHabit: e.target.value,
-                  },
-                });
-                markFieldDirty("surfaceStyle.punctuationHabit");
-              }}
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 text-sm text-zinc-100 focus:border-indigo-400/50 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs text-zinc-400">
-              常用口癖 / 语气词（逗号分隔）
-            </label>
-            <input
-              value={catchphrasesInput}
-              onChange={(e) => {
-                setCatchphrasesInput(e.target.value);
-                markFieldDirty("surfaceStyle.catchphrases");
-              }}
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 text-sm text-zinc-100 focus:border-indigo-400/50 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs text-zinc-400">表情包 / Emoji 倾向</label>
-            <input
-              value={profile.surfaceStyle.emojiHabit}
-              onChange={(e) => {
-                setProfile({
-                  ...profile,
-                  surfaceStyle: {
-                    ...profile.surfaceStyle,
-                    emojiHabit: e.target.value,
-                  },
-                });
-                markFieldDirty("surfaceStyle.emojiHabit");
-              }}
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 text-sm text-zinc-100 focus:border-indigo-400/50 focus:outline-none"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-4 rounded-2xl border border-white/10 bg-[#12151e] p-5">
-          <h2 className="text-sm font-semibold text-white">
-            底色特征 & 油腻雷区（Core & Anti-Patterns）
-          </h2>
-
-          <div id="self-field-corePersona.humorStyle" className="scroll-mt-8">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs text-zinc-400">幽默类型</label>
-              {isSocialDirty("corePersona.humorStyle") && (
-                <span className="rounded-md border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-                  来自社媒 · 未保存
-                </span>
-              )}
-            </div>
-            <input
-              value={profile.corePersona.humorStyle}
-              onChange={(e) => {
-                setProfile({
-                  ...profile,
-                  corePersona: {
-                    ...profile.corePersona,
-                    humorStyle: e.target.value,
-                  },
-                });
-                markFieldDirty("corePersona.humorStyle");
-              }}
-              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm text-zinc-100 focus:outline-none ${coreFieldClass(
-                "corePersona.humorStyle"
-              )}`}
-            />
-          </div>
-
-          <div
-            id="self-field-corePersona.expressionBoundary"
-            className="scroll-mt-8"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs text-zinc-400">表达边界</label>
-              {isSocialDirty("corePersona.expressionBoundary") && (
-                <span className="rounded-md border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-                  来自社媒 · 未保存
-                </span>
-              )}
-            </div>
-            <input
-              value={profile.corePersona.expressionBoundary}
-              onChange={(e) => {
-                setProfile({
-                  ...profile,
-                  corePersona: {
-                    ...profile.corePersona,
-                    expressionBoundary: e.target.value,
-                  },
-                });
-                markFieldDirty("corePersona.expressionBoundary");
-              }}
-              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm text-zinc-100 focus:outline-none ${coreFieldClass(
-                "corePersona.expressionBoundary"
-              )}`}
-            />
-          </div>
-
-          <div id="self-field-corePersona.socialVibe" className="scroll-mt-8">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs text-zinc-400">整体社交气质</label>
-              {isSocialDirty("corePersona.socialVibe") && (
-                <span className="rounded-md border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-                  来自社媒 · 未保存
-                </span>
-              )}
-            </div>
-            <textarea
-              rows={2}
-              value={profile.corePersona.socialVibe}
-              onChange={(e) => {
-                setProfile({
-                  ...profile,
-                  corePersona: {
-                    ...profile.corePersona,
-                    socialVibe: e.target.value,
-                  },
-                });
-                markFieldDirty("corePersona.socialVibe");
-              }}
-              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm text-zinc-100 focus:outline-none ${coreFieldClass(
-                "corePersona.socialVibe"
-              )}`}
-            />
-          </div>
-
-          <div id="self-field-antiPatterns" className="scroll-mt-8">
-            <div className="flex items-center justify-between gap-2">
-              <label className="flex items-center gap-1.5 text-xs font-medium text-rose-300">
-                <ShieldBan className="h-3.5 w-3.5" />
-                绝对禁止 / 油腻雷区（每行一条，强制注入替身嘴约束）
-              </label>
-              {isSocialDirty("antiPatterns") && (
-                <span className="rounded-md border border-sky-400/30 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-200">
-                  来自社媒 · 未保存
-                </span>
-              )}
-            </div>
-            <textarea
-              rows={5}
-              value={antiPatternsInput}
-              onChange={(e) => {
-                setAntiPatternsInput(e.target.value);
-                markFieldDirty("antiPatterns");
-              }}
-              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm text-zinc-100 focus:outline-none ${
-                isSocialDirty("antiPatterns")
-                  ? "border-sky-400/45 bg-sky-500/[0.06] focus:border-sky-400/70"
-                  : "border-rose-500/20 bg-[#0b0d12] focus:border-rose-400/50"
-              }`}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Social Presence Card */}
-      <SelfSocialPresenceCard
-        lifeProfile={ensureLifeProfile(profile.lifeProfile)}
-        dirtyFields={dirtyFields}
-        fieldOrigin={fieldOrigin}
-        onChange={(field, value) => {
-          setProfile((prev) => {
-            if (!prev) return prev;
-            return {
-              ...prev,
-              lifeProfile: {
-                ...ensureLifeProfile(prev.lifeProfile),
-                [field]: value,
-              },
-            };
-          });
-          markFieldDirty(`lifeProfile.${field}`);
-        }}
-      />
-
-      {/* Few-Shot Style Samples */}
-      <div className="space-y-4 rounded-2xl border border-white/10 bg-[#12151e] p-5">
-        <div className="flex items-center gap-2">
-          <MessageSquareQuote className="h-4 w-4 text-emerald-400" />
-          <h2 className="text-sm font-semibold text-white">
-            高光历史对话切片（Few-Shot 语感锚点，当前 {samples.length} 条）
-          </h2>
-        </div>
-
-        <div className="grid gap-3 rounded-xl border border-white/10 bg-[#0b0d12] p-4 md:grid-cols-12">
-          <div className="md:col-span-2">
-            <label className="text-[11px] text-zinc-400">场景标签</label>
             <select
+              id="new-sample-scenario"
               value={newSample.scenarioTag}
               onChange={(e) =>
                 setNewSample({ ...newSample, scenarioTag: e.target.value })
               }
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#12151e] px-2.5 py-2 text-xs text-zinc-100"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-zinc-100 focus:border-accent/60 focus:outline-none"
             >
               {SCENARIO_OPTIONS.map((tag) => (
                 <option key={tag} value={tag}>
@@ -1561,86 +2067,64 @@ export function SelfProfileView({
               ))}
             </select>
           </div>
-          <div className="md:col-span-4">
-            <label className="text-[11px] text-zinc-400">
-              对方说了什么 / 情境
+
+          <div>
+            <label
+              htmlFor="new-sample-context"
+              className="mb-1 block text-xs text-zinc-400"
+            >
+              对方说 / 当时背景
             </label>
-            <input
+            <textarea
+              id="new-sample-context"
+              rows={2}
               value={newSample.contextPrompt}
               onChange={(e) =>
                 setNewSample({ ...newSample, contextPrompt: e.target.value })
               }
-              placeholder="例如：对方说“你看起来挺高冷的”"
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#12151e] px-3 py-2 text-xs text-zinc-100"
+              placeholder="例如：对方说「你看起来挺高冷的」"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-zinc-100 placeholder-zinc-600 focus:border-accent/60 focus:outline-none"
             />
           </div>
-          <div className="md:col-span-4">
-            <label className="text-[11px] text-zinc-400">
-              我当时真实发的话
+
+          <div>
+            <label
+              htmlFor="new-sample-reply"
+              className="mb-1 block text-xs text-zinc-400"
+            >
+              我的真实回复
             </label>
-            <input
+            <textarea
+              id="new-sample-reply"
+              rows={3}
               value={newSample.myActualReply}
               onChange={(e) =>
                 setNewSample({ ...newSample, myActualReply: e.target.value })
               }
               placeholder="例如：主要是怕一开口就暴露抽象本质"
-              className="mt-1 w-full rounded-lg border border-white/10 bg-[#12151e] px-3 py-2 text-xs text-zinc-100"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-zinc-100 placeholder-zinc-600 focus:border-accent/60 focus:outline-none"
             />
           </div>
-          <div className="flex items-end md:col-span-2">
-            <button
-              onClick={() => handleAddSample(newSample)}
-              disabled={
-                !newSample.contextPrompt.trim() ||
-                !newSample.myActualReply.trim()
-              }
-              className="inline-flex w-full items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+
+          <div>
+            <label
+              htmlFor="new-sample-why"
+              className="mb-1 block text-xs text-zinc-400"
             >
-              <Plus className="h-3.5 w-3.5" />
-              添加切片
-            </button>
+              为什么这样像我（选填）
+            </label>
+            <input
+              id="new-sample-why"
+              value={newSample.whyItWorks}
+              onChange={(e) =>
+                setNewSample({ ...newSample, whyItWorks: e.target.value })
+              }
+              placeholder="例如：用轻度自嘲化解距离感"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-zinc-100 placeholder-zinc-600 focus:border-accent/60 focus:outline-none"
+            />
           </div>
         </div>
-
-        <div className="grid gap-3 md:grid-cols-2">
-          {samples.length === 0 ? (
-            <div className="col-span-2 rounded-xl border border-dashed border-white/10 py-8 text-center text-xs text-zinc-500">
-              还没有添加真实对话切片。录入 5~10 条你最满意的日常回复后，AI 的拟真度会有质的飞跃。
-            </div>
-          ) : (
-            samples.map((s) => (
-              <div
-                key={s.id}
-                className="flex flex-col justify-between rounded-xl border border-white/10 bg-[#0b0d12]/70 p-3.5 text-xs"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="rounded-md bg-indigo-500/20 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
-                      {s.scenarioTag}
-                    </span>
-                    <button
-                      onClick={() => handleDeleteSample(s.id)}
-                      className="text-zinc-500 hover:text-rose-400"
-                      title="删除切片"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <div className="text-zinc-400">对方：{s.contextPrompt}</div>
-                  <div className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-zinc-100">
-                    我：{s.myActualReply}
-                  </div>
-                  {s.whyItWorks && (
-                    <div className="text-[11px] text-zinc-500">
-                      {s.whyItWorks}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
+      </Modal>
     </div>
   );
 }

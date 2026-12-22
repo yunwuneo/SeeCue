@@ -115,7 +115,7 @@ export function EnvTextField({
       ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
       : badge?.tone === "emerald"
         ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-        : "border-white/10 bg-white/[0.04] text-zinc-400";
+        : "border-line bg-white/[0.04] text-zinc-400";
 
   return (
     <div className={`space-y-1.5 ${fullWidth ? "md:col-span-2" : ""}`}>
@@ -126,7 +126,7 @@ export function EnvTextField({
         >
           {isDirty && (
             <span
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400"
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
               title="有未保存修改"
             />
           )}
@@ -154,9 +154,9 @@ export function EnvTextField({
                   type="button"
                   onClick={handleReset}
                   aria-label={`撤销 ${label} 恢复默认`}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition hover:bg-white/[0.08] hover:text-white"
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-200 transition-colors hover:border-line-strong hover:bg-white/[0.08] hover:text-white"
                 >
-                  <RotateCcw className="h-2.5 w-2.5" />
+                  <RotateCcw className="h-2.5 w-2.5" strokeWidth={1.75} />
                   撤销恢复默认
                 </button>
               )}
@@ -167,7 +167,7 @@ export function EnvTextField({
               className={`rounded border px-1.5 py-0.5 text-[10px] ${
                 state.source === "process"
                   ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
-                  : "border-white/10 bg-white/[0.03] text-zinc-400"
+                  : "border-line bg-white/[0.03] text-zinc-400"
               }`}
               title={state.source === "process" ? PROCESS_TITLE : undefined}
             >
@@ -186,7 +186,7 @@ export function EnvTextField({
           disabled={disabled}
           spellCheck={false}
           placeholder={placeholder ?? state.defaultValue}
-          className={`w-full rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-400/50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55 ${
+          className={`w-full rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55 ${
             mono ? "font-mono text-xs" : ""
           } ${canResetToDefault ? "pr-9" : ""}`}
         />
@@ -196,9 +196,9 @@ export function EnvTextField({
             onClick={handleReset}
             title={state.defaultValue ? `恢复默认（${state.defaultValue}）` : "清空并恢复默认"}
             aria-label={`恢复 ${label} 默认值`}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
+            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
         )}
       </div>
@@ -214,10 +214,10 @@ export function EnvTextField({
                 disabled={disabled}
                 aria-pressed={active}
                 onClick={() => handlePresetClick(preset.value)}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                   active
-                    ? "border-indigo-400/40 bg-indigo-500/20 text-indigo-200"
-                    : "border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
+                    ? "border-accent/45 bg-accent/15 text-accent-strong"
+                    : "border-line bg-white/[0.03] text-zinc-400 hover:border-line-strong hover:text-zinc-200"
                 }`}
               >
                 <span>{preset.label ?? preset.value}</span>

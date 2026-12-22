@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   AlertTriangle,
@@ -23,6 +24,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { SOCIAL_PLATFORM_META } from "@/lib/social/url-client";
+import { isTopOverlay, popOverlay, pushOverlay } from "./ui/overlay-stack";
 import {
   ALL_SOCIAL_SECTION_KEYS,
   type SocialBrowserRuntimeStatus,
@@ -162,7 +164,7 @@ export function PlatformBadge({
   const meta = SOCIAL_PLATFORM_META[platform];
   const colorClass =
     platform === "douyin"
-      ? "bg-white/[0.06] text-zinc-100 ring-white/15"
+      ? "bg-white/[0.06] text-zinc-100 ring-line-strong"
       : platform === "xiaohongshu"
         ? "bg-[#FF2442]/12 text-[#FF8A9B] ring-[#FF2442]/30"
         : "bg-orange-500/12 text-orange-200 ring-orange-400/30";
@@ -206,42 +208,42 @@ const SECTION_STATUS_CONFIG: Record<
   },
   private: {
     label: "对方未公开",
-    className: "border-white/10 bg-white/[0.06] text-zinc-400",
+    className: "border-line bg-white/[0.05] text-zinc-400",
     Icon: Lock,
   },
   login_required: {
     label: "需登录",
-    className: "border-amber-500/30 bg-amber-500/12 text-amber-200",
+    className: "border-amber-500/30 bg-amber-500/10 text-amber-200",
     Icon: Lock,
   },
   empty: {
     label: "暂无内容",
-    className: "border-white/10 bg-white/[0.03] text-zinc-400",
+    className: "border-line bg-white/[0.03] text-zinc-400",
     Icon: Inbox,
   },
   unsupported: {
     label: "平台不支持",
-    className: "border-white/10 bg-white/[0.03] text-zinc-500",
+    className: "border-line bg-white/[0.03] text-zinc-500",
     Icon: Ban,
   },
   skipped: {
     label: "已跳过",
-    className: "border-dashed border-white/15 bg-transparent text-zinc-500",
+    className: "border-dashed border-line-strong bg-transparent text-zinc-500",
     Icon: Minus,
   },
   failed: {
     label: "采集失败",
-    className: "border-rose-500/30 bg-rose-500/12 text-rose-300",
+    className: "border-rose-500/30 bg-rose-500/10 text-rose-300",
     Icon: XCircle,
   },
   pending: {
     label: "等待中",
-    className: "border-white/10 bg-white/[0.03] text-zinc-500",
+    className: "border-line bg-white/[0.03] text-zinc-500",
     Icon: Clock,
   },
   collecting: {
     label: "采集中",
-    className: "border-indigo-400/35 bg-indigo-500/15 text-indigo-200",
+    className: "border-accent/35 bg-accent/10 text-accent",
     Icon: Loader2,
     spin: true,
   },
@@ -260,7 +262,11 @@ export function SectionStatusBadge({
     <span
       className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${cfg.className} ${className}`}
     >
-      <Icon className={`h-2.5 w-2.5 ${cfg.spin ? "animate-spin" : ""}`} />
+      <Icon
+        className={`h-2.5 w-2.5 ${cfg.spin ? "motion-safe:animate-spin" : ""}`}
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
       <span>{cfg.label}</span>
     </span>
   );
@@ -485,34 +491,34 @@ export function CollectorStepper({ job }: { job: SocialCollectJobState }) {
       {steps.map((step, i) => {
         const cardStyle =
           step.state === "done"
-            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+            ? "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-200"
             : step.state === "active"
-              ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-100 ring-1 ring-indigo-400/30"
+              ? "border-accent/45 bg-accent/10 text-zinc-100"
               : step.state === "waiting"
-                ? "border-amber-400/50 bg-amber-500/15 text-amber-100 ring-1 ring-amber-400/30"
+                ? "border-amber-400/45 bg-amber-500/10 text-amber-100"
                 : step.state === "warning"
-                  ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                  ? "border-amber-500/25 bg-amber-500/[0.08] text-amber-200"
                   : step.state === "neutral"
-                    ? "border-white/10 bg-white/[0.03] text-zinc-400"
+                    ? "border-line bg-white/[0.02] text-zinc-400"
                     : step.state === "skipped"
-                      ? "border-dashed border-white/12 bg-white/[0.015] text-zinc-500"
+                      ? "border-dashed border-line bg-transparent text-zinc-500"
                       : step.state === "error"
-                        ? "border-rose-500/35 bg-rose-500/10 text-rose-200"
-                        : "border-white/10 bg-[#0b0d12]/70 text-zinc-500";
+                        ? "border-rose-500/30 bg-rose-500/[0.08] text-rose-200"
+                        : "border-line bg-canvas text-zinc-500";
 
         return (
           <div
             key={step.key}
-            className={`relative flex flex-col justify-between rounded-xl border px-2.5 py-2 transition ${cardStyle}`}
+            className={`relative flex flex-col justify-between rounded-lg border px-2.5 py-2 transition-colors ${cardStyle}`}
           >
             <div className="flex items-center justify-between gap-1">
               <span className="text-[10px] tabular-nums opacity-65">0{i + 1}</span>
               {step.state === "done" ? (
-                <Check className="h-3 w-3 text-emerald-400" />
+                <Check className="h-3 w-3 text-emerald-400" strokeWidth={1.75} aria-hidden="true" />
               ) : step.state === "active" ? (
                 <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75 motion-safe:animate-ping" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-indigo-400" />
+                  <span className="absolute inline-flex h-full w-full rounded-full bg-accent opacity-75 motion-safe:animate-ping" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
                 </span>
               ) : step.state === "waiting" ? (
                 <span className="relative flex h-2 w-2">
@@ -521,20 +527,20 @@ export function CollectorStepper({ job }: { job: SocialCollectJobState }) {
                 </span>
               ) : step.state === "warning" ? (
                 step.warningKind === "degraded" ? (
-                  <AlertTriangle className="h-3 w-3 text-amber-400" />
+                  <AlertTriangle className="h-3 w-3 text-amber-400" strokeWidth={1.75} aria-hidden="true" />
                 ) : (
-                  <Lock className="h-3 w-3 text-amber-400" />
+                  <Lock className="h-3 w-3 text-amber-400" strokeWidth={1.75} aria-hidden="true" />
                 )
               ) : step.state === "neutral" ? (
                 step.neutralKind === "private" ? (
-                  <Lock className="h-3 w-3 text-zinc-400" />
+                  <Lock className="h-3 w-3 text-zinc-400" strokeWidth={1.75} aria-hidden="true" />
                 ) : (
-                  <Inbox className="h-3 w-3 text-zinc-400" />
+                  <Inbox className="h-3 w-3 text-zinc-400" strokeWidth={1.75} aria-hidden="true" />
                 )
               ) : step.state === "error" ? (
-                <XCircle className="h-3 w-3 text-rose-400" />
+                <XCircle className="h-3 w-3 text-rose-400" strokeWidth={1.75} aria-hidden="true" />
               ) : step.state === "skipped" ? (
-                <Minus className="h-3 w-3 text-zinc-600" />
+                <Minus className="h-3 w-3 text-zinc-600" strokeWidth={1.75} aria-hidden="true" />
               ) : (
                 <span className="h-1.5 w-1.5 rounded-full bg-white/15" />
               )}
@@ -598,10 +604,10 @@ export function EvidenceSourceChip({
       : sectionLabel;
 
   const colorClass = isRecommend
-    ? "border border-indigo-400/35 bg-indigo-500/15 text-indigo-100"
+    ? "border border-accent/35 bg-accent/[0.12] text-accent-strong"
     : isPref
-      ? "border border-indigo-400/25 bg-indigo-500/10 text-indigo-200"
-      : "border border-white/10 bg-white/[0.03] text-zinc-400";
+      ? "border border-accent/25 bg-accent/[0.08] text-accent"
+      : "border border-line bg-white/[0.03] text-zinc-400";
 
   const title = isRecommend
     ? "来自对方在抖音主动「推荐」的作品：公开背书的较强兴趣与价值共鸣信号"
@@ -632,7 +638,7 @@ export function EvidenceSourceChip({
           aria-hidden="true"
         />
       )}
-      <Icon className="h-2.5 w-2.5 shrink-0 opacity-85" />
+      <Icon className="h-2.5 w-2.5 shrink-0 opacity-85" strokeWidth={1.75} aria-hidden="true" />
       <span>{text}</span>
     </span>
   );
@@ -666,44 +672,85 @@ export function BrowserStatusPill({
   const [open, setOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [closeError, setCloseError] = useState<string | null>(null);
+  const [panelPos, setPanelPos] = useState<{ top: number; right: number } | null>(null);
+  const overlayId = useId();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) {
       setConfirmClose(false);
       setCloseError(null);
+      setPanelPos(null);
       return;
     }
+
+    pushOverlay(overlayId);
+
+    const updatePos = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const panelWidth = Math.min(288, Math.max(180, vw - 24));
+      const maxRight = Math.max(12, vw - panelWidth - 12);
+      const right = Math.min(Math.max(12, vw - rect.right), maxRight);
+      const rawTop = rect.bottom + 8;
+      const panelHeight = panelRef.current?.offsetHeight ?? 260;
+      const top =
+        rawTop + panelHeight > vh - 12
+          ? Math.max(12, rect.top - panelHeight - 8)
+          : rawTop;
+      setPanelPos({ top, right });
+    };
+
+    updatePos();
+    const rafId = window.requestAnimationFrame(updatePos);
+
     const handleOutside = (e: PointerEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
-        setOpen(false);
+      const target = e.target as Node;
+      if (
+        wrapperRef.current?.contains(target) ||
+        panelRef.current?.contains(target)
+      ) {
+        return;
       }
+      setOpen(false);
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && isTopOverlay(overlayId)) {
+        e.preventDefault();
+        e.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }
     };
+
     document.addEventListener("pointerdown", handleOutside);
-    document.addEventListener("keydown", handleEsc);
+    window.addEventListener("keydown", handleEsc, true);
+    window.addEventListener("resize", updatePos);
+    window.addEventListener("scroll", updatePos, true);
     return () => {
+      window.cancelAnimationFrame(rafId);
+      popOverlay(overlayId);
       document.removeEventListener("pointerdown", handleOutside);
-      document.removeEventListener("keydown", handleEsc);
+      window.removeEventListener("keydown", handleEsc, true);
+      window.removeEventListener("resize", updatePos);
+      window.removeEventListener("scroll", updatePos, true);
     };
-  }, [open]);
+  }, [open, overlayId]);
 
   let dotClass = "bg-zinc-400";
   let label = "检测浏览器…";
-  let pillClass = "border-white/10 bg-white/[0.04] text-zinc-300";
+  let pillClass = "border-line bg-white/[0.03] text-zinc-300";
 
   if (busyOtherJob) {
     dotClass = "bg-amber-400 opacity-75 motion-safe:animate-ping";
     label = `正在为「${busyOtherJob.contactNickname}」采集`;
-    pillClass = "border-amber-500/35 bg-amber-500/12 text-amber-200";
+    pillClass = "border-amber-500/30 bg-amber-500/10 text-amber-200";
   } else if (checking && !browser) {
-    dotClass = "bg-indigo-400 motion-safe:animate-pulse";
+    dotClass = "bg-accent motion-safe:animate-pulse";
     label = "检测浏览器…";
   } else if (!browser && statusError) {
     dotClass = "bg-amber-400";
@@ -717,9 +764,9 @@ export function BrowserStatusPill({
     label = "未检测到浏览器";
     pillClass = "border-amber-500/30 bg-amber-500/10 text-amber-200";
   } else if (browser.windowOpen) {
-    dotClass = "bg-indigo-400";
+    dotClass = "bg-accent";
     label = `${browser.browserName || "内建浏览器"} · 窗口已打开`;
-    pillClass = "border-indigo-400/35 bg-indigo-500/12 text-indigo-200";
+    pillClass = "border-accent/35 bg-accent/[0.08] text-accent";
   } else {
     dotClass = "bg-emerald-400";
     label = `${browser.browserName || "浏览器"} · 就绪`;
@@ -747,7 +794,7 @@ export function BrowserStatusPill({
         ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-medium transition hover:brightness-110 ${pillClass}`}
+        className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors hover:brightness-110 ${pillClass}`}
         aria-expanded={open}
         aria-haspopup="dialog"
       >
@@ -764,15 +811,20 @@ export function BrowserStatusPill({
         <span className="max-w-[180px] truncate">{label}</span>
       </button>
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label="内建浏览器状态"
-          className="absolute left-0 top-full z-30 mt-2 w-[min(18rem,calc(100vw-2.5rem))] rounded-xl border border-white/12 bg-[#161a26] p-3.5 text-xs shadow-2xl shadow-black/50 motion-safe:animate-fade-up sm:left-auto sm:right-0"
-        >
-          <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-            <div className="flex items-center gap-2 font-medium text-white">
-              <Globe className="h-3.5 w-3.5 text-indigo-400" />
+      {open &&
+        typeof document !== "undefined" &&
+        panelPos &&
+        createPortal(
+          <div
+            ref={panelRef}
+            role="dialog"
+            aria-label="内建浏览器状态"
+            style={{ top: panelPos.top, right: panelPos.right }}
+            className="fixed z-[55] w-[min(18rem,calc(100vw-1.5rem))] rounded-lg border border-line-strong bg-surface p-3.5 text-xs motion-safe:animate-fade-up"
+          >
+          <div className="flex items-center justify-between border-b border-line pb-2.5">
+            <div className="flex items-center gap-2 font-medium text-zinc-100">
+              <Globe className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden="true" />
               内建采集浏览器
             </div>
             <span className="text-[10px] text-zinc-400">
@@ -815,7 +867,7 @@ export function BrowserStatusPill({
                 {browser ? maskFilePath(browser.executablePath) : "—"}
               </span>
             </div>
-            <div className="rounded-lg border border-white/8 bg-[#0b0d12]/80 p-2 text-[10px] leading-relaxed text-zinc-400">
+            <div className="rounded-md border border-line bg-canvas p-2 text-[11px] leading-relaxed text-zinc-400">
               独立持久化目录仅存放采集登录态（Cookie），不读取或修改你的日常浏览器数据。
             </div>
 
@@ -842,16 +894,16 @@ export function BrowserStatusPill({
             )}
           </div>
 
-          <div className="mt-3 space-y-2 border-t border-white/10 pt-2.5">
+          <div className="mt-3 space-y-2 border-t border-line pt-2.5">
             {confirmClose && (
-              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200">
+              <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200">
                 当前有进行中的采集任务，关闭窗口会中止该任务，确定继续吗？
               </div>
             )}
             {closeError && (
               <div
                 role="alert"
-                className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200"
+                className="rounded-md border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200"
               >
                 {closeError}
               </div>
@@ -861,32 +913,37 @@ export function BrowserStatusPill({
                 type="button"
                 onClick={onRefreshBrowser}
                 disabled={checking}
-                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-50"
+                className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-line bg-surface-2 px-2.5 py-1.5 text-[11px] text-zinc-200 transition-colors hover:border-line-strong hover:text-white disabled:opacity-50"
               >
-                <RefreshCw className={`h-3 w-3 ${checking ? "animate-spin" : ""}`} />
+                <RefreshCw
+                  className={`h-3 w-3 ${checking ? "motion-safe:animate-spin" : ""}`}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
                 重新检测
               </button>
               <button
                 type="button"
                 onClick={handleCloseClick}
                 disabled={!browser?.windowOpen || closingBrowser}
-                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition disabled:opacity-35 ${
+                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-35 ${
                   confirmClose
-                    ? "bg-rose-600 text-white hover:bg-rose-500"
-                    : "border border-white/10 bg-white/[0.04] text-zinc-300 hover:border-rose-400/40 hover:text-rose-200"
+                    ? "bg-rose-500/90 text-white hover:bg-rose-500"
+                    : "border border-line bg-surface-2 text-zinc-300 hover:border-rose-400/40 hover:text-rose-200"
                 }`}
               >
                 {closingBrowser ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <Loader2 className="h-3 w-3 motion-safe:animate-spin" strokeWidth={1.75} aria-hidden="true" />
                 ) : (
-                  <Square className="h-3 w-3" />
+                  <Square className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
                 )}
                 {confirmClose ? "确认关闭" : "关闭内建浏览器"}
               </button>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -67,15 +67,19 @@ export function ColdStartResultPanel({
     <div className={`space-y-3 text-xs ${className}`}>
       {personaCautionNote && (
         <div
-          className={`flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 text-amber-200 motion-safe:animate-fade-up ${
+          className={`flex items-start gap-2 rounded-md border border-amber-500/25 bg-amber-500/[0.06] text-amber-200 motion-safe:animate-fade-up ${
             compact ? "p-2.5" : "p-3"
           }`}
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+          <AlertCircle
+            className="mt-0.5 size-4 shrink-0 text-amber-400"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
           <div className="min-w-0">
-            <div className="font-semibold">展示面防骗提醒</div>
+            <div className="font-medium">展示面提醒</div>
             <p
-              className={`mt-0.5 leading-relaxed text-amber-100/90 ${
+              className={`mt-0.5 leading-relaxed text-amber-100/85 ${
                 compact ? "text-[11px]" : "text-xs"
               }`}
             >
@@ -99,24 +103,24 @@ export function ColdStartResultPanel({
               <div
                 key={idx}
                 style={{ animationDelay: `${(idx + 1) * 60}ms` }}
-                className={`group flex flex-col justify-between rounded-xl border border-white/10 bg-[#0b0d12] motion-safe:animate-fade-up ${
+                className={`group flex flex-col justify-between rounded-lg border border-line bg-surface-2 motion-safe:animate-fade-up ${
                   compact ? "space-y-1.5 p-2.5" : "space-y-2 p-3"
                 }`}
               >
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="font-semibold text-indigo-300">
-                      破冰角度：{ib.angle}
+                    <div className="font-medium text-accent">
+                      {ib.angle}
                     </div>
                     <button
                       type="button"
                       onClick={() => handleCopy(ib.openerIdea, idx)}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
                         copied
-                          ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
                           : copyFailed
-                            ? "border-amber-500/35 bg-amber-500/15 text-amber-200"
-                            : "border-white/10 bg-white/[0.04] text-zinc-400 hover:border-indigo-400/40 hover:text-zinc-100"
+                            ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                            : "border-line bg-surface text-zinc-400 hover:border-line-strong hover:text-zinc-100"
                       }`}
                       title={
                         copyFailed
@@ -126,17 +130,17 @@ export function ColdStartResultPanel({
                     >
                       {copied ? (
                         <>
-                          <Check className="h-2.5 w-2.5" />
+                          <Check className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
                           <span>已复制</span>
                         </>
                       ) : copyFailed ? (
                         <>
-                          <XCircle className="h-2.5 w-2.5" />
+                          <XCircle className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
                           <span>请手动复制</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="h-2.5 w-2.5" />
+                          <Copy className="size-2.5" strokeWidth={1.75} aria-hidden="true" />
                           <span>复制</span>
                         </>
                       )}

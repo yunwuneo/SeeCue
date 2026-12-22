@@ -242,12 +242,21 @@ export interface PostmortemTurningPoint {
   betterAlternative?: string[];
 }
 
+export interface PostmortemSuggestedLesson {
+  polarity: "positive" | "negative";
+  scenarioTag: string;
+  triggerAction: string;
+  targetReaction: string;
+  actionableRule: string;
+}
+
 export interface PostmortemSimulationOutput {
   mode: "postmortem";
   overallVerdict: string;
   moodTrajectory: string;
   turningPoints: PostmortemTurningPoint[];
   extractedTakeaways: string[];
+  suggestedLessons?: PostmortemSuggestedLesson[];
   nextStepAdvice: string;
 }
 

@@ -1,21 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Sparkles,
-  ShieldCheck,
-  HelpCircle,
-  GitCompare,
-  Check,
-  X,
-  Plus,
-  Trash2,
-  Loader2,
-  Link2,
-  PenLine,
-  Undo2,
-} from "lucide-react";
+import { Check, Plus, Trash2, Undo2, X } from "lucide-react";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
+import { OPEN_SETTINGS_EVENT } from "@/lib/settings-nav";
 import { ImageDropStrip } from "./ImageDropStrip";
 import {
   ColdStartResultPanel,
@@ -26,11 +14,18 @@ import { SocialSnapshotHistory } from "./SocialSnapshotHistory";
 import {
   BrowserStatusPill,
   EvidenceSourceChip,
-  getScrollBehavior,
   isPersonaSection,
   isPreferenceSection,
   parseEvidenceRef,
 } from "./social-ui";
+import {
+  ActionMenu,
+  Button,
+  Drawer,
+  IconButton,
+  Modal,
+  SegmentedControl,
+} from "./ui";
 import {
   TRAIT_CATEGORIES,
   type ContactRecord,
@@ -53,7 +48,84 @@ const RUNNING_JOB_STATUSES = new Set([
 ]);
 
 type ColdStartMode = "link" | "manual";
+type ProfileStatusTab = "verified" | "hypothesis" | "contradicted";
 type HypothesisFilter = "all" | "persona" | "preference";
+
+const STATUS_LABELS: Record<ProfileStatusTab, string> = {
+  verified: "已确认",
+  hypothesis: "待验证",
+  contradicted: "已推翻",
+};
+
+const CONFIDENCE_LABELS: Record<ContactTraitRecord["confidence"], string> = {
+  low: "待验证",
+  medium: "较确定",
+  high: "很确定",
+};
+
+const SOURCE_TYPE_LABELS: Record<ContactTraitRecord["sourceType"], string> = {
+  cold_start_social: "社媒",
+  real_chat: "真实聊天",
+  user_manual: "手动",
+};
+
+const PROPOSAL_ACTION_LABELS: Record<
+  ProfileChangeProposalRecord["action"],
+  string
+> = {
+  override: "推翻旧印象",
+  verify: "印证",
+  contradict: "否定",
+  add: "新发现",
+};
+
+function getInitialStatus(list: ContactTraitRecord[]): ProfileStatusTab {
+  const hasVerified = list.some((t) => t.status === "verified");
+  const hasHypothesis = list.some((t) => t.status === "hypothesis");
+  return !hasVerified && hasHypothesis ? "hypothesis" : "verified";
+}
+
+function parseEvidenceDetail(raw: string | null): {
+  snapshotId?: string;
+  snippet?: string;
+  assetIds: string[];
+} | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const assetIds = Array.isArray(parsed.assetIds)
+      ? parsed.assetIds.filter((id): id is string => typeof id === "string")
+      : [];
+    const snippet =
+      typeof parsed.snippet === "string" && parsed.snippet.trim()
+        ? parsed.snippet.trim()
+        : undefined;
+    const snapshotId =
+      typeof parsed.snapshotId === "string" && parsed.snapshotId.trim()
+        ? parsed.snapshotId.trim()
+        : undefined;
+    if (!snippet && assetIds.length === 0 && !snapshotId) return null;
+    return { snapshotId, snippet, assetIds };
+  } catch {
+    return null;
+  }
+}
+
+function formatShortDate(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  if (d.getFullYear() !== now.getFullYear()) {
+    return `${d.getFullYear()}/${mm}/${dd}`;
+  }
+  return `${mm}/${dd}`;
+}
 
 interface ContactProfileViewProps {
   contact: ContactRecord;
@@ -63,9 +135,11 @@ interface ContactProfileViewProps {
   deepDivePolicy?: SocialMediaAnalysisSettings | null;
   visionConfigured: boolean;
   deepseekConfigured?: boolean;
+  isVisible?: boolean;
   onRefresh: () => Promise<void>;
   onSelectContact?: (contactId: string) => void;
   onSelectSelf?: () => void;
+  openProposalsSignal?: number;
 }
 
 export function ContactProfileView({
@@ -76,10 +150,58 @@ export function ContactProfileView({
   deepDivePolicy = null,
   visionConfigured,
   deepseekConfigured,
+  isVisible = true,
   onRefresh,
   onSelectContact,
   onSelectSelf,
+  openProposalsSignal,
 }: ContactProfileViewProps) {
+  const [activeStatus, setActiveStatus] = useState<ProfileStatusTab>(() =>
+    getInitialStatus(traits)
+  );
+  const [hypothesisFilter, setHypothesisFilter] =
+    useState<HypothesisFilter>("all");
+
+  // Overlays
+  const [intakeDrawerOpen, setIntakeDrawerOpen] = useState(false);
+  const [proposalsDrawerOpen, setProposalsDrawerOpen] = useState(false);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [selectedTraitId, setSelectedTraitId] = useState<string | null>(null);
+
+  const closeAllOverlays = useCallback(() => {
+    setIntakeDrawerOpen(false);
+    setProposalsDrawerOpen(false);
+    setAddModalOpen(false);
+    setSelectedTraitId(null);
+  }, []);
+
+  useEffect(() => {
+    if (!isVisible) {
+      closeAllOverlays();
+    }
+  }, [isVisible, closeAllOverlays]);
+
+  useEffect(() => {
+    const handleOpenSettings = () => closeAllOverlays();
+    window.addEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    return () => {
+      window.removeEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    };
+  }, [closeAllOverlays]);
+
+  const handleNavigateContact = useCallback(
+    (contactId: string) => {
+      closeAllOverlays();
+      onSelectContact?.(contactId);
+    },
+    [closeAllOverlays, onSelectContact]
+  );
+
+  const handleNavigateSelf = useCallback(() => {
+    closeAllOverlays();
+    onSelectSelf?.();
+  }, [closeAllOverlays, onSelectSelf]);
+
   const [coldStartMode, setColdStartMode] = useState<ColdStartMode>("link");
 
   // Manual cold-start state (preserved across mode toggles)
@@ -109,7 +231,7 @@ export function ContactProfileView({
     null | "collecting" | "waiting_for_user"
   >(null);
 
-  // Nickname undo toast (rendered at this layer so switching modes never hides it)
+  // Nickname undo toast (rendered at top layer)
   const [nicknameToast, setNicknameToast] = useState<{
     message: string;
     contactId: string;
@@ -119,7 +241,7 @@ export function ContactProfileView({
   const toastTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
-  // Snapshot history -> Collector panel bridge
+  // Snapshot history bridge into Collector panel
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [rebuildingSnapshotId, setRebuildingSnapshotId] = useState<
     string | null
@@ -138,23 +260,24 @@ export function ContactProfileView({
     nonce: number;
   } | null>(null);
 
-  // Hypothesis highlight & filter
+  // Highlight newly created traits
   const [highlightTraitIds, setHighlightTraitIds] = useState<Set<string>>(
     () => new Set()
   );
-  const [hypothesisFilter, setHypothesisFilter] =
-    useState<HypothesisFilter>("all");
-  const hypothesisRef = useRef<HTMLDivElement | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const lastBuiltTraitIdsRef = useRef<string[]>([]);
   const reqNonceRef = useRef(0);
+  const traitsRef = useRef(traits);
+  traitsRef.current = traits;
+  const prevProposalsSignalRef = useRef(openProposalsSignal ?? 0);
 
-  // Manual trait form
+  // Manual trait modal form
   const [manualTrait, setManualTrait] = useState({
     category: "interest" as TraitCategory,
     traitKey: "",
     traitValue: "",
   });
+  const [addingTrait, setAddingTrait] = useState(false);
 
   // Restore saved cold-start input mode
   useEffect(() => {
@@ -168,6 +291,15 @@ export function ContactProfileView({
     }
   }, []);
 
+  // Open proposals drawer when signal increments
+  useEffect(() => {
+    const next = openProposalsSignal ?? 0;
+    if (next > 0 && next !== prevProposalsSignalRef.current) {
+      setProposalsDrawerOpen(true);
+    }
+    prevProposalsSignalRef.current = next;
+  }, [openProposalsSignal]);
+
   const handleModeChange = (mode: ColdStartMode) => {
     setColdStartMode(mode);
     try {
@@ -179,8 +311,15 @@ export function ContactProfileView({
 
   // Reset per-contact UI ephemeral state
   useEffect(() => {
+    setActiveStatus(getInitialStatus(traitsRef.current));
     setHypothesisFilter("all");
     setHighlightTraitIds(new Set());
+    setSelectedTraitId(null);
+    setIntakeDrawerOpen(false);
+    setProposalsDrawerOpen(false);
+    setAddModalOpen(false);
+    setColdResult(null);
+    setError("");
     lastBuiltTraitIdsRef.current = [];
     setCollectorJobStatus(null);
     setNicknameToast(null);
@@ -367,26 +506,35 @@ export function ContactProfileView({
   }, []);
 
   const scrollToHypotheses = useCallback(() => {
+    setIntakeDrawerOpen(false);
+    setActiveStatus("hypothesis");
+    setHypothesisFilter("all");
     if (lastBuiltTraitIdsRef.current.length > 0) {
       triggerHighlight(lastBuiltTraitIdsRef.current);
     }
-    hypothesisRef.current?.scrollIntoView({
-      behavior: getScrollBehavior(),
-      block: "start",
-    });
   }, [triggerHighlight]);
 
   const handleBuildSuccess = useCallback(
     (createdTraitIds: string[]) => {
       lastBuiltTraitIdsRef.current = createdTraitIds;
+      setActiveStatus("hypothesis");
       triggerHighlight(createdTraitIds);
     },
     [triggerHighlight]
   );
 
-  const verifiedTraits = traits.filter((t) => t.status === "verified");
-  const hypothesisTraits = traits.filter((t) => t.status === "hypothesis");
-  const contradictedTraits = traits.filter((t) => t.status === "contradicted");
+  const verifiedTraits = useMemo(
+    () => traits.filter((t) => t.status === "verified"),
+    [traits]
+  );
+  const hypothesisTraits = useMemo(
+    () => traits.filter((t) => t.status === "hypothesis"),
+    [traits]
+  );
+  const contradictedTraits = useMemo(
+    () => traits.filter((t) => t.status === "contradicted"),
+    [traits]
+  );
 
   const hasSocialEvidence = useMemo(
     () =>
@@ -409,6 +557,18 @@ export function ContactProfileView({
     });
   }, [hypothesisTraits, hypothesisFilter]);
 
+  const displayedTraits =
+    activeStatus === "verified"
+      ? verifiedTraits
+      : activeStatus === "hypothesis"
+        ? filteredHypothesisTraits
+        : contradictedTraits;
+
+  const selectedTrait = useMemo(
+    () => traits.find((t) => t.id === selectedTraitId) ?? null,
+    [traits, selectedTraitId]
+  );
+
   const hasAnyActiveJob = Boolean(
     (activeGlobalJob && RUNNING_JOB_STATUSES.has(activeGlobalJob.status)) ||
       (busyOtherContact && RUNNING_JOB_STATUSES.has(busyOtherContact.status))
@@ -428,16 +588,25 @@ export function ContactProfileView({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "冷启动提取失败");
+      if (!res.ok) throw new Error(data.error || "分析失败");
       setColdResult({
         personaCautionNote: data.personaCautionNote,
         suggestedIcebreakers: data.suggestedIcebreakers || [],
       });
       setColdText("");
       setColdImages([]);
+      setActiveStatus("hypothesis");
+      const createdIds = Array.isArray(data.traits)
+        ? data.traits
+            .map((t: { id?: unknown }) => (typeof t?.id === "string" ? t.id : null))
+            .filter((id: string | null): id is string => Boolean(id))
+        : [];
+      if (createdIds.length > 0) {
+        triggerHighlight(createdIds);
+      }
       await onRefresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "冷启动提取失败");
+      setError(e instanceof Error ? e.message : "分析失败");
     } finally {
       setColdRunning(false);
     }
@@ -464,41 +633,64 @@ export function ContactProfileView({
     status: "verified" | "contradicted",
     confidence: "medium" | "high" = "medium"
   ) => {
-    await fetch(`/api/contacts/${contact.id}/traits`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ traitId, status, confidence }),
-    });
-    await onRefresh();
+    try {
+      const res = await fetch(`/api/contacts/${contact.id}/traits`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ traitId, status, confidence }),
+      });
+      if (!res.ok) return;
+      await onRefresh();
+    } catch {
+      // ignore
+    }
   };
 
   const handleDeleteTrait = async (traitId: string) => {
-    await fetch(
-      `/api/contacts/${contact.id}/traits?traitId=${encodeURIComponent(traitId)}`,
-      {
-        method: "DELETE",
+    try {
+      const res = await fetch(
+        `/api/contacts/${contact.id}/traits?traitId=${encodeURIComponent(traitId)}`,
+        {
+          method: "DELETE",
+        }
+      );
+      if (!res.ok) return;
+      if (selectedTraitId === traitId) {
+        setSelectedTraitId(null);
       }
-    );
-    await onRefresh();
+      await onRefresh();
+    } catch {
+      // ignore
+    }
   };
 
   const handleAddManualTrait = async () => {
     if (!manualTrait.traitKey.trim() || !manualTrait.traitValue.trim()) return;
-    await fetch(`/api/contacts/${contact.id}/traits`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...manualTrait,
-        sourceType: "user_manual",
-        confidence: "high",
-        status: "verified",
-      }),
-    });
-    setManualTrait({ category: "interest", traitKey: "", traitValue: "" });
-    await onRefresh();
+    setAddingTrait(true);
+    try {
+      const res = await fetch(`/api/contacts/${contact.id}/traits`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...manualTrait,
+          sourceType: "user_manual",
+          confidence: "high",
+          status: "verified",
+        }),
+      });
+      if (!res.ok) return;
+      setManualTrait({ category: "interest", traitKey: "", traitValue: "" });
+      setAddModalOpen(false);
+      setActiveStatus("verified");
+      await onRefresh();
+    } finally {
+      setAddingTrait(false);
+    }
   };
 
   const handleViewSnapshot = (snapshot: SocialSnapshotRecord) => {
+    setSelectedTraitId(null);
+    setIntakeDrawerOpen(true);
     handleModeChange("link");
     reqNonceRef.current += 1;
     setExternalPreviewReq({ snapshot, nonce: reqNonceRef.current });
@@ -523,244 +715,553 @@ export function ContactProfileView({
     setExternalFillUrlReq({ url, nonce: reqNonceRef.current });
   };
 
+  const selectedEvidenceRef = selectedTrait
+    ? parseEvidenceRef(selectedTrait.evidenceRef)
+    : null;
+  const selectedEvidenceDetail = selectedTrait
+    ? parseEvidenceDetail(selectedTrait.evidenceRef)
+    : null;
+  const selectedEvidenceIsJson = Boolean(
+    selectedTrait?.evidenceRef?.trim().startsWith("{")
+  );
+  const linkedSnapshotId =
+    selectedEvidenceRef?.snapshotId ?? selectedEvidenceDetail?.snapshotId;
+  const linkedSnapshot = linkedSnapshotId
+    ? socialSnapshots.find((s) => s.id === linkedSnapshotId) ?? null
+    : null;
+
   return (
-    <div className="space-y-6">
-      {/* Pending Diff Proposals (Human-in-the-loop) */}
-      {proposals.length > 0 && (
-        <div className="space-y-3 rounded-2xl border border-amber-500/35 bg-amber-500/[0.08] p-5">
-          <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
-            <GitCompare className="h-4 w-4 text-amber-400" />
-            待确认画像修正提案（{proposals.length} 条来自真实聊天的动态校准）
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
+      {/* Top Toolbar */}
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-1.5 md:px-5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <SegmentedControl<ProfileStatusTab>
+            value={activeStatus}
+            onChange={setActiveStatus}
+            ariaLabel="印象状态"
+            items={[
+              {
+                value: "verified",
+                label: "已确认",
+                count: verifiedTraits.length,
+              },
+              {
+                value: "hypothesis",
+                label: "待验证",
+                count: hypothesisTraits.length,
+              },
+              {
+                value: "contradicted",
+                label: "已推翻",
+                count: contradictedTraits.length,
+              },
+            ]}
+          />
+          {activeStatus === "hypothesis" && hasSocialEvidence && (
+            <SegmentedControl<HypothesisFilter>
+              size="sm"
+              value={hypothesisFilter}
+              onChange={setHypothesisFilter}
+              ariaLabel="筛选来源"
+              items={[
+                { value: "all", label: "全部" },
+                { value: "persona", label: "展示面" },
+                { value: "preference", label: "偏好" },
+              ]}
+            />
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {proposals.length > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setProposalsDrawerOpen(true)}
+            >
+              <span
+                className="size-1.5 shrink-0 rounded-full bg-amber-400"
+                aria-hidden="true"
+              />
+              <span className="tabular-nums">
+                {proposals.length} 处变化待确认
+              </span>
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={Plus}
+            onClick={() => setAddModalOpen(true)}
+          >
+            添加印象
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => setIntakeDrawerOpen(true)}
+          >
+            <span>补充资料</span>
+            {collectorJobStatus && (
+              <span
+                className="relative flex size-1.5 shrink-0"
+                aria-label={
+                  collectorJobStatus === "waiting_for_user"
+                    ? "等待你操作"
+                    : "采集中"
+                }
+              >
+                {collectorJobStatus === "waiting_for_user" && (
+                  <span className="absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75 motion-safe:animate-ping" />
+                )}
+                <span
+                  className={`relative inline-flex size-1.5 rounded-full ${
+                    collectorJobStatus === "waiting_for_user"
+                      ? "bg-amber-300"
+                      : "bg-canvas/80"
+                  }`}
+                />
+              </span>
+            )}
+          </Button>
+        </div>
+      </div>
+
+      {/* Newly Built Highlight Hint Line */}
+      {highlightTraitIds.size > 0 && (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 text-xs text-zinc-400 md:px-5"
+        >
+          <span
+            className="size-1.5 shrink-0 rounded-full bg-accent"
+            aria-hidden="true"
+          />
+          <span className="tabular-nums">
+            刚生成 {highlightTraitIds.size} 条待验证印象
+          </span>
+        </div>
+      )}
+
+      {/* Main Scrollable Trait List */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {displayedTraits.length === 0 ? (
+          <div className="px-5 py-14 text-center text-xs text-zinc-500">
+            {activeStatus === "verified"
+              ? "还没有已确认的印象"
+              : activeStatus === "hypothesis"
+                ? hypothesisTraits.length === 0
+                  ? "还没有待验证的印象"
+                  : "当前筛选下没有待验证的印象"
+                : "还没有已推翻的印象"}
           </div>
-          <div className="space-y-2.5">
-            {proposals.map((p) => {
-              const targetTrait = traits.find((t) => t.id === p.targetTraitId);
-              const actionBadge =
-                p.action === "override"
-                  ? "推翻冷启动假设"
-                  : p.action === "verify"
-                    ? "印证升级为实证"
-                    : p.action === "contradict"
-                      ? "证伪旧特征"
-                      : "新增真实特征";
+        ) : (
+          <div className="divide-y divide-line">
+            {displayedTraits.map((t) => {
+              const highlighted = highlightTraitIds.has(t.id);
+              const categoryLabel =
+                TRAIT_CATEGORIES.find((c) => c.value === t.category)?.label ||
+                t.category;
+              const parsedRef = parseEvidenceRef(t.evidenceRef);
+
               return (
                 <div
-                  key={p.id}
-                  className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-white/10 bg-[#12151e] p-4 text-xs"
+                  key={t.id}
+                  className={`group flex items-center gap-2 px-4 py-1.5 transition-colors md:px-5 ${
+                    highlighted
+                      ? "bg-accent/[0.06]"
+                      : "hover:bg-white/[0.025]"
+                  }`}
                 >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded bg-amber-500/20 px-2 py-0.5 font-medium text-amber-300">
-                        {actionBadge}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTraitId(t.id)}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm py-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                  >
+                    {highlighted && (
+                      <span className="shrink-0 rounded bg-accent/[0.16] px-1.5 py-0.5 text-[10px] font-medium text-accent-strong">
+                        新
                       </span>
-                      <span className="font-semibold text-white">
-                        {p.proposedPayload.traitKey}
-                      </span>
-                    </div>
-                    {targetTrait && (
-                      <div className="text-zinc-500 line-through">
-                        旧假设：{targetTrait.traitValue}
-                      </div>
                     )}
-                    <div className="text-emerald-200">
-                      新描述：{p.proposedPayload.traitValue}
-                    </div>
-                    <div className="text-zinc-400">归因依据：{p.reasoning}</div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      onClick={() => handleResolveProposal(p.id, "accepted")}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-500"
+                    <span className="shrink-0 rounded bg-white/[0.05] px-1.5 py-0.5 text-[11px] text-zinc-400">
+                      {categoryLabel}
+                    </span>
+                    <span className="shrink-0 text-[13px] font-medium text-zinc-100">
+                      {t.traitKey}
+                    </span>
+                    <span
+                      className={`min-w-0 flex-1 truncate text-[13px] ${
+                        t.status === "contradicted"
+                          ? "text-zinc-500 line-through"
+                          : "text-zinc-400"
+                      }`}
                     >
-                      <Check className="h-3.5 w-3.5" />
-                      采纳更新
-                    </button>
-                    <button
-                      onClick={() => handleResolveProposal(p.id, "rejected")}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-zinc-400 hover:text-zinc-200"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      忽略
-                    </button>
+                      {t.traitValue}
+                    </span>
+                    <span className="hidden shrink-0 sm:inline-flex">
+                      {parsedRef ? (
+                        <EvidenceSourceChip evidenceRef={t.evidenceRef} />
+                      ) : (
+                        <span className="rounded-md border border-line bg-white/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
+                          {SOURCE_TYPE_LABELS[t.sourceType] || t.sourceType}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {t.status === "hypothesis" && (
+                      <>
+                        <IconButton
+                          icon={Check}
+                          label="确认属实"
+                          size="sm"
+                          onClick={() =>
+                            handleTraitStatus(t.id, "verified", "medium")
+                          }
+                        />
+                        <IconButton
+                          icon={X}
+                          label="标为已推翻"
+                          size="sm"
+                          onClick={() =>
+                            handleTraitStatus(t.id, "contradicted")
+                          }
+                        />
+                        <ActionMenu
+                          label="更多操作"
+                          items={[
+                            {
+                              key: "delete",
+                              label: "删除",
+                              icon: Trash2,
+                              tone: "danger",
+                              onSelect: () => handleDeleteTrait(t.id),
+                            },
+                          ]}
+                        />
+                      </>
+                    )}
+                    {t.status === "verified" && (
+                      <ActionMenu
+                        label="更多操作"
+                        items={[
+                          {
+                            key: "contradict",
+                            label: "标为已推翻",
+                            icon: X,
+                            onSelect: () =>
+                              handleTraitStatus(t.id, "contradicted"),
+                          },
+                          {
+                            key: "delete",
+                            label: "删除",
+                            icon: Trash2,
+                            tone: "danger",
+                            separatorBefore: true,
+                            onSelect: () => handleDeleteTrait(t.id),
+                          },
+                        ]}
+                      />
+                    )}
+                    {t.status === "contradicted" && (
+                      <ActionMenu
+                        label="更多操作"
+                        items={[
+                          {
+                            key: "verify",
+                            label: "重新确认",
+                            icon: Check,
+                            onSelect: () =>
+                              handleTraitStatus(t.id, "verified", "medium"),
+                          },
+                          {
+                            key: "delete",
+                            label: "删除",
+                            icon: Trash2,
+                            tone: "danger",
+                            separatorBefore: true,
+                            onSelect: () => handleDeleteTrait(t.id),
+                          },
+                        ]}
+                      />
+                    )}
                   </div>
                 </div>
               );
             })}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
-      {/* Cold-Start Intake Card */}
-      <div className="space-y-4 rounded-2xl border border-white/10 bg-[#12151e] p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Sparkles className="h-4 w-4 text-amber-400" />
-              模块二 · 社交媒体冷启动建档
-            </h2>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              {coldStartMode === "link"
-                ? "粘贴抖音/小红书/微博主页链接或分享口令，自动拉起本机内建浏览器读取并生成「低置信度 / 待验证假设」。"
-                : "粘贴对方的朋友圈文案、抖音/微博/小红书简介或直接 Cmd+V 贴截图。提取条目将自动标记为「低置信度 / 待验证假设」。"}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Segmented Mode Toggle */}
-            <div
-              role="tablist"
-              aria-label="冷启动录入方式"
-              className="inline-flex items-center rounded-xl border border-white/10 bg-[#0b0d12] p-0.5 text-xs"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={coldStartMode === "link"}
-                onClick={() => handleModeChange("link")}
-                className={`relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                  coldStartMode === "link"
-                    ? "bg-indigo-500/25 text-indigo-100 ring-1 ring-indigo-400/35"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
+      {/* Trait Detail Drawer */}
+      <Drawer
+        open={Boolean(selectedTrait)}
+        onClose={() => setSelectedTraitId(null)}
+        width="md"
+        title={selectedTrait?.traitKey || "印象详情"}
+        footer={
+          selectedTrait && (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={Trash2}
+                className="mr-auto text-rose-300 hover:bg-rose-500/10 hover:text-rose-200"
+                onClick={() => handleDeleteTrait(selectedTrait.id)}
               >
-                <Link2 className="h-3 w-3" />
-                主页链接采集
-                {collectorJobStatus && (
-                  <span
-                    className="relative ml-0.5 flex h-2 w-2 shrink-0"
-                    title={
-                      collectorJobStatus === "waiting_for_user"
-                        ? "采集任务等待你操作"
-                        : "正在后台采集中"
-                    }
-                    aria-label={
-                      collectorJobStatus === "waiting_for_user"
-                        ? "等待你操作"
-                        : "采集中"
+                删除
+              </Button>
+              {selectedTrait.status === "hypothesis" && (
+                <>
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    icon={X}
+                    onClick={() =>
+                      handleTraitStatus(selectedTrait.id, "contradicted")
                     }
                   >
-                    {collectorJobStatus === "waiting_for_user" && (
-                      <span className="absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75 motion-safe:animate-ping" />
-                    )}
-                    <span
-                      className={`relative inline-flex h-2 w-2 rounded-full ${
-                        collectorJobStatus === "waiting_for_user"
-                          ? "bg-amber-400"
-                          : "bg-indigo-400"
-                      }`}
-                    />
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={coldStartMode === "manual"}
-                onClick={() => handleModeChange("manual")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                  coldStartMode === "manual"
-                    ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/35"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    推翻
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={Check}
+                    onClick={() =>
+                      handleTraitStatus(selectedTrait.id, "verified", "medium")
+                    }
+                  >
+                    确认属实
+                  </Button>
+                </>
+              )}
+              {selectedTrait.status === "verified" && (
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  icon={X}
+                  onClick={() =>
+                    handleTraitStatus(selectedTrait.id, "contradicted")
+                  }
+                >
+                  标为已推翻
+                </Button>
+              )}
+              {selectedTrait.status === "contradicted" && (
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  icon={Check}
+                  onClick={() =>
+                    handleTraitStatus(selectedTrait.id, "verified", "medium")
+                  }
+                >
+                  重新确认
+                </Button>
+              )}
+            </>
+          )
+        }
+      >
+        {selectedTrait && (
+          <div className="space-y-5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[11px] text-zinc-300">
+                {TRAIT_CATEGORIES.find((c) => c.value === selectedTrait.category)
+                  ?.label || selectedTrait.category}
+              </span>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                  selectedTrait.status === "verified"
+                    ? "bg-emerald-500/10 text-emerald-300"
+                    : selectedTrait.status === "contradicted"
+                      ? "bg-rose-500/10 text-rose-300"
+                      : "bg-amber-500/10 text-amber-300"
                 }`}
               >
-                <PenLine className="h-3 w-3" />
-                文案 / 截图
-              </button>
+                {STATUS_LABELS[selectedTrait.status as ProfileStatusTab] ||
+                  selectedTrait.status}
+              </span>
+              <span className="text-[11px] text-zinc-400">
+                {CONFIDENCE_LABELS[selectedTrait.confidence] ||
+                  selectedTrait.confidence}
+              </span>
+              {selectedEvidenceRef ? (
+                <EvidenceSourceChip evidenceRef={selectedTrait.evidenceRef} />
+              ) : (
+                <span className="rounded-md border border-line bg-white/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
+                  {SOURCE_TYPE_LABELS[selectedTrait.sourceType] ||
+                    selectedTrait.sourceType}
+                </span>
+              )}
+              {selectedTrait.supersedesTraitId && (
+                <span className="rounded bg-accent/[0.12] px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                  已覆盖旧印象
+                </span>
+              )}
             </div>
 
-            <BrowserStatusPill
-              browser={browser}
-              checking={browserChecking}
-              statusError={browserStatusError}
-              busyOtherJob={busyOtherContact}
-              hasActiveJob={hasAnyActiveJob}
-              closingBrowser={closingBrowser}
-              onRefreshBrowser={handleRefreshBrowser}
-              onCloseBrowser={handleCloseBrowser}
-              onSelectContact={onSelectContact}
-              onSelectSelf={onSelectSelf}
-            />
-          </div>
-        </div>
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-zinc-500">描述</div>
+              <p
+                className={`text-sm leading-relaxed ${
+                  selectedTrait.status === "contradicted"
+                    ? "text-zinc-500 line-through"
+                    : "text-zinc-100"
+                }`}
+              >
+                {selectedTrait.traitValue}
+              </p>
+            </div>
 
-        {/* Link Collector Panel (kept mounted via hidden so active jobs keep polling) */}
-        <div className={coldStartMode === "link" ? "block" : "hidden"}>
-          <SocialCollectorPanel
-            owner={{ type: "contact", contact }}
-            snapshots={socialSnapshots}
-            browser={browser}
-            browserChecking={browserChecking}
-            browserStatusError={browserStatusError}
-            busyOtherContact={busyOtherContact}
-            deepDivePolicy={deepDivePolicy}
-            visionConfigured={visionConfigured}
-            onStatusSync={handleStatusSync}
-            onRefreshBrowser={handleRefreshBrowser}
-            onCloseBrowser={handleCloseBrowser}
-            onSwitchToManual={() => handleModeChange("manual")}
-            onSelectContact={onSelectContact}
-            onSelectSelf={onSelectSelf}
-            onRefreshBundle={onRefresh}
-            onBuildSuccess={handleBuildSuccess}
-            onScrollToHypotheses={scrollToHypotheses}
-            onPreviewOpenChange={setIsPreviewOpen}
-            onJobStatusChange={setCollectorJobStatus}
-            onShowNicknameToast={showNicknameToast}
-            externalPreviewRequest={externalPreviewReq}
-            externalRebuildRequest={externalRebuildReq}
-            externalFillUrlRequest={externalFillUrlReq}
-            onRebuildingChange={setRebuildingSnapshotId}
-          />
-        </div>
+            {(selectedEvidenceDetail?.snippet ||
+              (selectedEvidenceDetail?.assetIds &&
+                selectedEvidenceDetail.assetIds.length > 0) ||
+              (!selectedEvidenceIsJson && selectedTrait.evidenceRef) ||
+              linkedSnapshot) && (
+              <div className="space-y-3 border-t border-line pt-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-zinc-500">来源依据</span>
+                  {linkedSnapshot && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleViewSnapshot(linkedSnapshot)}
+                    >
+                      查看采集记录
+                    </Button>
+                  )}
+                </div>
 
-        {/* Manual Text / Screenshot Intake */}
-        {coldStartMode === "manual" && (
-          <div className="space-y-3 motion-safe:animate-fade-up">
-            <textarea
-              rows={3}
-              value={coldText}
-              onChange={(e) => setColdText(e.target.value)}
-              onPaste={async (e) => {
-                const pasted = await extractImagesFromClipboard(e);
-                if (pasted.length > 0) {
-                  e.preventDefault();
-                  setColdImages((prev) => [...prev, ...pasted].slice(0, 6));
-                }
-              }}
-              placeholder="例如：朋友圈最近发了三次胶片摄影、一次手冲咖啡店打卡，个性签名是“间歇性社恐”，常点赞独立音乐和猫猫视频..."
-              className="w-full rounded-xl border border-white/10 bg-[#0b0d12] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-amber-400/50 focus:outline-none"
-            />
+                {selectedEvidenceDetail?.snippet && (
+                  <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-zinc-300">
+                    {selectedEvidenceDetail.snippet}
+                  </p>
+                )}
 
-            <ImageDropStrip
-              images={coldImages}
-              onChange={setColdImages}
-              visionConfigured={visionConfigured}
-              deepseekConfigured={deepseekConfigured}
-              maxImages={6}
-            />
+                {!selectedEvidenceIsJson && selectedTrait.evidenceRef && (
+                  <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-zinc-300">
+                    {selectedTrait.evidenceRef}
+                  </p>
+                )}
 
-            {error && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-                {error}
+                {selectedEvidenceDetail?.assetIds &&
+                  selectedEvidenceDetail.assetIds.length > 0 && (
+                    <div className="grid grid-cols-3 gap-2">
+                      {selectedEvidenceDetail.assetIds.map((assetId) => (
+                        <div
+                          key={assetId}
+                          className="aspect-square overflow-hidden rounded-md border border-line bg-canvas"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={`/api/media-assets/${encodeURIComponent(assetId)}`}
+                            alt="关联证据"
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
               </div>
             )}
 
-            <div className="flex justify-end">
-              <button
-                onClick={handleColdStart}
-                disabled={
-                  coldRunning || (!coldText.trim() && coldImages.length === 0)
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 px-4 py-2 text-xs font-medium text-amber-200 ring-1 ring-amber-400/40 transition hover:bg-amber-500/30 disabled:opacity-40"
-              >
-                {coldRunning ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                {coldRunning ? "分析展示面中..." : "提取冷启动假设与破冰切入点"}
-              </button>
+            <div className="border-t border-line pt-3 text-[11px] tabular-nums text-zinc-500">
+              更新于 {formatShortDate(selectedTrait.updatedAt)}
             </div>
+          </div>
+        )}
+      </Drawer>
+
+      {/* Intake Drawer (kept mounted so active collection keeps polling) */}
+      <Drawer
+        open={intakeDrawerOpen}
+        onClose={() => setIntakeDrawerOpen(false)}
+        width="xl"
+        keepMounted
+        title="补充对方资料"
+        headerActions={
+          <BrowserStatusPill
+            browser={browser}
+            checking={browserChecking}
+            statusError={browserStatusError}
+            busyOtherJob={busyOtherContact}
+            hasActiveJob={hasAnyActiveJob}
+            closingBrowser={closingBrowser}
+            onRefreshBrowser={handleRefreshBrowser}
+            onCloseBrowser={handleCloseBrowser}
+            onSelectContact={onSelectContact ? handleNavigateContact : undefined}
+            onSelectSelf={onSelectSelf ? handleNavigateSelf : undefined}
+          />
+        }
+        footer={
+          coldStartMode === "manual" ? (
+            <Button
+              variant="primary"
+              loading={coldRunning}
+              disabled={!coldText.trim() && coldImages.length === 0}
+              onClick={handleColdStart}
+            >
+              {coldRunning ? "分析中" : "分析资料"}
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <SegmentedControl<ColdStartMode>
+              size="sm"
+              value={coldStartMode}
+              onChange={handleModeChange}
+              ariaLabel="补充资料方式"
+              items={[
+                {
+                  value: "link",
+                  label: "主页链接",
+                  dot: collectorJobStatus
+                    ? collectorJobStatus === "waiting_for_user"
+                      ? "amber"
+                      : "accent"
+                    : undefined,
+                },
+                {
+                  value: "manual",
+                  label: "文案或截图",
+                },
+              ]}
+            />
+          </div>
+
+          {/* Link Collector Panel (stays mounted via hidden so active jobs keep polling) */}
+          <div
+            className={coldStartMode === "link" ? "block space-y-5" : "hidden"}
+          >
+            <SocialCollectorPanel
+              owner={{ type: "contact", contact }}
+              snapshots={socialSnapshots}
+              browser={browser}
+              browserChecking={browserChecking}
+              browserStatusError={browserStatusError}
+              busyOtherContact={busyOtherContact}
+              deepDivePolicy={deepDivePolicy}
+              visionConfigured={visionConfigured}
+              onStatusSync={handleStatusSync}
+              onRefreshBrowser={handleRefreshBrowser}
+              onCloseBrowser={handleCloseBrowser}
+              onSwitchToManual={() => handleModeChange("manual")}
+              onSelectContact={onSelectContact ? handleNavigateContact : undefined}
+              onSelectSelf={onSelectSelf ? handleNavigateSelf : undefined}
+              onRefreshBundle={onRefresh}
+              onBuildSuccess={handleBuildSuccess}
+              onScrollToHypotheses={scrollToHypotheses}
+              onPreviewOpenChange={setIsPreviewOpen}
+              onJobStatusChange={setCollectorJobStatus}
+              onShowNicknameToast={showNicknameToast}
+              externalPreviewRequest={externalPreviewReq}
+              externalRebuildRequest={externalRebuildReq}
+              externalFillUrlRequest={externalFillUrlReq}
+              onRebuildingChange={setRebuildingSnapshotId}
+            />
 
             {coldResult &&
               (coldResult.personaCautionNote ||
@@ -768,290 +1269,234 @@ export function ContactProfileView({
                 <ColdStartResultPanel
                   personaCautionNote={coldResult.personaCautionNote}
                   suggestedIcebreakers={coldResult.suggestedIcebreakers}
-                  className="border-t border-white/10 pt-4"
+                  compact
+                  className="border-t border-line pt-4"
                 />
               )}
+
+            <SocialSnapshotHistory
+              contactId={contact.id}
+              snapshots={socialSnapshots}
+              isPreviewOpen={
+                isPreviewOpen && coldStartMode === "link" && intakeDrawerOpen
+              }
+              onViewSnapshot={handleViewSnapshot}
+              onRebuildSnapshot={handleRebuildSnapshot}
+              onRecollectUrl={handleRecollectUrl}
+              rebuildingSnapshotId={rebuildingSnapshotId}
+            />
+          </div>
+
+          {/* Manual Text / Screenshot Intake */}
+          {coldStartMode === "manual" && (
+            <div className="space-y-3 motion-safe:animate-fade-up">
+              <textarea
+                rows={6}
+                value={coldText}
+                onChange={(e) => setColdText(e.target.value)}
+                onPaste={async (e) => {
+                  const pasted = await extractImagesFromClipboard(e);
+                  if (pasted.length > 0) {
+                    e.preventDefault();
+                    setColdImages((prev) => [...prev, ...pasted].slice(0, 6));
+                  }
+                }}
+                placeholder="粘贴朋友圈文案、主页简介，或直接 Ctrl/⌘ + V 贴截图"
+                className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-accent/60 focus:outline-none"
+              />
+
+              <ImageDropStrip
+                variant="compact"
+                images={coldImages}
+                onChange={setColdImages}
+                visionConfigured={visionConfigured}
+                deepseekConfigured={deepseekConfigured}
+                maxImages={6}
+              />
+
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+                >
+                  {error}
+                </div>
+              )}
+
+              {coldResult &&
+                (coldResult.personaCautionNote ||
+                  coldResult.suggestedIcebreakers.length > 0) && (
+                  <ColdStartResultPanel
+                    personaCautionNote={coldResult.personaCautionNote}
+                    suggestedIcebreakers={coldResult.suggestedIcebreakers}
+                    compact
+                    className="border-t border-line pt-4"
+                  />
+                )}
+            </div>
+          )}
+        </div>
+      </Drawer>
+
+      {/* Pending Change Proposals Drawer */}
+      <Drawer
+        open={proposalsDrawerOpen}
+        onClose={() => setProposalsDrawerOpen(false)}
+        width="md"
+        title="待确认的变化"
+      >
+        {proposals.length === 0 ? (
+          <div className="py-12 text-center text-xs text-zinc-500">
+            暂无待确认的变化
+          </div>
+        ) : (
+          <div className="-mx-4 -my-4 divide-y divide-line">
+            {proposals.map((p) => {
+              const targetTrait = traits.find((t) => t.id === p.targetTraitId);
+              const actionLabel =
+                PROPOSAL_ACTION_LABELS[p.action] || p.action;
+              return (
+                <div key={p.id} className="space-y-2.5 px-4 py-4 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                      {actionLabel}
+                    </span>
+                    <span className="text-[13px] font-medium text-zinc-100">
+                      {p.proposedPayload.traitKey}
+                    </span>
+                  </div>
+                  {targetTrait && (
+                    <div className="text-zinc-500 line-through">
+                      {targetTrait.traitValue}
+                    </div>
+                  )}
+                  <div className="text-[13px] leading-relaxed text-zinc-100">
+                    {p.proposedPayload.traitValue}
+                  </div>
+                  {p.reasoning && (
+                    <p className="line-clamp-2 text-xs leading-relaxed text-zinc-400">
+                      {p.reasoning}
+                    </p>
+                  )}
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <Button
+                      variant="subtle"
+                      size="sm"
+                      icon={Check}
+                      onClick={() => handleResolveProposal(p.id, "accepted")}
+                    >
+                      采纳
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleResolveProposal(p.id, "rejected")}
+                    >
+                      忽略
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
+      </Drawer>
 
-        {/* Snapshot History Panel */}
-        <SocialSnapshotHistory
-          contactId={contact.id}
-          snapshots={socialSnapshots}
-          isPreviewOpen={isPreviewOpen && coldStartMode === "link"}
-          onViewSnapshot={handleViewSnapshot}
-          onRebuildSnapshot={handleRebuildSnapshot}
-          onRecollectUrl={handleRecollectUrl}
-          rebuildingSnapshotId={rebuildingSnapshotId}
-        />
-      </div>
-
-      {/* Layered Traits Display: Verified vs Low-Confidence Hypothesis */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        {/* Verified Column */}
-        <div className="space-y-3 rounded-2xl border border-emerald-500/20 bg-[#12151e] p-5">
-          <div className="flex items-center justify-between">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
-              <ShieldCheck className="h-4 w-4" />
-              已验证实证画像（{verifiedTraits.length}）
-            </h3>
-            <span className="text-[11px] text-zinc-500">
-              来自真实聊天或手动确认
-            </span>
-          </div>
-
-          {verifiedTraits.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 py-8 text-center text-xs text-zinc-500">
-              暂无已验证特征。导入真实聊天或点击右侧假设的「确认实证」即可沉淀。
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {verifiedTraits.map((t) => (
-                <div
-                  key={t.id}
-                  className="rounded-xl border border-emerald-500/20 bg-[#0b0d12]/80 p-3.5 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                        {TRAIT_CATEGORIES.find((c) => c.value === t.category)
-                          ?.label || t.category}
-                      </span>
-                      <span className="font-semibold text-white">
-                        {t.traitKey}
-                      </span>
-                      {t.supersedesTraitId && (
-                        <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-300">
-                          已覆写冷启动
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => handleDeleteTrait(t.id)}
-                      className="text-zinc-500 hover:text-rose-400"
-                      aria-label="删除该条目"
-                      title="删除该条目"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <p className="mt-1.5 leading-relaxed text-zinc-200">
-                    {t.traitValue}
-                  </p>
-                </div>
+      {/* Add Manual Trait Modal */}
+      <Modal
+        open={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        size="sm"
+        title="添加印象"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setAddModalOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              loading={addingTrait}
+              disabled={
+                !manualTrait.traitKey.trim() || !manualTrait.traitValue.trim()
+              }
+              onClick={handleAddManualTrait}
+            >
+              添加
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="manual-trait-category"
+              className="block text-[11px] text-zinc-400"
+            >
+              类别
+            </label>
+            <select
+              id="manual-trait-category"
+              value={manualTrait.category}
+              onChange={(e) =>
+                setManualTrait({
+                  ...manualTrait,
+                  category: e.target.value as TraitCategory,
+                })
+              }
+              className="h-8 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] text-zinc-100 focus:border-accent/60 focus:outline-none"
+            >
+              {TRAIT_CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
               ))}
-            </div>
-          )}
-
-          {/* Quick Manual Add */}
-          <div className="mt-4 space-y-2 border-t border-white/10 pt-3">
-            <div className="text-[11px] font-medium text-zinc-400">
-              手动补充实证画像
-            </div>
-            <div className="grid grid-cols-12 gap-2">
-              <select
-                value={manualTrait.category}
-                onChange={(e) =>
-                  setManualTrait({
-                    ...manualTrait,
-                    category: e.target.value as TraitCategory,
-                  })
-                }
-                className="col-span-4 rounded-lg border border-white/10 bg-[#0b0d12] px-2 py-1.5 text-xs text-zinc-200"
-              >
-                {TRAIT_CATEGORIES.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                value={manualTrait.traitKey}
-                onChange={(e) =>
-                  setManualTrait({ ...manualTrait, traitKey: e.target.value })
-                }
-                placeholder="维度名"
-                className="col-span-8 rounded-lg border border-white/10 bg-[#0b0d12] px-2.5 py-1.5 text-xs text-zinc-200"
-              />
-              <input
-                value={manualTrait.traitValue}
-                onChange={(e) =>
-                  setManualTrait({ ...manualTrait, traitValue: e.target.value })
-                }
-                placeholder="具体特征描述..."
-                className="col-span-9 rounded-lg border border-white/10 bg-[#0b0d12] px-2.5 py-1.5 text-xs text-zinc-200"
-              />
-              <button
-                onClick={handleAddManualTrait}
-                disabled={
-                  !manualTrait.traitKey.trim() || !manualTrait.traitValue.trim()
-                }
-                className="col-span-3 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
-              >
-                <Plus className="h-3.5 w-3.5" /> 添加
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Low-Confidence Hypothesis Column */}
-        <div
-          ref={hypothesisRef}
-          className="scroll-mt-4 space-y-3 rounded-2xl border border-amber-500/20 bg-[#12151e] p-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-amber-300">
-              <HelpCircle className="h-4 w-4" />
-              冷启动待验证假设（{hypothesisTraits.length}）
-            </h3>
-
-            {hasSocialEvidence ? (
-              <div
-                role="group"
-                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b0d12] p-0.5 text-[10px]"
-                aria-label="筛选假设来源"
-              >
-                {(
-                  [
-                    { key: "all", label: "全部" },
-                    { key: "persona", label: "展示面" },
-                    { key: "preference", label: "偏好" },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    aria-pressed={hypothesisFilter === item.key}
-                    onClick={() => setHypothesisFilter(item.key)}
-                    className={`rounded-md px-2 py-0.5 font-medium transition ${
-                      hypothesisFilter === item.key
-                        ? item.key === "preference"
-                          ? "bg-indigo-500/25 text-indigo-200"
-                          : "bg-white/10 text-white"
-                        : "text-zinc-500 hover:text-zinc-300"
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <span className="text-[11px] text-amber-400/70">
-                低置信度 · 仅作破冰试探
-              </span>
-            )}
+            </select>
           </div>
 
-          {hypothesisTraits.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 py-8 text-center text-xs text-zinc-500">
-              暂无待验证假设。可通过上方“冷启动建档”快速分析对方社媒主页。
-            </div>
-          ) : filteredHypothesisTraits.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 py-8 text-center text-xs text-zinc-500">
-              当前筛选条件下暂无假设条目。
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {filteredHypothesisTraits.map((t) => {
-                const highlighted = highlightTraitIds.has(t.id);
-                return (
-                  <div
-                    key={t.id}
-                    className={`rounded-xl border p-3.5 text-xs transition-all duration-700 ${
-                      highlighted
-                        ? "border-amber-400/60 bg-amber-500/[0.08] ring-1 ring-amber-400/50"
-                        : "border-amber-500/20 bg-[#0b0d12]/80"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        {highlighted && (
-                          <span className="rounded bg-amber-400/25 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 ring-1 ring-amber-400/40">
-                            新
-                          </span>
-                        )}
-                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
-                          {TRAIT_CATEGORIES.find((c) => c.value === t.category)
-                            ?.label || t.category}
-                        </span>
-                        <span className="font-semibold text-white">
-                          {t.traitKey}
-                        </span>
-                        <EvidenceSourceChip evidenceRef={t.evidenceRef} />
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          onClick={() =>
-                            handleTraitStatus(t.id, "verified", "medium")
-                          }
-                          className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/30"
-                          title="在真实聊天中已确认属实"
-                        >
-                          确认实证
-                        </button>
-                        <button
-                          onClick={() =>
-                            handleTraitStatus(t.id, "contradicted")
-                          }
-                          className="rounded bg-rose-500/15 px-2 py-0.5 text-[10px] text-rose-300 hover:bg-rose-500/30"
-                          title="与真人反差较大，标为证伪"
-                        >
-                          证伪
-                        </button>
-                        <button
-                          onClick={() => handleDeleteTrait(t.id)}
-                          className="text-zinc-500 hover:text-rose-400"
-                          aria-label="删除该条目"
-                          title="删除该条目"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <p className="mt-1.5 leading-relaxed text-zinc-300">
-                      {t.traitValue}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="manual-trait-key"
+              className="block text-[11px] text-zinc-400"
+            >
+              维度
+            </label>
+            <input
+              id="manual-trait-key"
+              value={manualTrait.traitKey}
+              onChange={(e) =>
+                setManualTrait({ ...manualTrait, traitKey: e.target.value })
+              }
+              placeholder="例如：作息节奏、饮食偏好"
+              className="h-8 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-accent/60 focus:outline-none"
+            />
+          </div>
 
-          {contradictedTraits.length > 0 && (
-            <div className="border-t border-white/10 pt-3">
-              <div className="mb-2 text-[11px] text-zinc-500">
-                已被真实互动推翻的旧印象（{contradictedTraits.length}）
-              </div>
-              <div className="space-y-1.5">
-                {contradictedTraits.map((t) => (
-                  <div
-                    key={t.id}
-                    className="flex items-center justify-between rounded-lg bg-white/[0.02] px-3 py-1.5 text-[11px] text-zinc-500 line-through"
-                  >
-                    <span>
-                      {t.traitKey}：{t.traitValue}
-                    </span>
-                    <button
-                      onClick={() => handleDeleteTrait(t.id)}
-                      className="text-zinc-600 hover:text-rose-400"
-                      aria-label="删除该条目"
-                      title="删除该条目"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="manual-trait-value"
+              className="block text-[11px] text-zinc-400"
+            >
+              描述
+            </label>
+            <textarea
+              id="manual-trait-value"
+              rows={3}
+              value={manualTrait.traitValue}
+              onChange={(e) =>
+                setManualTrait({ ...manualTrait, traitValue: e.target.value })
+              }
+              placeholder="写下你确认过的具体特征"
+              className="w-full rounded-md border border-line bg-canvas px-2.5 py-2 text-[13px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-accent/60 focus:outline-none"
+            />
+          </div>
         </div>
-      </div>
+      </Modal>
 
-      {/* 5-second Undo Toast for nickname update (outside hidden link container) */}
+      {/* 5-second Undo Toast for nickname update */}
       {nicknameToast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2.5 rounded-xl border border-white/15 bg-[#181c28] px-4 py-2.5 text-xs text-zinc-100 shadow-2xl shadow-black/60 motion-safe:animate-fade-up sm:flex-nowrap sm:gap-3"
+          className="fixed bottom-5 right-5 z-[60] flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-md border border-line-strong bg-surface px-3.5 py-2.5 text-xs text-zinc-100 motion-safe:animate-fade-up"
         >
           <span className="min-w-0 break-words">{nicknameToast.message}</span>
           {nicknameToast.previousNickname && (
@@ -1064,14 +1509,16 @@ export function ContactProfileView({
                   appliedNickname: nicknameToast.appliedNickname,
                 })
               }
-              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.08] px-2 py-0.5 font-medium text-indigo-300 transition hover:bg-white/[0.15] hover:text-indigo-200"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.06] px-2 py-0.5 font-medium text-accent transition-colors hover:bg-white/[0.1] hover:text-accent-strong"
             >
-              <Undo2 className="h-3 w-3" />
+              <Undo2 className="size-3" strokeWidth={1.75} aria-hidden="true" />
               撤销
             </button>
           )}
-          <button
-            type="button"
+          <IconButton
+            icon={X}
+            label="关闭提示"
+            size="sm"
             onClick={() => {
               if (toastTimerRef.current) {
                 window.clearTimeout(toastTimerRef.current);
@@ -1079,11 +1526,7 @@ export function ContactProfileView({
               }
               setNicknameToast(null);
             }}
-            className="shrink-0 text-zinc-500 hover:text-zinc-200"
-            aria-label="关闭提示"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          />
         </div>
       )}
     </div>

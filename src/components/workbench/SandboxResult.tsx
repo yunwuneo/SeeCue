@@ -1,0 +1,203 @@
+"use client";
+
+import { Check, Copy, RotateCcw } from "lucide-react";
+import { cn } from "@/lib/cn";
+import { Button } from "@/components/ui";
+import type { SandboxSimulationOutput } from "@/types/domain";
+
+interface SandboxResultProps {
+  output: SandboxSimulationOutput;
+  copiedKey: string | null;
+  onCopy: (key: string, messages: string[]) => void;
+  onRetestRewrite: (messages: string[]) => void;
+}
+
+const RISK_META: Record<
+  SandboxSimulationOutput["draftDiagnosis"]["overallRisk"],
+  { label: string; className: string }
+> = {
+  low: {
+    label: "风险 低",
+    className: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300",
+  },
+  medium: {
+    label: "风险 中",
+    className: "border-amber-500/25 bg-amber-500/10 text-amber-300",
+  },
+  high: {
+    label: "风险 高",
+    className: "border-rose-500/25 bg-rose-500/10 text-rose-300",
+  },
+};
+
+export function SandboxResult({
+  output,
+  copiedKey,
+  onCopy,
+  onRetestRewrite,
+}: SandboxResultProps) {
+  const { draftDiagnosis, branches, saferRewrite } = output;
+  const riskMeta = RISK_META[draftDiagnosis.overallRisk];
+  const saferCopied = copiedKey === "sandbox-safer";
+
+  return (
+    <div className="space-y-8">
+      {/* 1. 草稿体检 */}
+      <section className="space-y-4 border-b border-line pb-6">
+        <h3 className="text-xs font-medium text-zinc-500">草稿体检</h3>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <span
+            className={cn(
+              "inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium",
+              riskMeta.className
+            )}
+          >
+            {riskMeta.label}
+          </span>
+          <span className="text-[13px] text-zinc-300">
+            像不像你：{draftDiagnosis.oocCheck}
+          </span>
+        </div>
+
+        <div className="grid gap-5 pt-1 xl:grid-cols-2 xl:gap-0 xl:divide-x xl:divide-line">
+          <div className="space-y-2 xl:pr-5">
+            <div className="text-xs text-zinc-500">好的地方</div>
+            {draftDiagnosis.strengths.length > 0 ? (
+              <ul className="space-y-1.5">
+                {draftDiagnosis.strengths.map((item, idx) => (
+                  <li
+                    key={idx}
+                    className="flex items-start gap-2 text-[13px] leading-relaxed text-zinc-300"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mt-[7px] size-1.5 shrink-0 rounded-full bg-emerald-400"
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-zinc-600">暂无明显亮点</p>
+            )}
+          </div>
+
+          <div className="space-y-2 xl:pl-5">
+            <div className="text-xs text-zinc-500">可能的问题</div>
+            {draftDiagnosis.risks.length > 0 ? (
+              <ul className="space-y-1.5">
+                {draftDiagnosis.risks.map((item, idx) => (
+                  <li
+                    key={idx}
+                    className="flex items-start gap-2 text-[13px] leading-relaxed text-zinc-300"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mt-[7px] size-1.5 shrink-0 rounded-full bg-rose-400"
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-zinc-600">暂未发现明显隐患</p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 2. 对方可能的反应 */}
+      <section className="space-y-4 border-b border-line pb-6">
+        <h3 className="text-xs font-medium text-zinc-500">对方可能的反应</h3>
+
+        <div className="grid gap-6 divide-y divide-line 2xl:grid-cols-3 2xl:gap-0 2xl:divide-x 2xl:divide-y-0">
+          {branches.map((branch, idx) => (
+            <div
+              key={idx}
+              className={cn(
+                "space-y-3 pt-5 first:pt-0 2xl:pt-0",
+                idx === 0 && "2xl:pr-4",
+                idx > 0 && idx < branches.length - 1 && "2xl:px-4",
+                idx === branches.length - 1 && idx > 0 && "2xl:pl-4"
+              )}
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-medium text-zinc-100">
+                  {branch.moodLabel}
+                </span>
+                <span className="shrink-0 text-xs tabular-nums text-zinc-500">
+                  可能性 {branch.probability}
+                </span>
+              </div>
+
+              <div className="flex flex-col items-start gap-1.5">
+                {branch.likelyReplies.map((reply, rIdx) => (
+                  <div
+                    key={rIdx}
+                    className="max-w-full rounded-lg border border-line px-3 py-1.5 text-[13px] leading-relaxed text-zinc-200"
+                  >
+                    {reply}
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-1.5 text-xs leading-relaxed">
+                <div className="text-zinc-300">
+                  <span className="text-zinc-500">对方心里：</span>
+                  {branch.innerThought}
+                </div>
+                <div className="text-amber-300/90">
+                  <span className="text-zinc-500">小心：</span>
+                  {branch.riskWarning}
+                </div>
+                <div className="text-zinc-300">
+                  <span className="text-zinc-500">接话：</span>
+                  {branch.followUpTip}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 3. 更稳的说法 */}
+      {saferRewrite && saferRewrite.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-medium text-zinc-500">更稳的说法</h3>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={saferCopied ? Check : Copy}
+                onClick={() => onCopy("sandbox-safer", saferRewrite)}
+              >
+                {saferCopied ? "已复制" : "复制"}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={RotateCcw}
+                onClick={() => onRetestRewrite(saferRewrite)}
+              >
+                用这版再测
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-col items-start gap-1.5">
+            {saferRewrite.map((line, idx) => (
+              <div
+                key={idx}
+                className="max-w-[90%] rounded-lg bg-white/[0.07] px-3 py-2 text-[13px] leading-relaxed text-zinc-100"
+              >
+                {line}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

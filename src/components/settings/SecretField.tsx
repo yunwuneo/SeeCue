@@ -163,7 +163,7 @@ export function SecretField({
         >
           {isDirty && (
             <span
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400"
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
               title="有未保存修改"
             />
           )}
@@ -196,25 +196,25 @@ export function SecretField({
             autoComplete="off"
             spellCheck={false}
             placeholder={placeholder}
-            className="w-full rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 pr-9 font-mono text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-400/50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
+            className="w-full rounded-md border border-line bg-surface-2 px-3 py-2 pr-9 font-mono text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
           />
           <button
             type="button"
             onClick={() => setRevealed((v) => !v)}
             disabled={disabled}
             aria-label={revealed ? "隐藏输入内容" : "显示输入内容"}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200 disabled:opacity-40"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200 disabled:opacity-40"
           >
-            {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            {revealed ? <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} /> : <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />}
           </button>
         </div>
       )}
 
       {/* State B: Configured (masked read-only) */}
       {isStateB && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.04] px-3 py-2 font-mono text-sm text-zinc-300">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/[0.04] px-3 py-2 font-mono text-sm text-zinc-300">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" strokeWidth={1.75} />
             <span className="truncate">{state.maskedValue || "••••••••"}</span>
             <span
               className={`rounded-md border px-1.5 py-0.5 font-sans text-[10px] font-medium ${
@@ -234,7 +234,7 @@ export function SecretField({
                 type="button"
                 onClick={handleStartEdit}
                 aria-label={`修改 ${label}`}
-                className="rounded-md px-2 py-1 font-medium text-indigo-300 transition hover:bg-indigo-500/10 hover:text-indigo-200"
+                className="rounded-md px-2 py-1 font-medium text-accent transition-colors hover:bg-accent/10 hover:text-accent-strong"
               >
                 修改
               </button>
@@ -272,22 +272,22 @@ export function SecretField({
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="输入新 Key，留空则保留原值"
-                className="w-full rounded-lg border border-indigo-400/50 bg-[#0b0d12] px-3 py-2 pr-9 font-mono text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
+                className="w-full rounded-md border border-accent/50 bg-surface-2 px-3 py-2 pr-9 font-mono text-sm text-zinc-100 placeholder:text-zinc-500 transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
               />
               <button
                 type="button"
                 onClick={() => setRevealed((v) => !v)}
                 disabled={disabled}
                 aria-label={revealed ? "隐藏新输入内容" : "显示新输入内容"}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200 disabled:opacity-40"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200 disabled:opacity-40"
               >
-                {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                {revealed ? <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} /> : <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />}
               </button>
             </div>
             <button
               type="button"
               onClick={handleCancelEdit}
-              className="shrink-0 rounded-lg border border-white/10 px-3 py-2 text-xs text-zinc-400 transition hover:bg-white/[0.04] hover:text-zinc-200"
+              className="shrink-0 rounded-md border border-line px-3 py-2 text-xs text-zinc-400 transition-colors hover:border-line-strong hover:bg-white/[0.04] hover:text-zinc-200"
             >
               取消
             </button>
@@ -300,7 +300,7 @@ export function SecretField({
 
       {/* State D: Pending clear */}
       {isStateD && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/[0.06] px-3 py-2 font-mono text-sm text-zinc-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-500/30 bg-rose-500/[0.06] px-3 py-2 font-mono text-sm text-zinc-400">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="truncate line-through">{state.maskedValue || "••••••••"}</span>
             <span className="rounded-md border border-rose-500/30 bg-rose-500/15 px-1.5 py-0.5 font-sans text-[10px] font-medium text-rose-300">
@@ -313,7 +313,7 @@ export function SecretField({
               onClick={() => onChange({ mode: "keep" })}
               className="inline-flex shrink-0 items-center gap-1 font-sans text-xs font-medium text-zinc-200 transition hover:text-white"
             >
-              <RotateCcw className="h-3 w-3" />
+              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
               撤销
             </button>
           )}
@@ -323,15 +323,15 @@ export function SecretField({
       {/* Placeholder warning */}
       {isPlaceholderInput && (
         <div className="flex items-center gap-1.5 text-[11px] text-amber-300">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" strokeWidth={1.75} />
           <span>这是示例占位值，请填入真实 Key</span>
         </div>
       )}
 
       {/* Base URL origin change security warning */}
       {originChangedWarning && state.configured && draft.mode === "keep" && (
-        <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/[0.08] px-2.5 py-1.5 text-[11px] text-amber-200">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+        <div className="flex items-start gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/[0.08] px-2.5 py-1.5 text-[11px] text-amber-200">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" strokeWidth={1.75} />
           <span className="break-words [overflow-wrap:anywhere]">
             {isStateC
               ? "已修改 Base URL，请在此输入新 API Key，或点击取消后选择清除。"
