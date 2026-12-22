@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   Ban,
   Bookmark,
   Check,
@@ -265,21 +266,27 @@ export function SectionStatusBadge({
   );
 }
 
-function getPhaseOrderForPlatform(platform: SocialPlatform): SocialCollectPhase[] {
+function getPhaseOrderForPlatform(
+  platform: SocialPlatform
+): Array<SocialCollectPhase | "deep_dive"> {
   const meta = SOCIAL_PLATFORM_META[platform];
   const visibleSections = ALL_SOCIAL_SECTION_KEYS.filter(
     (key) => !meta.sections[key].hidden
   );
-  return ["launching", "navigating", "profile", ...visibleSections];
+  return ["launching", "navigating", "profile", ...visibleSections, "deep_dive"];
 }
 
 export function CollectorStepper({ job }: { job: SocialCollectJobState }) {
   const meta = SOCIAL_PLATFORM_META[job.platform];
   const phaseOrder = getPhaseOrderForPlatform(job.platform);
-  const currentIdx = phaseOrder.indexOf(job.phase);
+  const normalizedPhase: SocialCollectPhase | "deep_dive" =
+    job.phase === "selecting_media" || job.phase === "capturing_media"
+      ? "deep_dive"
+      : job.phase;
+  const currentIdx = phaseOrder.indexOf(normalizedPhase);
 
   const steps: Array<{
-    key: SocialCollectPhase;
+    key: SocialCollectPhase | "deep_dive";
     label: string;
     state:
       | "done"
@@ -292,7 +299,83 @@ export function CollectorStepper({ job }: { job: SocialCollectJobState }) {
       | "pending";
     countText?: string;
     neutralKind?: "private" | "empty";
+    warningKind?: "lock" | "degraded";
   }> = phaseOrder.map((phaseKey, idx) => {
+    if (phaseKey === "deep_dive") {
+      const mp = job.mediaCaptureProgress;
+      const label = "精选视觉";
+      if (mp) {
+        if (mp.status === "skipped") {
+          return {
+            key: phaseKey,
+            label,
+            state: "skipped",
+            countText:
+              mp.skipReason === "no_candidates"
+                ? "无需深挖"
+                : mp.skipReason === "user_skipped"
+                  ? "已跳过"
+                  : mp.skipReason === "limit_zero"
+                    ? "上限 0"
+                    : "已关闭",
+          };
+        }
+        if (mp.status === "selecting") {
+          return {
+            key: phaseKey,
+            label,
+            state: "active",
+            countText: "筛选中",
+          };
+        }
+        if (mp.status === "capturing") {
+          return {
+            key: phaseKey,
+            label,
+            state: "active",
+            countText:
+              mp.total > 0 ? `${mp.captured}/${mp.total} 条` : "抓取中",
+          };
+        }
+        if (mp.status === "degraded") {
+          return {
+            key: phaseKey,
+            label,
+            state: "warning",
+            warningKind: "degraded",
+            countText:
+              mp.degradedCount > 0
+                ? `${mp.captured} 条 · ${mp.degradedCount} 降级`
+                : `${mp.captured} 条 · 部分失败`,
+          };
+        }
+        if (mp.status === "done") {
+          return {
+            key: phaseKey,
+            label,
+            state: "done",
+            countText:
+              mp.framesCaptured > 0
+                ? `${mp.captured} 条 · ${mp.framesCaptured} 帧`
+                : `${mp.captured} 条`,
+          };
+        }
+      }
+      if (job.status === "completed") {
+        return { key: phaseKey, label, state: "done", countText: "已完成" };
+      }
+      if (job.phase === "selecting_media") {
+        return { key: phaseKey, label, state: "active", countText: "筛选中" };
+      }
+      if (job.phase === "capturing_media") {
+        return { key: phaseKey, label, state: "active", countText: "抓取中" };
+      }
+      if (job.status === "failed" || job.status === "cancelled") {
+        return { key: phaseKey, label, state: "pending", countText: "未执行" };
+      }
+      return { key: phaseKey, label, state: "pending", countText: "等待" };
+    }
+
     const label =
       phaseKey === "launching"
         ? "打开浏览器"
@@ -300,7 +383,7 @@ export function CollectorStepper({ job }: { job: SocialCollectJobState }) {
           ? "访问主页"
           : phaseKey === "profile"
             ? "主页资料"
-            : meta.sections[phaseKey].label;
+            : meta.sections[phaseKey as SocialSectionKey].label;
 
     const isSection =
       phaseKey === "posts" ||
@@ -391,9 +474,11 @@ export function CollectorStepper({ job }: { job: SocialCollectJobState }) {
   return (
     <div
       className={`grid gap-2 ${
-        phaseOrder.length === 7
-          ? "grid-cols-4 sm:grid-cols-7"
-          : "grid-cols-3 sm:grid-cols-6"
+        phaseOrder.length >= 8
+          ? "grid-cols-4 lg:grid-cols-8"
+          : phaseOrder.length === 7
+            ? "grid-cols-4 lg:grid-cols-7"
+            : "grid-cols-3 sm:grid-cols-6"
       }`}
       aria-label="采集步骤进度"
     >
@@ -435,7 +520,11 @@ export function CollectorStepper({ job }: { job: SocialCollectJobState }) {
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-400" />
                 </span>
               ) : step.state === "warning" ? (
-                <Lock className="h-3 w-3 text-amber-400" />
+                step.warningKind === "degraded" ? (
+                  <AlertTriangle className="h-3 w-3 text-amber-400" />
+                ) : (
+                  <Lock className="h-3 w-3 text-amber-400" />
+                )
               ) : step.state === "neutral" ? (
                 step.neutralKind === "private" ? (
                   <Lock className="h-3 w-3 text-zinc-400" />
@@ -450,8 +539,13 @@ export function CollectorStepper({ job }: { job: SocialCollectJobState }) {
                 <span className="h-1.5 w-1.5 rounded-full bg-white/15" />
               )}
             </div>
-            <div className="mt-1.5 truncate text-[11px] font-medium">{step.label}</div>
-            <div className="mt-0.5 h-3.5 truncate text-[10px] tabular-nums opacity-75">
+            <div className="mt-1.5 truncate text-[11px] font-medium" title={step.label}>
+              {step.label}
+            </div>
+            <div
+              className="mt-0.5 h-3.5 truncate text-[10px] tabular-nums opacity-75"
+              title={step.countText || (step.state === "done" ? "已完成" : undefined)}
+            >
               {step.countText || (step.state === "done" ? "已完成" : "")}
             </div>
           </div>
@@ -554,6 +648,7 @@ export interface BrowserStatusPillProps {
   onRefreshBrowser: () => void;
   onCloseBrowser: () => Promise<{ ok: boolean; error?: string }>;
   onSelectContact?: (contactId: string) => void;
+  onSelectSelf?: () => void;
 }
 
 export function BrowserStatusPill({
@@ -566,6 +661,7 @@ export function BrowserStatusPill({
   onRefreshBrowser,
   onCloseBrowser,
   onSelectContact,
+  onSelectSelf,
 }: BrowserStatusPillProps) {
   const [open, setOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
@@ -726,12 +822,16 @@ export function BrowserStatusPill({
             {busyOtherJob && (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
                 <span className="truncate">正为「{busyOtherJob.contactNickname}」采集</span>
-                {onSelectContact && (
+                {(busyOtherJob.ownerType === "self" ? onSelectSelf : onSelectContact) && (
                   <button
                     type="button"
                     onClick={() => {
                       setOpen(false);
-                      onSelectContact(busyOtherJob.contactId);
+                      if (busyOtherJob.ownerType === "self") {
+                        onSelectSelf?.();
+                      } else {
+                        onSelectContact?.(busyOtherJob.contactId);
+                      }
                     }}
                     className="shrink-0 font-medium text-amber-100 underline hover:text-white"
                   >

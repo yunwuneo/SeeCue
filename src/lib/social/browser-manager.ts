@@ -4,7 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import type { BrowserContext, Frame, Page, Route } from "playwright-core";
 import { getSocialBrowserDataDir, resolveSocialBrowserDataDirPath } from "@/db";
-import { createSocialSnapshot } from "@/db/repositories";
+import {
+  createSocialSnapshot,
+  getSocialMediaAnalysisSettings,
+} from "@/db/repositories";
 import { validateBrowserExecutablePath } from "@/lib/env-config";
 import { AppHttpError } from "@/lib/http";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
@@ -13,6 +16,7 @@ import type {
   SocialBusyJobSummary,
   SocialCollectJobState,
   SocialCollectLogEntry,
+  SocialCollectOwnerType,
   SocialCollectPhase,
   SocialCollectWaitReason,
   SocialProfileCollection,
@@ -21,7 +25,12 @@ import type {
 } from "@/types/domain";
 import { getSocialAdapter } from "./adapters";
 import { CollectAbortedError } from "./adapters/common";
-import { createInitialAdapterStore } from "./adapters/types";
+import {
+  createInitialAdapterStore,
+  type EphemeralItemMedia,
+} from "./adapters/types";
+import { captureSelectedSocialMedia } from "./media-capture";
+import { selectSocialItemsForDeepDive } from "./media-selector";
 import { isAllowedPlatformUrl, SOCIAL_PLATFORM_META } from "./url-client";
 import { resolveAndNormalizeSocialUrl } from "./url-server";
 
@@ -38,10 +47,12 @@ const RUNNING_STATUSES = new Set([
 interface InternalSocialCollectJob {
   state: SocialCollectJobState;
   abortController: AbortController;
+  deepDiveAbortController?: AbortController;
   waitResolver: ((action: "resume" | "capture_current" | "cancel") => void) | null;
   detachListeners: (() => void) | null;
   cancelRequested: boolean;
   captureRequested: boolean;
+  skipDeepDiveRequested: boolean;
   disallowedHostError: string | null;
 }
 
@@ -103,6 +114,9 @@ function cloneJobState(state: SocialCollectJobState): SocialCollectJobState {
       favorites: { ...state.sectionProgress.favorites },
     },
     logs: state.logs.slice(-60).map((l) => ({ ...l })),
+    ...(state.mediaCaptureProgress
+      ? { mediaCaptureProgress: { ...state.mediaCaptureProgress } }
+      : {}),
     ...(state.snapshot ? { snapshot: state.snapshot } : {}),
   };
 }
@@ -465,6 +479,7 @@ function finalizeJobOnClose(
 ): void {
   if (!RUNNING_STATUSES.has(job.state.status)) return;
   job.abortController.abort("window_closed");
+  job.deepDiveAbortController?.abort("window_closed");
   wakeWaiter(job, "cancel");
   try {
     job.detachListeners?.();
@@ -752,6 +767,8 @@ function hasAnyUsefulData(collection: SocialProfileCollection): boolean {
 
 function buildBusySummary(job: InternalSocialCollectJob): SocialBusyJobSummary {
   return {
+    ownerType: job.state.ownerType,
+    ownerId: job.state.ownerId,
     contactId: job.state.contactId,
     contactNickname: job.state.contactNickname,
     platform: job.state.platform,
@@ -760,9 +777,23 @@ function buildBusySummary(job: InternalSocialCollectJob): SocialBusyJobSummary {
   };
 }
 
+function matchesJobOwner(
+  jobState: SocialCollectJobState,
+  ownerType: SocialCollectOwnerType | undefined,
+  ownerId: string | undefined
+): boolean {
+  if (ownerType === "self") {
+    const targetId = ownerId || "default";
+    return jobState.ownerType === "self" && jobState.ownerId === targetId;
+  }
+  if (!ownerId) return false;
+  return jobState.ownerType === "contact" && jobState.ownerId === ownerId;
+}
+
 export function getCollectorStatus(
   contactId?: string,
-  jobId?: string
+  jobId?: string,
+  ownerType?: SocialCollectOwnerType
 ): {
   browser: SocialBrowserRuntimeStatus;
   activeJob: SocialCollectJobState | null;
@@ -775,31 +806,40 @@ export function getCollectorStatus(
   const isActiveRunning = Boolean(
     activeInternal && RUNNING_STATUSES.has(activeInternal.state.status)
   );
+  const resolvedOwnerType: SocialCollectOwnerType = ownerType ?? "contact";
+  const hasOwnerQuery =
+    resolvedOwnerType === "self" ? true : Boolean(contactId);
 
   let activeJob: SocialCollectJobState | null = null;
   let busyWithOtherContact: SocialBusyJobSummary | null = null;
 
   if (activeInternal) {
-    if (contactId && activeInternal.state.contactId === contactId) {
+    if (
+      hasOwnerQuery &&
+      matchesJobOwner(activeInternal.state, resolvedOwnerType, contactId)
+    ) {
       activeJob = cloneJobState(activeInternal.state);
     } else if (isActiveRunning) {
-      // Never expose another contact's jobId, URL, logs, or snapshot.
+      // Never expose another owner's jobId, URL, logs, or snapshot.
       busyWithOtherContact = buildBusySummary(activeInternal);
     }
   }
 
   let selectedJob: SocialCollectJobState | null = null;
   if (jobId) {
-    if (contactId) {
+    if (hasOwnerQuery) {
       const found = state.jobs[jobId];
-      if (found && found.state.contactId === contactId) {
+      if (found && matchesJobOwner(found.state, resolvedOwnerType, contactId)) {
         selectedJob = cloneJobState(found.state);
       }
     }
-  } else if (contactId) {
+  } else if (hasOwnerQuery) {
     for (let i = state.jobOrder.length - 1; i >= 0; i--) {
       const candidate = state.jobs[state.jobOrder[i]];
-      if (candidate && candidate.state.contactId === contactId) {
+      if (
+        candidate &&
+        matchesJobOwner(candidate.state, resolvedOwnerType, contactId)
+      ) {
         selectedJob = cloneJobState(candidate.state);
         break;
       }
@@ -814,18 +854,38 @@ export function getCollectorStatus(
   };
 }
 
-export interface StartSocialCollectInput {
-  contactId: string;
-  contactNickname: string;
-  inputText: string;
-  selectedIndex?: number;
-  sections?: Partial<Record<SocialSectionKey, boolean>>;
-}
+export type StartSocialCollectInput =
+  | {
+      ownerType?: "contact";
+      contactId: string;
+      contactNickname: string;
+      inputText: string;
+      selectedIndex?: number;
+      sections?: Partial<Record<SocialSectionKey, boolean>>;
+    }
+  | {
+      ownerType: "self";
+      selfProfileId?: string;
+      ownerLabel?: string;
+      inputText: string;
+      selectedIndex?: number;
+      sections?: Partial<Record<SocialSectionKey, boolean>>;
+    };
 
 export async function startSocialCollectJob(
   input: StartSocialCollectInput
 ): Promise<SocialCollectJobState> {
   const state = getCollectorState();
+  const ownerType: SocialCollectOwnerType =
+    input.ownerType === "self" ? "self" : "contact";
+  const ownerId =
+    input.ownerType === "self"
+      ? (input.selfProfileId?.trim() || "default")
+      : input.contactId;
+  const ownerLabel =
+    input.ownerType === "self"
+      ? (input.ownerLabel?.trim() || "我的画像")
+      : input.contactNickname;
 
   // SYNCHRONOUS concurrency lock BEFORE any await to prevent race conditions
   if (state.closingPromise) {
@@ -839,7 +899,9 @@ export async function startSocialCollectJob(
   if (state.activeJobId) {
     const existing = state.jobs[state.activeJobId];
     if (existing) {
-      const isSameContact = existing.state.contactId === input.contactId;
+      const isSameOwner =
+        existing.state.ownerType === ownerType &&
+        existing.state.ownerId === ownerId;
       const isRunning = RUNNING_STATUSES.has(existing.state.status);
       throw new AppHttpError(
         409,
@@ -847,7 +909,7 @@ export async function startSocialCollectJob(
           ? "当前已有正在进行的采集任务，请先完成或取消当前任务。"
           : "上一个采集任务正在停止，请稍候再试。",
         "busy",
-        isSameContact
+        isSameOwner
           ? { activeJobId: state.activeJobId }
           : { busyWithOtherContact: buildBusySummary(existing) }
       );
@@ -857,18 +919,29 @@ export async function startSocialCollectJob(
 
   const jobId = `scj_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
   const now = Date.now();
-  const requestedSections: Record<SocialSectionKey, boolean> = {
-    posts: input.sections?.posts ?? true,
-    recommends: input.sections?.recommends ?? true,
-    likes: input.sections?.likes ?? true,
-    favorites: input.sections?.favorites ?? true,
-  };
+  const requestedSections: Record<SocialSectionKey, boolean> =
+    ownerType === "self"
+      ? {
+          posts: input.sections?.posts ?? true,
+          recommends: input.sections?.recommends ?? false,
+          likes: input.sections?.likes ?? false,
+          favorites: input.sections?.favorites ?? false,
+        }
+      : {
+          posts: input.sections?.posts ?? true,
+          recommends: input.sections?.recommends ?? true,
+          likes: input.sections?.likes ?? true,
+          favorites: input.sections?.favorites ?? true,
+        };
 
   const job: InternalSocialCollectJob = {
     state: {
       jobId,
-      contactId: input.contactId,
-      contactNickname: input.contactNickname,
+      ownerType,
+      ownerId,
+      ownerLabel,
+      contactId: ownerId,
+      contactNickname: ownerLabel,
       platform: "douyin",
       inputUrl: input.inputText.trim().slice(0, 400),
       requestedSections,
@@ -895,6 +968,7 @@ export async function startSocialCollectJob(
     detachListeners: null,
     cancelRequested: false,
     captureRequested: false,
+    skipDeepDiveRequested: false,
     disallowedHostError: null,
   };
 
@@ -963,7 +1037,9 @@ export async function startSocialCollectJob(
         ...(secMeta.note ? { message: secMeta.note } : {}),
       };
     } else {
-      const enabled = input.sections?.[key] ?? secMeta.defaultSelected;
+      const defaultSelected =
+        ownerType === "self" ? key === "posts" : secMeta.defaultSelected;
+      const enabled = input.sections?.[key] ?? defaultSelected;
       job.state.requestedSections[key] = enabled;
       job.state.sectionProgress[key] = {
         status: enabled ? "pending" : "skipped",
@@ -992,13 +1068,14 @@ async function runCollectJobInBackground(
 ): Promise<void> {
   let detachGuard: (() => Promise<void>) | null = null;
   let detachAdapter: (() => void) | null = null;
+  const ephemeralMedia = new Map<string, EphemeralItemMedia>();
 
   try {
     if (job.abortController.signal.aborted || job.cancelRequested) {
       throw new CollectAbortedError();
     }
 
-    const { page } = await ensureBrowserContextAndPage(
+    const { context, page } = await ensureBrowserContextAndPage(
       browserStatus,
       job.abortController.signal
     );
@@ -1012,6 +1089,8 @@ async function runCollectJobInBackground(
     const adapterCtx = {
       page,
       platform: job.state.platform,
+      ownerType: job.state.ownerType,
+      ephemeralMedia,
       inputUrl: job.state.inputUrl,
       resolvedUrl: job.state.resolvedUrl || job.state.inputUrl,
       requestedSections: { ...job.state.requestedSections },
@@ -1144,8 +1223,220 @@ async function runCollectJobInBackground(
       };
     }
 
+    // Selective media deep-dive pipeline (runs before snapshot persistence)
+    try {
+      const { settings: mediaSettings } = getSocialMediaAnalysisSettings();
+      job.state.phase = "selecting_media";
+      job.state.mediaCaptureProgress = {
+        status: "selecting",
+        total: 0,
+        captured: 0,
+        framesCaptured: 0,
+        degradedCount: 0,
+        failedCount: 0,
+      };
+      job.state.updatedAt = Date.now();
+
+      if (job.skipDeepDiveRequested) {
+        job.state.mediaCaptureProgress = {
+          status: "skipped",
+          total: 0,
+          captured: 0,
+          framesCaptured: 0,
+          degradedCount: 0,
+          failedCount: 0,
+          skipReason: "user_skipped",
+        };
+      } else {
+        const selection = await selectSocialItemsForDeepDive({
+          sections: collection.sections,
+          ephemeralMedia,
+          settings: mediaSettings,
+        });
+
+        if (job.abortController.signal.aborted || job.cancelRequested) {
+          throw new CollectAbortedError();
+        }
+
+        if (job.skipDeepDiveRequested) {
+          job.state.mediaCaptureProgress = {
+            status: "skipped",
+            total: 0,
+            captured: 0,
+            framesCaptured: 0,
+            degradedCount: 0,
+            failedCount: 0,
+            skipReason: "user_skipped",
+          };
+        } else if (selection.skipReason) {
+          job.state.mediaCaptureProgress = {
+            status: "skipped",
+            total: 0,
+            captured: 0,
+            framesCaptured: 0,
+            degradedCount: 0,
+            failedCount: 0,
+            skipReason: selection.skipReason,
+          };
+          appendJobLog(
+            job,
+            "info",
+            selection.skipReason === "disabled"
+              ? "已关闭作品媒体深挖，仅保存文本快照"
+              : selection.skipReason === "limit_zero"
+                ? "单快照媒体深挖上限为 0，仅保存文本快照"
+                : "未发现可深挖的图文或视频媒体，仅保存文本快照"
+          );
+        } else {
+          // Stamp selection metadata onto chosen items before capture begins
+          for (const sel of selection.selected) {
+            const targetItem = collection.sections[sel.section]?.items.find(
+              (it) => it.id === sel.itemId
+            );
+            if (!targetItem) continue;
+            targetItem.media = {
+              ...(targetItem.media || {
+                mediaType: sel.media.mediaType,
+                ...(sel.media.imageCount !== undefined
+                  ? { imageCount: sel.media.imageCount }
+                  : {}),
+                ...(sel.media.durationSec !== undefined
+                  ? { durationSec: sel.media.durationSec }
+                  : {}),
+                ...(sel.media.isPinned ? { isPinned: true } : {}),
+                captureStatus: "not_selected",
+                capturedAssetIds: [],
+              }),
+              selectedForDeepDive: true,
+              selectionReason: sel.reason,
+              selectionReasons: sel.reasons,
+              ...(sel.note ? { selectionNote: sel.note } : {}),
+            };
+          }
+
+          job.state.phase = "capturing_media";
+          job.state.mediaCaptureProgress = {
+            status: "capturing",
+            total: selection.selected.length,
+            captured: 0,
+            framesCaptured: 0,
+            degradedCount: 0,
+            failedCount: 0,
+          };
+          job.state.updatedAt = Date.now();
+          appendJobLog(
+            job,
+            "info",
+            `已选出 ${selection.selected.length} 条作品进入视觉深挖${selection.usedAiRerank ? "（AI 复排）" : "（规则筛选）"}`
+          );
+
+          const deepDiveAbort = new AbortController();
+          job.deepDiveAbortController = deepDiveAbort;
+          if (
+            job.skipDeepDiveRequested ||
+            job.cancelRequested ||
+            job.abortController.signal.aborted
+          ) {
+            deepDiveAbort.abort("user_skipped_or_cancelled");
+          }
+
+          let captureResult;
+          try {
+            captureResult = await captureSelectedSocialMedia({
+              context,
+              platform: collection.platform,
+              ownerType: job.state.ownerType,
+              contactId:
+                job.state.ownerType === "contact" ? job.state.ownerId : null,
+              sections: collection.sections,
+              ephemeralMedia,
+              selectedItems: selection.selected,
+              settings: mediaSettings,
+              signal: deepDiveAbort.signal,
+              isSkippedOrCancelled: () =>
+                job.skipDeepDiveRequested ||
+                job.cancelRequested ||
+                job.abortController.signal.aborted,
+              onProgress: (prog) => {
+                job.state.mediaCaptureProgress = {
+                  status: "capturing",
+                  total: prog.total,
+                  captured: prog.captured,
+                  framesCaptured: prog.framesCaptured,
+                  degradedCount: prog.degradedCount,
+                  failedCount: prog.failedCount,
+                  ...(prog.currentItemTitle
+                    ? { currentItemTitle: prog.currentItemTitle }
+                    : {}),
+                };
+                job.state.updatedAt = Date.now();
+              },
+              log: (level, text) => appendJobLog(job, level, text),
+            });
+          } finally {
+            if (job.deepDiveAbortController === deepDiveAbort) {
+              job.deepDiveAbortController = undefined;
+            }
+          }
+
+          if (job.abortController.signal.aborted || job.cancelRequested) {
+            throw new CollectAbortedError();
+          }
+
+          const finalMediaStatus = job.skipDeepDiveRequested
+            ? "skipped"
+            : captureResult.degradedCount > 0 ||
+                captureResult.failedCount > 0 ||
+                captureResult.stoppedReason === "phase_timeout" ||
+                captureResult.stoppedReason === "asset_limit"
+              ? "degraded"
+              : "done";
+
+          job.state.mediaCaptureProgress = {
+            status: finalMediaStatus,
+            total: selection.selected.length,
+            captured: captureResult.captured,
+            framesCaptured: captureResult.framesCaptured,
+            degradedCount: captureResult.degradedCount,
+            failedCount: captureResult.failedCount,
+            ...(job.skipDeepDiveRequested ? { skipReason: "user_skipped" as const } : {}),
+          };
+          job.state.updatedAt = Date.now();
+          appendJobLog(
+            job,
+            captureResult.failedCount > 0 ? "warn" : "info",
+            `媒体深挖结束：成功 ${captureResult.captured}/${selection.selected.length} 条（抽帧 ${captureResult.framesCaptured} 张，降级封面 ${captureResult.degradedCount} 条，失败 ${captureResult.failedCount} 条）`
+          );
+        }
+      }
+    } catch (mediaErr) {
+      if (
+        mediaErr instanceof CollectAbortedError ||
+        job.abortController.signal.aborted ||
+        job.cancelRequested
+      ) {
+        throw mediaErr;
+      }
+      const errMsg = mediaErr instanceof Error ? mediaErr.message : "unknown";
+      appendJobLog(job, "warn", `媒体深挖异常，已降级仅保存文本快照：${errMsg}`);
+      job.state.mediaCaptureProgress = {
+        status: "degraded",
+        total: job.state.mediaCaptureProgress?.total ?? 0,
+        captured: job.state.mediaCaptureProgress?.captured ?? 0,
+        framesCaptured: job.state.mediaCaptureProgress?.framesCaptured ?? 0,
+        degradedCount: job.state.mediaCaptureProgress?.degradedCount ?? 0,
+        failedCount: job.state.mediaCaptureProgress?.failedCount ?? 0,
+      };
+    }
+
+    if (job.abortController.signal.aborted || job.cancelRequested) {
+      throw new CollectAbortedError();
+    }
+
     const snapshot = createSocialSnapshot({
-      contactId: job.state.contactId,
+      ownerType: job.state.ownerType,
+      contactId: job.state.ownerType === "contact" ? job.state.ownerId : null,
+      selfProfileId: job.state.ownerType === "self" ? job.state.ownerId : null,
       platform: collection.platform,
       sourceUrl: collection.inputUrl,
       resolvedUrl: collection.resolvedUrl,
@@ -1216,6 +1507,7 @@ async function runCollectJobInBackground(
     job.state.finishedAt = Date.now();
     job.state.updatedAt = Date.now();
   } finally {
+    ephemeralMedia.clear();
     try {
       detachAdapter?.();
     } catch {
@@ -1233,17 +1525,35 @@ async function runCollectJobInBackground(
 
 export async function performJobAction(
   jobId: string,
-  action: "resume" | "capture_current" | "cancel",
-  contactId: string
+  action: "resume" | "capture_current" | "cancel" | "skip_deep_dive",
+  ownerId: string,
+  ownerType?: SocialCollectOwnerType
 ): Promise<SocialCollectJobState> {
   const state = getCollectorState();
   const job = state.jobs[jobId];
-  if (!job || !contactId || job.state.contactId !== contactId) {
+  const resolvedOwnerType: SocialCollectOwnerType = ownerType ?? "contact";
+  const ownerMatched = Boolean(
+    job && matchesJobOwner(job.state, resolvedOwnerType, ownerId)
+  );
+  if (!job || !ownerMatched) {
     throw new AppHttpError(
       404,
-      "采集任务不存在或不属于当前联系人",
+      "采集任务不存在或不属于当前对象",
       "job_not_found"
     );
+  }
+
+  if (action === "skip_deep_dive") {
+    if (!RUNNING_STATUSES.has(job.state.status)) {
+      return cloneJobState(job.state);
+    }
+    if (!job.skipDeepDiveRequested) {
+      job.skipDeepDiveRequested = true;
+      job.deepDiveAbortController?.abort("user_skipped");
+      job.state.updatedAt = Date.now();
+      appendJobLog(job, "info", "用户选择跳过媒体深挖，将保留已完成内容并保存快照");
+    }
+    return cloneJobState(job.state);
   }
 
   if (action === "cancel") {
@@ -1252,6 +1562,7 @@ export async function performJobAction(
     }
     job.cancelRequested = true;
     job.abortController.abort("cancelled");
+    job.deepDiveAbortController?.abort("cancelled");
     wakeWaiter(job, "cancel");
     try {
       job.detachListeners?.();
@@ -1311,6 +1622,7 @@ export async function closeSocialBrowser(): Promise<{
       if (job && RUNNING_STATUSES.has(job.state.status)) {
         job.cancelRequested = true;
         job.abortController.abort("browser_closed");
+        job.deepDiveAbortController?.abort("browser_closed");
         wakeWaiter(job, "cancel");
         try {
           job.detachListeners?.();

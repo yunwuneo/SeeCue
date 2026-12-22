@@ -15,6 +15,7 @@ import {
   type EpisodicLessonRecord,
   type MemoryFactRecord,
   type RelationshipStage,
+  type SelfLifeProfile,
   type SelfProfileRecord,
   type StyleSampleRecord,
 } from "@/types/domain";
@@ -108,6 +109,67 @@ export function assembleContext(params: {
   };
 }
 
+function hasSelfLifeProfileContent(lifeProfile: SelfLifeProfile | undefined): boolean {
+  if (!lifeProfile) return false;
+  return Boolean(
+    lifeProfile.interests.length > 0 ||
+      lifeProfile.lifestyle.trim() ||
+      lifeProfile.appearanceAndStyle.trim() ||
+      lifeProfile.publicExpressionStyle.trim() ||
+      lifeProfile.publicImpression.trim() ||
+      lifeProfile.valueHighlights.length > 0 ||
+      lifeProfile.selfBioSummary.trim()
+  );
+}
+
+function clipForBudget(text: string, maxLen: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxLen) return trimmed;
+  return `${trimmed.slice(0, Math.max(0, maxLen - 1))}…`;
+}
+
+/**
+ * Concise self background block for Coach Stage 1 (Strategy Brain).
+ * Intentionally excludes surfaceStyle (catchphrases, sentence length, punctuation,
+ * emoji, chunking) and few-shot samples so strategy reasoning can spot genuine
+ * common ground without being polluted by speaking-style constraints.
+ */
+export function formatSelfBackgroundForStrategy(profile: SelfProfileRecord): string {
+  const lp = profile.lifeProfile;
+  if (!hasSelfLifeProfileContent(lp)) {
+    return "";
+  }
+
+  const lines: string[] = [];
+  if (lp.interests.length > 0) {
+    lines.push(`- 兴趣：${clipForBudget(lp.interests.join("、"), 70)}`);
+  }
+  if (lp.lifestyle.trim()) {
+    lines.push(`- 生活方式：${clipForBudget(lp.lifestyle, 55)}`);
+  }
+  if (lp.appearanceAndStyle.trim()) {
+    lines.push(`- 外在气质：${clipForBudget(lp.appearanceAndStyle, 50)}`);
+  }
+  if (lp.publicImpression.trim()) {
+    lines.push(`- 主页第一印象：${clipForBudget(lp.publicImpression, 55)}`);
+  }
+  if (lp.selfBioSummary.trim()) {
+    lines.push(`- 自我定位：${clipForBudget(lp.selfBioSummary, 45)}`);
+  }
+  if (lp.valueHighlights.length > 0 && lines.join("\n").length < 210) {
+    lines.push(`- 价值亮点：${clipForBudget(lp.valueHighlights.join("、"), 50)}`);
+  }
+  if (lp.publicExpressionStyle.trim() && lines.join("\n").length < 220) {
+    lines.push(`- 公开表达：${clipForBudget(lp.publicExpressionStyle, 40)}`);
+  }
+
+  if (lines.length === 0) return "";
+  const header = "【我的真实背景参考（仅用于寻找共同话题与真实共鸣切入点）】";
+  const body = lines.join("\n");
+  const full = `${header}\n${body}`;
+  return full.length > 290 ? `${header}\n${clipForBudget(body, 260)}` : full;
+}
+
 export function formatSelfPersonaBlock(
   profile: SelfProfileRecord,
   samples: StyleSampleRecord[]
@@ -135,6 +197,24 @@ export function formatSelfPersonaBlock(
         ...(s.whyItWorks ? [`  风格要点：${s.whyItWorks}`] : [])
       );
     });
+  }
+
+  const lp = profile.lifeProfile;
+  if (hasSelfLifeProfileContent(lp)) {
+    const lifeLines: string[] = [];
+    if (lp.interests.length > 0) lifeLines.push(`- 兴趣喜好：${lp.interests.join("、")}`);
+    if (lp.lifestyle.trim()) lifeLines.push(`- 生活方式：${lp.lifestyle.trim()}`);
+    if (lp.appearanceAndStyle.trim()) lifeLines.push(`- 外在形象与气质：${lp.appearanceAndStyle.trim()}`);
+    if (lp.publicExpressionStyle.trim()) lifeLines.push(`- 公开社媒表达特点：${lp.publicExpressionStyle.trim()}`);
+    if (lp.publicImpression.trim()) lifeLines.push(`- 主页第一印象：${lp.publicImpression.trim()}`);
+    if (lp.valueHighlights.length > 0) lifeLines.push(`- 价值亮点：${lp.valueHighlights.join("、")}`);
+    if (lp.selfBioSummary.trim()) lifeLines.push(`- 自我定位：${lp.selfBioSummary.trim()}`);
+    lines.push(
+      "",
+      "【我的真实生活画像与公开展示面】",
+      ...lifeLines,
+      "注：上述表层语言习惯、绝对禁止雷区与高光示例对私聊措辞拥有最高优先级；生活画像仅用于保持事实一致与避免人设违和，禁止把社媒文案腔带入私聊。"
+    );
   }
 
   return lines.join("\n");

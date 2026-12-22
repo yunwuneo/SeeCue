@@ -6,7 +6,10 @@ import {
   getSocialSnapshotById,
   listContactTraits,
 } from "@/db/repositories";
-import { extractColdStartProfile } from "@/lib/ai/workflows";
+import {
+  analyzeSnapshotSelectedMedia,
+  extractColdStartProfile,
+} from "@/lib/ai/workflows";
 import { AppHttpError, handleApiError } from "@/lib/http";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
@@ -155,39 +158,71 @@ export async function POST(
       sections: filteredSections,
     };
 
+    const includedSectionKeys = ALL_SOCIAL_SECTION_KEYS.filter(
+      (k) => includeSections[k]
+    );
+    const itemsById = new Map<string, { assetIds: string[] }>();
+    for (const key of includedSectionKeys) {
+      for (const it of filteredSections[key].items) {
+        itemsById.set(it.id, {
+          assetIds: it.media?.capturedAssetIds || [],
+        });
+      }
+    }
+
+    const { visualInsights, stats: visualAnalysisStats } =
+      await analyzeSnapshotSelectedMedia({
+        snapshot,
+        includedSections: new Set(includedSectionKeys),
+        excludedItemIds: excludedSet,
+      });
+
     const extracted = await extractColdStartProfile({
       contactNickname: contact.nickname,
       socialCollection,
+      visualInsights,
       supplementaryNote,
       existingTraitKeys,
     });
 
-    const includedSectionKeys = ALL_SOCIAL_SECTION_KEYS.filter(
-      (k) => includeSections[k]
-    );
+    const selectedTraits = extracted.traits.slice(0, 8);
 
-    // Atomically delete old snapshot hypotheses (if replacing), insert new cold-start traits,
-    // and update snapshot summary/status inside a single SQLite transaction.
+    // Atomically delete old snapshot hypotheses (if replacing), insert new cold-start traits
+    // (including captured media assetIds), and update snapshot summary/status inside a single SQLite transaction.
     let commitResult;
     try {
       commitResult = commitSocialSnapshotBuildTransaction({
         contactId: contact.id,
         snapshotId: snapshot.id,
         replaceExistingForSnapshot: parsed.replaceExistingForSnapshot,
-        traits: extracted.traits.slice(0, 8).map((trait) => ({
-          category: trait.category,
-          traitKey: trait.traitKey,
-          traitValue: trait.traitValue,
-          sourceSection:
-            snapshot.platform !== "douyin" && trait.sourceSection === "recommends"
-              ? "mixed"
-              : (trait.sourceSection ?? "mixed"),
-          evidenceSnippet: trait.evidenceSnippet,
-        })),
+        traits: selectedTraits.map((trait) => {
+          const citedIds = trait.itemIds || [];
+          const assetIds =
+            citedIds.length > 0
+              ? Array.from(
+                  new Set(
+                    citedIds.flatMap((itemId) => itemsById.get(itemId)?.assetIds || [])
+                  )
+                ).slice(0, 4)
+              : [];
+          return {
+            category: trait.category,
+            traitKey: trait.traitKey,
+            traitValue: trait.traitValue,
+            sourceSection:
+              snapshot.platform !== "douyin" && trait.sourceSection === "recommends"
+                ? "mixed"
+                : (trait.sourceSection ?? "mixed"),
+            evidenceSnippet: trait.evidenceSnippet,
+            ...(assetIds.length > 0 ? { assetIds } : {}),
+          };
+        }),
         personaCautionNote: extracted.personaCautionNote,
         suggestedIcebreakers: extracted.suggestedIcebreakers,
         includedSections: includedSectionKeys,
         supplementaryNote,
+        summaryKind: "contact_cold_start",
+        visualAnalysisStats,
       });
     } catch (txErr) {
       if (txErr instanceof Error && txErr.message === "snapshot_not_found") {
@@ -202,6 +237,7 @@ export async function POST(
       createdTraitIds: commitResult.createdTraitIds,
       personaCautionNote: extracted.personaCautionNote,
       suggestedIcebreakers: extracted.suggestedIcebreakers,
+      visualAnalysisStats,
     });
   } catch (err) {
     return handleApiError(err);

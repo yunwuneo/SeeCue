@@ -34,6 +34,7 @@ export async function POST(
     const body = await request.json();
     const parsed = StartSocialCollectSchema.parse(body);
     const job = await startSocialCollectJob({
+      ownerType: "contact",
       contactId: contact.id,
       contactNickname: contact.nickname,
       inputText: parsed.inputText,

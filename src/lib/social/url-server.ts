@@ -122,7 +122,7 @@ function isAllowedResolvedIp(rawIp: string): boolean {
   return false;
 }
 
-async function assertHostResolvesToPublicIps(urlString: string): Promise<void> {
+export async function assertHostResolvesToPublicIps(urlString: string): Promise<void> {
   const url = new URL(urlString);
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   let records: Array<{ address: string; family: number }>;

@@ -2,12 +2,29 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
   getSelfProfile,
+  listSelfSocialSnapshots,
   listStyleSamples,
   upsertSelfProfile,
 } from "@/db/repositories";
 import { handleApiError } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
+
+const SelfLifeProfileSchema = z.object({
+  interests: z.array(z.string().max(60)).max(12),
+  lifestyle: z.string().max(200),
+  appearanceAndStyle: z.string().max(200),
+  publicExpressionStyle: z.string().max(160),
+  publicImpression: z.string().max(200),
+  valueHighlights: z.array(z.string().max(80)).max(8),
+  selfBioSummary: z.string().max(120),
+  sourceSummary: z
+    .object({
+      lastMergedAt: z.number().finite().optional(),
+      mergedSnapshotIds: z.array(z.string().max(80)).max(50).optional(),
+    })
+    .optional(),
+});
 
 const UpdateSelfProfileSchema = z.object({
   id: z.string().optional(),
@@ -25,13 +42,15 @@ const UpdateSelfProfileSchema = z.object({
     socialVibe: z.string(),
   }),
   antiPatterns: z.array(z.string()),
+  lifeProfile: SelfLifeProfileSchema.optional(),
 });
 
 export async function GET() {
   try {
     const profile = getSelfProfile("default");
     const samples = listStyleSamples(profile.id);
-    return NextResponse.json({ profile, samples });
+    const socialSnapshots = listSelfSocialSnapshots(profile.id, 10);
+    return NextResponse.json({ profile, samples, socialSnapshots });
   } catch (err) {
     return handleApiError(err);
   }
@@ -42,7 +61,9 @@ export async function PUT(request: Request) {
     const body = await request.json();
     const parsed = UpdateSelfProfileSchema.parse(body);
     const profile = upsertSelfProfile(parsed);
-    return NextResponse.json({ profile });
+    const samples = listStyleSamples(profile.id);
+    const socialSnapshots = listSelfSocialSnapshots(profile.id, 10);
+    return NextResponse.json({ profile, samples, socialSnapshots });
   } catch (err) {
     return handleApiError(err);
   }

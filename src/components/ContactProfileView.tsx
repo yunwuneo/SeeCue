@@ -39,6 +39,7 @@ import {
   type SocialBrowserRuntimeStatus,
   type SocialBusyJobSummary,
   type SocialCollectJobState,
+  type SocialMediaAnalysisSettings,
   type SocialSnapshotRecord,
   type TraitCategory,
 } from "@/types/domain";
@@ -59,10 +60,12 @@ interface ContactProfileViewProps {
   traits: ContactTraitRecord[];
   proposals: ProfileChangeProposalRecord[];
   socialSnapshots: SocialSnapshotRecord[];
+  deepDivePolicy?: SocialMediaAnalysisSettings | null;
   visionConfigured: boolean;
   deepseekConfigured?: boolean;
   onRefresh: () => Promise<void>;
   onSelectContact?: (contactId: string) => void;
+  onSelectSelf?: () => void;
 }
 
 export function ContactProfileView({
@@ -70,10 +73,12 @@ export function ContactProfileView({
   traits,
   proposals,
   socialSnapshots,
+  deepDivePolicy = null,
   visionConfigured,
   deepseekConfigured,
   onRefresh,
   onSelectContact,
+  onSelectSelf,
 }: ContactProfileViewProps) {
   const [coldStartMode, setColdStartMode] = useState<ColdStartMode>("link");
 
@@ -673,6 +678,7 @@ export function ContactProfileView({
               onRefreshBrowser={handleRefreshBrowser}
               onCloseBrowser={handleCloseBrowser}
               onSelectContact={onSelectContact}
+              onSelectSelf={onSelectSelf}
             />
           </div>
         </div>
@@ -680,17 +686,20 @@ export function ContactProfileView({
         {/* Link Collector Panel (kept mounted via hidden so active jobs keep polling) */}
         <div className={coldStartMode === "link" ? "block" : "hidden"}>
           <SocialCollectorPanel
-            contact={contact}
+            owner={{ type: "contact", contact }}
             snapshots={socialSnapshots}
             browser={browser}
             browserChecking={browserChecking}
             browserStatusError={browserStatusError}
             busyOtherContact={busyOtherContact}
+            deepDivePolicy={deepDivePolicy}
+            visionConfigured={visionConfigured}
             onStatusSync={handleStatusSync}
             onRefreshBrowser={handleRefreshBrowser}
             onCloseBrowser={handleCloseBrowser}
             onSwitchToManual={() => handleModeChange("manual")}
             onSelectContact={onSelectContact}
+            onSelectSelf={onSelectSelf}
             onRefreshBundle={onRefresh}
             onBuildSuccess={handleBuildSuccess}
             onScrollToHypotheses={scrollToHypotheses}

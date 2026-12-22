@@ -47,6 +47,7 @@ export const ColdStartProfileSchema = z.object({
       sourceSection: z
         .enum(["profile", "posts", "recommends", "likes", "favorites", "mixed", "manual"])
         .optional(),
+      itemIds: z.array(z.string()).max(6).optional(),
     })
   ),
   personaCautionNote: z.string(),
@@ -181,4 +182,61 @@ export const PostmortemOutputSchema = z.object({
   ),
   extractedTakeaways: z.array(z.string()).default([]),
   nextStepAdvice: z.string(),
+});
+
+// ==========================================
+// Social Media Visual Insight & Self Fusion
+// ==========================================
+
+export const SocialItemVisualInsightSchema = z.object({
+  visualSummary: z.string(),
+  sceneAndSetting: z.string(),
+  subjectPresentation: z.string().optional(),
+  aestheticAndVibe: z.array(z.string()).max(5).default([]),
+  lifestyleClues: z.array(z.string()).max(5).default([]),
+  textInImage: z.string().optional(),
+  personaRelevance: z.enum(["high", "medium", "low"]).default("medium"),
+});
+
+export const SelfSocialFusionFieldEnum = z.enum([
+  "lifeProfile.interests",
+  "lifeProfile.lifestyle",
+  "lifeProfile.appearanceAndStyle",
+  "lifeProfile.publicExpressionStyle",
+  "lifeProfile.publicImpression",
+  "lifeProfile.valueHighlights",
+  "lifeProfile.selfBioSummary",
+  "corePersona.humorStyle",
+  "corePersona.expressionBoundary",
+  "corePersona.socialVibe",
+  "antiPatterns",
+]);
+
+export const SelfSocialDistillSchema = z.object({
+  personaSummaryNote: z.string(),
+  mergedLifeProfile: z.object({
+    interests: z.array(z.string()).max(12).default([]),
+    lifestyle: z.string().default(""),
+    appearanceAndStyle: z.string().default(""),
+    publicExpressionStyle: z.string().default(""),
+    publicImpression: z.string().default(""),
+    valueHighlights: z.array(z.string()).max(8).default([]),
+    selfBioSummary: z.string().default(""),
+  }),
+  suggestions: z
+    .array(
+      z.object({
+        field: SelfSocialFusionFieldEnum,
+        label: z.string(),
+        changeType: z.enum(["add", "supplement", "conflict"]),
+        confidence: z.enum(["high", "medium", "low"]),
+        suggestedValue: z.union([z.string(), z.array(z.string())]),
+        reason: z.string(),
+        usedVisualDeepDive: z.boolean().default(false),
+        evidenceItemIds: z.array(z.string()).max(4).default([]),
+        evidenceQuotes: z.array(z.string()).max(3).default([]),
+      })
+    )
+    .max(20)
+    .default([]),
 });

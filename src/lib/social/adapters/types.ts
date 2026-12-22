@@ -1,7 +1,9 @@
 import type { Page } from "playwright-core";
 import type {
+  SocialCollectOwnerType,
   SocialCollectPhase,
   SocialCollectWaitReason,
+  SocialItemMediaType,
   SocialPlatform,
   SocialProfileCollection,
   SocialProfileInfo,
@@ -10,6 +12,17 @@ import type {
   SocialSectionResult,
   SocialSectionStatus,
 } from "@/types/domain";
+
+export interface EphemeralItemMedia {
+  mediaType: SocialItemMediaType;
+  coverUrl?: string;
+  imageUrls?: string[];
+  videoUrls?: string[];
+  imageCount?: number;
+  durationSec?: number;
+  isPinned?: boolean;
+  likesCount?: number;
+}
 
 export interface SocialAdapterStore {
   profile: SocialProfileInfo;
@@ -41,6 +54,8 @@ export function createInitialAdapterStore(): SocialAdapterStore {
 export interface SocialAdapterContext {
   page: Page;
   platform: SocialPlatform;
+  ownerType: SocialCollectOwnerType;
+  ephemeralMedia: Map<string, EphemeralItemMedia>;
   inputUrl: string;
   resolvedUrl: string;
   requestedSections: Record<SocialSectionKey, boolean>;
@@ -70,9 +85,22 @@ export interface SocialPlatformAdapter {
   captureCurrent: (ctx: SocialAdapterContext) => Promise<SocialProfileCollection>;
 }
 
+export interface SafeJsonRequestMeta {
+  method: string;
+  postData: string | null;
+  contentType: string;
+  status: number;
+  resourceType: string;
+}
+
 export type SafeJsonListenerEntry = {
-  match: (url: string) => boolean;
-  onJson: (url: string, data: unknown) => void;
+  match: (url: string, meta?: SafeJsonRequestMeta) => boolean;
+  onJson: (url: string, data: unknown, meta?: SafeJsonRequestMeta) => void;
+  allowNonJsonContentType?: boolean;
+};
+
+export type SafeJsonListenerCleanup = (() => void) & {
+  flushPending: (timeoutMs?: number) => Promise<void>;
 };
 
 export type SectionItemInput = Partial<SocialSectionItem> & { text: string };

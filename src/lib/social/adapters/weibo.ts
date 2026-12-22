@@ -1,9 +1,14 @@
-import type { SocialSectionItem, SocialSectionKey } from "@/types/domain";
+import type {
+  SocialItemMediaType,
+  SocialSectionItem,
+  SocialSectionKey,
+} from "@/types/domain";
 import { detectSinglePostHint, isAllowedPlatformUrl } from "../url-client";
 import {
   appendSectionItems,
   buildCollectionFromStore,
   clickSemanticTab,
+  createInitialItemMediaMeta,
   detectCommonPageSignals,
   extractGenericDomCards,
   finalizeCapturedSections,
@@ -12,6 +17,7 @@ import {
   isTerminalSectionStatus,
   mergeProfileInfo,
   normalizeText,
+  parseCountNumber,
   randomBetween,
   registerSafeJsonListeners,
   setSectionStatus,
@@ -19,9 +25,165 @@ import {
   smoothScrollCollect,
   throwIfAborted,
 } from "./common";
-import type { SocialAdapterContext, SocialPlatformAdapter } from "./types";
+import type {
+  EphemeralItemMedia,
+  SocialAdapterContext,
+  SocialPlatformAdapter,
+} from "./types";
 
-function parseWeiboProfileInfo(raw: unknown, ctx: SocialAdapterContext): void {
+interface WeiboJobState {
+  targetUid: string | null;
+}
+
+const jobStates = new WeakMap<SocialAdapterContext, WeiboJobState>();
+
+function extractWeiboUidFromUrl(urlStr: string): string | null {
+  if (!urlStr) return null;
+  try {
+    const u = new URL(urlStr);
+    const pathMatch = u.pathname.match(/^\/(?:u|profile)\/(\d+)(?:\/|$)/i);
+    if (pathMatch?.[1]) return pathMatch[1];
+    const legacyMatch = u.pathname.match(
+      /^\/(\d{6,})(?:\/(?:profile|home|info|fans|follow))?(?:\/|\?|#|$)/i
+    );
+    if (legacyMatch?.[1]) return legacyMatch[1];
+    const queryUid = u.searchParams.get("uid")?.trim();
+    if (queryUid && /^\d+$/.test(queryUid)) return queryUid;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function isWeiboNonProfilePage(pageUrl: string): boolean {
+  if (!pageUrl) return true;
+  if (detectSinglePostHint(pageUrl, "weibo")) return true;
+  try {
+    const u = new URL(pageUrl);
+    if (/passport\.weibo\.com|login\.sina\.com\.cn|passport\.sina\.com\.cn/i.test(u.hostname)) {
+      return true;
+    }
+    const p = u.pathname.toLowerCase();
+    if (p === "/" || p === "") return true;
+    if (
+      /^\/(?:mygroups|hot|tv|newlogin|login|visitor|search|fav|like|at|comment|chat|message)(?:\/|$)/i.test(
+        p
+      )
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function matchesWeiboCustomPath(pageUrl: string, custom: string): boolean {
+  if (!custom) return false;
+  try {
+    const pu = new URL(pageUrl);
+    const parts = pu.pathname.split("/").filter(Boolean);
+    if (parts.length === 0) return false;
+    const candidate = parts[0].toLowerCase() === "n" ? parts[1] : parts[0];
+    if (!candidate) return false;
+    let decoded = candidate;
+    try {
+      decoded = decodeURIComponent(candidate);
+    } catch {
+      // Keep raw segment
+    }
+    const lowerCustom = custom.toLowerCase();
+    return (
+      decoded.toLowerCase() === lowerCustom ||
+      candidate.toLowerCase() === lowerCustom
+    );
+  } catch {
+    return false;
+  }
+}
+
+function doesWeiboProfileInfoReqMatchPage(
+  reqUrl: string,
+  pageUrl: string,
+  targetUid: string | null
+): boolean {
+  if (!pageUrl || isWeiboNonProfilePage(pageUrl)) return false;
+  let reqUid = "";
+  let reqCustom = "";
+  try {
+    const u = new URL(reqUrl);
+    reqUid = (u.searchParams.get("uid") || "").trim();
+    reqCustom = (u.searchParams.get("custom") || "").trim();
+  } catch {
+    return false;
+  }
+
+  if (targetUid) {
+    if (reqUid) return reqUid === targetUid;
+    if (reqCustom) return matchesWeiboCustomPath(pageUrl, reqCustom);
+    return false;
+  }
+
+  const pageUid = extractWeiboUidFromUrl(pageUrl);
+  if (pageUid) {
+    return Boolean(reqUid) && reqUid === pageUid;
+  }
+  if (reqCustom) {
+    return matchesWeiboCustomPath(pageUrl, reqCustom);
+  }
+  return false;
+}
+
+function getJobState(ctx: SocialAdapterContext): WeiboJobState {
+  let state = jobStates.get(ctx);
+  if (!state) {
+    state = {
+      targetUid: extractWeiboUidFromUrl(ctx.resolvedUrl),
+    };
+    jobStates.set(ctx, state);
+  }
+  return state;
+}
+
+function isMatchingWeiboApiUid(
+  reqUrl: string,
+  targetUid: string | null,
+  currentPageUrl?: string
+): boolean {
+  if (targetUid) {
+    try {
+      const u = new URL(reqUrl);
+      const reqUid = u.searchParams.get("uid")?.trim();
+      if (!reqUid) return false;
+      return reqUid === targetUid;
+    } catch {
+      return false;
+    }
+  }
+  if (!currentPageUrl || isWeiboNonProfilePage(currentPageUrl)) {
+    return false;
+  }
+  return true;
+}
+
+function normalizeWeiboMediaUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("//")) return `https:${trimmed}`;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return undefined;
+}
+
+function parseWeiboProfileInfo(
+  raw: unknown,
+  ctx: SocialAdapterContext,
+  jobState: WeiboJobState,
+  reqUrl: string
+): void {
+  if (!doesWeiboProfileInfoReqMatchPage(reqUrl, ctx.page.url(), jobState.targetUid)) {
+    return;
+  }
   if (!raw || typeof raw !== "object") return;
   const obj = raw as Record<string, unknown>;
   const data =
@@ -33,6 +195,22 @@ function parseWeiboProfileInfo(raw: unknown, ctx: SocialAdapterContext): void {
       ? (data.user as Record<string, unknown>)
       : null;
   if (!user) return;
+
+  const uid = user.idstr ? String(user.idstr) : user.id ? String(user.id) : "";
+  if (uid && /^\d+$/.test(uid)) {
+    if (jobState.targetUid && jobState.targetUid !== uid) {
+      return;
+    }
+    if (!jobState.targetUid) {
+      const pageUid = extractWeiboUidFromUrl(ctx.page.url());
+      if (pageUid && pageUid !== uid) {
+        return;
+      }
+      jobState.targetUid = uid;
+    }
+  } else if (jobState.targetUid) {
+    return;
+  }
 
   const stats: Array<{ label: string; value: string }> = [];
   const pushStat = (label: string, val: unknown) => {
@@ -49,7 +227,7 @@ function parseWeiboProfileInfo(raw: unknown, ctx: SocialAdapterContext): void {
   mergeProfileInfo(ctx.store.profile, {
     nickname: user.screen_name ? String(user.screen_name) : undefined,
     handle: user.domain ? String(user.domain) : undefined,
-    uid: user.idstr ? String(user.idstr) : user.id ? String(user.id) : undefined,
+    uid: uid || undefined,
     bio: user.description ? String(user.description) : undefined,
     ipLocation: user.location ? String(user.location) : undefined,
     gender,
@@ -93,7 +271,141 @@ function parseWeiboProfileDetail(raw: unknown, ctx: SocialAdapterContext): void 
   });
 }
 
-function parseWeiboStatuses(raw: unknown): SocialSectionItem[] {
+function extractWeiboPicsFromStatus(
+  statusObj: Record<string, unknown>
+): string[] {
+  const urls: string[] = [];
+  const picInfos =
+    statusObj.pic_infos && typeof statusObj.pic_infos === "object"
+      ? (statusObj.pic_infos as Record<string, unknown>)
+      : null;
+  if (!picInfos) return urls;
+
+  const picIds = Array.isArray(statusObj.pic_ids)
+    ? statusObj.pic_ids.map((id) => String(id))
+    : Object.keys(picInfos);
+
+  for (const pid of picIds) {
+    const info = picInfos[pid];
+    if (!info || typeof info !== "object") continue;
+    const infoObj = info as Record<string, unknown>;
+    const bmiddle = infoObj.bmiddle && typeof infoObj.bmiddle === "object" ? (infoObj.bmiddle as Record<string, unknown>).url : undefined;
+    const large = infoObj.large && typeof infoObj.large === "object" ? (infoObj.large as Record<string, unknown>).url : undefined;
+    const largest = infoObj.largest && typeof infoObj.largest === "object" ? (infoObj.largest as Record<string, unknown>).url : undefined;
+    const original = infoObj.original && typeof infoObj.original === "object" ? (infoObj.original as Record<string, unknown>).url : undefined;
+    const url =
+      normalizeWeiboMediaUrl(bmiddle) ||
+      normalizeWeiboMediaUrl(large) ||
+      normalizeWeiboMediaUrl(largest) ||
+      normalizeWeiboMediaUrl(original);
+    if (url) urls.push(url);
+  }
+  return urls;
+}
+
+function extractWeiboMedia(
+  s: Record<string, unknown>,
+  rt: Record<string, unknown> | null,
+  likesCount?: number
+): EphemeralItemMedia {
+  let imageUrls = extractWeiboPicsFromStatus(s);
+  if (imageUrls.length === 0 && rt) {
+    imageUrls = extractWeiboPicsFromStatus(rt);
+  }
+
+  const pageInfo =
+    s.page_info && typeof s.page_info === "object"
+      ? (s.page_info as Record<string, unknown>)
+      : rt?.page_info && typeof rt.page_info === "object"
+        ? (rt.page_info as Record<string, unknown>)
+        : null;
+
+  let pagePicUrl: string | undefined;
+  let videoUrls: string[] = [];
+  let durationSec: number | undefined;
+  let isVideoPage = false;
+
+  if (pageInfo) {
+    if (typeof pageInfo.page_pic === "string") {
+      pagePicUrl = normalizeWeiboMediaUrl(pageInfo.page_pic);
+    } else if (pageInfo.page_pic && typeof pageInfo.page_pic === "object") {
+      pagePicUrl = normalizeWeiboMediaUrl(
+        (pageInfo.page_pic as Record<string, unknown>).url
+      );
+    }
+
+    const mediaInfo =
+      pageInfo.media_info && typeof pageInfo.media_info === "object"
+        ? (pageInfo.media_info as Record<string, unknown>)
+        : null;
+
+    if (mediaInfo) {
+      const seen = new Set<string>();
+      for (const field of [
+        "mp4_sd_url",
+        "mp4_720p_mp4",
+        "stream_url",
+        "stream_url_hd",
+        "mp4_hd_url",
+      ]) {
+        const u = normalizeWeiboMediaUrl(mediaInfo[field]);
+        if (u && !seen.has(u)) {
+          seen.add(u);
+          videoUrls.push(u);
+        }
+      }
+      if (
+        typeof mediaInfo.duration === "number" &&
+        Number.isFinite(mediaInfo.duration) &&
+        mediaInfo.duration > 0
+      ) {
+        durationSec = Math.round(mediaInfo.duration * 10) / 10;
+      }
+    }
+
+    isVideoPage =
+      videoUrls.length > 0 ||
+      String(pageInfo.type) === "11" ||
+      String(pageInfo.object_type).toLowerCase() === "video";
+  }
+
+  const titleObj =
+    s.title && typeof s.title === "object"
+      ? (s.title as Record<string, unknown>)
+      : null;
+  const isPinned = Boolean(
+    (typeof titleObj?.text === "string" && titleObj.text.includes("置顶")) ||
+      s.isTop === 1 ||
+      s.mblogtype === 2
+  );
+
+  let mediaType: SocialItemMediaType = "text";
+  if (isVideoPage) {
+    mediaType = "video";
+  } else if (imageUrls.length > 1) {
+    mediaType = "image_set";
+  } else if (imageUrls.length === 1 || pagePicUrl) {
+    mediaType = "image";
+  }
+
+  const coverUrl = imageUrls[0] || pagePicUrl;
+  return {
+    mediaType,
+    ...(coverUrl ? { coverUrl } : {}),
+    ...(imageUrls.length > 0 ? { imageUrls } : {}),
+    ...(videoUrls.length > 0 ? { videoUrls } : {}),
+    ...(imageUrls.length > 0 ? { imageCount: imageUrls.length } : {}),
+    ...(durationSec !== undefined ? { durationSec } : {}),
+    ...(isPinned ? { isPinned: true } : {}),
+    ...(likesCount !== undefined ? { likesCount } : {}),
+  };
+}
+
+function parseWeiboStatuses(
+  raw: unknown,
+  ephemeralOut?: Map<string, EphemeralItemMedia>,
+  enforceUserUid?: string | null
+): SocialSectionItem[] {
   if (!raw || typeof raw !== "object") return [];
   const obj = raw as Record<string, unknown>;
   const data =
@@ -106,20 +418,37 @@ function parseWeiboStatuses(raw: unknown): SocialSectionItem[] {
   for (const entry of list) {
     if (!entry || typeof entry !== "object") continue;
     const s = entry as Record<string, unknown>;
+    const user =
+      s.user && typeof s.user === "object"
+        ? (s.user as Record<string, unknown>)
+        : null;
+    const userId = user?.idstr ? String(user.idstr) : user?.id ? String(user.id) : "";
+    if (enforceUserUid && userId && userId !== enforceUserUid) {
+      continue;
+    }
+
     const id = s.idstr ? String(s.idstr) : s.id ? String(s.id) : "";
     const isRepost = Boolean(s.retweeted_status);
+    const rt =
+      isRepost && s.retweeted_status && typeof s.retweeted_status === "object"
+        ? (s.retweeted_status as Record<string, unknown>)
+        : null;
     let body = normalizeText(s.text_raw || s.text || "");
-    if (isRepost && s.retweeted_status && typeof s.retweeted_status === "object") {
-      const rt = s.retweeted_status as Record<string, unknown>;
+    if (rt) {
       const rtText = normalizeText(rt.text_raw || rt.text || "", 120);
       if (rtText) {
         body = body ? `${body} // ${rtText}` : rtText;
       }
-      if (!body.startsWith("[转发]")) {
+      if (body && !body.startsWith("[转发]")) {
         body = `[转发] ${body}`;
       }
     }
-    if (!body) continue;
+
+    const likesCount = parseCountNumber(s.attitudes_count);
+    const ephemeralMedia = extractWeiboMedia(s, rt, likesCount);
+
+    // Keep pure image / video weibos even when body text is empty
+    if (!body && ephemeralMedia.mediaType === "text") continue;
 
     // Extract #topic# tags
     const tags: string[] = [];
@@ -128,25 +457,39 @@ function parseWeiboStatuses(raw: unknown): SocialSectionItem[] {
       tags.push(tm.replace(/#/g, "").trim());
     }
 
-    const user =
-      s.user && typeof s.user === "object"
-        ? (s.user as Record<string, unknown>)
-        : null;
-    const userId = user?.idstr ? String(user.idstr) : user?.id ? String(user.id) : "";
     const mblogid = s.mblogid ? String(s.mblogid) : "";
     const url =
       userId && mblogid
         ? `https://weibo.com/${encodeURIComponent(userId)}/${encodeURIComponent(mblogid)}`
         : undefined;
 
+    const itemId = id ? `wb_${id}` : "";
+    if (itemId && ephemeralMedia.mediaType !== "text" && ephemeralOut) {
+      const existing = ephemeralOut.get(itemId);
+      if (
+        !existing ||
+        (!existing.coverUrl && ephemeralMedia.coverUrl) ||
+        (!existing.imageUrls?.length && ephemeralMedia.imageUrls?.length) ||
+        (!existing.videoUrls?.length && ephemeralMedia.videoUrls?.length)
+      ) {
+        ephemeralOut.set(itemId, ephemeralMedia);
+      }
+    }
+
     items.push({
-      id: id ? `wb_${id}` : "",
+      id: itemId,
       text: normalizeText(body, 240),
       publishedAt: formatTimestamp(s.created_at),
       likesText: formatCountText(s.attitudes_count),
       tags: tags.slice(0, 6),
       ...(isRepost ? { isRepost: true } : {}),
       ...(url ? { url } : {}),
+      media: createInitialItemMediaMeta({
+        mediaType: ephemeralMedia.mediaType,
+        imageCount: ephemeralMedia.imageCount,
+        durationSec: ephemeralMedia.durationSec,
+        isPinned: ephemeralMedia.isPinned,
+      }),
     });
   }
 
@@ -302,23 +645,32 @@ export const weiboAdapter: SocialPlatformAdapter = {
   platform: "weibo",
 
   attachListeners(ctx) {
+    const jobState = getJobState(ctx);
     return registerSafeJsonListeners(
       ctx.page,
       ctx.signal,
       [
         {
-          match: (url) => url.includes("/ajax/profile/info"),
-          onJson: (_url, data) => parseWeiboProfileInfo(data, ctx),
+          match: (url) => url.toLowerCase().includes("/ajax/profile/info"),
+          onJson: (url, data) => parseWeiboProfileInfo(data, ctx, jobState, url),
         },
         {
-          match: (url) => url.includes("/ajax/profile/detail"),
-          onJson: (_url, data) => parseWeiboProfileDetail(data, ctx),
+          match: (url) => url.toLowerCase().includes("/ajax/profile/detail"),
+          onJson: (url, data) => {
+            if (!isMatchingWeiboApiUid(url, jobState.targetUid, ctx.page.url())) return;
+            parseWeiboProfileDetail(data, ctx);
+          },
         },
         {
-          match: (url) => url.includes("/ajax/statuses/mymblog"),
-          onJson: (_url, data) => {
+          match: (url) => url.toLowerCase().includes("/ajax/statuses/mymblog"),
+          onJson: (url, data) => {
             if (!ctx.requestedSections.posts) return;
-            const items = parseWeiboStatuses(data);
+            if (!isMatchingWeiboApiUid(url, jobState.targetUid, ctx.page.url())) return;
+            const items = parseWeiboStatuses(
+              data,
+              ctx.ephemeralMedia,
+              jobState.targetUid
+            );
             if (items.length > 0) {
               const added = appendSectionItems(ctx, "posts", items);
               if (added > 0 && !isTerminalSectionStatus(ctx.store.sections.posts.status)) {
@@ -331,10 +683,11 @@ export const weiboAdapter: SocialPlatformAdapter = {
           },
         },
         {
-          match: (url) => url.includes("/ajax/statuses/likelist"),
-          onJson: (_url, data) => {
+          match: (url) => url.toLowerCase().includes("/ajax/statuses/likelist"),
+          onJson: (url, data) => {
             if (!ctx.requestedSections.likes) return;
-            const items = parseWeiboStatuses(data);
+            if (!isMatchingWeiboApiUid(url, jobState.targetUid, ctx.page.url())) return;
+            const items = parseWeiboStatuses(data, ctx.ephemeralMedia);
             if (items.length > 0) {
               const added = appendSectionItems(ctx, "likes", items);
               if (added > 0 && !isTerminalSectionStatus(ctx.store.sections.likes.status)) {
@@ -353,6 +706,7 @@ export const weiboAdapter: SocialPlatformAdapter = {
 
   async collect(ctx) {
     throwIfAborted(ctx.signal);
+    const jobState = getJobState(ctx);
     ctx.setPhase("navigating");
     ctx.log("info", `正在打开微博页面：${ctx.resolvedUrl}`);
 
@@ -361,6 +715,10 @@ export const weiboAdapter: SocialPlatformAdapter = {
       timeout: 30000,
     });
     await sleepAbortable(randomBetween(2000, 3000), ctx.signal);
+    const initialUid = extractWeiboUidFromUrl(ctx.page.url());
+    if (!jobState.targetUid && initialUid) {
+      jobState.targetUid = initialUid;
+    }
     ctx.updatePageInfo({ currentUrl: ctx.page.url() });
 
     // Weibo visitor / passport login redirect is allowed in allowlist
@@ -407,6 +765,10 @@ export const weiboAdapter: SocialPlatformAdapter = {
         await sleepAbortable(randomBetween(1500, 2200), ctx.signal);
         if (isAllowedPlatformUrl(ctx.page.url(), "weibo")) {
           ctx.resolvedUrl = ctx.page.url();
+          const uid = extractWeiboUidFromUrl(ctx.page.url());
+          if (!jobState.targetUid && uid) {
+            jobState.targetUid = uid;
+          }
         }
       } else {
         await ctx.waitForUser(
@@ -415,6 +777,10 @@ export const weiboAdapter: SocialPlatformAdapter = {
         );
         if (isAllowedPlatformUrl(ctx.page.url(), "weibo")) {
           ctx.resolvedUrl = ctx.page.url();
+          const uid = extractWeiboUidFromUrl(ctx.page.url());
+          if (!jobState.targetUid && uid) {
+            jobState.targetUid = uid;
+          }
         }
       }
     }
@@ -422,6 +788,10 @@ export const weiboAdapter: SocialPlatformAdapter = {
     ctx.setPhase("profile");
     if (isAllowedPlatformUrl(ctx.page.url(), "weibo")) {
       ctx.resolvedUrl = ctx.page.url();
+      const uid = extractWeiboUidFromUrl(ctx.page.url());
+      if (!jobState.targetUid && uid) {
+        jobState.targetUid = uid;
+      }
     }
     await extractWeiboProfileFromDom(ctx);
     ctx.updatePageInfo({

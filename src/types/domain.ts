@@ -41,12 +41,27 @@ export interface CorePersona {
   socialVibe: string;          // 整体气质关键词
 }
 
+export interface SelfLifeProfile {
+  interests: string[];            // 最多 12 项
+  lifestyle: string;              // <= 200 字
+  appearanceAndStyle: string;     // <= 200 字（外在形象、穿搭审美与气质）
+  publicExpressionStyle: string;  // <= 160 字（公开社媒表达特点）
+  publicImpression: string;       // <= 200 字（主页第一印象与反差感）
+  valueHighlights: string[];      // 最多 8 项
+  selfBioSummary: string;         // <= 120 字
+  sourceSummary?: {
+    lastMergedAt?: number;
+    mergedSnapshotIds?: string[];
+  };
+}
+
 export interface SelfProfileRecord {
   id: string;
   name: string;
   surfaceStyle: SurfaceStyle;
   corePersona: CorePersona;
   antiPatterns: string[];      // 绝对雷区，如：禁用“宝/亲爱的”、禁用油腻土味情话、不写说教小作文
+  lifeProfile: SelfLifeProfile;
   updatedAt: number;
 }
 
@@ -93,7 +108,12 @@ export interface ContactTraitRecord {
 export interface MediaAssetRecord {
   id: string;
   contactId: string | null;
-  assetType: "social_profile" | "moments" | "chat_screenshot";
+  assetType:
+    | "social_profile"
+    | "moments"
+    | "chat_screenshot"
+    | "social_item_image"
+    | "social_video_frame";
   filePath: string;
   sha256: string;
   vlmRawJson: string | null;
@@ -298,6 +318,98 @@ export interface SocialProfileInfo {
   tags: string[];
 }
 
+export type SocialCollectOwnerType = "contact" | "self";
+export type SocialItemMediaType = "text" | "image" | "image_set" | "video";
+export type SocialMediaSelectionReason = "high_value" | "low_text_info";
+export type SocialMediaCaptureStatus =
+  | "not_selected"
+  | "captured"
+  | "degraded_cover_only"
+  | "failed";
+
+export interface SocialCapturedMediaRef {
+  assetId: string;
+  kind: "image" | "cover" | "video_frame";
+  timestampSec?: number;
+}
+
+export interface SocialItemMediaMeta {
+  mediaType: SocialItemMediaType;
+  imageCount?: number;
+  durationSec?: number;
+  isPinned?: boolean;
+  selectedForDeepDive: boolean;
+  selectionReason?: SocialMediaSelectionReason;
+  selectionReasons?: SocialMediaSelectionReason[];
+  selectionNote?: string;
+  captureStatus: SocialMediaCaptureStatus;
+  capturedAssetIds: string[];
+  capturedMedia?: SocialCapturedMediaRef[];
+  captureError?: string;
+}
+
+export interface SocialItemVisualInsight {
+  visualSummary: string;
+  sceneAndSetting: string;
+  subjectPresentation?: string;
+  aestheticAndVibe: string[];
+  lifestyleClues: string[];
+  textInImage?: string;
+  personaRelevance: "high" | "medium" | "low";
+}
+
+export interface CachedSocialItemVisualInsight {
+  itemId: string;
+  section: SocialSectionKey;
+  assetIds: string[];
+  visionModel: string;
+  analyzedAt: number;
+  insight: SocialItemVisualInsight;
+}
+
+export interface VisualAnalysisStats {
+  analyzedCount: number;
+  cachedCount: number;
+  failedCount: number;
+  skippedReason?: string;
+}
+
+export interface SelfSocialFusionSuggestionItem {
+  field:
+    | "lifeProfile.interests"
+    | "lifeProfile.lifestyle"
+    | "lifeProfile.appearanceAndStyle"
+    | "lifeProfile.publicExpressionStyle"
+    | "lifeProfile.publicImpression"
+    | "lifeProfile.valueHighlights"
+    | "lifeProfile.selfBioSummary"
+    | "corePersona.humorStyle"
+    | "corePersona.expressionBoundary"
+    | "corePersona.socialVibe"
+    | "antiPatterns";
+  label: string;
+  changeType: "add" | "supplement" | "conflict";
+  confidence: "high" | "medium" | "low";
+  currentValue: string | string[];
+  suggestedValue: string | string[];
+  reason: string;
+  usedVisualDeepDive?: boolean;
+  evidenceItemIds?: string[];
+  evidenceQuotes?: string[];
+  evidenceAssetIds?: string[];
+}
+
+export interface SelfSocialFusionDraft {
+  status: "pending" | "merged" | "dismissed";
+  generatedAt: number;
+  mergedAt?: number;
+  mergedCount?: number;
+  personaSummaryNote: string;
+  mergedLifeProfile: SelfLifeProfile;
+  suggestions: SelfSocialFusionSuggestionItem[];
+  visualAnalysisStats?: VisualAnalysisStats;
+}
+
 export interface SocialSectionItem {
   id: string;
   title?: string;
@@ -307,6 +419,7 @@ export interface SocialSectionItem {
   tags: string[];
   isRepost?: boolean;
   url?: string;
+  media?: SocialItemMediaMeta;
 }
 
 export interface SocialSectionResult {
@@ -326,6 +439,7 @@ export interface SocialProfileCollection {
 }
 
 export interface SocialSnapshotSummary {
+  summaryKind?: "contact_cold_start" | "self_merge";
   personaCautionNote: string;
   suggestedIcebreakers: Array<{
     angle: string;
@@ -336,17 +450,22 @@ export interface SocialSnapshotSummary {
   builtAt: number;
   includedSections: SocialSectionKey[];
   supplementaryNote?: string;
+  selfFusion?: SelfSocialFusionDraft;
+  visualAnalysisStats?: VisualAnalysisStats;
 }
 
 export interface SocialSnapshotRecord {
   id: string;
-  contactId: string;
+  ownerType: SocialCollectOwnerType;
+  contactId: string | null;
+  selfProfileId: string | null;
   platform: SocialPlatform;
   sourceUrl: string;
   resolvedUrl: string;
   profile: SocialProfileInfo;
   sections: Record<SocialSectionKey, SocialSectionResult>;
   summary: SocialSnapshotSummary | null;
+  visualInsights: Record<string, CachedSocialItemVisualInsight>;
   status: "collected" | "partial" | "built";
   createdAt: number;
   updatedAt: number;
@@ -359,7 +478,9 @@ export type SocialCollectPhase =
   | "posts"
   | "recommends"
   | "likes"
-  | "favorites";
+  | "favorites"
+  | "selecting_media"
+  | "capturing_media";
 
 export type SocialCollectJobStatus =
   | "launching"
@@ -390,6 +511,9 @@ export interface SocialCollectSectionProgress {
 
 export interface SocialCollectJobState {
   jobId: string;
+  ownerType: SocialCollectOwnerType;
+  ownerId: string;
+  ownerLabel: string;
   contactId: string;
   contactNickname: string;
   platform: SocialPlatform;
@@ -403,6 +527,16 @@ export interface SocialCollectJobState {
   currentUrl?: string;
   pageHint?: string;
   sectionProgress: Record<SocialSectionKey, SocialCollectSectionProgress>;
+  mediaCaptureProgress?: {
+    status: "pending" | "selecting" | "capturing" | "done" | "degraded" | "skipped";
+    total: number;
+    captured: number;
+    framesCaptured: number;
+    degradedCount: number;
+    failedCount: number;
+    currentItemTitle?: string;
+    skipReason?: "disabled" | "limit_zero" | "no_candidates" | "user_skipped";
+  };
   logs: SocialCollectLogEntry[];
   snapshotId?: string;
   snapshot?: SocialSnapshotRecord;
@@ -414,6 +548,8 @@ export interface SocialCollectJobState {
 }
 
 export interface SocialBusyJobSummary {
+  ownerType: SocialCollectOwnerType;
+  ownerId: string;
   contactId: string;
   contactNickname: string;
   platform: SocialPlatform;
@@ -449,6 +585,27 @@ export interface ContactBundle {
   lessons: EpisodicLessonRecord[];
   simulations: SimulationRecord[];
   socialSnapshots: SocialSnapshotRecord[];
+}
+
+// ==========================================
+// App Settings (SQLite-backed)
+// ==========================================
+
+export interface SocialMediaAnalysisSettings {
+  enabled: boolean;                 // 默认 true
+  maxItemsPerSnapshot: number;      // 默认 4，范围 0..10（0 等效关闭）
+  maxImagesPerItem: number;         // 默认 2，范围 1..4
+  enableVideoFrameCapture: boolean; // 默认 true
+  maxFramesPerVideo: number;        // 默认 3，范围 1..4
+  useAiSelection: boolean;          // 默认 true
+}
+
+export interface AppSettingsSnapshot {
+  socialMediaAnalysis: SocialMediaAnalysisSettings;
+  defaults: SocialMediaAnalysisSettings;
+  aiVisionAvailable: boolean;
+  visionModel: string;
+  updatedAt: number | null;
 }
 
 // ==========================================

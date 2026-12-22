@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { getDb, getUploadDir } from "./index";
 import { isAllowedPlatformUrl } from "@/lib/social/url-client";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
+  CachedSocialItemVisualInsight,
   ChatMessageRecord,
   ChatSessionRecord,
   ConfidenceLevel,
@@ -17,11 +19,19 @@ import type {
   ProfileChangeProposalRecord,
   ProposalPayload,
   RelationshipStage,
+  SelfLifeProfile,
   SelfProfileRecord,
   SimulationFeedback,
   SimulationMode,
   SimulationOutput,
   SimulationRecord,
+  SocialCapturedMediaRef,
+  SocialCollectOwnerType,
+  SocialItemMediaMeta,
+  SocialItemMediaType,
+  SocialMediaCaptureStatus,
+  SocialMediaAnalysisSettings,
+  SocialMediaSelectionReason,
   SocialPlatform,
   SocialProfileInfo,
   SocialSectionItem,
@@ -36,6 +46,7 @@ import type {
   TraitEvidenceRef,
   TraitSourceType,
   TraitStatus,
+  VisualAnalysisStats,
 } from "@/types/domain";
 
 function newId(prefix: string): string {
@@ -45,6 +56,93 @@ function newId(prefix: string): string {
 // ==========================================
 // 1. Self Profile & Few-Shot Style Samples
 // ==========================================
+
+export const EMPTY_SELF_LIFE_PROFILE: SelfLifeProfile = {
+  interests: [],
+  lifestyle: "",
+  appearanceAndStyle: "",
+  publicExpressionStyle: "",
+  publicImpression: "",
+  valueHighlights: [],
+  selfBioSummary: "",
+};
+
+function normalizeStringList(raw: unknown, maxItems: number, maxLen = 60): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const clipped = trimmed.length > maxLen ? `${trimmed.slice(0, maxLen - 1)}…` : trimmed;
+    const key = clipped.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clipped);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function normalizeClippedString(raw: unknown, maxLen: number): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+}
+
+export function normalizeSelfLifeProfile(raw: unknown): SelfLifeProfile {
+  const obj =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+
+  const rawSource =
+    obj.sourceSummary &&
+    typeof obj.sourceSummary === "object" &&
+    !Array.isArray(obj.sourceSummary)
+      ? (obj.sourceSummary as Record<string, unknown>)
+      : null;
+
+  const lastMergedAt =
+    rawSource && typeof rawSource.lastMergedAt === "number" && Number.isFinite(rawSource.lastMergedAt)
+      ? rawSource.lastMergedAt
+      : undefined;
+  const mergedSnapshotIds = rawSource
+    ? normalizeStringList(rawSource.mergedSnapshotIds, 50, 80)
+    : [];
+
+  const sourceSummary =
+    lastMergedAt !== undefined || mergedSnapshotIds.length > 0
+      ? {
+          ...(lastMergedAt !== undefined ? { lastMergedAt } : {}),
+          ...(mergedSnapshotIds.length > 0 ? { mergedSnapshotIds } : {}),
+        }
+      : undefined;
+
+  return {
+    interests: normalizeStringList(obj.interests, 12, 60),
+    lifestyle: normalizeClippedString(obj.lifestyle, 200),
+    appearanceAndStyle: normalizeClippedString(obj.appearanceAndStyle, 200),
+    publicExpressionStyle: normalizeClippedString(obj.publicExpressionStyle, 160),
+    publicImpression: normalizeClippedString(obj.publicImpression, 200),
+    valueHighlights: normalizeStringList(obj.valueHighlights, 8, 80),
+    selfBioSummary: normalizeClippedString(obj.selfBioSummary, 120),
+    ...(sourceSummary ? { sourceSummary } : {}),
+  };
+}
+
+function parseSelfLifeProfileColumn(raw: unknown): SelfLifeProfile {
+  if (typeof raw !== "string" || !raw.trim()) {
+    return normalizeSelfLifeProfile(null);
+  }
+  try {
+    return normalizeSelfLifeProfile(JSON.parse(raw));
+  } catch {
+    return normalizeSelfLifeProfile(null);
+  }
+}
 
 export function getSelfProfile(profileId = "default"): SelfProfileRecord {
   const db = getDb();
@@ -68,6 +166,7 @@ function mapSelfProfile(row: Record<string, unknown>): SelfProfileRecord {
     surfaceStyle: JSON.parse(String(row.surface_style)) as SurfaceStyle,
     corePersona: JSON.parse(String(row.core_persona)) as CorePersona,
     antiPatterns: JSON.parse(String(row.anti_patterns)) as string[],
+    lifeProfile: parseSelfLifeProfileColumn(row.life_profile),
     updatedAt: Number(row.updated_at),
   };
 }
@@ -78,18 +177,30 @@ export function upsertSelfProfile(input: {
   surfaceStyle: SurfaceStyle;
   corePersona: CorePersona;
   antiPatterns: string[];
+  lifeProfile?: SelfLifeProfile;
 }): SelfProfileRecord {
   const db = getDb();
   const id = input.id || "default";
   const now = Date.now();
+  let resolvedLifeProfile: SelfLifeProfile;
+  if (input.lifeProfile !== undefined) {
+    resolvedLifeProfile = normalizeSelfLifeProfile(input.lifeProfile);
+  } else {
+    const existingRow = db
+      .prepare("SELECT life_profile FROM self_profiles WHERE id = ?")
+      .get(id) as { life_profile?: string | null } | undefined;
+    resolvedLifeProfile = parseSelfLifeProfileColumn(existingRow?.life_profile);
+  }
+
   db.prepare(
-    `INSERT INTO self_profiles (id, name, surface_style, core_persona, anti_patterns, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO self_profiles (id, name, surface_style, core_persona, anti_patterns, life_profile, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name,
        surface_style = excluded.surface_style,
        core_persona = excluded.core_persona,
        anti_patterns = excluded.anti_patterns,
+       life_profile = excluded.life_profile,
        updated_at = excluded.updated_at`
   ).run(
     id,
@@ -97,9 +208,140 @@ export function upsertSelfProfile(input: {
     JSON.stringify(input.surfaceStyle),
     JSON.stringify(input.corePersona),
     JSON.stringify(input.antiPatterns),
+    JSON.stringify(resolvedLifeProfile),
     now
   );
   return getSelfProfile(id);
+}
+
+// ==========================================
+// 1b. App Settings (SQLite-backed)
+// ==========================================
+
+const SOCIAL_MEDIA_ANALYSIS_SETTINGS_KEY = "social_media_analysis";
+
+export const DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS: SocialMediaAnalysisSettings = {
+  enabled: true,
+  maxItemsPerSnapshot: 4,
+  maxImagesPerItem: 2,
+  enableVideoFrameCapture: true,
+  maxFramesPerVideo: 3,
+  useAiSelection: true,
+};
+
+export const MAX_TOTAL_ASSETS_PER_SNAPSHOT = 24;
+
+export const SocialMediaAnalysisSettingsSchema = z.object({
+  enabled: z.boolean(),
+  maxItemsPerSnapshot: z.number().int().min(0).max(10),
+  maxImagesPerItem: z.number().int().min(1).max(4),
+  enableVideoFrameCapture: z.boolean(),
+  maxFramesPerVideo: z.number().int().min(1).max(4),
+  useAiSelection: z.boolean(),
+});
+
+export const AppSettingsUpdateSchema = z
+  .object({
+    socialMediaAnalysis: SocialMediaAnalysisSettingsSchema.partial().strict(),
+  })
+  .strict();
+
+function normalizeSocialMediaAnalysisSettings(
+  raw: unknown
+): SocialMediaAnalysisSettings {
+  const obj =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  const clampInt = (val: unknown, fallback: number, min: number, max: number): number => {
+    if (typeof val !== "number" || !Number.isFinite(val)) return fallback;
+    return Math.min(max, Math.max(min, Math.trunc(val)));
+  };
+  return {
+    enabled:
+      typeof obj.enabled === "boolean"
+        ? obj.enabled
+        : DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS.enabled,
+    maxItemsPerSnapshot: clampInt(
+      obj.maxItemsPerSnapshot,
+      DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS.maxItemsPerSnapshot,
+      0,
+      10
+    ),
+    maxImagesPerItem: clampInt(
+      obj.maxImagesPerItem,
+      DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS.maxImagesPerItem,
+      1,
+      4
+    ),
+    enableVideoFrameCapture:
+      typeof obj.enableVideoFrameCapture === "boolean"
+        ? obj.enableVideoFrameCapture
+        : DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS.enableVideoFrameCapture,
+    maxFramesPerVideo: clampInt(
+      obj.maxFramesPerVideo,
+      DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS.maxFramesPerVideo,
+      1,
+      4
+    ),
+    useAiSelection:
+      typeof obj.useAiSelection === "boolean"
+        ? obj.useAiSelection
+        : DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS.useAiSelection,
+  };
+}
+
+export function getSocialMediaAnalysisSettings(): {
+  settings: SocialMediaAnalysisSettings;
+  updatedAt: number | null;
+} {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT value_json, updated_at FROM app_settings WHERE key = ?")
+    .get(SOCIAL_MEDIA_ANALYSIS_SETTINGS_KEY) as
+    | { value_json: string; updated_at: number }
+    | undefined;
+
+  if (!row) {
+    return {
+      settings: { ...DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS },
+      updatedAt: null,
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(String(row.value_json));
+    return {
+      settings: normalizeSocialMediaAnalysisSettings(parsed),
+      updatedAt: Number(row.updated_at),
+    };
+  } catch {
+    return {
+      settings: { ...DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS },
+      updatedAt: Number(row.updated_at),
+    };
+  }
+}
+
+export function updateSocialMediaAnalysisSettings(
+  patch: Partial<SocialMediaAnalysisSettings>
+): { settings: SocialMediaAnalysisSettings; updatedAt: number } {
+  const db = getDb();
+  const current = getSocialMediaAnalysisSettings().settings;
+  const validatedPatch = SocialMediaAnalysisSettingsSchema.partial().strict().parse(patch);
+  const next = SocialMediaAnalysisSettingsSchema.parse({
+    ...current,
+    ...validatedPatch,
+  });
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO app_settings (key, value_json, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       value_json = excluded.value_json,
+       updated_at = excluded.updated_at`
+  ).run(SOCIAL_MEDIA_ANALYSIS_SETTINGS_KEY, JSON.stringify(next), now);
+  return { settings: next, updatedAt: now };
 }
 
 export function listStyleSamples(profileId = "default"): StyleSampleRecord[] {
@@ -528,9 +770,96 @@ export function resolveProposal(
 // 4. Media Assets (Local Disk + SQLite Index)
 // ==========================================
 
+const ALLOWED_IMAGE_MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+const EXT_TO_IMAGE_MIME: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+
+function toStoredMediaPath(fullPath: string): string {
+  const cwd = path.resolve(process.cwd());
+  const rel = path.relative(cwd, path.resolve(fullPath));
+  const isInsideCwd =
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel);
+  return isInsideCwd ? rel : fullPath;
+}
+
+function mapMediaAsset(row: Record<string, unknown>): MediaAssetRecord {
+  return {
+    id: String(row.id),
+    contactId: row.contact_id ? String(row.contact_id) : null,
+    assetType: String(row.asset_type) as MediaAssetRecord["assetType"],
+    filePath: String(row.file_path),
+    sha256: String(row.sha256),
+    vlmRawJson: row.vlm_raw_json ? String(row.vlm_raw_json) : null,
+    createdAt: Number(row.created_at),
+  };
+}
+
+export function saveMediaAssetBuffer(input: {
+  contactId?: string | null;
+  assetType: MediaAssetRecord["assetType"];
+  buffer: Buffer;
+  mimeType: string;
+  extractedSummary?: string;
+}): MediaAssetRecord {
+  const db = getDb();
+  const normalizedMime = input.mimeType.split(";")[0]?.trim().toLowerCase() || "";
+  const ext = ALLOWED_IMAGE_MIME_TO_EXT[normalizedMime];
+  if (!ext) {
+    throw new Error(`Unsupported media asset mimeType: ${input.mimeType}`);
+  }
+  const sha256 = crypto.createHash("sha256").update(input.buffer).digest("hex");
+  const uploadDir = getUploadDir();
+  const fileName = `${sha256.slice(0, 16)}.${ext}`;
+  const fullPath = path.join(uploadDir, fileName);
+  if (!fs.existsSync(fullPath)) {
+    fs.writeFileSync(fullPath, input.buffer);
+  }
+
+  const id = newId("img");
+  const now = Date.now();
+  const storedPath = toStoredMediaPath(fullPath);
+  const vlmRawJson = input.extractedSummary ?? null;
+  db.prepare(
+    `INSERT INTO media_assets (id, contact_id, asset_type, file_path, sha256, vlm_raw_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    input.contactId || null,
+    input.assetType,
+    storedPath,
+    sha256,
+    vlmRawJson,
+    now
+  );
+
+  return {
+    id,
+    contactId: input.contactId || null,
+    assetType: input.assetType,
+    filePath: storedPath,
+    sha256,
+    vlmRawJson,
+    createdAt: now,
+  };
+}
+
 export function saveMediaAsset(input: {
   contactId?: string | null;
-  assetType: "social_profile" | "moments" | "chat_screenshot";
+  assetType: MediaAssetRecord["assetType"];
   dataUrl: string;
   vlmRawJson?: string | null;
 }): MediaAssetRecord {
@@ -550,14 +879,7 @@ export function saveMediaAsset(input: {
 
   const id = newId("img");
   const now = Date.now();
-  const cwd = path.resolve(process.cwd());
-  const rel = path.relative(cwd, path.resolve(fullPath));
-  const isInsideCwd =
-    rel !== "" &&
-    rel !== ".." &&
-    !rel.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(rel);
-  const relativePath = isInsideCwd ? rel : fullPath;
+  const relativePath = toStoredMediaPath(fullPath);
   db.prepare(
     `INSERT INTO media_assets (id, contact_id, asset_type, file_path, sha256, vlm_raw_json, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -580,6 +902,66 @@ export function saveMediaAsset(input: {
     vlmRawJson: input.vlmRawJson || null,
     createdAt: now,
   };
+}
+
+export function getMediaAssetById(assetId: string): MediaAssetRecord | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM media_assets WHERE id = ?")
+    .get(assetId) as Record<string, unknown> | undefined;
+  return row ? mapMediaAsset(row) : null;
+}
+
+export function resolveMediaAssetSafePath(asset: MediaAssetRecord): string | null {
+  if (!asset.filePath || typeof asset.filePath !== "string") return null;
+  const uploadDir = getUploadDir();
+  if (!fs.existsSync(uploadDir)) return null;
+
+  const candidate = path.isAbsolute(asset.filePath)
+    ? path.resolve(asset.filePath)
+    : path.resolve(process.cwd(), asset.filePath);
+  if (!fs.existsSync(candidate)) return null;
+
+  let realUploadDir: string;
+  let realCandidate: string;
+  try {
+    realUploadDir = fs.realpathSync(uploadDir);
+    realCandidate = fs.realpathSync(candidate);
+  } catch {
+    return null;
+  }
+
+  const rel = path.relative(realUploadDir, realCandidate);
+  const isInside =
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel);
+  if (!isInside) return null;
+
+  try {
+    const stat = fs.statSync(realCandidate);
+    if (!stat.isFile()) return null;
+  } catch {
+    return null;
+  }
+  return realCandidate;
+}
+
+export function readMediaAssetAsDataUrl(assetId: string): string | null {
+  const asset = getMediaAssetById(assetId);
+  if (!asset) return null;
+  const safePath = resolveMediaAssetSafePath(asset);
+  if (!safePath) return null;
+  const ext = path.extname(safePath).toLowerCase();
+  const mime = EXT_TO_IMAGE_MIME[ext];
+  if (!mime) return null;
+  try {
+    const buf = fs.readFileSync(safePath);
+    return `data:${mime};base64,${buf.toString("base64")}`;
+  } catch {
+    return null;
+  }
 }
 
 // ==========================================
@@ -1162,6 +1544,129 @@ function sanitizeSocialProfile(profile: SocialProfileInfo): SocialProfileInfo {
   };
 }
 
+const VALID_MEDIA_TYPES = new Set<SocialItemMediaType>([
+  "text",
+  "image",
+  "image_set",
+  "video",
+]);
+const VALID_SELECTION_REASONS = new Set<SocialMediaSelectionReason>([
+  "high_value",
+  "low_text_info",
+]);
+const VALID_CAPTURE_STATUSES = new Set<SocialMediaCaptureStatus>([
+  "not_selected",
+  "captured",
+  "degraded_cover_only",
+  "failed",
+]);
+const VALID_CAPTURED_MEDIA_KINDS = new Set<SocialCapturedMediaRef["kind"]>([
+  "image",
+  "cover",
+  "video_frame",
+]);
+const SAFE_ASSET_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
+
+function sanitizeAssetId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !SAFE_ASSET_ID_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+function sanitizeSocialItemMedia(
+  media: SocialItemMediaMeta | undefined
+): SocialItemMediaMeta | undefined {
+  if (!media || typeof media !== "object") return undefined;
+  const mediaType = VALID_MEDIA_TYPES.has(media.mediaType)
+    ? media.mediaType
+    : "text";
+  const captureStatus = VALID_CAPTURE_STATUSES.has(media.captureStatus)
+    ? media.captureStatus
+    : "not_selected";
+  const selectionReason =
+    media.selectionReason && VALID_SELECTION_REASONS.has(media.selectionReason)
+      ? media.selectionReason
+      : undefined;
+  const selectionReasons = Array.isArray(media.selectionReasons)
+    ? Array.from(
+        new Set(
+          media.selectionReasons.filter((r): r is SocialMediaSelectionReason =>
+            VALID_SELECTION_REASONS.has(r)
+          )
+        )
+      )
+    : undefined;
+  const selectionNote = truncateText(media.selectionNote, 200);
+  const captureError = truncateText(media.captureError, 200);
+
+  const capturedAssetIds = Array.isArray(media.capturedAssetIds)
+    ? Array.from(
+        new Set(
+          media.capturedAssetIds
+            .map((id) => sanitizeAssetId(id))
+            .filter((id): id is string => Boolean(id))
+        )
+      ).slice(0, 12)
+    : [];
+
+  const capturedMedia: SocialCapturedMediaRef[] | undefined = Array.isArray(
+    media.capturedMedia
+  )
+    ? media.capturedMedia
+        .map((entry): SocialCapturedMediaRef | null => {
+          if (!entry || typeof entry !== "object") return null;
+          const assetId = sanitizeAssetId(entry.assetId);
+          if (!assetId || !VALID_CAPTURED_MEDIA_KINDS.has(entry.kind)) {
+            return null;
+          }
+          const timestampSec =
+            typeof entry.timestampSec === "number" &&
+            Number.isFinite(entry.timestampSec) &&
+            entry.timestampSec >= 0
+              ? entry.timestampSec
+              : undefined;
+          return {
+            assetId,
+            kind: entry.kind,
+            ...(timestampSec !== undefined ? { timestampSec } : {}),
+          };
+        })
+        .filter((e): e is SocialCapturedMediaRef => Boolean(e))
+        .slice(0, 12)
+    : undefined;
+
+  const imageCount =
+    typeof media.imageCount === "number" &&
+    Number.isFinite(media.imageCount) &&
+    media.imageCount >= 0
+      ? Math.trunc(media.imageCount)
+      : undefined;
+  const durationSec =
+    typeof media.durationSec === "number" &&
+    Number.isFinite(media.durationSec) &&
+    media.durationSec >= 0
+      ? media.durationSec
+      : undefined;
+
+  return {
+    mediaType,
+    ...(imageCount !== undefined ? { imageCount } : {}),
+    ...(durationSec !== undefined ? { durationSec } : {}),
+    ...(typeof media.isPinned === "boolean" ? { isPinned: media.isPinned } : {}),
+    selectedForDeepDive: Boolean(media.selectedForDeepDive),
+    ...(selectionReason ? { selectionReason } : {}),
+    ...(selectionReasons && selectionReasons.length > 0
+      ? { selectionReasons }
+      : {}),
+    ...(selectionNote ? { selectionNote } : {}),
+    captureStatus,
+    capturedAssetIds,
+    ...(capturedMedia && capturedMedia.length > 0 ? { capturedMedia } : {}),
+    ...(captureError ? { captureError } : {}),
+  };
+}
+
 function sanitizeSocialItem(
   item: SocialSectionItem,
   platform: SocialPlatform
@@ -1172,6 +1677,7 @@ function sanitizeSocialItem(
     item.url && isAllowedPlatformUrl(item.url, platform)
       ? item.url.slice(0, 400)
       : undefined;
+  const safeMedia = sanitizeSocialItemMedia(item.media);
   return {
     id: truncateText(item.id, 80) || newId("sit"),
     ...(safeTitle ? { title: safeTitle } : {}),
@@ -1184,6 +1690,7 @@ function sanitizeSocialItem(
       .slice(0, 10),
     ...(item.isRepost ? { isRepost: true } : {}),
     ...(safeUrl ? { url: safeUrl } : {}),
+    ...(safeMedia ? { media: safeMedia } : {}),
   };
 }
 
@@ -1215,7 +1722,12 @@ function sanitizeSocialSections(
     const items = (raw.items || [])
       .slice(0, MAX_SNAPSHOT_ITEMS_PER_SECTION)
       .map((item) => sanitizeSocialItem(item, platform))
-      .filter((item) => item.text || item.title);
+      .filter(
+        (item) =>
+          item.text ||
+          item.title ||
+          Boolean(item.media && item.media.mediaType !== "text")
+      );
     out[key] = {
       key,
       status: raw.status,
@@ -1228,8 +1740,33 @@ function sanitizeSocialSections(
   return out;
 }
 
+function parseVisualInsightsColumn(
+  raw: unknown
+): Record<string, CachedSocialItemVisualInsight> {
+  if (typeof raw !== "string" || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Record<string, CachedSocialItemVisualInsight>;
+  } catch {
+    return {};
+  }
+}
+
 function mapSocialSnapshot(row: Record<string, unknown>): SocialSnapshotRecord {
   const platform = String(row.platform) as SocialPlatform;
+  const ownerType: SocialCollectOwnerType =
+    row.owner_type === "self" ? "self" : "contact";
+  const contactId =
+    row.contact_id !== null && row.contact_id !== undefined
+      ? String(row.contact_id)
+      : null;
+  const selfProfileId =
+    row.self_profile_id !== null && row.self_profile_id !== undefined
+      ? String(row.self_profile_id)
+      : null;
   const profile = JSON.parse(String(row.profile_json)) as SocialProfileInfo;
   const rawSections = JSON.parse(
     String(row.sections_json)
@@ -1252,15 +1789,19 @@ function mapSocialSnapshot(row: Record<string, unknown>): SocialSnapshotRecord {
   const summary = row.summary_json
     ? (JSON.parse(String(row.summary_json)) as SocialSnapshotSummary)
     : null;
+  const visualInsights = parseVisualInsightsColumn(row.visual_insights_json);
   return {
     id: String(row.id),
-    contactId: String(row.contact_id),
+    ownerType,
+    contactId,
+    selfProfileId,
     platform,
     sourceUrl: String(row.source_url),
     resolvedUrl: String(row.resolved_url),
     profile,
     sections,
     summary,
+    visualInsights,
     status: String(row.status) as SocialSnapshotRecord["status"],
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -1268,7 +1809,9 @@ function mapSocialSnapshot(row: Record<string, unknown>): SocialSnapshotRecord {
 }
 
 export function createSocialSnapshot(input: {
-  contactId: string;
+  ownerType?: SocialCollectOwnerType;
+  contactId?: string | null;
+  selfProfileId?: string | null;
   platform: SocialPlatform;
   sourceUrl: string;
   resolvedUrl: string;
@@ -1276,12 +1819,32 @@ export function createSocialSnapshot(input: {
   sections: Record<SocialSectionKey, SocialSectionResult>;
   status?: "collected" | "partial";
   screenshotAssetId?: string | null;
+  visualInsights?: Record<string, CachedSocialItemVisualInsight>;
 }): SocialSnapshotRecord {
   const db = getDb();
   const id = newId("snp");
   const now = Date.now();
+  const ownerType: SocialCollectOwnerType = input.ownerType ?? "contact";
+  let contactId: string | null = null;
+  let selfProfileId: string | null = null;
+
+  if (ownerType === "self") {
+    selfProfileId = input.selfProfileId?.trim() || "default";
+    contactId = null;
+  } else {
+    contactId = input.contactId?.trim() || null;
+    if (!contactId) {
+      throw new Error("contactId is required when ownerType is 'contact'");
+    }
+    selfProfileId = null;
+  }
+
   const safeProfile = sanitizeSocialProfile(input.profile);
   const safeSections = sanitizeSocialSections(input.sections, input.platform);
+  const visualInsightsJson =
+    input.visualInsights && Object.keys(input.visualInsights).length > 0
+      ? JSON.stringify(input.visualInsights)
+      : null;
 
   const computedStatus: "collected" | "partial" =
     input.status ??
@@ -1294,22 +1857,30 @@ export function createSocialSnapshot(input: {
 
   db.prepare(
     `INSERT INTO social_snapshots
-     (id, contact_id, platform, source_url, resolved_url, profile_json, sections_json, summary_json, screenshot_asset_id, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+     (id, owner_type, contact_id, self_profile_id, platform, source_url, resolved_url, profile_json, sections_json, summary_json, visual_insights_json, screenshot_asset_id, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
   ).run(
     id,
-    input.contactId,
+    ownerType,
+    contactId,
+    selfProfileId,
     input.platform,
     input.sourceUrl.slice(0, 1000),
     input.resolvedUrl.slice(0, 1000),
     JSON.stringify(safeProfile),
     JSON.stringify(safeSections),
+    visualInsightsJson,
     input.screenshotAssetId || null,
     computedStatus,
     now,
     now
   );
-  db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(now, input.contactId);
+
+  if (ownerType === "contact" && contactId) {
+    db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(now, contactId);
+  } else if (ownerType === "self" && selfProfileId) {
+    db.prepare("UPDATE self_profiles SET updated_at = ? WHERE id = ?").run(now, selfProfileId);
+  }
 
   const row = db
     .prepare("SELECT * FROM social_snapshots WHERE id = ?")
@@ -1334,12 +1905,116 @@ export function listSocialSnapshots(
   const rows = db
     .prepare(
       `SELECT * FROM social_snapshots
-       WHERE contact_id = ?
+       WHERE owner_type = 'contact' AND contact_id = ?
        ORDER BY created_at DESC
        LIMIT ?`
     )
     .all(contactId, safeLimit) as Record<string, unknown>[];
   return rows.map(mapSocialSnapshot);
+}
+
+export function listSelfSocialSnapshots(
+  selfProfileId = "default",
+  limit = 10
+): SocialSnapshotRecord[] {
+  const db = getDb();
+  const safeLimit = Math.min(50, Math.max(1, Math.floor(limit)));
+  const rows = db
+    .prepare(
+      `SELECT * FROM social_snapshots
+       WHERE owner_type = 'self' AND self_profile_id = ?
+       ORDER BY created_at DESC
+       LIMIT ?`
+    )
+    .all(selfProfileId, safeLimit) as Record<string, unknown>[];
+  return rows.map(mapSocialSnapshot);
+}
+
+export function getSelfSocialSnapshotById(
+  snapshotId: string,
+  selfProfileId = "default"
+): SocialSnapshotRecord | null {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT * FROM social_snapshots
+       WHERE id = ? AND owner_type = 'self' AND self_profile_id = ?`
+    )
+    .get(snapshotId, selfProfileId) as Record<string, unknown> | undefined;
+  return row ? mapSocialSnapshot(row) : null;
+}
+
+export function updateSocialSnapshotVisualInsights(
+  snapshotId: string,
+  insights: Record<string, CachedSocialItemVisualInsight>
+): void {
+  const db = getDb();
+  const now = Date.now();
+  db.prepare(
+    `UPDATE social_snapshots
+     SET visual_insights_json = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(JSON.stringify(insights), now, snapshotId);
+}
+
+export function upsertSocialSnapshotVisualInsight(
+  snapshotId: string,
+  itemId: string,
+  entry: CachedSocialItemVisualInsight
+): void {
+  const db = getDb();
+  const now = Date.now();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db
+      .prepare("SELECT visual_insights_json FROM social_snapshots WHERE id = ?")
+      .get(snapshotId) as { visual_insights_json?: unknown } | undefined;
+    if (!row) {
+      db.exec("COMMIT");
+      return;
+    }
+    const existing = parseVisualInsightsColumn(row.visual_insights_json);
+    const merged: Record<string, CachedSocialItemVisualInsight> = {
+      ...existing,
+      [itemId]: entry,
+    };
+    db.prepare(
+      `UPDATE social_snapshots
+       SET visual_insights_json = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(JSON.stringify(merged), now, snapshotId);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+export function updateSelfSocialSnapshotSummary(
+  snapshotId: string,
+  summary: SocialSnapshotSummary,
+  status?: SocialSnapshotRecord["status"]
+): SocialSnapshotRecord | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'self'")
+    .get(snapshotId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const existing = mapSocialSnapshot(row);
+  const now = Date.now();
+  const nextStatus = status ?? existing.status;
+  db.prepare(
+    `UPDATE social_snapshots
+     SET summary_json = ?, status = ?, updated_at = ?
+     WHERE id = ? AND owner_type = 'self'`
+  ).run(JSON.stringify(summary), nextStatus, now, snapshotId);
+  if (existing.selfProfileId) {
+    db.prepare("UPDATE self_profiles SET updated_at = ? WHERE id = ?").run(
+      now,
+      existing.selfProfileId
+    );
+  }
+  return getSocialSnapshotById(snapshotId);
 }
 
 export function updateSocialSnapshotBuildResult(
@@ -1348,12 +2023,14 @@ export function updateSocialSnapshotBuildResult(
 ): SocialSnapshotRecord | null {
   const db = getDb();
   const existing = getSocialSnapshotById(id);
-  if (!existing) return null;
+  if (!existing || existing.ownerType !== "contact" || !existing.contactId) {
+    return null;
+  }
   const now = Date.now();
   db.prepare(
     `UPDATE social_snapshots
      SET summary_json = ?, status = 'built', updated_at = ?
-     WHERE id = ?`
+     WHERE id = ? AND owner_type = 'contact'`
   ).run(JSON.stringify(summary), now, id);
   db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(
     now,
@@ -1423,11 +2100,14 @@ export function commitSocialSnapshotBuildTransaction(input: {
     traitValue: string;
     sourceSection: SocialSourceSection;
     evidenceSnippet?: string;
+    assetIds?: string[];
   }>;
   personaCautionNote: string;
   suggestedIcebreakers: SocialSnapshotSummary["suggestedIcebreakers"];
   includedSections: SocialSectionKey[];
   supplementaryNote?: string;
+  summaryKind?: SocialSnapshotSummary["summaryKind"];
+  visualAnalysisStats?: VisualAnalysisStats;
 }): {
   snapshot: SocialSnapshotRecord;
   createdTraits: ContactTraitRecord[];
@@ -1440,7 +2120,9 @@ export function commitSocialSnapshotBuildTransaction(input: {
   db.exec("BEGIN");
   try {
     const snapRow = db
-      .prepare("SELECT * FROM social_snapshots WHERE id = ? AND contact_id = ?")
+      .prepare(
+        "SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'contact' AND contact_id = ?"
+      )
       .get(input.snapshotId, input.contactId) as Record<string, unknown> | undefined;
     if (!snapRow) {
       throw new Error("snapshot_not_found");
@@ -1495,11 +2177,21 @@ export function commitSocialSnapshotBuildTransaction(input: {
     const createdTraits: ContactTraitRecord[] = [];
     for (const trait of input.traits.slice(0, 8)) {
       const traitId = newId("trt");
+      const safeAssetIds = Array.isArray(trait.assetIds)
+        ? Array.from(
+            new Set(
+              trait.assetIds
+                .map((id) => sanitizeAssetId(id))
+                .filter((id): id is string => Boolean(id))
+            )
+          ).slice(0, 4)
+        : [];
       const evidenceRef: TraitEvidenceRef = {
         snapshotId: input.snapshotId,
         platform: snapshotMeta.platform,
         sourceSection: trait.sourceSection,
         ...(trait.evidenceSnippet ? { snippet: trait.evidenceSnippet } : {}),
+        ...(safeAssetIds.length > 0 ? { assetIds: safeAssetIds } : {}),
       };
       const evidenceRefStr = JSON.stringify(evidenceRef);
       insertTraitStmt.run(
@@ -1530,18 +2222,22 @@ export function commitSocialSnapshotBuildTransaction(input: {
 
     const createdTraitIds = createdTraits.map((t) => t.id);
     const summary: SocialSnapshotSummary = {
+      ...(input.summaryKind ? { summaryKind: input.summaryKind } : {}),
       personaCautionNote: input.personaCautionNote,
       suggestedIcebreakers: input.suggestedIcebreakers,
       createdTraitIds,
       builtAt: now,
       includedSections: input.includedSections,
       ...(input.supplementaryNote ? { supplementaryNote: input.supplementaryNote } : {}),
+      ...(input.visualAnalysisStats
+        ? { visualAnalysisStats: input.visualAnalysisStats }
+        : {}),
     };
 
     db.prepare(
       `UPDATE social_snapshots
        SET summary_json = ?, status = 'built', updated_at = ?
-       WHERE id = ? AND contact_id = ?`
+       WHERE id = ? AND owner_type = 'contact' AND contact_id = ?`
     ).run(JSON.stringify(summary), now, input.snapshotId, input.contactId);
 
     db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(
@@ -1550,7 +2246,9 @@ export function commitSocialSnapshotBuildTransaction(input: {
     );
 
     const updatedRow = db
-      .prepare("SELECT * FROM social_snapshots WHERE id = ? AND contact_id = ?")
+      .prepare(
+        "SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'contact' AND contact_id = ?"
+      )
       .get(input.snapshotId, input.contactId) as Record<string, unknown>;
 
     db.exec("COMMIT");

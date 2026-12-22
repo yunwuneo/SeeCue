@@ -1,6 +1,8 @@
 import type { Page, Response } from "playwright-core";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
+  SocialItemMediaMeta,
+  SocialItemMediaType,
   SocialPlatform,
   SocialProfileCollection,
   SocialProfileInfo,
@@ -10,7 +12,9 @@ import type {
 } from "@/types/domain";
 import { isAllowedPlatformUrl } from "../url-client";
 import type {
+  SafeJsonListenerCleanup,
   SafeJsonListenerEntry,
+  SafeJsonRequestMeta,
   SocialAdapterContext,
   SocialAdapterStore,
 } from "./types";
@@ -97,6 +101,46 @@ export function normalizeText(value: unknown, maxLen = DEFAULT_MAX_ITEM_TEXT): s
     .trim();
   if (!text) return "";
   return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
+}
+
+export function parseCountNumber(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === "") return undefined;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value >= 0 ? value : 0;
+  }
+  const s = String(value).replace(/,/g, "").trim();
+  if (!s) return undefined;
+  const match = s.match(/^([0-9]+(?:\.[0-9]+)?)\s*([亿万wWkKmM])?\+?$/);
+  if (!match) {
+    const plain = Number.parseFloat(s);
+    return Number.isFinite(plain) && plain >= 0 ? plain : undefined;
+  }
+  const num = Number.parseFloat(match[1]);
+  if (!Number.isFinite(num)) return undefined;
+  const unit = match[2];
+  if (!unit) return num;
+  if (unit === "亿") return Math.round(num * 100_000_000);
+  if (unit === "万" || unit === "w" || unit === "W") return Math.round(num * 10_000);
+  if (unit === "k" || unit === "K") return Math.round(num * 1_000);
+  if (unit === "m" || unit === "M") return Math.round(num * 1_000_000);
+  return num;
+}
+
+export function createInitialItemMediaMeta(params: {
+  mediaType: SocialItemMediaType;
+  imageCount?: number;
+  durationSec?: number;
+  isPinned?: boolean;
+}): SocialItemMediaMeta {
+  return {
+    mediaType: params.mediaType,
+    ...(params.imageCount !== undefined ? { imageCount: params.imageCount } : {}),
+    ...(params.durationSec !== undefined ? { durationSec: params.durationSec } : {}),
+    ...(params.isPinned ? { isPinned: true } : {}),
+    selectedForDeepDive: false,
+    captureStatus: "not_selected",
+    capturedAssetIds: [],
+  };
 }
 
 export function formatCountText(value: unknown): string | undefined {
@@ -192,7 +236,8 @@ export function dedupeAndTrimItems(
   for (const item of items) {
     const text = normalizeText(item.text, maxTextLen);
     const title = item.title ? normalizeText(item.title, maxTitleLen) : undefined;
-    if (!text && !title) continue;
+    const hasMedia = Boolean(item.media && item.media.mediaType !== "text");
+    if (!text && !title && !hasMedia) continue;
 
     const id = item.id ? normalizeText(item.id, 80) : "";
     const textKey = `${title || ""}|${text}`.slice(0, 100);
@@ -217,6 +262,7 @@ export function dedupeAndTrimItems(
       ).slice(0, 8),
       ...(item.isRepost ? { isRepost: true } : {}),
       ...(safeUrl ? { url: safeUrl } : {}),
+      ...(item.media ? { media: item.media } : {}),
     });
 
     if (out.length >= maxItems) break;
@@ -269,6 +315,9 @@ export function setSectionStatus(
   });
 }
 
+const MAX_SAFE_JSON_POST_DATA_LEN = 65_536;
+const MAX_SAFE_JSON_FALLBACK_BODY_LEN = 5 * 1024 * 1024;
+
 /**
  * Registers passive JSON response listeners on a Playwright Page.
  * Must be called BEFORE page.goto().
@@ -278,48 +327,150 @@ export function registerSafeJsonListeners(
   signal: AbortSignal,
   entries: SafeJsonListenerEntry[],
   onLog?: (level: "info" | "warn" | "error", text: string) => void
-): () => void {
-  const handler = async (response: Response) => {
-    if (signal.aborted) return;
+): SafeJsonListenerCleanup {
+  const pending = new Set<Promise<void>>();
+  let disposed = false;
+
+  const handler = (response: Response) => {
+    if (signal.aborted || disposed) return;
     try {
       if (!response.ok()) return;
-      const contentType = response.headers()["content-type"] || "";
-      if (!contentType.toLowerCase().includes("json")) return;
-      const url = response.url();
-      const matched = entries.filter((e) => e.match(url));
-      if (matched.length === 0) return;
+      const headers = response.headers();
+      const contentType = (headers["content-type"] || "").trim().toLowerCase();
+      const request = response.request();
+      const method = (request.method() || "GET").toUpperCase();
+      const resourceType = request.resourceType();
+      const status = response.status();
 
-      let data: unknown;
-      try {
-        data = await response.json();
-      } catch {
-        return;
-      }
-      if (signal.aborted) return;
+      const isJsonContentType = contentType.includes("json");
+      const canFallbackNonJson =
+        (resourceType === "xhr" || resourceType === "fetch") &&
+        (contentType === "" || contentType.startsWith("text/plain"));
 
-      for (const entry of matched) {
+      if (!isJsonContentType && !canFallbackNonJson) return;
+
+      const eligible = entries.filter(
+        (e) => isJsonContentType || (e.allowNonJsonContentType && canFallbackNonJson)
+      );
+      if (eligible.length === 0) return;
+
+      let postData: string | null = null;
+      if (method !== "GET" && method !== "HEAD") {
         try {
-          entry.onJson(url, data);
-        } catch (err) {
-          onLog?.(
-            "warn",
-            `解析响应数据时跳过异常片段: ${err instanceof Error ? err.message : "unknown"}`
-          );
+          const rawPostData = request.postData();
+          if (
+            typeof rawPostData === "string" &&
+            rawPostData.length <= MAX_SAFE_JSON_POST_DATA_LEN
+          ) {
+            postData = rawPostData;
+          }
+        } catch {
+          postData = null;
         }
       }
+
+      const meta: SafeJsonRequestMeta = {
+        method,
+        postData,
+        contentType,
+        status,
+        resourceType,
+      };
+
+      const url = response.url();
+      const matched = eligible.filter((e) => e.match(url, meta));
+      if (matched.length === 0) return;
+
+      const task = (async () => {
+        let data: unknown;
+        try {
+          if (isJsonContentType) {
+            data = await response.json();
+          } else {
+            const contentLengthHeader = headers["content-length"];
+            if (contentLengthHeader !== undefined) {
+              const contentLength = Number.parseInt(contentLengthHeader, 10);
+              if (
+                Number.isFinite(contentLength) &&
+                contentLength > MAX_SAFE_JSON_FALLBACK_BODY_LEN
+              ) {
+                return;
+              }
+            }
+            const text = await response.text();
+            if (text.length > MAX_SAFE_JSON_FALLBACK_BODY_LEN) {
+              return;
+            }
+            const trimmed = text.trimStart();
+            if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+              return;
+            }
+            data = JSON.parse(trimmed);
+          }
+        } catch {
+          return;
+        }
+        if (signal.aborted || disposed) return;
+
+        for (const entry of matched) {
+          try {
+            entry.onJson(url, data, meta);
+          } catch (err) {
+            onLog?.(
+              "warn",
+              `解析响应数据时跳过异常片段: ${err instanceof Error ? err.message : "unknown"}`
+            );
+          }
+        }
+      })();
+
+      pending.add(task);
+      void task.finally(() => {
+        pending.delete(task);
+      });
     } catch {
       // Ignore closed page/response errors during navigation or teardown
     }
   };
 
-  page.on("response", handler);
-  return () => {
-    page.off("response", handler);
+  const flushPending = async (timeoutMs = 1500): Promise<void> => {
+    if (pending.size === 0 || signal.aborted) return;
+    const tasks = Array.from(pending);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, Math.max(0, timeoutMs));
+      });
+      const abortPromise = new Promise<void>((resolve) => {
+        onAbort = () => resolve();
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+      await Promise.race([
+        Promise.allSettled(tasks).then(() => undefined),
+        timeoutPromise,
+        abortPromise,
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
   };
+
+  page.on("response", handler);
+  const cleanup: SafeJsonListenerCleanup = Object.assign(
+    () => {
+      disposed = true;
+      page.off("response", handler);
+    },
+    { flushPending }
+  );
+  return cleanup;
 }
 
 /**
  * Natural smooth scrolling helper (up to 3 rounds, 900-1400ms random pause).
+ * Supports both window scrolling and inner scrollable containers (e.g. #douyin-right-container).
  * Stops early when no new items are discovered.
  */
 export async function smoothScrollCollect(
@@ -332,14 +483,78 @@ export async function smoothScrollCollect(
   const scrollStep = options?.scrollStep ?? 780;
 
   let prevCount = getCount();
+  let lastWindowY: number | null = null;
+  let usedInnerScroll = false;
+
   for (let round = 0; round < maxRounds; round++) {
     throwIfAborted(signal);
     if (prevCount >= DEFAULT_MAX_ITEMS_PER_SECTION) break;
 
     try {
-      await page.evaluate((step) => {
-        window.scrollBy({ top: step, behavior: "smooth" });
-      }, scrollStep);
+      const scrollResult: { winY: number; scrolledInner: boolean } =
+        await page.evaluate(
+        ({ step, prevWinY }) => {
+          const isScrollableCandidate = (el: Element): el is HTMLElement => {
+            if (!(el instanceof HTMLElement)) return false;
+            const style = window.getComputedStyle(el);
+            if (style.display === "none" || style.visibility === "hidden") {
+              return false;
+            }
+            const oy = style.overflowY;
+            if (oy !== "auto" && oy !== "scroll" && oy !== "overlay") {
+              return false;
+            }
+            const rect = el.getBoundingClientRect();
+            if (rect.width < 300 || rect.height < 200) return false;
+            return el.scrollHeight > el.clientHeight + 50;
+          };
+
+          const findInnerContainer = (): HTMLElement | null => {
+            for (const sel of ["#douyin-right-container", "main"]) {
+              const el = document.querySelector(sel);
+              if (el && isScrollableCandidate(el)) return el;
+            }
+            let best: HTMLElement | null = null;
+            let bestRange = 0;
+            const all = document.querySelectorAll("div, section, article, main");
+            for (const el of Array.from(all)) {
+              if (!isScrollableCandidate(el)) continue;
+              const range = el.scrollHeight - el.clientHeight;
+              if (range > bestRange) {
+                bestRange = range;
+                best = el;
+              }
+            }
+            return best;
+          };
+
+          const winY = window.scrollY;
+          const docHeight = document.documentElement.scrollHeight;
+          const docCanScroll = docHeight > window.innerHeight + 50;
+          const winAtBottom = winY + window.innerHeight >= docHeight - 24;
+          const winDidNotMove = prevWinY !== null && Math.abs(winY - prevWinY) < 8;
+
+          if (docCanScroll && !winAtBottom) {
+            window.scrollBy({ top: step, behavior: "smooth" });
+          }
+
+          let scrolledInner = false;
+          if (!docCanScroll || winAtBottom || winDidNotMove) {
+            const inner = findInnerContainer();
+            if (inner) {
+              inner.scrollBy({ top: step, behavior: "smooth" });
+              scrolledInner = true;
+            }
+          }
+
+          return { winY, scrolledInner };
+        },
+        { step: scrollStep, prevWinY: lastWindowY }
+      );
+      lastWindowY = scrollResult.winY;
+      if (scrollResult.scrolledInner) {
+        usedInnerScroll = true;
+      }
     } catch {
       break;
     }
@@ -356,9 +571,32 @@ export async function smoothScrollCollect(
 
   // Return gently toward top so tab bar stays easy to interact with
   try {
-    await page.evaluate(() => {
+    await page.evaluate((resetInner) => {
       window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-    });
+      if (!resetInner) return;
+      const isScrollableResettable = (el: Element): el is HTMLElement => {
+        if (!(el instanceof HTMLElement)) return false;
+        if (el.scrollTop <= 0) return false;
+        const style = window.getComputedStyle(el);
+        const oy = style.overflowY;
+        if (oy !== "auto" && oy !== "scroll" && oy !== "overlay") return false;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 300 || rect.height < 200) return false;
+        return el.scrollHeight > el.clientHeight + 50;
+      };
+      for (const sel of ["#douyin-right-container", "main"]) {
+        const el = document.querySelector(sel);
+        if (el instanceof HTMLElement && el.scrollTop > 0) {
+          el.scrollTop = 0;
+        }
+      }
+      const candidates = document.querySelectorAll("div, section, article, main");
+      for (const el of Array.from(candidates)) {
+        if (isScrollableResettable(el)) {
+          el.scrollTop = 0;
+        }
+      }
+    }, usedInnerScroll);
   } catch {
     // Ignore
   }
@@ -497,11 +735,12 @@ export async function clickSemanticTab(
       const regexes = patternSources.map((p) => new RegExp(p));
       const candidates = Array.from(
         document.querySelectorAll(
-          '[role="tab"], [class*="tab-item"], [class*="tabItem"], [class*="Tab"], nav a, header a, button, a'
+          '[role="tab"], [class*="tab-item"], [class*="tabItem"], [class*="Tab"], header a, button, a'
         )
       );
       for (const el of candidates) {
         const htmlEl = el as HTMLElement;
+        if (htmlEl.closest('aside, nav, [class*="side-bar"]')) continue;
         const rect = htmlEl.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) continue;
         // Skip very large container elements

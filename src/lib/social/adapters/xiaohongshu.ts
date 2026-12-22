@@ -1,9 +1,14 @@
-import type { SocialSectionItem, SocialSectionKey } from "@/types/domain";
+import type {
+  SocialItemMediaType,
+  SocialSectionItem,
+  SocialSectionKey,
+} from "@/types/domain";
 import { detectSinglePostHint, isAllowedPlatformUrl } from "../url-client";
 import {
   appendSectionItems,
   buildCollectionFromStore,
   clickSemanticTab,
+  createInitialItemMediaMeta,
   detectCommonPageSignals,
   extractGenericDomCards,
   finalizeCapturedSections,
@@ -12,6 +17,7 @@ import {
   isTerminalSectionStatus,
   mergeProfileInfo,
   normalizeText,
+  parseCountNumber,
   randomBetween,
   registerSafeJsonListeners,
   setSectionStatus,
@@ -19,9 +25,94 @@ import {
   smoothScrollCollect,
   throwIfAborted,
 } from "./common";
-import type { SocialAdapterContext, SocialPlatformAdapter } from "./types";
+import type {
+  EphemeralItemMedia,
+  SocialAdapterContext,
+  SocialPlatformAdapter,
+} from "./types";
 
-function parseXhsNotes(raw: unknown): SocialSectionItem[] {
+interface XhsJobState {
+  targetUserId: string | null;
+}
+
+const jobStates = new WeakMap<SocialAdapterContext, XhsJobState>();
+
+function extractXhsUserIdFromUrl(urlStr: string): string | null {
+  if (!urlStr) return null;
+  try {
+    const u = new URL(urlStr);
+    const match = u.pathname.match(/\/user\/profile\/([a-f0-9]+)/i);
+    return match?.[1] ? match[1].toLowerCase() : null;
+  } catch {
+    const match = urlStr.match(/\/user\/profile\/([a-f0-9]+)/i);
+    return match?.[1] ? match[1].toLowerCase() : null;
+  }
+}
+
+function getJobState(ctx: SocialAdapterContext): XhsJobState {
+  let state = jobStates.get(ctx);
+  if (!state) {
+    state = {
+      targetUserId: extractXhsUserIdFromUrl(ctx.resolvedUrl),
+    };
+    jobStates.set(ctx, state);
+  }
+  return state;
+}
+
+function isMatchingXhsApiUser(
+  reqUrl: string,
+  targetUserId: string | null,
+  currentPageUrl: string
+): boolean {
+  // Never accept list API responses while still on a single note page
+  if (!currentPageUrl || detectSinglePostHint(currentPageUrl, "xiaohongshu")) {
+    return false;
+  }
+  const pageUserId = extractXhsUserIdFromUrl(currentPageUrl);
+  if (targetUserId && pageUserId && pageUserId !== targetUserId) {
+    return false;
+  }
+  if (!targetUserId) {
+    return Boolean(pageUserId);
+  }
+  try {
+    const u = new URL(reqUrl);
+    const reqUserId = u.searchParams.get("user_id")?.trim().toLowerCase();
+    if (!reqUserId) {
+      return Boolean(pageUserId && pageUserId === targetUserId);
+    }
+    return reqUserId === targetUserId.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function normalizeXhsCoverUrl(coverRaw: unknown): string | undefined {
+  if (!coverRaw || typeof coverRaw !== "object") return undefined;
+  const cover = coverRaw as Record<string, unknown>;
+  const candidates: unknown[] = [cover.url_default, cover.url_pre, cover.url];
+  if (Array.isArray(cover.info_list)) {
+    for (const info of cover.info_list) {
+      if (info && typeof info === "object") {
+        candidates.push((info as Record<string, unknown>).url);
+      }
+    }
+  }
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("//")) return `https:${trimmed}`;
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  }
+  return undefined;
+}
+
+function parseXhsNotes(
+  raw: unknown,
+  ephemeralOut?: Map<string, EphemeralItemMedia>
+): SocialSectionItem[] {
   if (!raw || typeof raw !== "object") return [];
   const obj = raw as Record<string, unknown>;
   const data =
@@ -41,6 +132,7 @@ function parseXhsNotes(raw: unknown): SocialSectionItem[] {
       n.interact_info && typeof n.interact_info === "object"
         ? (n.interact_info as Record<string, unknown>)
         : {};
+    const likesCount = parseCountNumber(interact.liked_count);
     const likesText = formatCountText(interact.liked_count);
     const time = formatTimestamp(n.time ?? n.last_update_time);
     const xsecToken = n.xsec_token ? String(n.xsec_token) : "";
@@ -50,16 +142,51 @@ function parseXhsNotes(raw: unknown): SocialSectionItem[] {
         }`
       : undefined;
 
-    if (!title && !desc) continue;
+    const coverUrl = normalizeXhsCoverUrl(n.cover);
+    const isVideo =
+      n.type === "video" ||
+      Boolean(n.video && typeof n.video === "object");
+    const mediaType: SocialItemMediaType = isVideo
+      ? "video"
+      : coverUrl
+        ? "image"
+        : "text";
+    const isPinned = Boolean(
+      interact.sticky === true ||
+        interact.sticky === 1 ||
+        n.sticky === true ||
+        n.sticky === 1
+    );
+
+    // Keep notes with empty title & desc if they carry a cover image/video
+    if (!title && !desc && !coverUrl) continue;
+
+    const itemId = noteId ? `xhs_${noteId}` : "";
+    if (itemId && mediaType !== "text" && ephemeralOut) {
+      const existing = ephemeralOut.get(itemId);
+      if (!existing || (!existing.coverUrl && coverUrl)) {
+        ephemeralOut.set(itemId, {
+          mediaType,
+          ...(coverUrl ? { coverUrl } : {}),
+          ...(coverUrl && !isVideo ? { imageUrls: [coverUrl] } : {}),
+          ...(isPinned ? { isPinned: true } : {}),
+          ...(likesCount !== undefined ? { likesCount } : {}),
+        });
+      }
+    }
 
     items.push({
-      id: noteId ? `xhs_${noteId}` : "",
+      id: itemId,
       ...(title ? { title } : {}),
-      text: desc || title,
+      text: desc || title || "",
       ...(time ? { publishedAt: time } : {}),
       ...(likesText ? { likesText } : {}),
       tags: [],
       ...(url ? { url } : {}),
+      media: createInitialItemMediaMeta({
+        mediaType,
+        isPinned,
+      }),
     });
   }
 
@@ -269,15 +396,17 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
   platform: "xiaohongshu",
 
   attachListeners(ctx) {
+    const jobState = getJobState(ctx);
     return registerSafeJsonListeners(
       ctx.page,
       ctx.signal,
       [
         {
           match: (url) => url.includes("/api/sns/web/v1/user_posted"),
-          onJson: (_url, data) => {
+          onJson: (url, data) => {
             if (!ctx.requestedSections.posts) return;
-            const items = parseXhsNotes(data);
+            if (!isMatchingXhsApiUser(url, jobState.targetUserId, ctx.page.url())) return;
+            const items = parseXhsNotes(data, ctx.ephemeralMedia);
             if (items.length > 0) {
               const added = appendSectionItems(ctx, "posts", items);
               if (added > 0 && !isTerminalSectionStatus(ctx.store.sections.posts.status)) {
@@ -293,9 +422,10 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
           match: (url) =>
             url.includes("/api/sns/web/v2/note/collect/page") ||
             url.includes("/api/sns/web/v1/note/collect/page"),
-          onJson: (_url, data) => {
+          onJson: (url, data) => {
             if (!ctx.requestedSections.favorites) return;
-            const items = parseXhsNotes(data);
+            if (!isMatchingXhsApiUser(url, jobState.targetUserId, ctx.page.url())) return;
+            const items = parseXhsNotes(data, ctx.ephemeralMedia);
             if (items.length > 0) {
               const added = appendSectionItems(ctx, "favorites", items);
               if (
@@ -312,9 +442,10 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
         },
         {
           match: (url) => url.includes("/api/sns/web/v1/note/like/page"),
-          onJson: (_url, data) => {
+          onJson: (url, data) => {
             if (!ctx.requestedSections.likes) return;
-            const items = parseXhsNotes(data);
+            if (!isMatchingXhsApiUser(url, jobState.targetUserId, ctx.page.url())) return;
+            const items = parseXhsNotes(data, ctx.ephemeralMedia);
             if (items.length > 0) {
               const added = appendSectionItems(ctx, "likes", items);
               if (added > 0 && !isTerminalSectionStatus(ctx.store.sections.likes.status)) {
@@ -333,6 +464,7 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
 
   async collect(ctx) {
     throwIfAborted(ctx.signal);
+    const jobState = getJobState(ctx);
     ctx.setPhase("navigating");
     ctx.log("info", `正在打开小红书页面：${ctx.resolvedUrl}`);
 
@@ -341,6 +473,10 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
       timeout: 30000,
     });
     await sleepAbortable(randomBetween(1600, 2400), ctx.signal);
+    const initialUid = extractXhsUserIdFromUrl(ctx.page.url());
+    if (!jobState.targetUserId && initialUid) {
+      jobState.targetUserId = initialUid;
+    }
     ctx.updatePageInfo({ currentUrl: ctx.page.url() });
 
     // Single note link handling
@@ -364,6 +500,10 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
         await sleepAbortable(randomBetween(1400, 2000), ctx.signal);
         if (isAllowedPlatformUrl(ctx.page.url(), "xiaohongshu")) {
           ctx.resolvedUrl = ctx.page.url();
+          const uid = extractXhsUserIdFromUrl(ctx.page.url());
+          if (!jobState.targetUserId && uid) {
+            jobState.targetUserId = uid;
+          }
         }
         ctx.updatePageInfo({ currentUrl: ctx.page.url() });
       } else {
@@ -373,6 +513,10 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
         );
         if (isAllowedPlatformUrl(ctx.page.url(), "xiaohongshu")) {
           ctx.resolvedUrl = ctx.page.url();
+          const uid = extractXhsUserIdFromUrl(ctx.page.url());
+          if (!jobState.targetUserId && uid) {
+            jobState.targetUserId = uid;
+          }
         }
       }
     }
@@ -405,6 +549,10 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
     ctx.setPhase("profile");
     if (isAllowedPlatformUrl(ctx.page.url(), "xiaohongshu")) {
       ctx.resolvedUrl = ctx.page.url();
+      const uid = extractXhsUserIdFromUrl(ctx.page.url());
+      if (!jobState.targetUserId && uid) {
+        jobState.targetUserId = uid;
+      }
     }
     await extractXhsProfileFromDom(ctx);
     ctx.updatePageInfo({

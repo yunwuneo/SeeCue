@@ -33,6 +33,7 @@ import { ConnectionTestCard } from "./ConnectionTestCard";
 import { EnvTextField } from "./EnvTextField";
 import { SecretField } from "./SecretField";
 import { SettingsSection } from "./SettingsSection";
+import { SocialDeepDiveSection } from "./SocialDeepDiveSection";
 
 interface EnvSettingsViewProps {
   focusSection: SettingsSectionId | null;
@@ -51,6 +52,7 @@ const SECTION_PLAIN_KEYS: Record<SettingsSectionId, EnvPlainKey[]> = {
   ],
   vision: ["VISION_BASE_URL", "VISION_MODEL"],
   browser: ["SOCIAL_BROWSER_EXECUTABLE_PATH", "SOCIAL_BROWSER_DATA_DIR"],
+  social: [],
   storage: ["DATABASE_PATH", "UPLOAD_DIR"],
 };
 
@@ -146,6 +148,7 @@ export function EnvSettingsView({
     deepseek: true,
     vision: false,
     browser: false,
+    social: false,
     storage: false,
   });
   const initializedExpandRef = useRef(false);
@@ -160,6 +163,7 @@ export function EnvSettingsView({
   }>({ key: "DEEPSEEK_API_KEY", nonce: 0 });
 
   const [nonLoopbackDismissed, setNonLoopbackDismissed] = useState(false);
+  const [envSaveVersion, setEnvSaveVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveSuccessVisible, setSaveSuccessVisible] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -189,6 +193,7 @@ export function EnvSettingsView({
     deepseek: null,
     vision: null,
     browser: null,
+    social: null,
     storage: null,
   });
   const restartBannerRef = useRef<HTMLDivElement | null>(null);
@@ -220,6 +225,7 @@ export function EnvSettingsView({
       deepseek: true,
       vision: anyVisionConfigured,
       browser: !next.browserStatus.available,
+      social: false,
       storage: false,
     });
   }, []);
@@ -305,6 +311,7 @@ export function EnvSettingsView({
         (secretDrafts.VISION_API_KEY.mode !== "keep" ? 1 : 0) +
         SECTION_PLAIN_KEYS.vision.filter((k) => dirtyPlainKeys.has(k)).length,
       browser: SECTION_PLAIN_KEYS.browser.filter((k) => dirtyPlainKeys.has(k)).length,
+      social: 0,
       storage: SECTION_PLAIN_KEYS.storage.filter((k) => dirtyPlainKeys.has(k)).length,
     };
 
@@ -433,12 +440,35 @@ export function EnvSettingsView({
     []
   );
 
+  const jumpToSection = useCallback((section: SettingsSectionId) => {
+    setExpandedSections((prev) => ({ ...prev, [section]: true }));
+    setHighlightedSection(section);
+    if (highlightTimerRef.current) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) {
+        setHighlightedSection(null);
+      }
+    }, 1500);
+    window.setTimeout(() => {
+      const sectionEl = sectionRefs.current[section];
+      if (!sectionEl) return;
+      sectionEl.scrollIntoView({
+        behavior: getPreferredScrollBehavior(),
+        block: "start",
+      });
+      sectionEl
+        .querySelector<HTMLButtonElement>("h2 button")
+        ?.focus({ preventScroll: true });
+    }, 50);
+  }, []);
+
   // Deep-link focus handling
   useEffect(() => {
     if (!focusSection || !data) return;
 
-    setExpandedSections((prev) => ({ ...prev, [focusSection]: true }));
-    setHighlightedSection(focusSection);
+    jumpToSection(focusSection);
 
     if (
       focusSection === "deepseek" &&
@@ -448,24 +478,8 @@ export function EnvSettingsView({
       setAutoFocusDeepseekKey(true);
     }
 
-    if (highlightTimerRef.current) {
-      window.clearTimeout(highlightTimerRef.current);
-    }
-    highlightTimerRef.current = window.setTimeout(() => {
-      if (mountedRef.current) {
-        setHighlightedSection(null);
-      }
-    }, 1500);
-
-    window.setTimeout(() => {
-      sectionRefs.current[focusSection]?.scrollIntoView({
-        behavior: getPreferredScrollBehavior(),
-        block: "start",
-      });
-    }, 50);
-
     onFocusHandled?.();
-  }, [focusSection, data, onFocusHandled]);
+  }, [focusSection, data, onFocusHandled, jumpToSection]);
 
   // Clear one-shot autoFocus flag after first trigger
   useEffect(() => {
@@ -560,6 +574,7 @@ export function EnvSettingsView({
       setTestRateLimitErrors({ deepseek: null, vision: null });
 
       setSaveSuccessVisible(true);
+      setEnvSaveVersion((v) => v + 1);
       if (saveSuccessTimerRef.current) {
         window.clearTimeout(saveSuccessTimerRef.current);
       }
@@ -775,8 +790,8 @@ export function EnvSettingsView({
           <div className="mt-1 flex items-center gap-1.5 text-xs text-emerald-400/90">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
             <span className="break-words [overflow-wrap:anywhere]">
-              写入项目根目录 <code className="font-mono">.env.local</code> ·
-              已加入 <code className="font-mono">.gitignore</code> · 仅存于本机
+              环境密钥写入 <code className="font-mono">.env.local</code>（已
+              gitignore）· 应用偏好保存在本地数据库
             </span>
           </div>
         </div>
@@ -1209,8 +1224,24 @@ export function EnvSettingsView({
           />
         </div>
       </SettingsSection>
+      </fieldset>
 
-      {/* Group 4: Local Storage Paths */}
+      {/* Group 4: Social Deep-Dive Preferences (SQLite-backed, independent from .env.local save bar & editable lock) */}
+      <SocialDeepDiveSection
+        sectionRef={(el) => {
+          sectionRefs.current.social = el;
+        }}
+        expanded={expandedSections.social}
+        onToggle={() =>
+          setExpandedSections((prev) => ({ ...prev, social: !prev.social }))
+        }
+        highlighted={highlightedSection === "social"}
+        onJumpToVision={() => jumpToSection("vision")}
+        envSaveVersion={envSaveVersion}
+      />
+
+      <fieldset disabled={saving} className="min-w-0 space-y-5">
+      {/* Group 5: Local Storage Paths */}
       <SettingsSection
         id="storage"
         sectionRef={(el) => {

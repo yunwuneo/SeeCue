@@ -7,18 +7,23 @@ import {
   Eye,
   History,
   RefreshCw,
+  ScanEye,
   Sparkles,
 } from "lucide-react";
 import { SOCIAL_PLATFORM_META } from "@/lib/social/url-client";
 import {
   ALL_SOCIAL_SECTION_KEYS,
+  type SocialSectionItem,
+  type SocialSectionKey,
   type SocialSnapshotRecord,
 } from "@/types/domain";
 import { ColdStartResultPanel } from "./ColdStartResultPanel";
+import { MediaThumbStrip } from "./social-deepdive-ui";
 import { formatRelativeTime, PlatformBadge } from "./social-ui";
 
 interface SocialSnapshotHistoryProps {
   contactId: string;
+  ownerType?: "contact" | "self";
   snapshots: SocialSnapshotRecord[];
   isPreviewOpen: boolean;
   onViewSnapshot: (snapshot: SocialSnapshotRecord) => void;
@@ -27,6 +32,7 @@ interface SocialSnapshotHistoryProps {
     replaceExisting: boolean
   ) => void;
   onRecollectUrl: (url: string) => void;
+  onOpenSelfFusion?: (snapshot: SocialSnapshotRecord) => void;
   rebuildingSnapshotId?: string | null;
 }
 
@@ -45,15 +51,41 @@ function summarizeSections(snapshot: SocialSnapshotRecord): string {
   return parts.length > 0 ? parts.join(" · ") : "仅主页资料";
 }
 
+function getDeepDiveStats(snapshot: SocialSnapshotRecord): {
+  deepDiveItems: Array<{ sectionKey: SocialSectionKey; item: SocialSectionItem }>;
+  degradedCount: number;
+} {
+  const deepDiveItems: Array<{
+    sectionKey: SocialSectionKey;
+    item: SocialSectionItem;
+  }> = [];
+  let degradedCount = 0;
+  for (const key of ALL_SOCIAL_SECTION_KEYS) {
+    const items = snapshot.sections[key]?.items || [];
+    for (const item of items) {
+      if (item.media?.selectedForDeepDive) {
+        deepDiveItems.push({ sectionKey: key, item });
+        if (item.media.captureStatus === "degraded_cover_only") {
+          degradedCount += 1;
+        }
+      }
+    }
+  }
+  return { deepDiveItems, degradedCount };
+}
+
 export function SocialSnapshotHistory({
   contactId,
+  ownerType = "contact",
   snapshots,
   isPreviewOpen,
   onViewSnapshot,
   onRebuildSnapshot,
   onRecollectUrl,
+  onOpenSelfFusion,
   rebuildingSnapshotId,
 }: SocialSnapshotHistoryProps) {
+  const isSelf = ownerType === "self";
   const shouldDefaultOpen =
     snapshots.length > 0 && snapshots[0].status !== "built" && !isPreviewOpen;
 
@@ -99,6 +131,16 @@ export function SocialSnapshotHistory({
             const anyRebuilding = Boolean(rebuildingSnapshotId);
             const displayName =
               snap.profile.nickname || snap.profile.handle || "未识别昵称";
+            const { deepDiveItems, degradedCount } = getDeepDiveStats(snap);
+            const hasExpandableDetail = Boolean(
+              snap.summary ||
+                deepDiveItems.some(
+                  ({ item: it }) =>
+                    (it.media?.capturedMedia?.length ?? 0) > 0 ||
+                    (it.media?.capturedAssetIds?.length ?? 0) > 0
+                )
+            );
+            const selfFusion = snap.summary?.selfFusion;
 
             return (
               <div
@@ -108,13 +150,17 @@ export function SocialSnapshotHistory({
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
                   <button
                     type="button"
-                    aria-expanded={snap.summary ? isExpanded : undefined}
-                    onClick={() =>
-                      setExpandedRowId((prev) => (prev === snap.id ? null : snap.id))
-                    }
-                    className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
+                    disabled={!hasExpandableDetail}
+                    aria-expanded={hasExpandableDetail ? isExpanded : undefined}
+                    onClick={() => {
+                      if (!hasExpandableDetail) return;
+                      setExpandedRowId((prev) => (prev === snap.id ? null : snap.id));
+                    }}
+                    className={`flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left ${
+                      hasExpandableDetail ? "cursor-pointer" : "cursor-default"
+                    }`}
                   >
-                    {snap.summary ? (
+                    {hasExpandableDetail ? (
                       isExpanded ? (
                         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                       ) : (
@@ -130,22 +176,52 @@ export function SocialSnapshotHistory({
                     <span className="text-[11px] text-zinc-500">
                       {summarizeSections(snap)}
                     </span>
+                    {deepDiveItems.length > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-violet-400/30 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
+                        <ScanEye className="h-2.5 w-2.5 text-violet-300" />
+                        深挖 {deepDiveItems.length}
+                        {degradedCount > 0 && (
+                          <span className="text-amber-200">
+                            · {degradedCount} 仅封面
+                          </span>
+                        )}
+                      </span>
+                    )}
                     <span className="text-[11px] text-zinc-600">
                       {formatRelativeTime(snap.updatedAt || snap.createdAt)}
                     </span>
-                    <span
-                      className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
-                        isBuilt
-                          ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-                          : "border-white/10 bg-white/[0.04] text-zinc-400"
-                      }`}
-                    >
-                      {isBuilt ? "已建档" : "仅采集"}
-                    </span>
+
+                    {isSelf && selfFusion ? (
+                      <span
+                        className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
+                          selfFusion.status === "merged"
+                            ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                            : selfFusion.status === "dismissed"
+                              ? "border-white/10 bg-white/[0.04] text-zinc-400"
+                              : "border-indigo-400/35 bg-indigo-500/15 text-indigo-200"
+                        }`}
+                      >
+                        {selfFusion.status === "merged"
+                          ? `已合入 ${selfFusion.mergedCount ?? 0} 项`
+                          : selfFusion.status === "dismissed"
+                            ? "已忽略"
+                            : "待审阅"}
+                      </span>
+                    ) : (
+                      <span
+                        className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
+                          isBuilt
+                            ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                            : "border-white/10 bg-white/[0.04] text-zinc-400"
+                        }`}
+                      >
+                        {isBuilt ? "已建档" : "仅采集"}
+                      </span>
+                    )}
                   </button>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {isBuilt && (
+                    {!isSelf && isBuilt && (
                       <label
                         className="mr-1 inline-flex cursor-pointer items-center gap-1 text-[10px] text-zinc-500"
                         title="重新生成时是否替换此快照先前的待验证假设"
@@ -176,10 +252,18 @@ export function SocialSnapshotHistory({
                       type="button"
                       disabled={anyRebuilding}
                       onClick={() => onRebuildSnapshot(snap, replaceExisting)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-45"
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition disabled:opacity-45 ${
+                        isSelf
+                          ? "border-indigo-400/35 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25"
+                          : "border-amber-500/25 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                      }`}
                     >
                       <Sparkles className="h-3 w-3" />
-                      {isRebuilding ? "生成中…" : "重新生成"}
+                      {isRebuilding
+                        ? "生成中…"
+                        : isSelf
+                          ? "重新生成融合建议"
+                          : "重新生成"}
                     </button>
                     <button
                       type="button"
@@ -194,18 +278,88 @@ export function SocialSnapshotHistory({
                   </div>
                 </div>
 
-                {isExpanded && snap.summary && (
-                  <div className="border-t border-white/8 bg-[#12151e]/60 p-3">
-                    {snap.summary.supplementaryNote && (
-                      <div className="mb-2.5 text-[11px] text-zinc-400">
-                        建档备注：{snap.summary.supplementaryNote}
+                {isExpanded && hasExpandableDetail && (
+                  <div className="space-y-3 border-t border-white/8 bg-[#12151e]/60 p-3">
+                    {deepDiveItems.some(
+                      ({ item: it }) =>
+                        (it.media?.capturedMedia?.length ?? 0) > 0 ||
+                        (it.media?.capturedAssetIds?.length ?? 0) > 0
+                    ) && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-violet-200">
+                          <ScanEye className="h-3.5 w-3.5 text-violet-300" />
+                          视觉深挖作品（{deepDiveItems.length}）
+                        </div>
+                        <div className="flex gap-2.5 overflow-x-auto pb-1">
+                          {deepDiveItems.map((entry) => {
+                            const it = entry.item;
+                            const insight = snap.visualInsights?.[it.id]?.insight;
+                            return (
+                              <div
+                                key={`${entry.sectionKey}:${it.id}`}
+                                className="shrink-0 space-y-1 rounded-lg border border-violet-400/20 bg-[#0b0d12]/60 p-2"
+                              >
+                                <MediaThumbStrip
+                                  capturedMedia={it.media?.capturedMedia}
+                                  capturedAssetIds={it.media?.capturedAssetIds}
+                                  itemTitle={it.title || it.text}
+                                  visualSummary={insight?.visualSummary}
+                                  max={2}
+                                  size="xs"
+                                />
+                                <div className="max-w-[100px] truncate text-[10px] text-zinc-400">
+                                  {it.title || it.text || "无标题"}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
-                    <ColdStartResultPanel
-                      personaCautionNote={snap.summary.personaCautionNote}
-                      suggestedIcebreakers={snap.summary.suggestedIcebreakers}
-                      compact
-                    />
+
+                    {isSelf && selfFusion ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-400/25 bg-indigo-500/[0.08] px-3 py-2 text-[11px]">
+                        <div className="min-w-0 flex-1 space-y-0.5 text-zinc-300">
+                          <div className="font-medium text-indigo-100">
+                            融合建议共 {selfFusion.suggestions.length} 项
+                            {selfFusion.status === "merged"
+                              ? ` · 已合入 ${selfFusion.mergedCount ?? 0} 项`
+                              : selfFusion.status === "dismissed"
+                                ? " · 已忽略"
+                                : " · 待审阅"}
+                          </div>
+                          {selfFusion.personaSummaryNote && (
+                            <p className="line-clamp-2 text-zinc-400">
+                              {selfFusion.personaSummaryNote}
+                            </p>
+                          )}
+                        </div>
+                        {onOpenSelfFusion && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenSelfFusion(snap)}
+                            className="shrink-0 rounded-lg border border-indigo-400/40 bg-indigo-500/20 px-2.5 py-1 font-medium text-indigo-100 transition hover:bg-indigo-500/30"
+                          >
+                            查看融合建议
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      snap.summary && (
+                        <>
+                          {snap.summary.supplementaryNote && (
+                            <div className="text-[11px] text-zinc-400">
+                              建档备注：{snap.summary.supplementaryNote}
+                            </div>
+                          )}
+                          <ColdStartResultPanel
+                            personaCautionNote={snap.summary.personaCautionNote}
+                            suggestedIcebreakers={snap.summary.suggestedIcebreakers}
+                            compact
+                          />
+                        </>
+                      )
+                    )}
                   </div>
                 )}
               </div>

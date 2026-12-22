@@ -21,12 +21,14 @@ import {
   QrCode,
   RefreshCw,
   RotateCcw,
+  ScanEye,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   ThumbsUp,
   Trash2,
   Undo2,
+  UserCircle2,
   UserSearch,
   X,
   XCircle,
@@ -40,10 +42,12 @@ import { openSettings } from "@/lib/settings-nav";
 import {
   ALL_SOCIAL_SECTION_KEYS,
   type ContactRecord,
+  type SelfSocialFusionDraft,
   type SocialBrowserRuntimeStatus,
   type SocialBusyJobSummary,
   type SocialCollectJobState,
   type SocialCollectWaitReason,
+  type SocialMediaAnalysisSettings,
   type SocialPlatform,
   type SocialSectionKey,
   type SocialSectionResult,
@@ -53,6 +57,12 @@ import {
   ColdStartResultPanel,
   type ColdStartIcebreaker,
 } from "./ColdStartResultPanel";
+import {
+  DeepDiveBadge,
+  DeepDivePolicyStrip,
+  MediaThumbStrip,
+  VisualSummaryBlock,
+} from "./social-deepdive-ui";
 import {
   CollectorStepper,
   formatDuration,
@@ -131,15 +141,22 @@ interface BuiltResultState {
   createdTraitIds: string[];
   personaCautionNote: string;
   suggestedIcebreakers: ColdStartIcebreaker[];
+  selfFusionCount?: number;
 }
 
+export type SocialCollectorOwner =
+  | { type: "contact"; contact: ContactRecord }
+  | { type: "self"; profileId: string; displayName: string };
+
 interface SocialCollectorPanelProps {
-  contact: ContactRecord;
+  owner: SocialCollectorOwner;
   snapshots: SocialSnapshotRecord[];
   browser: SocialBrowserRuntimeStatus | null;
   browserChecking: boolean;
   browserStatusError?: string | null;
   busyOtherContact: SocialBusyJobSummary | null;
+  deepDivePolicy?: SocialMediaAnalysisSettings | null;
+  visionConfigured?: boolean;
   onStatusSync: (payload: {
     browser?: SocialBrowserRuntimeStatus | null;
     activeJob?: SocialCollectJobState | null;
@@ -151,9 +168,14 @@ interface SocialCollectorPanelProps {
   onCloseBrowser: () => Promise<{ ok: boolean; error?: string }>;
   onSwitchToManual: () => void;
   onSelectContact?: (contactId: string) => void;
+  onSelectSelf?: () => void;
   onRefreshBundle: () => Promise<void>;
-  onBuildSuccess: (createdTraitIds: string[]) => void;
-  onScrollToHypotheses: () => void;
+  onBuildSuccess?: (createdTraitIds: string[]) => void;
+  onSelfFusionReady?: (
+    snapshot: SocialSnapshotRecord,
+    draft: SelfSocialFusionDraft
+  ) => void;
+  onScrollToHypotheses?: () => void;
   onPreviewOpenChange?: (open: boolean) => void;
   onJobStatusChange?: (status: null | "collecting" | "waiting_for_user") => void;
   onShowNicknameToast?: (payload: {
@@ -176,8 +198,12 @@ interface SocialCollectorPanelProps {
 }
 
 function getDefaultSectionsForPlatform(
-  platform: SocialPlatform | null
+  platform: SocialPlatform | null,
+  isSelf = false
 ): Record<SocialSectionKey, boolean> {
+  if (isSelf) {
+    return { posts: true, recommends: false, likes: false, favorites: false };
+  }
   if (!platform) {
     return { posts: true, recommends: false, likes: true, favorites: false };
   }
@@ -393,25 +419,33 @@ function getPhaseLabel(phase: SocialCollectJobState["phase"], platform: SocialPl
       return `正在读取「${meta.sections.likes.label}」列表…`;
     case "favorites":
       return `正在读取「${meta.sections.favorites.label}」列表…`;
+    case "selecting_media":
+      return "正在智能筛选高画像价值 / 低文案作品…";
+    case "capturing_media":
+      return "正在截取精选作品高清画面 / 视频关键帧…";
     default:
       return "正在采集中…";
   }
 }
 
 export function SocialCollectorPanel({
-  contact,
+  owner,
   snapshots,
   browser,
   browserChecking,
   browserStatusError,
   busyOtherContact,
+  deepDivePolicy = null,
+  visionConfigured = false,
   onStatusSync,
   onRefreshBrowser,
   onCloseBrowser,
   onSwitchToManual,
   onSelectContact,
+  onSelectSelf,
   onRefreshBundle,
   onBuildSuccess,
+  onSelfFusionReady,
   onScrollToHypotheses,
   onPreviewOpenChange,
   onJobStatusChange,
@@ -421,14 +455,18 @@ export function SocialCollectorPanel({
   externalFillUrlRequest,
   onRebuildingChange,
 }: SocialCollectorPanelProps) {
+  const isSelf = owner.type === "self";
+  const ownerKey = isSelf ? "self" : owner.contact.id;
+  const ownerId = isSelf ? owner.profileId : owner.contact.id;
+  const contactObj = owner.type === "contact" ? owner.contact : null;
+
   const [inputText, setInputText] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [sections, setSections] = useState<Record<SocialSectionKey, boolean>>({
-    posts: true,
-    recommends: false,
-    likes: true,
-    favorites: false,
-  });
+  const [sections, setSections] = useState<Record<SocialSectionKey, boolean>>(() =>
+    isSelf
+      ? { posts: true, recommends: false, likes: false, favorites: false }
+      : { posts: true, recommends: false, likes: true, favorites: false }
+  );
   const [autoBuild, setAutoBuild] = useState(false);
 
   const [job, setJob] = useState<SocialCollectJobState | null>(null);
@@ -445,14 +483,14 @@ export function SocialCollectorPanel({
     useState<SocialSnapshotRecord | null>(null);
   const [previewExpanded, setPreviewExpanded] = useState(true);
   const [activeTab, setActiveTab] = useState<SocialSectionKey>("posts");
+  const [onlyDeepDive, setOnlyDeepDive] = useState(false);
   const [includeSections, setIncludeSections] = useState<
     Record<SocialSectionKey, boolean>
-  >({
-    posts: true,
-    recommends: false,
-    likes: true,
-    favorites: false,
-  });
+  >(() =>
+    isSelf
+      ? { posts: true, recommends: false, likes: false, favorites: false }
+      : { posts: true, recommends: false, likes: true, favorites: false }
+  );
   const [excludedItemIds, setExcludedItemIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -489,20 +527,22 @@ export function SocialCollectorPanel({
   // Timers & cancellation guards
   const [nowTs, setNowTs] = useState(() => Date.now());
   const waitStartedAtRef = useRef<number | null>(null);
+  const deepDiveStartedAtRef = useRef<number | null>(null);
   const originalTitleRef = useRef<string | null>(null);
   const lastPlatformRef = useRef<SocialPlatform | null>(null);
   const autoBuiltIdsRef = useRef<Set<string>>(new Set());
   const toastTimerRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const panelTopRef = useRef<HTMLDivElement | null>(null);
-  const activeContactIdRef = useRef<string>(contact.id);
-  activeContactIdRef.current = contact.id;
+  const activeOwnerKeyRef = useRef<string>(ownerKey);
+  activeOwnerKeyRef.current = ownerKey;
   const buildAbortRef = useRef<AbortController | null>(null);
 
   const loadSnapshotIntoPreview = useCallback(
     (snap: SocialSnapshotRecord, expanded = true) => {
       setPreviewSnapshot(snap);
       setPreviewExpanded(expanded);
+      setOnlyDeepDive(false);
       setExcludedItemIds(new Set());
       setExpandedTabs({
         posts: false,
@@ -530,6 +570,7 @@ export function SocialCollectorPanel({
           createdTraitIds: snap.summary.createdTraitIds,
           personaCautionNote: snap.summary.personaCautionNote,
           suggestedIcebreakers: snap.summary.suggestedIcebreakers,
+          selfFusionCount: snap.summary.selfFusion?.suggestions.length,
         });
       } else if (expanded) {
         setBuiltResult(null);
@@ -598,7 +639,7 @@ export function SocialCollectorPanel({
       }
       buildAbortRef.current?.abort();
     };
-  }, [contact.id]);
+  }, [ownerKey]);
 
   // Report current contact job status to parent segmented control
   useEffect(() => {
@@ -629,11 +670,11 @@ export function SocialCollectorPanel({
   useEffect(() => {
     if (detectedPlatform && detectedPlatform !== lastPlatformRef.current) {
       lastPlatformRef.current = detectedPlatform;
-      setSections(getDefaultSectionsForPlatform(detectedPlatform));
+      setSections(getDefaultSectionsForPlatform(detectedPlatform, isSelf));
     } else if (!detectedPlatform) {
       lastPlatformRef.current = null;
     }
-  }, [detectedPlatform]);
+  }, [detectedPlatform, isSelf]);
 
   // Clamp selectedIndex when candidates shrink
   useEffect(() => {
@@ -666,7 +707,7 @@ export function SocialCollectorPanel({
     return `该链接与上次采集的同平台主页「${prevName}」不同，请确认没有粘贴错账号。`;
   }, [parseResult, snapshots]);
 
-  // Trigger build API (guarded with AbortController & activeContactIdRef)
+  // Trigger build API (guarded with AbortController & activeOwnerKeyRef)
   const runBuild = useCallback(
     async (
       targetSnapshot: SocialSnapshotRecord,
@@ -680,64 +721,102 @@ export function SocialCollectorPanel({
       buildAbortRef.current?.abort();
       const controller = new AbortController();
       buildAbortRef.current = controller;
-      const targetContactId = contact.id;
+      const targetOwnerKey = ownerKey;
 
       setBuilding(true);
       setBuildError("");
       setBuildErrorIsConfig(false);
       onRebuildingChange?.(targetSnapshot.id);
       try {
-        const res = await fetch(
-          `/api/contacts/${targetContactId}/social-collect/build`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+        const buildUrl = isSelf
+          ? "/api/self-profile/social-collect/build"
+          : `/api/contacts/${ownerId}/social-collect/build`;
+        const bodyPayload = isSelf
+          ? {
+              snapshotId: targetSnapshot.id,
+              includeSections: options.include,
+              excludedItemIds: options.excludedIds,
+            }
+          : {
               snapshotId: targetSnapshot.id,
               includeSections: options.include,
               excludedItemIds: options.excludedIds,
               supplementaryNote: options.note.trim() || undefined,
               replaceExistingForSnapshot: options.replace,
-            }),
-            signal: controller.signal,
-          }
-        );
+            };
+
+        const res = await fetch(buildUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(bodyPayload),
+          signal: controller.signal,
+        });
         const data = await res.json();
-        if (controller.signal.aborted || activeContactIdRef.current !== targetContactId) {
+        if (controller.signal.aborted || activeOwnerKeyRef.current !== targetOwnerKey) {
           return;
         }
         if (!res.ok) {
-          throw new Error(data.error || "生成冷启动画像失败");
+          throw new Error(
+            data.error ||
+              (isSelf ? "生成画像融合建议失败" : "生成冷启动画像失败")
+          );
         }
         const updatedSnap: SocialSnapshotRecord =
           data.snapshot || targetSnapshot;
-        const createdIds: string[] = Array.isArray(data.createdTraitIds)
-          ? data.createdTraitIds
-          : [];
-        setPreviewSnapshot(updatedSnap);
-        setPreviewExpanded(false);
-        setBuiltResult({
-          snapshotId: updatedSnap.id,
-          createdTraitIds: createdIds,
-          personaCautionNote: data.personaCautionNote || "",
-          suggestedIcebreakers: Array.isArray(data.suggestedIcebreakers)
-            ? data.suggestedIcebreakers
-            : [],
-        });
-        await onRefreshBundle();
-        if (controller.signal.aborted || activeContactIdRef.current !== targetContactId) {
-          return;
+
+        if (isSelf) {
+          const fusionDraft: SelfSocialFusionDraft | undefined =
+            data.fusionDraft || updatedSnap.summary?.selfFusion;
+          setPreviewSnapshot(updatedSnap);
+          setPreviewExpanded(false);
+          setBuiltResult({
+            snapshotId: updatedSnap.id,
+            createdTraitIds: [],
+            personaCautionNote: fusionDraft?.personaSummaryNote || "",
+            suggestedIcebreakers: [],
+            selfFusionCount: fusionDraft?.suggestions.length ?? 0,
+          });
+          await onRefreshBundle();
+          if (controller.signal.aborted || activeOwnerKeyRef.current !== targetOwnerKey) {
+            return;
+          }
+          if (fusionDraft) {
+            onSelfFusionReady?.(updatedSnap, fusionDraft);
+          }
+        } else {
+          const createdIds: string[] = Array.isArray(data.createdTraitIds)
+            ? data.createdTraitIds
+            : [];
+          setPreviewSnapshot(updatedSnap);
+          setPreviewExpanded(false);
+          setBuiltResult({
+            snapshotId: updatedSnap.id,
+            createdTraitIds: createdIds,
+            personaCautionNote: data.personaCautionNote || "",
+            suggestedIcebreakers: Array.isArray(data.suggestedIcebreakers)
+              ? data.suggestedIcebreakers
+              : [],
+          });
+          await onRefreshBundle();
+          if (controller.signal.aborted || activeOwnerKeyRef.current !== targetOwnerKey) {
+            return;
+          }
+          onBuildSuccess?.(createdIds);
         }
-        onBuildSuccess(createdIds);
       } catch (err) {
         if (
           controller.signal.aborted ||
-          activeContactIdRef.current !== targetContactId ||
+          activeOwnerKeyRef.current !== targetOwnerKey ||
           (err instanceof DOMException && err.name === "AbortError")
         ) {
           return;
         }
-        const msg = err instanceof Error ? err.message : "生成冷启动画像失败";
+        const msg =
+          err instanceof Error
+            ? err.message
+            : isSelf
+              ? "生成画像融合建议失败"
+              : "生成冷启动画像失败";
         const isConfigError =
           msg.includes("DEEPSEEK_API_KEY") ||
           msg.includes("API Key") ||
@@ -752,7 +831,7 @@ export function SocialCollectorPanel({
         if (
           buildAbortRef.current === controller &&
           !controller.signal.aborted &&
-          activeContactIdRef.current === targetContactId
+          activeOwnerKeyRef.current === targetOwnerKey
         ) {
           buildAbortRef.current = null;
           setBuilding(false);
@@ -760,41 +839,43 @@ export function SocialCollectorPanel({
         }
       }
     },
-    [contact.id, onRefreshBundle, onBuildSuccess, onRebuildingChange]
+    [ownerKey, ownerId, isSelf, onRefreshBundle, onBuildSuccess, onSelfFusionReady, onRebuildingChange]
   );
 
-  // Restore job state on mount / contact switch
+  // Restore job state on mount / owner switch
   useEffect(() => {
-    const targetContactId = contact.id;
+    const targetOwnerKey = ownerKey;
     setJob(null);
     setStartError(null);
     setActionError(null);
     setPreviewSnapshot(null);
     setPreviewExpanded(true);
+    setOnlyDeepDive(false);
     setBuiltResult(null);
     setBuildError("");
     setBuildErrorIsConfig(false);
     setExcludedItemIds(new Set());
     setSupplementaryNote("");
     waitStartedAtRef.current = null;
+    deepDiveStartedAtRef.current = null;
 
     let savedJobId = "";
     try {
-      savedJobId = window.sessionStorage.getItem(jobStorageKey(targetContactId)) || "";
+      savedJobId = window.sessionStorage.getItem(jobStorageKey(targetOwnerKey)) || "";
     } catch {
       // ignore
     }
 
     const controller = new AbortController();
     onStatusSync({ browserChecking: true, browserStatusError: null });
-    const url = `/api/social-collect/status?contactId=${encodeURIComponent(targetContactId)}${
+    const url = `/api/social-collect/status?ownerType=${owner.type}&contactId=${encodeURIComponent(ownerId)}${
       savedJobId ? `&jobId=${encodeURIComponent(savedJobId)}` : ""
     }`;
 
     fetch(url, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("status_http_error"))))
       .then((data) => {
-        if (controller.signal.aborted || activeContactIdRef.current !== targetContactId) {
+        if (controller.signal.aborted || activeOwnerKeyRef.current !== targetOwnerKey) {
           return;
         }
         onStatusSync({
@@ -808,7 +889,7 @@ export function SocialCollectorPanel({
         if (!restoredJob) {
           if (savedJobId) {
             try {
-              window.sessionStorage.removeItem(jobStorageKey(targetContactId));
+              window.sessionStorage.removeItem(jobStorageKey(targetOwnerKey));
             } catch {
               // ignore
             }
@@ -822,7 +903,7 @@ export function SocialCollectorPanel({
         if (savedJobId && restoredJob.jobId === savedJobId) {
           if (restoredJob.status === "completed" && restoredJob.snapshot) {
             try {
-              window.sessionStorage.removeItem(jobStorageKey(targetContactId));
+              window.sessionStorage.removeItem(jobStorageKey(targetOwnerKey));
             } catch {
               // ignore
             }
@@ -833,7 +914,7 @@ export function SocialCollectorPanel({
             setJob(restoredJob);
           } else {
             try {
-              window.sessionStorage.removeItem(jobStorageKey(targetContactId));
+              window.sessionStorage.removeItem(jobStorageKey(targetOwnerKey));
             } catch {
               // ignore
             }
@@ -843,7 +924,7 @@ export function SocialCollectorPanel({
       .catch((err) => {
         if (
           controller.signal.aborted ||
-          activeContactIdRef.current !== targetContactId ||
+          activeOwnerKeyRef.current !== targetOwnerKey ||
           (err instanceof DOMException && err.name === "AbortError")
         ) {
           return;
@@ -857,14 +938,16 @@ export function SocialCollectorPanel({
     return () => {
       controller.abort();
     };
-  }, [contact.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ownerKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Handle job completion side effects (save snapshot refresh, preview, optional auto-build)
   const handleJobSnapshotReady = useCallback(
     (completedJob: SocialCollectJobState) => {
-      if (activeContactIdRef.current !== completedJob.contactId) return;
+      const completedOwnerKey =
+        completedJob.ownerType === "self" ? "self" : completedJob.contactId;
+      if (activeOwnerKeyRef.current !== completedOwnerKey) return;
       try {
-        window.sessionStorage.removeItem(jobStorageKey(completedJob.contactId));
+        window.sessionStorage.removeItem(jobStorageKey(completedOwnerKey));
       } catch {
         // ignore
       }
@@ -873,7 +956,7 @@ export function SocialCollectorPanel({
       loadSnapshotIntoPreview(snap, true);
       void onRefreshBundle();
 
-      if (autoBuild && !autoBuiltIdsRef.current.has(snap.id)) {
+      if (!isSelf && autoBuild && !autoBuiltIdsRef.current.has(snap.id)) {
         autoBuiltIdsRef.current.add(snap.id);
         const autoInclude = getSnapshotDefaultIncludes(snap);
         void runBuild(snap, {
@@ -884,32 +967,34 @@ export function SocialCollectorPanel({
         });
       }
     },
-    [autoBuild, loadSnapshotIntoPreview, onRefreshBundle, runBuild]
+    [autoBuild, isSelf, loadSnapshotIntoPreview, onRefreshBundle, runBuild]
   );
 
-  // Polling when job is running OR another contact's job is active
+  // Polling when job is running OR another owner's job is active
   const isJobRunning = Boolean(job && RUNNING_STATUSES.has(job.status));
   const activeJobId = isJobRunning ? job?.jobId ?? null : null;
-  const busyOtherContactId = busyOtherContact?.contactId ?? null;
+  const busyOtherKey = busyOtherContact
+    ? `${busyOtherContact.ownerType}:${busyOtherContact.ownerId}`
+    : null;
 
   useEffect(() => {
-    if (!isJobRunning && !busyOtherContactId) return;
-    const targetContactId = contact.id;
+    if (!isJobRunning && !busyOtherKey) return;
+    const targetOwnerKey = ownerKey;
     const intervalMs = isJobRunning ? 1200 : 2500;
     const controller = new AbortController();
 
     const timer = window.setInterval(async () => {
-      if (controller.signal.aborted || activeContactIdRef.current !== targetContactId) {
+      if (controller.signal.aborted || activeOwnerKeyRef.current !== targetOwnerKey) {
         return;
       }
       try {
-        const url = `/api/social-collect/status?contactId=${encodeURIComponent(
-          targetContactId
+        const url = `/api/social-collect/status?ownerType=${owner.type}&contactId=${encodeURIComponent(
+          ownerId
         )}${activeJobId ? `&jobId=${encodeURIComponent(activeJobId)}` : ""}`;
         const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) return;
         const data = await res.json();
-        if (controller.signal.aborted || activeContactIdRef.current !== targetContactId) {
+        if (controller.signal.aborted || activeOwnerKeyRef.current !== targetOwnerKey) {
           return;
         }
         onStatusSync({
@@ -928,7 +1013,7 @@ export function SocialCollectorPanel({
               handleJobSnapshotReady(nextJob);
             } else if (nextJob.status === "cancelled") {
               try {
-                window.sessionStorage.removeItem(jobStorageKey(targetContactId));
+                window.sessionStorage.removeItem(jobStorageKey(targetOwnerKey));
               } catch {
                 // ignore
               }
@@ -946,12 +1031,28 @@ export function SocialCollectorPanel({
     };
   }, [
     isJobRunning,
-    busyOtherContactId,
+    busyOtherKey,
     activeJobId,
-    contact.id,
+    ownerKey,
+    owner.type,
+    ownerId,
     onStatusSync,
     handleJobSnapshotReady,
   ]);
+
+  // Track deep dive phase elapsed time for anti-stall skip button
+  const isInDeepDivePhase =
+    isJobRunning &&
+    (job?.phase === "selecting_media" || job?.phase === "capturing_media");
+  useEffect(() => {
+    if (isInDeepDivePhase) {
+      if (deepDiveStartedAtRef.current === null) {
+        deepDiveStartedAtRef.current = Date.now();
+      }
+    } else {
+      deepDiveStartedAtRef.current = null;
+    }
+  }, [isInDeepDivePhase]);
 
   // Elapsed timer tick while running
   useEffect(() => {
@@ -1052,7 +1153,7 @@ export function SocialCollectorPanel({
       setInputText(raw);
     }
 
-    const targetContactId = contact.id;
+    const targetOwnerKey = ownerKey;
     setStarting(true);
     setStartError(null);
     setActionError(null);
@@ -1077,7 +1178,10 @@ export function SocialCollectorPanel({
     };
 
     try {
-      const res = await fetch(`/api/contacts/${targetContactId}/social-collect`, {
+      const collectUrl = isSelf
+        ? "/api/self-profile/social-collect"
+        : `/api/contacts/${ownerId}/social-collect`;
+      const res = await fetch(collectUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1087,7 +1191,7 @@ export function SocialCollectorPanel({
         }),
       });
       const data = await res.json();
-      if (activeContactIdRef.current !== targetContactId) return;
+      if (activeOwnerKeyRef.current !== targetOwnerKey) return;
       if (!res.ok) {
         setStartError({
           code: data.code,
@@ -1099,7 +1203,7 @@ export function SocialCollectorPanel({
       const nextJob: SocialCollectJobState = data.job;
       setJob(nextJob);
       try {
-        window.sessionStorage.setItem(jobStorageKey(targetContactId), nextJob.jobId);
+        window.sessionStorage.setItem(jobStorageKey(targetOwnerKey), nextJob.jobId);
       } catch {
         // ignore
       }
@@ -1111,22 +1215,22 @@ export function SocialCollectorPanel({
         });
       }
     } catch (err) {
-      if (activeContactIdRef.current !== targetContactId) return;
+      if (activeOwnerKeyRef.current !== targetOwnerKey) return;
       setStartError({
         message: err instanceof Error ? err.message : "网络请求失败，请稍后重试",
       });
     } finally {
-      if (activeContactIdRef.current === targetContactId) {
+      if (activeOwnerKeyRef.current === targetOwnerKey) {
         setStarting(false);
       }
     }
   };
 
   const handleJobAction = async (
-    action: "resume" | "capture_current" | "cancel"
+    action: "resume" | "capture_current" | "cancel" | "skip_deep_dive"
   ) => {
     if (!job || actionPending) return;
-    const targetContactId = contact.id;
+    const targetOwnerKey = ownerKey;
     setActionPending(action);
     setActionError(null);
     setStartError(null);
@@ -1134,10 +1238,14 @@ export function SocialCollectorPanel({
       const res = await fetch(`/api/social-collect/${job.jobId}/action`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, contactId: targetContactId }),
+        body: JSON.stringify({
+          action,
+          contactId: ownerId,
+          ownerType: owner.type,
+        }),
       });
       const data = await res.json();
-      if (activeContactIdRef.current !== targetContactId) return;
+      if (activeOwnerKeyRef.current !== targetOwnerKey) return;
       if (!res.ok) {
         throw new Error(data.error || "操作失败，请重试");
       }
@@ -1145,7 +1253,7 @@ export function SocialCollectorPanel({
       setJob(nextJob);
       if (action === "cancel" || !RUNNING_STATUSES.has(nextJob.status)) {
         try {
-          window.sessionStorage.removeItem(jobStorageKey(targetContactId));
+          window.sessionStorage.removeItem(jobStorageKey(targetOwnerKey));
         } catch {
           // ignore
         }
@@ -1154,10 +1262,10 @@ export function SocialCollectorPanel({
         }
       }
     } catch (err) {
-      if (activeContactIdRef.current !== targetContactId) return;
+      if (activeOwnerKeyRef.current !== targetOwnerKey) return;
       setActionError(err instanceof Error ? err.message : "发送指令失败");
     } finally {
-      if (activeContactIdRef.current === targetContactId) {
+      if (activeOwnerKeyRef.current === targetOwnerKey) {
         setActionPending(null);
       }
     }
@@ -1176,8 +1284,9 @@ export function SocialCollectorPanel({
   };
 
   const handleUpdateNickname = async (nextNickname: string) => {
-    const targetContactId = contact.id;
-    const prevNickname = contact.nickname;
+    if (!contactObj) return;
+    const targetContactId = contactObj.id;
+    const prevNickname = contactObj.nickname;
     setNicknameUpdating(true);
     try {
       const res = await fetch(`/api/contacts/${targetContactId}`, {
@@ -1186,9 +1295,9 @@ export function SocialCollectorPanel({
         body: JSON.stringify({ nickname: nextNickname }),
       });
       if (!res.ok) throw new Error("更新昵称失败");
-      if (activeContactIdRef.current !== targetContactId) return;
+      if (activeOwnerKeyRef.current !== targetContactId) return;
       await onRefreshBundle();
-      if (activeContactIdRef.current !== targetContactId) return;
+      if (activeOwnerKeyRef.current !== targetContactId) return;
       showToast({
         message: `已将联系人名称更新为「${nextNickname}」`,
         contactId: targetContactId,
@@ -1196,14 +1305,14 @@ export function SocialCollectorPanel({
         appliedNickname: nextNickname,
       });
     } catch {
-      if (activeContactIdRef.current === targetContactId) {
+      if (activeOwnerKeyRef.current === targetContactId) {
         showToast({
           message: "更新联系人名称失败，请稍后重试",
           contactId: targetContactId,
         });
       }
     } finally {
-      if (activeContactIdRef.current === targetContactId) {
+      if (activeOwnerKeyRef.current === targetContactId) {
         setNicknameUpdating(false);
       }
     }
@@ -1224,7 +1333,7 @@ export function SocialCollectorPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ nickname: toastData.previousNickname }),
       });
-      if (res.ok && activeContactIdRef.current === toastData.contactId) {
+      if (res.ok && activeOwnerKeyRef.current === toastData.contactId) {
         await onRefreshBundle();
         showToast({
           message: `已恢复为「${toastData.previousNickname}」`,
@@ -1253,24 +1362,37 @@ export function SocialCollectorPanel({
     const parts: string[] = [];
     if (hasAnyProfileData(previewSnapshot)) parts.push("主页资料");
     let totalItems = 0;
+    let deepDiveItemsCount = 0;
     for (const key of visibleKeys) {
       if (!includeSections[key]) continue;
-      const validCount = (previewSnapshot.sections[key]?.items || []).filter(
+      const keptItems = (previewSnapshot.sections[key]?.items || []).filter(
         (it) => !excludedItemIds.has(it.id)
-      ).length;
-      if (validCount > 0) {
-        totalItems += validCount;
-        parts.push(`${meta.sections[key].label} ${validCount} 条`);
+      );
+      if (keptItems.length > 0) {
+        totalItems += keptItems.length;
+        deepDiveItemsCount += keptItems.filter(
+          (it) => it.media?.selectedForDeepDive
+        ).length;
+        parts.push(`${meta.sections[key].label} ${keptItems.length} 条`);
       }
     }
-    if (supplementaryNote.trim()) parts.push("补充备注");
+    if (!isSelf && supplementaryNote.trim()) parts.push("补充备注");
     if (parts.length === 0) {
-      return "当前未勾选任何有效内容，请至少保留一项或填写补充备注";
+      return isSelf
+        ? "当前未勾选任何有效内容，请至少保留一项作品或主页资料"
+        : "当前未勾选任何有效内容，请至少保留一项或填写补充备注";
+    }
+    const deepDiveSuffix =
+      deepDiveItemsCount > 0 ? `，其中 ${deepDiveItemsCount} 条含视觉深挖` : "";
+    if (isSelf) {
+      return totalItems > 0
+        ? `将基于 ${parts.join(" + ")} 生成融合建议（共 ${totalItems} 条内容${deepDiveSuffix}）`
+        : `将基于 ${parts.join(" + ")} 生成融合建议`;
     }
     return totalItems > 0
-      ? `将基于 ${parts.join(" + ")} 生成（共 ${totalItems} 条内容），全部标记为低置信度待验证`
+      ? `将基于 ${parts.join(" + ")} 生成（共 ${totalItems} 条内容${deepDiveSuffix}），全部标记为低置信度待验证`
       : `将基于 ${parts.join(" + ")} 生成，全部标记为低置信度待验证`;
-  }, [previewSnapshot, includeSections, excludedItemIds, supplementaryNote]);
+  }, [previewSnapshot, includeSections, excludedItemIds, supplementaryNote, isSelf]);
 
   const canSubmitBuild = useMemo(() => {
     if (!previewSnapshot || building) return false;
@@ -1449,19 +1571,102 @@ export function SocialCollectorPanel({
               );
             })()
           ) : (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-indigo-400/20 bg-indigo-500/[0.06] px-3.5 py-2.5 text-xs text-indigo-100">
-              <div className="flex min-w-0 items-center gap-2">
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
-                <span className="truncate">
-                  {getPhaseLabel(job.phase, job.platform)}
-                </span>
-              </div>
-              {job.logs.length > 0 && (
-                <span className="hidden max-w-[320px] truncate text-[11px] text-zinc-400 md:inline">
-                  {job.logs[job.logs.length - 1].text}
-                </span>
-              )}
-            </div>
+            (() => {
+              const isDeepDive =
+                job.phase === "selecting_media" || job.phase === "capturing_media";
+              const mp = job.mediaCaptureProgress;
+              const deepDiveElapsedMs =
+                deepDiveStartedAtRef.current !== null
+                  ? nowTs - deepDiveStartedAtRef.current
+                  : 0;
+              const canSkipDeepDive =
+                isDeepDive &&
+                (job.phase === "capturing_media" || deepDiveElapsedMs >= 20000);
+              const progressPct =
+                mp && mp.total > 0
+                  ? Math.min(100, Math.round((mp.captured / mp.total) * 100))
+                  : null;
+
+              return (
+                <div
+                  className={`relative overflow-hidden rounded-xl border px-3.5 py-2.5 text-xs ${
+                    isDeepDive
+                      ? "border-violet-400/30 bg-violet-500/[0.08] text-violet-100"
+                      : "border-indigo-400/20 bg-indigo-500/[0.06] text-indigo-100"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {isDeepDive ? (
+                        <ScanEye className="h-3.5 w-3.5 shrink-0 text-violet-300 motion-safe:animate-pulse" />
+                      ) : (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-400" />
+                      )}
+                      <span className="truncate">
+                        {getPhaseLabel(job.phase, job.platform)}
+                      </span>
+                      {isDeepDive && mp && mp.total > 0 && (
+                        <span className="shrink-0 tabular-nums text-violet-200/90">
+                          （{mp.captured}/{mp.total} 条
+                          {mp.framesCaptured > 0
+                            ? ` · 已抓 ${mp.framesCaptured} 帧`
+                            : ""}
+                          ）
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      {isDeepDive && mp?.currentItemTitle && (
+                        <span className="hidden max-w-[240px] truncate text-[11px] text-violet-200/75 md:inline">
+                          {mp.currentItemTitle}
+                        </span>
+                      )}
+                      {!isDeepDive && job.logs.length > 0 && (
+                        <span className="hidden max-w-[320px] truncate text-[11px] text-zinc-400 md:inline">
+                          {job.logs[job.logs.length - 1].text}
+                        </span>
+                      )}
+                      {canSkipDeepDive && (
+                        <button
+                          type="button"
+                          disabled={actionPending === "skip_deep_dive"}
+                          onClick={() => handleJobAction("skip_deep_dive")}
+                          className="rounded-lg border border-violet-300/35 bg-violet-500/15 px-2.5 py-1 text-[11px] font-medium text-violet-100 transition hover:bg-violet-500/25 disabled:opacity-50"
+                        >
+                          {actionPending === "skip_deep_dive"
+                            ? "正在跳过…"
+                            : "跳过深挖，直接完成"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {isDeepDive && (
+                    <div
+                      role="progressbar"
+                      aria-label="视觉深挖进度"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={progressPct ?? undefined}
+                      className="absolute inset-x-0 bottom-0 h-[2px] bg-white/[0.06]"
+                    >
+                      <div
+                        className={`h-full bg-violet-400 motion-safe:transition-[width] duration-500 ${
+                          progressPct === null
+                            ? "w-1/3 motion-safe:animate-pulse"
+                            : ""
+                        }`}
+                        style={
+                          progressPct !== null
+                            ? { width: `${Math.max(8, progressPct)}%` }
+                            : undefined
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })()
           )}
 
           {/* Inline action error visible during running / waiting states */}
@@ -1524,27 +1729,49 @@ export function SocialCollectorPanel({
           {/* Built success bar */}
           {builtResult && !previewExpanded && (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+              <div
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
+                  isSelf
+                    ? "border-indigo-400/30 bg-indigo-500/12 text-indigo-100"
+                    : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                }`}
+              >
                 <div className="flex flex-wrap items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <CheckCircle2
+                    className={`h-4 w-4 shrink-0 ${
+                      isSelf ? "text-indigo-300" : "text-emerald-400"
+                    }`}
+                  />
                   <span className="font-medium">
-                    已生成 {builtResult.createdTraitIds.length} 条待验证假设
+                    {isSelf
+                      ? `已生成 ${builtResult.selfFusionCount ?? 0} 条画像融合建议`
+                      : `已生成 ${builtResult.createdTraitIds.length} 条待验证假设`}
                   </span>
                   {(() => {
                     const brief = formatSnapshotBrief(previewSnapshot);
                     return brief ? (
-                      <span className="text-[11px] text-emerald-300/80">
+                      <span
+                        className={`text-[11px] ${
+                          isSelf ? "text-indigo-200/80" : "text-emerald-300/80"
+                        }`}
+                      >
                         · {brief}
                       </span>
                     ) : null;
                   })()}
-                  <button
-                    type="button"
-                    onClick={onScrollToHypotheses}
-                    className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/30"
-                  >
-                    查看 <ArrowDown className="h-3 w-3" />
-                  </button>
+                  {onScrollToHypotheses && (
+                    <button
+                      type="button"
+                      onClick={onScrollToHypotheses}
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                        isSelf
+                          ? "bg-indigo-500/25 text-indigo-100 hover:bg-indigo-500/35"
+                          : "bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"
+                      }`}
+                    >
+                      {isSelf ? "去审阅" : "查看"} <ArrowDown className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -1566,10 +1793,12 @@ export function SocialCollectorPanel({
                 </div>
               </div>
 
-              <ColdStartResultPanel
-                personaCautionNote={builtResult.personaCautionNote}
-                suggestedIcebreakers={builtResult.suggestedIcebreakers}
-              />
+              {!isSelf && (
+                <ColdStartResultPanel
+                  personaCautionNote={builtResult.personaCautionNote}
+                  suggestedIcebreakers={builtResult.suggestedIcebreakers}
+                />
+              )}
             </div>
           )}
 
@@ -1673,14 +1902,16 @@ export function SocialCollectorPanel({
                 </div>
               </div>
 
-              {/* Nickname suggestion strip */}
-              {previewSnapshot.profile.nickname?.trim() &&
+              {/* Nickname suggestion strip (contact mode only) */}
+              {!isSelf &&
+                contactObj &&
+                previewSnapshot.profile.nickname?.trim() &&
                 previewSnapshot.profile.nickname.trim() !==
-                  contact.nickname.trim() &&
+                  contactObj.nickname.trim() &&
                 !dismissedNicknameSnapIds.has(previewSnapshot.id) && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-400/25 bg-indigo-500/[0.08] px-3 py-2 text-xs text-indigo-100">
                     <span>
-                      联系人名称是「{contact.nickname}」，改为「
+                      联系人名称是「{contactObj.nickname}」，改为「
                       <span className="font-semibold text-white">
                         {previewSnapshot.profile.nickname.trim()}
                       </span>
@@ -1816,7 +2047,10 @@ export function SocialCollectorPanel({
                         )}
                         <button
                           type="button"
-                          onClick={() => setActiveTab(key)}
+                          onClick={() => {
+                            setActiveTab(key);
+                            setOnlyDeepDive(false);
+                          }}
                           className="flex items-center gap-1.5"
                         >
                           {key === "recommends" && (
@@ -1861,13 +2095,22 @@ export function SocialCollectorPanel({
                   const allowInclude = canToggleSectionInclude(sec);
                   const sectionExcludedFromBuild =
                     allowInclude && !includeSections[safeActiveTab];
+                  const deepDiveInSection = sec.items.filter(
+                    (it) => it.media?.selectedForDeepDive
+                  ).length;
+                  const filteredItems =
+                    onlyDeepDive && deepDiveInSection > 0
+                      ? sec.items.filter((it) => it.media?.selectedForDeepDive)
+                      : sec.items;
                   const showAll = expandedTabs[safeActiveTab];
-                  const visibleItems = showAll ? sec.items : sec.items.slice(0, 6);
+                  const visibleItems = showAll
+                    ? filteredItems
+                    : filteredItems.slice(0, 6);
 
                   return (
                     <div className="space-y-3">
                       <div
-                        className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-[11px] ${
+                        className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-[11px] ${
                           isRecommend
                             ? "border-indigo-400/35 bg-indigo-500/15 text-indigo-200"
                             : isPref
@@ -1875,22 +2118,39 @@ export function SocialCollectorPanel({
                               : "border-white/8 bg-white/[0.025] text-zinc-400"
                         }`}
                       >
-                        {isRecommend ? (
-                          <ThumbsUp className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
-                        ) : safeActiveTab === "likes" ? (
-                          <Heart className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
-                        ) : safeActiveTab === "favorites" ? (
-                          <Bookmark className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
-                        ) : (
-                          <Megaphone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <div className="flex min-w-0 items-center gap-2">
+                          {isRecommend ? (
+                            <ThumbsUp className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                          ) : safeActiveTab === "likes" ? (
+                            <Heart className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                          ) : safeActiveTab === "favorites" ? (
+                            <Bookmark className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                          ) : (
+                            <Megaphone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                          )}
+                          <span>
+                            {isRecommend
+                              ? "推荐 = 主动公开背书的作品，属于较强的兴趣与价值共鸣信号"
+                              : isPref
+                                ? `${secLabel} = 被动偏好与实用诉求信号，更接近真实兴趣`
+                                : `${secLabel} = 公开展示面（可能经过人设包装）`}
+                          </span>
+                        </div>
+                        {deepDiveInSection > 0 && (
+                          <button
+                            type="button"
+                            aria-pressed={onlyDeepDive}
+                            onClick={() => setOnlyDeepDive((v) => !v)}
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
+                              onlyDeepDive
+                                ? "border-violet-400/45 bg-violet-500/22 text-violet-100"
+                                : "border-violet-400/25 bg-violet-500/10 text-violet-200 hover:bg-violet-500/18"
+                            }`}
+                          >
+                            <ScanEye className="h-2.5 w-2.5 text-violet-300" />
+                            仅看深挖 ({deepDiveInSection})
+                          </button>
                         )}
-                        <span>
-                          {isRecommend
-                            ? "推荐 = 对方主动公开背书的作品，属于较强的兴趣与价值共鸣信号"
-                            : isPref
-                              ? `${secLabel} = 被动偏好与实用诉求信号，更接近真实兴趣`
-                              : `${secLabel} = 刻意展示面（可能经过人设包装）`}
-                        </span>
                       </div>
 
                       {sectionExcludedFromBuild && (
@@ -1954,13 +2214,29 @@ export function SocialCollectorPanel({
                           >
                             {visibleItems.map((item) => {
                               const excluded = excludedItemIds.has(item.id);
+                              const media = item.media;
+                              const isDeepDiveItem = Boolean(
+                                media?.selectedForDeepDive
+                              );
+                              const selectionReason =
+                                media?.selectionReason ||
+                                media?.selectionReasons?.[0];
+                              const hasCapturedMedia = Boolean(
+                                (media?.capturedMedia?.length ?? 0) > 0 ||
+                                  (media?.capturedAssetIds?.length ?? 0) > 0
+                              );
+                              const insight =
+                                previewSnapshot.visualInsights?.[item.id];
+
                               return (
                                 <div
                                   key={item.id}
-                                  className={`group relative flex flex-col justify-between rounded-xl border p-3 text-xs transition ${
+                                  className={`group relative flex flex-col justify-between gap-2 rounded-xl border p-3 text-xs transition ${
                                     excluded
                                       ? "border-dashed border-white/10 bg-white/[0.01]"
-                                      : "border-white/10 bg-[#12151e] hover:border-white/20"
+                                      : isDeepDiveItem
+                                        ? "border-violet-400/35 bg-violet-500/[0.04] hover:border-violet-400/50"
+                                        : "border-white/10 bg-[#12151e] hover:border-white/20"
                                   }`}
                                 >
                                   <button
@@ -1991,10 +2267,33 @@ export function SocialCollectorPanel({
                                   </button>
 
                                   <div
-                                    className={`space-y-1.5 pr-12 ${
+                                    className={`space-y-2 pr-12 ${
                                       excluded ? "opacity-45" : ""
                                     }`}
                                   >
+                                    {isDeepDiveItem && (
+                                      <div className="flex flex-wrap items-start gap-1.5">
+                                        {selectionReason && (
+                                          <DeepDiveBadge
+                                            reason={selectionReason}
+                                            reasonText={media?.selectionNote}
+                                            disabled={excluded}
+                                          />
+                                        )}
+                                        {media?.captureStatus ===
+                                          "degraded_cover_only" && (
+                                          <span className="inline-flex items-center rounded-md border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+                                            仅封面
+                                          </span>
+                                        )}
+                                        {media?.captureStatus === "failed" && (
+                                          <span className="inline-flex items-center rounded-md border border-rose-500/30 bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-medium text-rose-200">
+                                            抓图失败
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+
                                     {item.title && (
                                       <div
                                         className={`line-clamp-2 font-medium ${
@@ -2019,8 +2318,36 @@ export function SocialCollectorPanel({
                                     )}
                                   </div>
 
+                                  {hasCapturedMedia && (
+                                    <MediaThumbStrip
+                                      capturedMedia={media?.capturedMedia}
+                                      capturedAssetIds={media?.capturedAssetIds}
+                                      itemTitle={item.title || item.text}
+                                      visualSummary={
+                                        insight?.insight.visualSummary
+                                      }
+                                      max={4}
+                                      size="sm"
+                                      dimmed={excluded}
+                                    />
+                                  )}
+
+                                  {!excluded && isDeepDiveItem && (
+                                    <VisualSummaryBlock
+                                      insight={insight}
+                                      hasCapturedMedia={hasCapturedMedia}
+                                      visionConfigured={visionConfigured}
+                                    />
+                                  )}
+
+                                  {excluded && isDeepDiveItem && (
+                                    <div className="text-[10px] text-zinc-500">
+                                      已剔除：不参与建档，也不会送去视觉分析
+                                    </div>
+                                  )}
+
                                   <div
-                                    className={`mt-2.5 flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-zinc-500 ${
+                                    className={`mt-auto flex flex-wrap items-center justify-between gap-1.5 pt-0.5 text-[10px] text-zinc-500 ${
                                       excluded ? "opacity-45" : ""
                                     }`}
                                   >
@@ -2058,7 +2385,7 @@ export function SocialCollectorPanel({
                             })}
                           </div>
 
-                          {sec.items.length > 6 && (
+                          {filteredItems.length > 6 && (
                             <div className="flex justify-center">
                               <button
                                 type="button"
@@ -2078,7 +2405,7 @@ export function SocialCollectorPanel({
                                 ) : (
                                   <>
                                     <ChevronDown className="h-3.5 w-3.5" />
-                                    展开全部 {sec.items.length} 条
+                                    展开全部 {filteredItems.length} 条
                                   </>
                                 )}
                               </button>
@@ -2156,33 +2483,35 @@ export function SocialCollectorPanel({
 
               {/* Bottom Build Control Bar */}
               <div className="space-y-3 border-t border-white/10 pt-3.5">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="relative min-w-[220px] flex-1">
-                    <input
-                      type="text"
-                      maxLength={120}
-                      value={supplementaryNote}
-                      onChange={(e) => setSupplementaryNote(e.target.value)}
-                      placeholder="可选观察备注（最多 120 字），如：共同朋友提到她本人很慢热"
-                      className="w-full rounded-xl border border-white/10 bg-[#12151e] px-3 py-2 pr-14 text-xs text-zinc-100 placeholder-zinc-500 focus:border-amber-400/50 focus:outline-none"
-                    />
-                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] tabular-nums text-zinc-500">
-                      {supplementaryNote.length}/120
-                    </span>
-                  </div>
-
-                  {previewSnapshot.status === "built" && (
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-300">
+                {!isSelf && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="relative min-w-[220px] flex-1">
                       <input
-                        type="checkbox"
-                        checked={replaceExisting}
-                        onChange={(e) => setReplaceExisting(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-white/25 bg-[#0b0d12] accent-amber-400"
+                        type="text"
+                        maxLength={120}
+                        value={supplementaryNote}
+                        onChange={(e) => setSupplementaryNote(e.target.value)}
+                        placeholder="可选观察备注（最多 120 字），如：共同朋友提到她本人很慢热"
+                        className="w-full rounded-xl border border-white/10 bg-[#12151e] px-3 py-2 pr-14 text-xs text-zinc-100 placeholder-zinc-500 focus:border-amber-400/50 focus:outline-none"
                       />
-                      <span>替换此快照之前生成的待验证假设</span>
-                    </label>
-                  )}
-                </div>
+                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] tabular-nums text-zinc-500">
+                        {supplementaryNote.length}/120
+                      </span>
+                    </div>
+
+                    {previewSnapshot.status === "built" && (
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-300">
+                        <input
+                          type="checkbox"
+                          checked={replaceExisting}
+                          onChange={(e) => setReplaceExisting(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-white/25 bg-[#0b0d12] accent-amber-400"
+                        />
+                        <span>替换此快照之前生成的待验证假设</span>
+                      </label>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <span className="text-[11px] text-zinc-400">
@@ -2235,14 +2564,24 @@ export function SocialCollectorPanel({
                           replace: replaceExisting,
                         })
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 px-4 py-2 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/50 transition hover:bg-amber-500/30 disabled:opacity-40"
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold ring-1 transition disabled:opacity-40 ${
+                        isSelf
+                          ? "bg-indigo-500/20 text-indigo-100 ring-indigo-400/50 hover:bg-indigo-500/30"
+                          : "bg-amber-500/20 text-amber-200 ring-amber-400/50 hover:bg-amber-500/30"
+                      }`}
                     >
                       {building ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <Sparkles className="h-3.5 w-3.5" />
                       )}
-                      {building ? "生成画像中…" : "一键建立冷启动画像"}
+                      {building
+                        ? isSelf
+                          ? "生成融合建议中…"
+                          : "生成画像中…"
+                        : isSelf
+                          ? "生成画像融合建议"
+                          : "一键建立冷启动画像"}
                     </button>
                   </div>
                 </div>
@@ -2297,8 +2636,38 @@ export function SocialCollectorPanel({
             </div>
           )}
 
+          {/* Selective deep-dive policy strip */}
+          <DeepDivePolicyStrip
+            policy={deepDivePolicy}
+            visionConfigured={visionConfigured}
+          />
+
           {/* Input textarea */}
           <div className="space-y-2">
+            {isSelf && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-zinc-500">
+                  快捷入口：
+                  <span className="ml-1 text-zinc-600">
+                    （需已在内建浏览器登录抖音）
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  title="需已在内建浏览器登录抖音"
+                  onClick={() => {
+                    setInputText("https://www.douyin.com/user/self");
+                    setSelectedIndex(0);
+                    setStartError(null);
+                    textareaRef.current?.focus();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/30 bg-indigo-500/12 px-2.5 py-1 text-[11px] font-medium text-indigo-200 transition hover:bg-indigo-500/22"
+                >
+                  <UserCircle2 className="h-3 w-3 text-indigo-300" />
+                  填入我的抖音主页（/user/self）
+                </button>
+              </div>
+            )}
             <div className="relative">
               <textarea
                 ref={textareaRef}
@@ -2315,7 +2684,11 @@ export function SocialCollectorPanel({
                     void handleStartCollect();
                   }
                 }}
-                placeholder="直接粘贴对方的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始采集）…"
+                placeholder={
+                  isSelf
+                    ? "直接粘贴你自己的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始采集）…"
+                    : "直接粘贴对方的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始采集）…"
+                }
                 className="w-full rounded-xl border border-white/10 bg-[#0b0d12] px-3.5 py-2.5 pr-9 text-sm text-zinc-100 placeholder-zinc-500 focus:border-indigo-400/50 focus:outline-none"
               />
               {inputText && (
@@ -2536,7 +2909,7 @@ export function SocialCollectorPanel({
                     onClick={() => {
                       try {
                         window.sessionStorage.removeItem(
-                          jobStorageKey(contact.id)
+                          jobStorageKey(ownerKey)
                         );
                       } catch {
                         // ignore
@@ -2558,15 +2931,25 @@ export function SocialCollectorPanel({
                     修改链接
                   </button>
                 )}
-                {errorCode === "busy" && busyOtherContact && onSelectContact && (
-                  <button
-                    type="button"
-                    onClick={() => onSelectContact(busyOtherContact.contactId)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[11px] text-amber-100 hover:bg-amber-500/25"
-                  >
-                    查看「{busyOtherContact.contactNickname}」
-                  </button>
-                )}
+                {errorCode === "busy" &&
+                  busyOtherContact &&
+                  (busyOtherContact.ownerType === "self"
+                    ? onSelectSelf
+                    : onSelectContact) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (busyOtherContact.ownerType === "self") {
+                          onSelectSelf?.();
+                        } else {
+                          onSelectContact?.(busyOtherContact.contactId);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[11px] text-amber-100 hover:bg-amber-500/25"
+                    >
+                      查看「{busyOtherContact.contactNickname}」
+                    </button>
+                  )}
               </div>
             </div>
           )}
@@ -2635,15 +3018,17 @@ export function SocialCollectorPanel({
                 );
               })}
 
-              <label className="ml-2 inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200">
-                <input
-                  type="checkbox"
-                  checked={autoBuild}
-                  onChange={(e) => toggleAutoBuild(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-white/20 bg-[#0b0d12] accent-indigo-400"
-                />
-                <span>采集后自动建档</span>
-              </label>
+              {!isSelf && (
+                <label className="ml-2 inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400 hover:text-zinc-200">
+                  <input
+                    type="checkbox"
+                    checked={autoBuild}
+                    onChange={(e) => toggleAutoBuild(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-white/20 bg-[#0b0d12] accent-indigo-400"
+                  />
+                  <span>采集后自动建档</span>
+                </label>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -2652,10 +3037,18 @@ export function SocialCollectorPanel({
                   <span>
                     内建浏览器正在为「{busyOtherContact.contactNickname}」采集
                   </span>
-                  {onSelectContact && (
+                  {(busyOtherContact.ownerType === "self"
+                    ? onSelectSelf
+                    : onSelectContact) && (
                     <button
                       type="button"
-                      onClick={() => onSelectContact(busyOtherContact.contactId)}
+                      onClick={() => {
+                        if (busyOtherContact.ownerType === "self") {
+                          onSelectSelf?.();
+                        } else {
+                          onSelectContact?.(busyOtherContact.contactId);
+                        }
+                      }}
                       className="font-medium underline hover:text-white"
                     >
                       查看
@@ -2689,7 +3082,9 @@ export function SocialCollectorPanel({
           <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-zinc-500">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500/70" />
             <span>
-              只读取对方公开可见（或你的账号可见）的内容，原始数据与登录态仅保存在本机。
+              {isSelf
+                ? "只读取你主页公开可见（或当前登录账号可见）的内容，原始数据与登录态仅保存在本机。"
+                : "只读取对方公开可见（或你的账号可见）的内容，原始数据与登录态仅保存在本机。"}
             </span>
           </div>
         </div>

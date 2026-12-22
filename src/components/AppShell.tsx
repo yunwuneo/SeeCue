@@ -17,11 +17,14 @@ import {
 } from "lucide-react";
 import {
   RELATIONSHIP_STAGES,
+  type AppSettingsSnapshot,
   type ContactBundle,
   type ContactRecord,
   type RelationshipStage,
+  type SocialMediaAnalysisSettings,
 } from "@/types/domain";
 import {
+  APP_SETTINGS_UPDATED_EVENT,
   OPEN_SETTINGS_EVENT,
   type OpenSettingsEventDetail,
   type SettingsSectionId,
@@ -45,6 +48,8 @@ interface HealthInfo {
 
 export function AppShell() {
   const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [deepDivePolicy, setDeepDivePolicy] =
+    useState<SocialMediaAnalysisSettings | null>(null);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [activeView, setActiveView] = useState<"self" | "contact" | "settings">("contact");
   const [returnView, setReturnView] = useState<"self" | "contact" | null>(null);
@@ -90,12 +95,31 @@ export function AppShell() {
 
   const refreshHealth = useCallback(async () => {
     try {
-      const res = await fetch("/api/health", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      setHealth(data);
+      const [healthRes, appRes] = await Promise.all([
+        fetch("/api/health", { cache: "no-store" }),
+        fetch("/api/settings/app", { cache: "no-store" }),
+      ]);
+      if (healthRes.ok) {
+        const data = await healthRes.json();
+        setHealth(data);
+      }
+      if (appRes.ok) {
+        const appData = (await appRes.json()) as AppSettingsSnapshot;
+        setDeepDivePolicy(appData.socialMediaAnalysis);
+      }
     } catch {
       // ignore transient health poll errors
+    }
+  }, []);
+
+  const refreshAppSettings = useCallback(async () => {
+    try {
+      const res = await fetch("/api/settings/app", { cache: "no-store" });
+      if (!res.ok) return;
+      const appData = (await res.json()) as AppSettingsSnapshot;
+      setDeepDivePolicy(appData.socialMediaAnalysis);
+    } catch {
+      // ignore transient poll errors
     }
   }, []);
 
@@ -154,9 +178,16 @@ export function AppShell() {
       const section = custom.detail?.section ?? undefined;
       openSettingsView(section);
     };
+    const appSettingsHandler = () => {
+      void refreshAppSettings();
+    };
     window.addEventListener(OPEN_SETTINGS_EVENT, handler);
-    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, handler);
-  }, [openSettingsView]);
+    window.addEventListener(APP_SETTINGS_UPDATED_EVENT, appSettingsHandler);
+    return () => {
+      window.removeEventListener(OPEN_SETTINGS_EVENT, handler);
+      window.removeEventListener(APP_SETTINGS_UPDATED_EVENT, appSettingsHandler);
+    };
+  }, [openSettingsView, refreshAppSettings]);
 
   useEffect(() => {
     if (selectedContactId) {
@@ -449,7 +480,18 @@ export function AppShell() {
           />
         )}
 
-        {activeView === "self" && <SelfProfileView />}
+        <div className={activeView === "self" ? "" : "hidden"}>
+          <SelfProfileView
+            deepDivePolicy={deepDivePolicy}
+            visionConfigured={visionConfigured}
+            onSelectContact={(id) => {
+              setSelectedContactId(id);
+              setActiveView("contact");
+              setContactTab("profile");
+              scrollMainIntoViewOnMobile();
+            }}
+          />
+        </div>
 
         <div className={activeView === "contact" ? "" : "hidden"}>
           {!selectedContactId ? (
@@ -586,10 +628,15 @@ export function AppShell() {
                   traits={bundle.traits}
                   proposals={bundle.proposals}
                   socialSnapshots={bundle.socialSnapshots || []}
+                  deepDivePolicy={deepDivePolicy}
                   visionConfigured={visionConfigured}
                   deepseekConfigured={deepseekConfigured}
                   onRefresh={handleRefreshActive}
                   onSelectContact={setSelectedContactId}
+                  onSelectSelf={() => {
+                    setActiveView("self");
+                    scrollMainIntoViewOnMobile();
+                  }}
                 />
               )}
               {contactTab === "memory" && (
