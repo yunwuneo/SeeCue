@@ -5,7 +5,7 @@ node_modules/
 # Next.js
 .next/
 out/
-build/
+/build/
 next-env.d.ts
 *.tsbuildinfo
 
@@ -16,6 +16,7 @@ data/
 .env
 .env.local
 .env.*.local
+.env.local.*.tmp
 
 # OS & Logs
 .DS_Store

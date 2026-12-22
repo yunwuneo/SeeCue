@@ -32,6 +32,7 @@ interface SimulationWorkbenchProps {
   contact: ContactRecord;
   simulations: SimulationRecord[];
   visionConfigured: boolean;
+  deepseekConfigured?: boolean;
   onRefresh: () => Promise<void>;
 }
 
@@ -81,6 +82,7 @@ export function SimulationWorkbench({
   contact,
   simulations,
   visionConfigured,
+  deepseekConfigured,
   onRefresh,
 }: SimulationWorkbenchProps) {
   const [mode, setMode] = useState<SimulationMode>("coach");
@@ -201,6 +203,7 @@ export function SimulationWorkbench({
           images={images}
           onChange={setImages}
           visionConfigured={visionConfigured}
+          deepseekConfigured={deepseekConfigured}
         />
 
         {error && (

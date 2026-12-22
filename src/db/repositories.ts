@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getDb, getUploadDir } from "./index";
+import { isAllowedPlatformUrl } from "@/lib/social/url-client";
+import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
   ChatMessageRecord,
   ChatSessionRecord,
@@ -20,9 +22,18 @@ import type {
   SimulationMode,
   SimulationOutput,
   SimulationRecord,
+  SocialPlatform,
+  SocialProfileInfo,
+  SocialSectionItem,
+  SocialSectionKey,
+  SocialSectionResult,
+  SocialSnapshotRecord,
+  SocialSnapshotSummary,
+  SocialSourceSection,
   StyleSampleRecord,
   SurfaceStyle,
   TraitCategory,
+  TraitEvidenceRef,
   TraitSourceType,
   TraitStatus,
 } from "@/types/domain";
@@ -539,7 +550,14 @@ export function saveMediaAsset(input: {
 
   const id = newId("img");
   const now = Date.now();
-  const relativePath = path.join("data", "uploads", fileName);
+  const cwd = path.resolve(process.cwd());
+  const rel = path.relative(cwd, path.resolve(fullPath));
+  const isInsideCwd =
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel);
+  const relativePath = isInsideCwd ? rel : fullPath;
   db.prepare(
     `INSERT INTO media_assets (id, contact_id, asset_type, file_path, sha256, vlm_raw_json, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -1102,4 +1120,449 @@ export function updateSimulationFeedback(
     patch.feedbackNote ?? null,
     id
   );
+}
+
+// ==========================================
+// 9. Social Snapshots & Snapshot Trait Cleanup
+// ==========================================
+
+const SOCIAL_SECTION_KEYS: SocialSectionKey[] = ALL_SOCIAL_SECTION_KEYS;
+const MAX_SNAPSHOT_ITEMS_PER_SECTION = 25;
+const MAX_SNAPSHOT_ITEM_TEXT = 300;
+const MAX_SNAPSHOT_ITEM_TITLE = 120;
+
+function stripBase64DataUrl(val: string): string {
+  return val.replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "[image omitted]");
+}
+
+function truncateText(val: string | undefined, maxLen: number): string | undefined {
+  if (val === undefined) return undefined;
+  const cleaned = stripBase64DataUrl(val).trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+function sanitizeSocialProfile(profile: SocialProfileInfo): SocialProfileInfo {
+  return {
+    nickname: truncateText(profile.nickname, 80),
+    handle: truncateText(profile.handle, 80),
+    uid: truncateText(profile.uid, 120),
+    bio: truncateText(profile.bio, 500),
+    ipLocation: truncateText(profile.ipLocation, 60),
+    gender: truncateText(profile.gender, 20),
+    verifiedText: truncateText(profile.verifiedText, 120),
+    stats: (profile.stats || []).slice(0, 10).map((s) => ({
+      label: truncateText(s.label, 30) || "",
+      value: truncateText(s.value, 30) || "",
+    })).filter((s) => s.label && s.value),
+    tags: (profile.tags || [])
+      .map((t) => truncateText(t, 40))
+      .filter((t): t is string => Boolean(t))
+      .slice(0, 15),
+  };
+}
+
+function sanitizeSocialItem(
+  item: SocialSectionItem,
+  platform: SocialPlatform
+): SocialSectionItem {
+  const safeText = truncateText(item.text, MAX_SNAPSHOT_ITEM_TEXT) || "";
+  const safeTitle = truncateText(item.title, MAX_SNAPSHOT_ITEM_TITLE);
+  const safeUrl =
+    item.url && isAllowedPlatformUrl(item.url, platform)
+      ? item.url.slice(0, 400)
+      : undefined;
+  return {
+    id: truncateText(item.id, 80) || newId("sit"),
+    ...(safeTitle ? { title: safeTitle } : {}),
+    text: safeText,
+    ...(item.publishedAt ? { publishedAt: truncateText(item.publishedAt, 40) } : {}),
+    ...(item.likesText ? { likesText: truncateText(item.likesText, 30) } : {}),
+    tags: (item.tags || [])
+      .map((t) => truncateText(t, 30))
+      .filter((t): t is string => Boolean(t))
+      .slice(0, 10),
+    ...(item.isRepost ? { isRepost: true } : {}),
+    ...(safeUrl ? { url: safeUrl } : {}),
+  };
+}
+
+function getMissingSectionFallbackStatus(
+  key: SocialSectionKey,
+  platform: SocialPlatform
+): "skipped" | "unsupported" {
+  if (key === "recommends" && platform !== "douyin") {
+    return "unsupported";
+  }
+  return "skipped";
+}
+
+function sanitizeSocialSections(
+  sections: Partial<Record<SocialSectionKey, SocialSectionResult>>,
+  platform: SocialPlatform
+): Record<SocialSectionKey, SocialSectionResult> {
+  const out = {} as Record<SocialSectionKey, SocialSectionResult>;
+  for (const key of SOCIAL_SECTION_KEYS) {
+    const raw = sections[key];
+    if (!raw) {
+      out[key] = {
+        key,
+        status: getMissingSectionFallbackStatus(key, platform),
+        items: [],
+      };
+      continue;
+    }
+    const items = (raw.items || [])
+      .slice(0, MAX_SNAPSHOT_ITEMS_PER_SECTION)
+      .map((item) => sanitizeSocialItem(item, platform))
+      .filter((item) => item.text || item.title);
+    out[key] = {
+      key,
+      status: raw.status,
+      ...(raw.statusMessage
+        ? { statusMessage: truncateText(raw.statusMessage, 240) }
+        : {}),
+      items,
+    };
+  }
+  return out;
+}
+
+function mapSocialSnapshot(row: Record<string, unknown>): SocialSnapshotRecord {
+  const platform = String(row.platform) as SocialPlatform;
+  const profile = JSON.parse(String(row.profile_json)) as SocialProfileInfo;
+  const rawSections = JSON.parse(
+    String(row.sections_json)
+  ) as Partial<Record<SocialSectionKey, SocialSectionResult>>;
+  const sections = {} as Record<SocialSectionKey, SocialSectionResult>;
+  for (const key of SOCIAL_SECTION_KEYS) {
+    const existing = rawSections?.[key];
+    sections[key] = existing
+      ? {
+          ...existing,
+          key,
+          items: Array.isArray(existing.items) ? existing.items : [],
+        }
+      : {
+          key,
+          status: getMissingSectionFallbackStatus(key, platform),
+          items: [],
+        };
+  }
+  const summary = row.summary_json
+    ? (JSON.parse(String(row.summary_json)) as SocialSnapshotSummary)
+    : null;
+  return {
+    id: String(row.id),
+    contactId: String(row.contact_id),
+    platform,
+    sourceUrl: String(row.source_url),
+    resolvedUrl: String(row.resolved_url),
+    profile,
+    sections,
+    summary,
+    status: String(row.status) as SocialSnapshotRecord["status"],
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function createSocialSnapshot(input: {
+  contactId: string;
+  platform: SocialPlatform;
+  sourceUrl: string;
+  resolvedUrl: string;
+  profile: SocialProfileInfo;
+  sections: Record<SocialSectionKey, SocialSectionResult>;
+  status?: "collected" | "partial";
+  screenshotAssetId?: string | null;
+}): SocialSnapshotRecord {
+  const db = getDb();
+  const id = newId("snp");
+  const now = Date.now();
+  const safeProfile = sanitizeSocialProfile(input.profile);
+  const safeSections = sanitizeSocialSections(input.sections, input.platform);
+
+  const computedStatus: "collected" | "partial" =
+    input.status ??
+    (SOCIAL_SECTION_KEYS.some((k) => {
+      const st = safeSections[k].status;
+      return st === "partial" || st === "failed" || st === "login_required";
+    })
+      ? "partial"
+      : "collected");
+
+  db.prepare(
+    `INSERT INTO social_snapshots
+     (id, contact_id, platform, source_url, resolved_url, profile_json, sections_json, summary_json, screenshot_asset_id, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+  ).run(
+    id,
+    input.contactId,
+    input.platform,
+    input.sourceUrl.slice(0, 1000),
+    input.resolvedUrl.slice(0, 1000),
+    JSON.stringify(safeProfile),
+    JSON.stringify(safeSections),
+    input.screenshotAssetId || null,
+    computedStatus,
+    now,
+    now
+  );
+  db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(now, input.contactId);
+
+  const row = db
+    .prepare("SELECT * FROM social_snapshots WHERE id = ?")
+    .get(id) as Record<string, unknown>;
+  return mapSocialSnapshot(row);
+}
+
+export function getSocialSnapshotById(id: string): SocialSnapshotRecord | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM social_snapshots WHERE id = ?")
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapSocialSnapshot(row) : null;
+}
+
+export function listSocialSnapshots(
+  contactId: string,
+  limit = 5
+): SocialSnapshotRecord[] {
+  const db = getDb();
+  const safeLimit = Math.min(50, Math.max(1, Math.floor(limit)));
+  const rows = db
+    .prepare(
+      `SELECT * FROM social_snapshots
+       WHERE contact_id = ?
+       ORDER BY created_at DESC
+       LIMIT ?`
+    )
+    .all(contactId, safeLimit) as Record<string, unknown>[];
+  return rows.map(mapSocialSnapshot);
+}
+
+export function updateSocialSnapshotBuildResult(
+  id: string,
+  summary: SocialSnapshotSummary
+): SocialSnapshotRecord | null {
+  const db = getDb();
+  const existing = getSocialSnapshotById(id);
+  if (!existing) return null;
+  const now = Date.now();
+  db.prepare(
+    `UPDATE social_snapshots
+     SET summary_json = ?, status = 'built', updated_at = ?
+     WHERE id = ?`
+  ).run(JSON.stringify(summary), now, id);
+  db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(
+    now,
+    existing.contactId
+  );
+  return getSocialSnapshotById(id);
+}
+
+export function deleteHypothesisTraitsBySnapshotId(
+  contactId: string,
+  snapshotId: string
+): number {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, evidence_ref FROM contact_traits
+       WHERE contact_id = ?
+         AND status = 'hypothesis'
+         AND source_type = 'cold_start_social'`
+    )
+    .all(contactId) as Array<{ id: string; evidence_ref: string | null }>;
+
+  const toDelete: string[] = [];
+  for (const row of rows) {
+    if (!row.evidence_ref) continue;
+    try {
+      const ref = JSON.parse(row.evidence_ref) as TraitEvidenceRef;
+      if (ref && typeof ref === "object" && ref.snapshotId === snapshotId) {
+        toDelete.push(String(row.id));
+      }
+    } catch {
+      // Ignore malformed legacy evidence_ref
+    }
+  }
+
+  if (toDelete.length === 0) return 0;
+
+  const delStmt = db.prepare(
+    `DELETE FROM contact_traits
+     WHERE id = ?
+       AND contact_id = ?
+       AND status = 'hypothesis'
+       AND source_type = 'cold_start_social'`
+  );
+  let deleted = 0;
+  db.exec("BEGIN");
+  try {
+    for (const id of toDelete) {
+      const result = delStmt.run(id, contactId);
+      deleted += Number(result.changes ?? 0);
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  return deleted;
+}
+
+export function commitSocialSnapshotBuildTransaction(input: {
+  contactId: string;
+  snapshotId: string;
+  replaceExistingForSnapshot: boolean;
+  traits: Array<{
+    category: TraitCategory;
+    traitKey: string;
+    traitValue: string;
+    sourceSection: SocialSourceSection;
+    evidenceSnippet?: string;
+  }>;
+  personaCautionNote: string;
+  suggestedIcebreakers: SocialSnapshotSummary["suggestedIcebreakers"];
+  includedSections: SocialSectionKey[];
+  supplementaryNote?: string;
+}): {
+  snapshot: SocialSnapshotRecord;
+  createdTraits: ContactTraitRecord[];
+  createdTraitIds: string[];
+  deletedCount: number;
+} {
+  const db = getDb();
+  const now = Date.now();
+
+  db.exec("BEGIN");
+  try {
+    const snapRow = db
+      .prepare("SELECT * FROM social_snapshots WHERE id = ? AND contact_id = ?")
+      .get(input.snapshotId, input.contactId) as Record<string, unknown> | undefined;
+    if (!snapRow) {
+      throw new Error("snapshot_not_found");
+    }
+    const snapshotMeta = mapSocialSnapshot(snapRow);
+
+    let deletedCount = 0;
+    if (input.replaceExistingForSnapshot) {
+      const existingRows = db
+        .prepare(
+          `SELECT id, evidence_ref FROM contact_traits
+           WHERE contact_id = ?
+             AND status = 'hypothesis'
+             AND source_type = 'cold_start_social'`
+        )
+        .all(input.contactId) as Array<{ id: string; evidence_ref: string | null }>;
+
+      const toDelete: string[] = [];
+      for (const row of existingRows) {
+        if (!row.evidence_ref) continue;
+        try {
+          const ref = JSON.parse(row.evidence_ref) as TraitEvidenceRef;
+          if (ref && typeof ref === "object" && ref.snapshotId === input.snapshotId) {
+            toDelete.push(String(row.id));
+          }
+        } catch {
+          // Ignore malformed legacy evidence_ref
+        }
+      }
+
+      if (toDelete.length > 0) {
+        const delStmt = db.prepare(
+          `DELETE FROM contact_traits
+           WHERE id = ?
+             AND contact_id = ?
+             AND status = 'hypothesis'
+             AND source_type = 'cold_start_social'`
+        );
+        for (const id of toDelete) {
+          const result = delStmt.run(id, input.contactId);
+          deletedCount += Number(result.changes ?? 0);
+        }
+      }
+    }
+
+    const insertTraitStmt = db.prepare(
+      `INSERT INTO contact_traits
+       (id, contact_id, category, trait_key, trait_value, source_type, confidence, status, evidence_ref, supersedes_trait_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'cold_start_social', 'low', 'hypothesis', ?, NULL, ?, ?)`
+    );
+
+    const createdTraits: ContactTraitRecord[] = [];
+    for (const trait of input.traits.slice(0, 8)) {
+      const traitId = newId("trt");
+      const evidenceRef: TraitEvidenceRef = {
+        snapshotId: input.snapshotId,
+        platform: snapshotMeta.platform,
+        sourceSection: trait.sourceSection,
+        ...(trait.evidenceSnippet ? { snippet: trait.evidenceSnippet } : {}),
+      };
+      const evidenceRefStr = JSON.stringify(evidenceRef);
+      insertTraitStmt.run(
+        traitId,
+        input.contactId,
+        trait.category,
+        trait.traitKey,
+        trait.traitValue,
+        evidenceRefStr,
+        now,
+        now
+      );
+      createdTraits.push({
+        id: traitId,
+        contactId: input.contactId,
+        category: trait.category,
+        traitKey: trait.traitKey,
+        traitValue: trait.traitValue,
+        sourceType: "cold_start_social",
+        confidence: "low",
+        status: "hypothesis",
+        evidenceRef: evidenceRefStr,
+        supersedesTraitId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const createdTraitIds = createdTraits.map((t) => t.id);
+    const summary: SocialSnapshotSummary = {
+      personaCautionNote: input.personaCautionNote,
+      suggestedIcebreakers: input.suggestedIcebreakers,
+      createdTraitIds,
+      builtAt: now,
+      includedSections: input.includedSections,
+      ...(input.supplementaryNote ? { supplementaryNote: input.supplementaryNote } : {}),
+    };
+
+    db.prepare(
+      `UPDATE social_snapshots
+       SET summary_json = ?, status = 'built', updated_at = ?
+       WHERE id = ? AND contact_id = ?`
+    ).run(JSON.stringify(summary), now, input.snapshotId, input.contactId);
+
+    db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(
+      now,
+      input.contactId
+    );
+
+    const updatedRow = db
+      .prepare("SELECT * FROM social_snapshots WHERE id = ? AND contact_id = ?")
+      .get(input.snapshotId, input.contactId) as Record<string, unknown>;
+
+    db.exec("COMMIT");
+
+    return {
+      snapshot: mapSocialSnapshot(updatedRow),
+      createdTraits,
+      createdTraitIds,
+      deletedCount,
+    };
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }

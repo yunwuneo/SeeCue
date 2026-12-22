@@ -44,6 +44,9 @@ export const ColdStartProfileSchema = z.object({
       traitKey: z.string(),
       traitValue: z.string(),
       evidenceSnippet: z.string(),
+      sourceSection: z
+        .enum(["profile", "posts", "recommends", "likes", "favorites", "mixed", "manual"])
+        .optional(),
     })
   ),
   personaCautionNote: z.string(),

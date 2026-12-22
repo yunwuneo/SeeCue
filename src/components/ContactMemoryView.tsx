@@ -27,6 +27,7 @@ interface ContactMemoryViewProps {
   facts: MemoryFactRecord[];
   lessons: EpisodicLessonRecord[];
   visionConfigured: boolean;
+  deepseekConfigured?: boolean;
   onRefresh: () => Promise<void>;
 }
 
@@ -44,6 +45,7 @@ export function ContactMemoryView({
   facts,
   lessons,
   visionConfigured,
+  deepseekConfigured,
   onRefresh,
 }: ContactMemoryViewProps) {
   const [rawText, setRawText] = useState("");
@@ -191,6 +193,7 @@ export function ContactMemoryView({
               images={images}
               onChange={setImages}
               visionConfigured={visionConfigured}
+              deepseekConfigured={deepseekConfigured}
               maxImages={6}
             />
             <div className="flex justify-end">

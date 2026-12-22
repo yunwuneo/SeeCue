@@ -1,5 +1,10 @@
 import OpenAI from "openai";
 import type { z } from "zod";
+import type { AiRuntimeStatus } from "@/types/domain";
+
+export type { AiRuntimeStatus };
+
+const PLACEHOLDER_DEEPSEEK_KEY = "sk-your-deepseek-api-key";
 
 export class AiConfigError extends Error {
   statusCode: number;
@@ -10,29 +15,45 @@ export class AiConfigError extends Error {
   }
 }
 
-export interface AiRuntimeStatus {
-  deepseekConfigured: boolean;
-  deepseekBaseUrl: string;
-  chatModel: string;
-  reasonerModel: string;
-  visionConfigured: boolean;
-  visionBaseUrl: string;
-  visionModel: string;
+function tryGetUrlOrigin(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function isSameOriginUrl(urlA: string, urlB: string): boolean {
+  const originA = tryGetUrlOrigin(urlA);
+  const originB = tryGetUrlOrigin(urlB);
+  if (!originA || !originB) return false;
+  return originA === originB;
 }
 
 export function getAiStatus(): AiRuntimeStatus {
   const dsKey = process.env.DEEPSEEK_API_KEY?.trim() || "";
-  const hasDsKey = Boolean(dsKey && dsKey !== "sk-your-deepseek-api-key");
+  const hasDsKey = Boolean(dsKey && dsKey !== PLACEHOLDER_DEEPSEEK_KEY);
   const deepseekBaseUrl =
     process.env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com";
 
-  const customVisionKey = process.env.VISION_API_KEY?.trim() || "";
-  const visionConfigured = Boolean(customVisionKey || hasDsKey);
+  const rawVisionKey = process.env.VISION_API_KEY?.trim() || "";
+  const customVisionKey =
+    rawVisionKey && rawVisionKey !== PLACEHOLDER_DEEPSEEK_KEY
+      ? rawVisionKey
+      : "";
   const visionBaseUrl =
     process.env.VISION_BASE_URL?.trim() || deepseekBaseUrl;
+  const visionSameOrigin = isSameOriginUrl(visionBaseUrl, deepseekBaseUrl);
+  const visionConfigured = Boolean(
+    customVisionKey || (visionSameOrigin && hasDsKey)
+  );
   const visionModel =
-    process.env.DEEPSEEK_VISION_MODEL?.trim() ||
     process.env.VISION_MODEL?.trim() ||
+    process.env.DEEPSEEK_VISION_MODEL?.trim() ||
     "deepseek-flash";
 
   return {
@@ -50,7 +71,7 @@ function createDeepSeekClient(): OpenAI {
   const status = getAiStatus();
   if (!status.deepseekConfigured) {
     throw new AiConfigError(
-      "未配置 DEEPSEEK_API_KEY。请在项目根目录复制 .env.example 为 .env.local 并填入你的 DeepSeek API Key，然后重启服务。",
+      "未配置 DEEPSEEK_API_KEY。请在左侧『环境与模型设置』中填入你的 DeepSeek API Key，保存后即可立即生效。",
       400
     );
   }
@@ -62,12 +83,32 @@ function createDeepSeekClient(): OpenAI {
 
 function createVisionClient(): { client: OpenAI; model: string } {
   const status = getAiStatus();
-  const customVisionKey = process.env.VISION_API_KEY?.trim() || "";
-  const apiKey = customVisionKey || (status.deepseekConfigured ? process.env.DEEPSEEK_API_KEY!.trim() : "");
+  const rawVisionKey = process.env.VISION_API_KEY?.trim() || "";
+  const customVisionKey =
+    rawVisionKey && rawVisionKey !== PLACEHOLDER_DEEPSEEK_KEY
+      ? rawVisionKey
+      : "";
+  const visionSameOrigin = isSameOriginUrl(
+    status.visionBaseUrl,
+    status.deepseekBaseUrl
+  );
+
+  let apiKey = customVisionKey;
+  if (!apiKey) {
+    if (!visionSameOrigin) {
+      throw new AiConfigError(
+        "检测到 VISION_BASE_URL 与 DEEPSEEK_BASE_URL 不同源，为防止密钥泄露，已禁止回退使用 DEEPSEEK_API_KEY。请在左侧『环境与模型设置』中填写 VISION_API_KEY。",
+        400
+      );
+    }
+    apiKey = status.deepseekConfigured
+      ? process.env.DEEPSEEK_API_KEY!.trim()
+      : "";
+  }
 
   if (!apiKey) {
     throw new AiConfigError(
-      "未配置 DEEPSEEK_API_KEY。填入 DeepSeek API Key 后即可直接通过 deepseek-flash 解析朋友圈与聊天截图（也支持通过 VISION_API_KEY 单独覆盖）。",
+      "未配置 DEEPSEEK_API_KEY。请在左侧『环境与模型设置』中填入你的 DeepSeek API Key，保存后即可立即生效（也支持填写 VISION_API_KEY 单独覆盖）。",
       400
     );
   }

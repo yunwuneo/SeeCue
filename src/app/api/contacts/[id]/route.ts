@@ -9,6 +9,7 @@ import {
   listMemoryFacts,
   listProposals,
   listSimulations,
+  listSocialSnapshots,
   updateContact,
 } from "@/db/repositories";
 import { handleApiError } from "@/lib/http";
@@ -42,6 +43,7 @@ export async function GET(
       facts: listMemoryFacts(id),
       lessons: listEpisodicLessons(id),
       simulations: listSimulations(id, 15),
+      socialSnapshots: listSocialSnapshots(id, 5),
     });
   } catch (err) {
     return handleApiError(err);

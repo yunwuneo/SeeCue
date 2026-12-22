@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
-import { getDatabasePath, getDb } from "@/db";
+import {
+  getActiveDatabasePath,
+  getDatabasePath,
+  getDb,
+  isDatabaseRestartRequired,
+} from "@/db";
 import { getAiStatus } from "@/lib/ai/client";
 
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
@@ -10,7 +16,8 @@ export async function GET() {
     const row = db.prepare("SELECT COUNT(*) as cnt FROM contacts").get() as { cnt: number };
     return NextResponse.json({
       ok: true,
-      dbPath: getDatabasePath(),
+      dbPath: getActiveDatabasePath() ?? getDatabasePath(),
+      dbRestartRequired: isDatabaseRestartRequired(),
       contactsCount: Number(row?.cnt ?? 0),
       ai: getAiStatus(),
     });

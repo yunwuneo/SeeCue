@@ -172,6 +172,23 @@ CREATE TABLE IF NOT EXISTS simulations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_simulations_contact ON simulations(contact_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS social_snapshots (
+  id                  TEXT PRIMARY KEY,
+  contact_id          TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+  platform            TEXT NOT NULL,
+  source_url          TEXT NOT NULL,
+  resolved_url        TEXT NOT NULL,
+  profile_json        TEXT NOT NULL,
+  sections_json       TEXT NOT NULL,
+  summary_json        TEXT,
+  screenshot_asset_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  status              TEXT NOT NULL DEFAULT 'collected',
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_social_snapshots_contact ON social_snapshots(contact_id, created_at DESC);
 `;
 
 export function initSchema(db: DatabaseSync): void {

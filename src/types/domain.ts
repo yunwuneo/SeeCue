@@ -255,3 +255,307 @@ export interface SimulationRecord {
   feedbackNote: string | null;
   createdAt: number;
 }
+
+// ==========================================
+// Social Profile Collection & Quick Build
+// ==========================================
+
+export type SocialPlatform = "douyin" | "xiaohongshu" | "weibo";
+export type SocialSectionKey = "posts" | "recommends" | "likes" | "favorites";
+export const ALL_SOCIAL_SECTION_KEYS: SocialSectionKey[] = [
+  "posts",
+  "recommends",
+  "likes",
+  "favorites",
+];
+export type SocialSourceSection =
+  | "profile"
+  | "posts"
+  | "recommends"
+  | "likes"
+  | "favorites"
+  | "mixed"
+  | "manual";
+export type SocialSectionStatus =
+  | "collected"
+  | "partial"
+  | "private"
+  | "login_required"
+  | "empty"
+  | "unsupported"
+  | "skipped"
+  | "failed";
+
+export interface SocialProfileInfo {
+  nickname?: string;
+  handle?: string;
+  uid?: string;
+  bio?: string;
+  ipLocation?: string;
+  gender?: string;
+  verifiedText?: string;
+  stats: Array<{ label: string; value: string }>;
+  tags: string[];
+}
+
+export interface SocialSectionItem {
+  id: string;
+  title?: string;
+  text: string;
+  publishedAt?: string;
+  likesText?: string;
+  tags: string[];
+  isRepost?: boolean;
+  url?: string;
+}
+
+export interface SocialSectionResult {
+  key: SocialSectionKey;
+  status: SocialSectionStatus;
+  statusMessage?: string;
+  items: SocialSectionItem[];
+}
+
+export interface SocialProfileCollection {
+  platform: SocialPlatform;
+  inputUrl: string;
+  resolvedUrl: string;
+  collectedAt: number;
+  profile: SocialProfileInfo;
+  sections: Record<SocialSectionKey, SocialSectionResult>;
+}
+
+export interface SocialSnapshotSummary {
+  personaCautionNote: string;
+  suggestedIcebreakers: Array<{
+    angle: string;
+    openerIdea: string;
+    whyLowRisk: string;
+  }>;
+  createdTraitIds: string[];
+  builtAt: number;
+  includedSections: SocialSectionKey[];
+  supplementaryNote?: string;
+}
+
+export interface SocialSnapshotRecord {
+  id: string;
+  contactId: string;
+  platform: SocialPlatform;
+  sourceUrl: string;
+  resolvedUrl: string;
+  profile: SocialProfileInfo;
+  sections: Record<SocialSectionKey, SocialSectionResult>;
+  summary: SocialSnapshotSummary | null;
+  status: "collected" | "partial" | "built";
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type SocialCollectPhase =
+  | "launching"
+  | "navigating"
+  | "profile"
+  | "posts"
+  | "recommends"
+  | "likes"
+  | "favorites";
+
+export type SocialCollectJobStatus =
+  | "launching"
+  | "navigating"
+  | "waiting_for_user"
+  | "collecting"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export type SocialCollectWaitReason =
+  | "login"
+  | "captcha"
+  | "single_post"
+  | "unknown";
+
+export interface SocialCollectLogEntry {
+  ts: number;
+  level: "info" | "warn" | "error";
+  text: string;
+}
+
+export interface SocialCollectSectionProgress {
+  status: SocialSectionStatus | "pending" | "collecting";
+  count: number;
+  message?: string;
+}
+
+export interface SocialCollectJobState {
+  jobId: string;
+  contactId: string;
+  contactNickname: string;
+  platform: SocialPlatform;
+  inputUrl: string;
+  resolvedUrl?: string;
+  requestedSections: Record<SocialSectionKey, boolean>;
+  status: SocialCollectJobStatus;
+  phase: SocialCollectPhase;
+  waitReason?: SocialCollectWaitReason;
+  waitMessage?: string;
+  currentUrl?: string;
+  pageHint?: string;
+  sectionProgress: Record<SocialSectionKey, SocialCollectSectionProgress>;
+  logs: SocialCollectLogEntry[];
+  snapshotId?: string;
+  snapshot?: SocialSnapshotRecord;
+  errorCode?: string;
+  errorMessage?: string;
+  startedAt: number;
+  updatedAt: number;
+  finishedAt?: number;
+}
+
+export interface SocialBusyJobSummary {
+  contactId: string;
+  contactNickname: string;
+  platform: SocialPlatform;
+  status: SocialCollectJobStatus;
+  startedAt: number;
+}
+
+export interface SocialBrowserRuntimeStatus {
+  available: boolean;
+  browserName?: string;
+  executablePath?: string;
+  source?: "env" | "chrome" | "edge" | "playwright";
+  dataDir: string;
+  windowOpen: boolean;
+  hint?: string;
+}
+
+export interface TraitEvidenceRef {
+  snapshotId?: string;
+  platform?: SocialPlatform;
+  sourceSection?: SocialSourceSection;
+  assetIds?: string[];
+  sessionId?: string;
+  snippet?: string;
+}
+
+export interface ContactBundle {
+  contact: ContactRecord;
+  traits: ContactTraitRecord[];
+  proposals: ProfileChangeProposalRecord[];
+  sessions: ChatSessionRecord[];
+  facts: MemoryFactRecord[];
+  lessons: EpisodicLessonRecord[];
+  simulations: SimulationRecord[];
+  socialSnapshots: SocialSnapshotRecord[];
+}
+
+// ==========================================
+// Local Environment Settings (.env.local)
+// ==========================================
+
+export interface AiRuntimeStatus {
+  deepseekConfigured: boolean;
+  deepseekBaseUrl: string;
+  chatModel: string;
+  reasonerModel: string;
+  visionConfigured: boolean;
+  visionBaseUrl: string;
+  visionModel: string;
+}
+
+export type EnvSecretKey = "DEEPSEEK_API_KEY" | "VISION_API_KEY";
+
+export type EnvPlainKey =
+  | "DEEPSEEK_BASE_URL"
+  | "DEEPSEEK_CHAT_MODEL"
+  | "DEEPSEEK_REASONER_MODEL"
+  | "DEEPSEEK_VISION_MODEL"
+  | "VISION_BASE_URL"
+  | "VISION_MODEL"
+  | "DATABASE_PATH"
+  | "UPLOAD_DIR"
+  | "SOCIAL_BROWSER_EXECUTABLE_PATH"
+  | "SOCIAL_BROWSER_DATA_DIR";
+
+export type EnvSettingKey = EnvSecretKey | EnvPlainKey;
+
+export type EnvValueSource = "env.local" | "env" | "process" | "default";
+
+export interface EnvSecretFieldState {
+  configured: boolean;
+  maskedValue: string | null;
+  isPlaceholder: boolean;
+  source: EnvValueSource;
+}
+
+export interface EnvPlainFieldState {
+  value: string;
+  effectiveValue: string;
+  defaultValue: string;
+  source: EnvValueSource;
+}
+
+export interface EnvSettingsResponse {
+  targetFile: ".env.local";
+  targetFileExists: boolean;
+  editable: boolean;
+  accessContext: {
+    isLoopbackHost: boolean;
+  };
+  secrets: Record<EnvSecretKey, EnvSecretFieldState>;
+  values: Record<EnvPlainKey, EnvPlainFieldState>;
+  aiStatus: AiRuntimeStatus;
+  browserStatus: SocialBrowserRuntimeStatus;
+  resolvedPaths: {
+    databasePath: string;
+    activeDatabasePath: string | null;
+    uploadDir: string;
+    socialBrowserDataDir: string;
+  };
+  requiresRestart: boolean;
+  restartReasons: string[];
+  requiresBrowserRestart: boolean;
+  browserRestartReasons: string[];
+  warnings: string[];
+  updatedKeys?: EnvSettingKey[];
+}
+
+export type EnvSecretFieldUpdate =
+  | { mode: "keep" }
+  | { mode: "set"; value: string }
+  | { mode: "clear" };
+
+export interface EnvSettingsUpdatePayload {
+  secrets?: Partial<Record<EnvSecretKey, EnvSecretFieldUpdate>>;
+  values?: Partial<Record<EnvPlainKey, string | null>>;
+}
+
+export type EnvConnectionTestErrorCode =
+  | "not_configured"
+  | "blocked_host"
+  | "auth_failed"
+  | "model_not_found"
+  | "timeout"
+  | "redirect_blocked"
+  | "network_error"
+  | "upstream_error";
+
+export interface EnvConnectionTestTargetResult {
+  configured: boolean;
+  ok: boolean;
+  baseUrl: string;
+  model: string;
+  method?: "models" | "chat_completion";
+  latencyMs?: number;
+  modelFoundInList?: boolean | null;
+  errorCode?: EnvConnectionTestErrorCode;
+  message: string;
+  reusedDeepseek?: boolean;
+}
+
+export interface EnvConnectionTestResponse {
+  deepseek?: EnvConnectionTestTargetResult;
+  vision?: EnvConnectionTestTargetResult;
+}

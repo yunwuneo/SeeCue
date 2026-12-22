@@ -2,7 +2,36 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AiConfigError } from "@/lib/ai/client";
 
+export class AppHttpError extends Error {
+  statusCode: number;
+  code?: string;
+  details?: unknown;
+
+  constructor(
+    statusCode: number,
+    message: string,
+    code?: string,
+    details?: unknown
+  ) {
+    super(message);
+    this.name = "AppHttpError";
+    this.statusCode = statusCode;
+    this.code = code;
+    this.details = details;
+  }
+}
+
 export function handleApiError(err: unknown) {
+  if (err instanceof AppHttpError) {
+    return NextResponse.json(
+      {
+        error: err.message,
+        ...(err.code !== undefined ? { code: err.code } : {}),
+        ...(err.details !== undefined ? { details: err.details } : {}),
+      },
+      { status: err.statusCode }
+    );
+  }
   if (err instanceof AiConfigError) {
     return NextResponse.json({ error: err.message }, { status: err.statusCode });
   }

@@ -1,0 +1,614 @@
+import type { Page, Response } from "playwright-core";
+import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
+import type {
+  SocialPlatform,
+  SocialProfileCollection,
+  SocialProfileInfo,
+  SocialSectionItem,
+  SocialSectionKey,
+  SocialSectionStatus,
+} from "@/types/domain";
+import { isAllowedPlatformUrl } from "../url-client";
+import type {
+  SafeJsonListenerEntry,
+  SocialAdapterContext,
+  SocialAdapterStore,
+} from "./types";
+
+const TERMINAL_SECTION_STATUSES = new Set<SocialSectionStatus>([
+  "collected",
+  "private",
+  "unsupported",
+  "empty",
+  "failed",
+]);
+
+export function isTerminalSectionStatus(status: SocialSectionStatus): boolean {
+  return TERMINAL_SECTION_STATUSES.has(status);
+}
+
+export function finalizeCapturedSections(
+  store: SocialAdapterStore,
+  requestedSections: Record<SocialSectionKey, boolean>,
+  onProgress?: SocialAdapterContext["setSectionProgress"]
+): void {
+  for (const key of ALL_SOCIAL_SECTION_KEYS) {
+    if (!requestedSections[key]) continue;
+    const sec = store.sections[key];
+    if (
+      sec.items.length > 0 &&
+      (sec.status === "skipped" || (sec.status as string) === "pending")
+    ) {
+      sec.status = "partial";
+      sec.statusMessage = `当前页已捕获 ${sec.items.length} 条`;
+      onProgress?.(key, {
+        status: "partial",
+        count: sec.items.length,
+        message: sec.statusMessage,
+      });
+    }
+  }
+}
+
+export const DEFAULT_MAX_ITEMS_PER_SECTION = 20;
+export const DEFAULT_MAX_ITEM_TEXT = 240;
+export const DEFAULT_MAX_ITEM_TITLE = 120;
+
+export class CollectAbortedError extends Error {
+  constructor(message = "采集任务已取消") {
+    super(message);
+    this.name = "CollectAbortedError";
+  }
+}
+
+export function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) {
+    throw new CollectAbortedError(
+      typeof signal.reason === "string" ? signal.reason : "采集任务已取消"
+    );
+  }
+}
+
+export function randomBetween(min: number, max: number): number {
+  return Math.floor(min + Math.random() * (max - min + 1));
+}
+
+export function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(new CollectAbortedError());
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new CollectAbortedError());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export function normalizeText(value: unknown, maxLen = DEFAULT_MAX_ITEM_TEXT): string {
+  if (value === null || value === undefined) return "";
+  const text = String(value)
+    .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return "";
+  return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
+}
+
+export function formatCountText(value: unknown): string | undefined {
+  if (value === null || value === undefined || value === "") return undefined;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (value >= 10000) {
+      return `${(value / 10000).toFixed(1).replace(/\.0$/, "")}万`;
+    }
+    return String(Math.floor(value));
+  }
+  const s = normalizeText(value, 30);
+  return s || undefined;
+}
+
+export function formatTimestamp(value: unknown): string | undefined {
+  if (!value) return undefined;
+  let d: Date | null = null;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const ms = value > 1e12 ? value : value * 1000;
+    d = new Date(ms);
+  } else if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^\d{10,13}$/.test(trimmed)) {
+      const n = Number(trimmed);
+      d = new Date(n > 1e12 ? n : n * 1000);
+    } else {
+      const parsed = new Date(trimmed);
+      if (!Number.isNaN(parsed.getTime())) d = parsed;
+      else return normalizeText(trimmed, 30);
+    }
+  }
+  if (!d || Number.isNaN(d.getTime())) return undefined;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function mergeProfileInfo(
+  target: SocialProfileInfo,
+  patch: Partial<SocialProfileInfo>
+): void {
+  if (patch.nickname && !target.nickname) target.nickname = normalizeText(patch.nickname, 80);
+  if (patch.handle && !target.handle) target.handle = normalizeText(patch.handle, 80);
+  if (patch.uid && !target.uid) target.uid = normalizeText(patch.uid, 120);
+  if (patch.bio && (!target.bio || patch.bio.length > target.bio.length)) {
+    target.bio = normalizeText(patch.bio, 500);
+  }
+  if (patch.ipLocation && !target.ipLocation) {
+    target.ipLocation = normalizeText(patch.ipLocation, 60);
+  }
+  if (patch.gender && !target.gender) target.gender = normalizeText(patch.gender, 20);
+  if (patch.verifiedText && !target.verifiedText) {
+    target.verifiedText = normalizeText(patch.verifiedText, 120);
+  }
+  if (patch.stats && patch.stats.length > 0) {
+    const existing = new Map(target.stats.map((s) => [s.label, s.value]));
+    for (const st of patch.stats) {
+      const label = normalizeText(st.label, 30);
+      const value = normalizeText(st.value, 30);
+      if (label && value && !existing.has(label)) {
+        existing.set(label, value);
+      }
+    }
+    target.stats = Array.from(existing.entries())
+      .slice(0, 10)
+      .map(([label, value]) => ({ label, value }));
+  }
+  if (patch.tags && patch.tags.length > 0) {
+    const seen = new Set(target.tags);
+    for (const raw of patch.tags) {
+      const tag = normalizeText(raw, 40);
+      if (tag && !seen.has(tag)) {
+        seen.add(tag);
+        target.tags.push(tag);
+      }
+    }
+    target.tags = target.tags.slice(0, 15);
+  }
+}
+
+export function dedupeAndTrimItems(
+  items: SocialSectionItem[],
+  maxItems = DEFAULT_MAX_ITEMS_PER_SECTION,
+  maxTextLen = DEFAULT_MAX_ITEM_TEXT,
+  maxTitleLen = DEFAULT_MAX_ITEM_TITLE,
+  platform?: SocialPlatform
+): SocialSectionItem[] {
+  const seenIds = new Set<string>();
+  const seenText = new Set<string>();
+  const out: SocialSectionItem[] = [];
+
+  for (const item of items) {
+    const text = normalizeText(item.text, maxTextLen);
+    const title = item.title ? normalizeText(item.title, maxTitleLen) : undefined;
+    if (!text && !title) continue;
+
+    const id = item.id ? normalizeText(item.id, 80) : "";
+    const textKey = `${title || ""}|${text}`.slice(0, 100);
+    if (id && seenIds.has(id)) continue;
+    if (!id && seenText.has(textKey)) continue;
+    if (id) seenIds.add(id);
+    seenText.add(textKey);
+
+    const safeUrl =
+      item.url && isAllowedPlatformUrl(item.url, platform)
+        ? item.url.slice(0, 400)
+        : undefined;
+
+    out.push({
+      id: id || `dom_${out.length + 1}_${Math.abs(hashText(textKey)).toString(36)}`,
+      ...(title ? { title } : {}),
+      text,
+      ...(item.publishedAt ? { publishedAt: normalizeText(item.publishedAt, 40) } : {}),
+      ...(item.likesText ? { likesText: normalizeText(item.likesText, 30) } : {}),
+      tags: Array.from(
+        new Set((item.tags || []).map((t) => normalizeText(t, 30)).filter(Boolean))
+      ).slice(0, 8),
+      ...(item.isRepost ? { isRepost: true } : {}),
+      ...(safeUrl ? { url: safeUrl } : {}),
+    });
+
+    if (out.length >= maxItems) break;
+  }
+
+  return out;
+}
+
+function hashText(str: string): number {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
+  }
+  return h;
+}
+
+export function appendSectionItems(
+  ctx: SocialAdapterContext,
+  key: SocialSectionKey,
+  incoming: SocialSectionItem[]
+): number {
+  const section = ctx.store.sections[key];
+  const prevLen = section.items.length;
+  section.items = dedupeAndTrimItems(
+    [...section.items, ...incoming],
+    DEFAULT_MAX_ITEMS_PER_SECTION,
+    DEFAULT_MAX_ITEM_TEXT,
+    DEFAULT_MAX_ITEM_TITLE,
+    ctx.platform
+  );
+  if (section.items.length > prevLen) {
+    ctx.store.lastSignalAt[key] = Date.now();
+  }
+  return section.items.length - prevLen;
+}
+
+export function setSectionStatus(
+  ctx: SocialAdapterContext,
+  key: SocialSectionKey,
+  status: SocialSectionStatus,
+  message?: string
+): void {
+  const section = ctx.store.sections[key];
+  section.status = status;
+  section.statusMessage = message;
+  ctx.setSectionProgress(key, {
+    status,
+    count: section.items.length,
+    ...(message ? { message } : {}),
+  });
+}
+
+/**
+ * Registers passive JSON response listeners on a Playwright Page.
+ * Must be called BEFORE page.goto().
+ */
+export function registerSafeJsonListeners(
+  page: Page,
+  signal: AbortSignal,
+  entries: SafeJsonListenerEntry[],
+  onLog?: (level: "info" | "warn" | "error", text: string) => void
+): () => void {
+  const handler = async (response: Response) => {
+    if (signal.aborted) return;
+    try {
+      if (!response.ok()) return;
+      const contentType = response.headers()["content-type"] || "";
+      if (!contentType.toLowerCase().includes("json")) return;
+      const url = response.url();
+      const matched = entries.filter((e) => e.match(url));
+      if (matched.length === 0) return;
+
+      let data: unknown;
+      try {
+        data = await response.json();
+      } catch {
+        return;
+      }
+      if (signal.aborted) return;
+
+      for (const entry of matched) {
+        try {
+          entry.onJson(url, data);
+        } catch (err) {
+          onLog?.(
+            "warn",
+            `解析响应数据时跳过异常片段: ${err instanceof Error ? err.message : "unknown"}`
+          );
+        }
+      }
+    } catch {
+      // Ignore closed page/response errors during navigation or teardown
+    }
+  };
+
+  page.on("response", handler);
+  return () => {
+    page.off("response", handler);
+  };
+}
+
+/**
+ * Natural smooth scrolling helper (up to 3 rounds, 900-1400ms random pause).
+ * Stops early when no new items are discovered.
+ */
+export async function smoothScrollCollect(
+  page: Page,
+  signal: AbortSignal,
+  getCount: () => number,
+  options?: { maxRounds?: number; scrollStep?: number }
+): Promise<void> {
+  const maxRounds = options?.maxRounds ?? 3;
+  const scrollStep = options?.scrollStep ?? 780;
+
+  let prevCount = getCount();
+  for (let round = 0; round < maxRounds; round++) {
+    throwIfAborted(signal);
+    if (prevCount >= DEFAULT_MAX_ITEMS_PER_SECTION) break;
+
+    try {
+      await page.evaluate((step) => {
+        window.scrollBy({ top: step, behavior: "smooth" });
+      }, scrollStep);
+    } catch {
+      break;
+    }
+
+    await sleepAbortable(randomBetween(900, 1400), signal);
+
+    const nextCount = getCount();
+    if (nextCount <= prevCount && round >= 1) {
+      // No new items after a retry scroll; stop early
+      break;
+    }
+    prevCount = nextCount;
+  }
+
+  // Return gently toward top so tab bar stays easy to interact with
+  try {
+    await page.evaluate(() => {
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+export interface CommonPageSignals {
+  url: string;
+  title: string;
+  bodyTextSample: string;
+  hasCaptcha: boolean;
+  hasLoginWall: boolean;
+  isNotFound: boolean;
+  hint?: string;
+}
+
+export async function detectCommonPageSignals(page: Page): Promise<CommonPageSignals> {
+  const url = page.url();
+  let title = "";
+  let bodyTextSample = "";
+
+  try {
+    const snap = await page.evaluate(() => {
+      const txt = (document.body?.innerText || "").slice(0, 2500);
+      return {
+        title: document.title || "",
+        txt,
+      };
+    });
+    title = snap.title;
+    bodyTextSample = snap.txt;
+  } catch {
+    return {
+      url,
+      title,
+      bodyTextSample,
+      hasCaptcha: false,
+      hasLoginWall: false,
+      isNotFound: false,
+    };
+  }
+
+  const combined = `${title}\n${bodyTextSample}`;
+
+  const hasCaptcha =
+    /验证码|安全验证|人机验证|拖动滑块|完成拼图|请点击下图|旋转图片|环境异常|访问频次过高/.test(
+      combined
+    ) || /captcha|verifycenter|sec\.douyin|baxia/i.test(url);
+
+  const hasLoginWall =
+    /扫码登录|请先登录|登录后查看更多|立即登录|手机验证码登录|使用.*扫码|账号登录/.test(
+      combined
+    ) || /passport\.weibo\.com|login\.sina\.com\.cn|\/login\b/i.test(url);
+
+  const isNotFound =
+    /用户不存在|账号已注销|该账号已封禁|抱歉，您访问的页面不存在|页面不存在|内容不存在|已删除|找不到该用户/.test(
+      combined
+    );
+
+  let hint: string | undefined;
+  if (hasCaptcha) hint = "检测到安全验证或验证码，请在弹出的浏览器窗口手动完成";
+  else if (isNotFound) hint = "页面提示该账号不存在或已注销";
+  else if (hasLoginWall) hint = "页面需要登录才能查看完整内容";
+
+  return {
+    url,
+    title,
+    bodyTextSample,
+    hasCaptcha,
+    hasLoginWall,
+    isNotFound,
+    hint,
+  };
+}
+
+export async function extractGenericDomCards(
+  page: Page,
+  selectors: string[],
+  idPrefix: string,
+  maxItems = DEFAULT_MAX_ITEMS_PER_SECTION,
+  platform?: SocialPlatform
+): Promise<SocialSectionItem[]> {
+  try {
+    const rawItems = await page.evaluate(
+      ({ sels, limit }) => {
+        const results: Array<{ text: string; url?: string }> = [];
+        const seen = new Set<string>();
+        for (const sel of sels) {
+          const nodes = Array.from(document.querySelectorAll(sel));
+          if (nodes.length === 0) continue;
+          for (const node of nodes) {
+            const text = (node.textContent || "").replace(/\s+/g, " ").trim();
+            if (text.length < 4) continue;
+            const key = text.slice(0, 80);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const anchor =
+              node.tagName.toLowerCase() === "a"
+                ? (node as HTMLAnchorElement)
+                : node.querySelector("a[href]") as HTMLAnchorElement | null;
+            results.push({
+              text: text.slice(0, 300),
+              url: anchor?.href || undefined,
+            });
+            if (results.length >= limit) return results;
+          }
+          if (results.length > 0) return results;
+        }
+        return results;
+      },
+      { sels: selectors, limit: maxItems }
+    );
+
+    return dedupeAndTrimItems(
+      rawItems.map((r, idx) => ({
+        id: `${idPrefix}_${idx + 1}_${Math.abs(hashText(r.text)).toString(36)}`,
+        text: r.text,
+        tags: [],
+        ...(r.url ? { url: r.url } : {}),
+      })),
+      maxItems,
+      DEFAULT_MAX_ITEM_TEXT,
+      DEFAULT_MAX_ITEM_TITLE,
+      platform
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function clickSemanticTab(
+  page: Page,
+  patterns: RegExp[]
+): Promise<"clicked" | "not_found"> {
+  try {
+    const clicked = await page.evaluate((patternSources) => {
+      const regexes = patternSources.map((p) => new RegExp(p));
+      const candidates = Array.from(
+        document.querySelectorAll(
+          '[role="tab"], [class*="tab-item"], [class*="tabItem"], [class*="Tab"], nav a, header a, button, a'
+        )
+      );
+      for (const el of candidates) {
+        const htmlEl = el as HTMLElement;
+        const rect = htmlEl.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        // Skip very large container elements
+        if (rect.width > 360 || rect.height > 120) continue;
+        const text = (htmlEl.innerText || htmlEl.textContent || "")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!text || text.length > 24) continue;
+        if (regexes.some((re) => re.test(text))) {
+          htmlEl.click();
+          return true;
+        }
+      }
+      return false;
+    }, patterns.map((r) => r.source));
+    return clicked ? "clicked" : "not_found";
+  } catch {
+    return "not_found";
+  }
+}
+
+export async function hasSemanticTab(
+  page: Page,
+  patterns: RegExp[]
+): Promise<boolean> {
+  try {
+    return await page.evaluate((patternSources) => {
+      const regexes = patternSources.map((p) => new RegExp(p));
+      const candidates = Array.from(
+        document.querySelectorAll(
+          '[role="tab"], [class*="tab-item"], [class*="tabItem"], [class*="Tab"], nav a, button, span, div'
+        )
+      );
+      for (const el of candidates) {
+        const htmlEl = el as HTMLElement;
+        const rect = htmlEl.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (rect.width > 300 || rect.height > 100) continue;
+        const text = (htmlEl.innerText || htmlEl.textContent || "")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!text || text.length > 20) continue;
+        if (regexes.some((re) => re.test(text))) {
+          return true;
+        }
+      }
+      return false;
+    }, patterns.map((r) => r.source));
+  } catch {
+    return false;
+  }
+}
+
+export function buildCollectionFromStore(
+  ctx: SocialAdapterContext
+): SocialProfileCollection {
+  return {
+    platform: ctx.platform,
+    inputUrl: ctx.inputUrl,
+    resolvedUrl: ctx.resolvedUrl,
+    collectedAt: Date.now(),
+    profile: {
+      ...ctx.store.profile,
+      stats: [...ctx.store.profile.stats],
+      tags: [...ctx.store.profile.tags],
+    },
+    sections: {
+      posts: {
+        ...ctx.store.sections.posts,
+        items: dedupeAndTrimItems(
+          ctx.store.sections.posts.items,
+          DEFAULT_MAX_ITEMS_PER_SECTION,
+          DEFAULT_MAX_ITEM_TEXT,
+          DEFAULT_MAX_ITEM_TITLE,
+          ctx.platform
+        ),
+      },
+      recommends: {
+        ...ctx.store.sections.recommends,
+        items: dedupeAndTrimItems(
+          ctx.store.sections.recommends.items,
+          DEFAULT_MAX_ITEMS_PER_SECTION,
+          DEFAULT_MAX_ITEM_TEXT,
+          DEFAULT_MAX_ITEM_TITLE,
+          ctx.platform
+        ),
+      },
+      likes: {
+        ...ctx.store.sections.likes,
+        items: dedupeAndTrimItems(
+          ctx.store.sections.likes.items,
+          DEFAULT_MAX_ITEMS_PER_SECTION,
+          DEFAULT_MAX_ITEM_TEXT,
+          DEFAULT_MAX_ITEM_TITLE,
+          ctx.platform
+        ),
+      },
+      favorites: {
+        ...ctx.store.sections.favorites,
+        items: dedupeAndTrimItems(
+          ctx.store.sections.favorites.items,
+          DEFAULT_MAX_ITEMS_PER_SECTION,
+          DEFAULT_MAX_ITEM_TEXT,
+          DEFAULT_MAX_ITEM_TITLE,
+          ctx.platform
+        ),
+      },
+    },
+  };
+}
