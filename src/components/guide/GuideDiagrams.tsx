@@ -277,10 +277,10 @@ function MemoryLoopDiagram() {
 function PrivacyBoundaryDiagram() {
   return (
     <svg
-      viewBox="0 0 640 212"
+      viewBox="0 0 640 250"
       className="block h-auto w-full"
       role="img"
-      aria-label="本地数据与联网隐私边界图：左侧你的电脑本地默认离线保存档案库、图片目录和密钥配置；右侧是你配置的 AI 服务，仅在主动点击时直连发送当前内容，无云端账号与第三方中转"
+      aria-label="本地数据与联网隐私边界图：左侧你的设备本地默认离线保存 AI 钥匙配置、本地档案库和本地图片目录；右侧上方是你配置的 AI 服务，仅在主动点击时直连发送当前内容；右侧下方是手动导出的 .newmeet 数据包，仅在手动导出时离开设备且不含 AI 钥匙"
     >
       <defs>
         <marker
@@ -305,50 +305,81 @@ function PrivacyBoundaryDiagram() {
         >
           <path d="M1 1.5L6.5 4L1 6.5" fill="none" stroke="var(--nm-accent)" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
         </marker>
+        <marker
+          id="nm-pb-arrow-export"
+          viewBox="0 0 8 8"
+          refX="6.5"
+          refY="4"
+          markerWidth="5.5"
+          markerHeight="5.5"
+          orient="auto"
+        >
+          <path d="M1 1.5L6.5 4L1 6.5" fill="none" stroke="var(--nm-fg-subtle)" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+        </marker>
       </defs>
 
-      {/* Left container: Local computer */}
-      <rect x="20" y="20" width="236" height="172" rx="10" fill="var(--nm-surface)" stroke="var(--nm-line-strong)" strokeWidth="1" />
-      <text x="36" y="44" fontSize="12.5" fontWeight="600" fill="var(--nm-fg)">你的电脑本地</text>
-      <text x="36" y="60" fontSize="10" fill="var(--nm-success-fg)">默认离线保存</text>
+      {/* Left container: Local device */}
+      <rect x="20" y="20" width="236" height="194" rx="10" fill="var(--nm-surface)" stroke="var(--nm-line-strong)" strokeWidth="1" />
+      <text x="36" y="45" fontSize="12.5" fontWeight="600" fill="var(--nm-fg)">你的设备本地</text>
+      <text x="36" y="61" fontSize="10" fill="var(--nm-success-fg)">电脑 / 手机均默认离线</text>
 
-      <rect x="36" y="74" width="204" height="30" rx="6" fill="var(--nm-surface-2)" stroke="var(--nm-line)" strokeWidth="1" />
-      <text x="138" y="93" textAnchor="middle" fontSize="11" fill="var(--nm-fg-secondary)">本地档案库</text>
+      <rect x="36" y="76" width="204" height="32" rx="6" fill="var(--nm-surface-2)" stroke="var(--nm-line)" strokeWidth="1" />
+      <text x="138" y="96" textAnchor="middle" fontSize="11" fill="var(--nm-fg-secondary)">本机 AI 钥匙配置</text>
 
-      <rect x="36" y="112" width="204" height="30" rx="6" fill="var(--nm-surface-2)" stroke="var(--nm-line)" strokeWidth="1" />
-      <text x="138" y="131" textAnchor="middle" fontSize="11" fill="var(--nm-fg-secondary)">本地图片目录</text>
+      <rect x="36" y="118" width="204" height="32" rx="6" fill="var(--nm-surface-2)" stroke="var(--nm-line)" strokeWidth="1" />
+      <text x="138" y="138" textAnchor="middle" fontSize="11" fill="var(--nm-fg-secondary)">本地档案库</text>
 
-      <rect x="36" y="150" width="204" height="30" rx="6" fill="var(--nm-surface-2)" stroke="var(--nm-line)" strokeWidth="1" />
-      <text x="138" y="169" textAnchor="middle" fontSize="11" fill="var(--nm-fg-secondary)">本机密钥配置</text>
+      <rect x="36" y="160" width="204" height="32" rx="6" fill="var(--nm-surface-2)" stroke="var(--nm-line)" strokeWidth="1" />
+      <text x="138" y="180" textAnchor="middle" fontSize="11" fill="var(--nm-fg-secondary)">本地图片目录</text>
 
       {/* Center boundary */}
-      <line x1="330" y1="18" x2="330" y2="194" stroke="var(--nm-line-strong)" strokeWidth="1.1" strokeDasharray="4 4" />
-      <rect x="276" y="20" width="108" height="20" rx="10" fill="var(--nm-canvas)" stroke="var(--nm-line)" strokeWidth="1" />
-      <text x="330" y="33.5" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">本地 / 联网边界</text>
+      <line x1="330" y1="14" x2="330" y2="224" stroke="var(--nm-line-strong)" strokeWidth="1.1" strokeDasharray="4 4" />
+      <rect x="274" y="14" width="112" height="20" rx="10" fill="var(--nm-canvas)" stroke="var(--nm-line)" strokeWidth="1" />
+      <text x="330" y="27.5" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">本地 / 外部边界</text>
 
-      {/* Single thin double-arrow */}
+      {/* Top arrow: On-demand AI request */}
       <line
         x1="262"
-        y1="108"
+        y1="72"
         x2="398"
-        y2="108"
+        y2="72"
         stroke="var(--nm-accent)"
         strokeWidth="1.2"
         markerStart="url(#nm-pb-arrow-l)"
         markerEnd="url(#nm-pb-arrow-r)"
       />
-      <rect x="266" y="118" width="128" height="34" rx="6" fill="var(--nm-canvas)" stroke="var(--nm-line)" strokeWidth="1" />
-      <text x="330" y="132" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">仅主动点击时</text>
-      <text x="330" y="146" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">发送当前内容</text>
+      <rect x="268" y="82" width="124" height="34" rx="6" fill="var(--nm-canvas)" stroke="var(--nm-line)" strokeWidth="1" />
+      <text x="330" y="96" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">仅主动点击时</text>
+      <text x="330" y="110" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">发送当前内容</text>
 
-      {/* Right container: AI service */}
-      <rect x="404" y="54" width="216" height="104" rx="10" fill="var(--nm-info-bg)" stroke="var(--nm-info-border)" strokeWidth="1" />
-      <text x="512" y="92" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="var(--nm-info-fg)">你配置的 AI 服务</text>
-      <text x="512" y="114" textAnchor="middle" fontSize="11" fill="var(--nm-fg-muted)">仅按需直连</text>
-      <text x="512" y="134" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">本应用不留存云端副本</text>
+      {/* Right top container: AI service */}
+      <rect x="404" y="42" width="216" height="84" rx="10" fill="var(--nm-info-bg)" stroke="var(--nm-info-border)" strokeWidth="1" />
+      <text x="512" y="69" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="var(--nm-info-fg)">你配置的 AI 服务</text>
+      <text x="512" y="89" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">仅按需直连</text>
+      <text x="512" y="107" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">本应用不留存云端副本</text>
+
+      {/* Bottom arrow: Manual export */}
+      <line
+        x1="262"
+        y1="166"
+        x2="398"
+        y2="166"
+        stroke="var(--nm-fg-subtle)"
+        strokeWidth="1.15"
+        strokeDasharray="3 3"
+        markerEnd="url(#nm-pb-arrow-export)"
+      />
+      <rect x="284" y="176" width="92" height="20" rx="10" fill="var(--nm-canvas)" stroke="var(--nm-line)" strokeWidth="1" />
+      <text x="330" y="189.5" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">仅手动导出</text>
+
+      {/* Right bottom container: Export package */}
+      <rect x="404" y="142" width="216" height="72" rx="10" fill="var(--nm-surface-2)" stroke="var(--nm-line-strong)" strokeWidth="1" />
+      <text x="512" y="165" textAnchor="middle" fontSize="12" fontWeight="600" fill="var(--nm-fg)">导出数据包（.newmeet）</text>
+      <text x="512" y="184" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">仅手动导出离开设备</text>
+      <text x="512" y="200" textAnchor="middle" fontSize="10.5" fill="var(--nm-success-fg)">不含 AI 钥匙</text>
 
       {/* Bottom right note */}
-      <text x="618" y="186" textAnchor="end" fontSize="10.5" fill="var(--nm-fg-muted)">
+      <text x="618" y="236" textAnchor="end" fontSize="10.5" fill="var(--nm-fg-muted)">
         无云端账号 · 无第三方中转
       </text>
     </svg>

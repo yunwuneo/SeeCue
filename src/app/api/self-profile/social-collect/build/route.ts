@@ -38,12 +38,12 @@ export async function POST(request: Request) {
     const body = await request.json();
     const parsed = BuildSelfSocialSchema.parse(body);
 
-    const snapshot = getSelfSocialSnapshotById(parsed.snapshotId, "default");
+    const snapshot = await getSelfSocialSnapshotById(parsed.snapshotId, "default");
     if (!snapshot) {
       throw new AppHttpError(404, "本人社媒采集快照不存在", "snapshot_not_found");
     }
 
-    const currentProfile = getSelfProfile("default");
+    const currentProfile = await getSelfProfile("default");
     const excludedItemIds = new Set(parsed.excludedItemIds || []);
 
     const includeFlags: Record<SocialSectionKey, boolean> = {
@@ -145,7 +145,7 @@ export async function POST(request: Request) {
     };
 
     const updatedSnapshot =
-      updateSelfSocialSnapshotSummary(snapshot.id, nextSummary, "built") ||
+      (await updateSelfSocialSnapshotSummary(snapshot.id, nextSummary, "built")) ||
       snapshot;
 
     return NextResponse.json({

@@ -1,0 +1,1202 @@
+package com.newmeet.socialcollector
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.ActivityResult
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.tauri.annotation.ActivityCallback
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import org.json.JSONObject
+import java.util.Locale
+import java.util.UUID
+
+@InvokeArg
+class StartSessionArgs {
+    lateinit var jobId: String
+    lateinit var platform: String
+    lateinit var url: String
+    var allowedHosts: List<String> = emptyList()
+    var debugVisible: Boolean = false
+}
+
+@InvokeArg
+class OpenVisibleArgs {
+    lateinit var jobId: String
+    var title: String? = null
+}
+
+@InvokeArg
+class JobIdArgs {
+    lateinit var jobId: String
+}
+
+@InvokeArg
+class GetCookiesArgs {
+    lateinit var url: String
+}
+
+@InvokeArg
+class ClearSessionArgs {
+    var platform: String? = null
+}
+
+@InvokeArg
+class SaveBackupFileArgs {
+    lateinit var filename: String
+    lateinit var dataBase64: String
+    var mimeType: String? = null
+}
+
+private data class ActiveSession(
+    val jobId: String,
+    val platform: String,
+    val nonce: String,
+    val allowedHosts: List<String>,
+    val windowVisible: Boolean = false
+)
+
+@TauriPlugin
+class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var tauriWebView: WebView? = null
+    private var collectorWebView: WebView? = null
+    private var offscreenContainer: FrameLayout? = null
+    private var modalOverlay: LinearLayout? = null
+    private var modalBody: FrameLayout? = null
+    private var modalTitleView: TextView? = null
+    private var documentStartHandler: ScriptHandler? = null
+
+    @Volatile
+    private var activeSession: ActiveSession? = null
+
+    private val pendingBackupLock = Any()
+    @Volatile
+    private var pendingBackupBytes: ByteArray? = null
+
+    private var backCallback: OnBackPressedCallback? = null
+
+    companion object {
+        private val CANONICAL_PLATFORM_HOSTS: Map<String, List<String>> = mapOf(
+            "douyin" to listOf("douyin.com", "iesdouyin.com", "v.douyin.com"),
+            "xiaohongshu" to listOf("xiaohongshu.com", "xhslink.com"),
+            "weibo" to listOf(
+                "weibo.com",
+                "weibo.cn",
+                "m.weibo.cn",
+                "passport.weibo.com",
+                "login.sina.com.cn",
+                "passport.sina.com.cn",
+                "t.cn"
+            )
+        )
+
+        private val ALL_CANONICAL_COOKIE_HOSTS: List<String> =
+            CANONICAL_PLATFORM_HOSTS.values.flatten().distinct() +
+                listOf(
+                    "douyinpic.com",
+                    "douyinvod.com",
+                    "douyincdn.com",
+                    "byteimg.com",
+                    "pstatp.com",
+                    "snssdk.com",
+                    "amemv.com",
+                    "toutiaoimg.com",
+                    "toutiaovod.com",
+                    "ibytedtos.com",
+                    "bytecdn.cn",
+                    "zjcdn.com",
+                    "bytevcloudapi.com",
+                    "ixigua.com",
+                    "volccdn.com",
+                    "xhscdn.com",
+                    "sinaimg.cn",
+                    "weibocdn.com",
+                    "miaopai.com"
+                )
+    }
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        tauriWebView = webView
+        mainHandler.post { installBackHandler() }
+    }
+
+    override fun onDestroy(activity: AppCompatActivity) {
+        mainHandler.removeCallbacksAndMessages(null)
+        synchronized(pendingBackupLock) {
+            pendingBackupBytes = null
+        }
+        val teardown = Runnable {
+            backCallback?.remove()
+            backCallback = null
+            tauriWebView = null
+            destroyCollectorWebViewLocked()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            teardown.run()
+        } else {
+            activity.runOnUiThread(teardown)
+        }
+        super.onDestroy(activity)
+    }
+
+    private fun installBackHandler() {
+        val componentActivity = activity as? ComponentActivity ?: return
+        if (backCallback != null) return
+
+        val callback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val session = activeSession
+                if (session != null && session.windowVisible) {
+                    hideVisibleInternal()
+                    emitModalAction(session.jobId, "closed")
+                    return
+                }
+                val mainWv = tauriWebView
+                if (mainWv != null) {
+                    mainWv.evaluateJavascript(
+                        "(function(){try{return !!(window.__newMeetHandleBack && window.__newMeetHandleBack());}catch(e){return false;}})()"
+                    ) { result ->
+                        if (result != "true" && !componentActivity.isFinishing && !componentActivity.isDestroyed) {
+                            isEnabled = false
+                            componentActivity.onBackPressedDispatcher.onBackPressed()
+                            isEnabled = true
+                        }
+                    }
+                } else if (!componentActivity.isFinishing && !componentActivity.isDestroyed) {
+                    isEnabled = false
+                    componentActivity.onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            }
+        }
+        componentActivity.onBackPressedDispatcher.addCallback(componentActivity, callback)
+        backCallback = callback
+    }
+
+    @Command
+    fun getStatus(invoke: Invoke) {
+        mainHandler.post {
+            try {
+                val pkg = try {
+                    WebViewCompat.getCurrentWebViewPackage(activity)
+                } catch (_: Throwable) {
+                    null
+                }
+                val res = JSObject()
+                res.put("available", true)
+                res.put("webviewVersion", pkg?.versionName)
+                res.put("browserRunning", collectorWebView != null)
+                res.put("windowVisible", activeSession?.windowVisible == true)
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                invoke.reject(ex.message ?: "getStatus failed")
+            }
+        }
+    }
+
+    @Command
+    fun startSession(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(StartSessionArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid startSession args: ${ex.message}")
+            return
+        }
+
+        mainHandler.post {
+            try {
+                val platform = args.platform.trim().lowercase(Locale.ROOT)
+                val allowed = CANONICAL_PLATFORM_HOSTS[platform]
+                if (allowed == null) {
+                    invoke.reject("Unsupported collector platform: $platform")
+                    return@post
+                }
+
+                if (!isAllowedUrl(args.url, platform, allowed)) {
+                    invoke.reject("Blocked non-allowlisted start URL")
+                    return@post
+                }
+
+                // Tear down any previous session cleanly
+                destroyCollectorWebViewLocked()
+
+                val session = ActiveSession(
+                    jobId = args.jobId,
+                    platform = platform,
+                    nonce = UUID.randomUUID().toString().replace("-", ""),
+                    allowedHosts = allowed,
+                    windowVisible = false
+                )
+                activeSession = session
+
+                val wv = createCollectorWebViewLocked(session)
+                collectorWebView = wv
+
+                val root = activity.findViewById<FrameLayout>(android.R.id.content)
+                    ?: throw IllegalStateException("Activity content root not found")
+
+                val container = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    alpha = 0f
+                    translationX = 10000f
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    isClickable = false
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
+                container.addView(
+                    wv,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                root.addView(container)
+                offscreenContainer = container
+
+                if (args.debugVisible) {
+                    openVisibleInternal(defaultTitleForPlatform(platform))
+                }
+
+                wv.loadUrl(args.url)
+
+                val res = JSObject()
+                res.put("ok", true)
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                destroyCollectorWebViewLocked()
+                invoke.reject(ex.message ?: "startSession failed")
+            }
+        }
+    }
+
+    @Command
+    fun openVisible(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(OpenVisibleArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid openVisible args: ${ex.message}")
+            return
+        }
+        mainHandler.post {
+            try {
+                val session = activeSession
+                if (collectorWebView == null || session == null || session.jobId != args.jobId) {
+                    invoke.reject("No active collector session for job ${args.jobId}")
+                    return@post
+                }
+                val title = args.title?.takeIf { it.isNotBlank() }
+                    ?: defaultTitleForPlatform(session.platform)
+                openVisibleInternal(title)
+                val res = JSObject()
+                res.put("ok", true)
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                invoke.reject(ex.message ?: "openVisible failed")
+            }
+        }
+    }
+
+    @Command
+    fun hideVisible(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(JobIdArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid hideVisible args: ${ex.message}")
+            return
+        }
+        mainHandler.post {
+            try {
+                if (activeSession?.jobId == args.jobId) {
+                    hideVisibleInternal()
+                }
+                val res = JSObject()
+                res.put("ok", true)
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                invoke.reject(ex.message ?: "hideVisible failed")
+            }
+        }
+    }
+
+    @Command
+    fun triggerCapture(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(JobIdArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid triggerCapture args: ${ex.message}")
+            return
+        }
+        mainHandler.post {
+            try {
+                val wv = collectorWebView
+                val session = activeSession
+                if (wv == null || session == null || session.jobId != args.jobId) {
+                    invoke.reject("No active collector session for job ${args.jobId}")
+                    return@post
+                }
+                // Re-inject passive hook safely & capture SSR/DOM snapshot
+                wv.evaluateJavascript(buildCaptureScript(session.nonce, session.platform), null)
+                val res = JSObject()
+                res.put("ok", true)
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                invoke.reject(ex.message ?: "triggerCapture failed")
+            }
+        }
+    }
+
+    @Command
+    fun getCookies(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(GetCookiesArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid getCookies args: ${ex.message}")
+            return
+        }
+        try {
+            if (!isAllowedUrl(args.url, "douyin", ALL_CANONICAL_COOKIE_HOSTS)) {
+                invoke.reject("Blocked getCookies for non-allowlisted or non-HTTPS URL")
+                return
+            }
+            val cookieStr = CookieManager.getInstance().getCookie(args.url) ?: ""
+            val res = JSObject()
+            res.put("cookies", cookieStr)
+            invoke.resolve(res)
+        } catch (ex: Exception) {
+            invoke.reject(ex.message ?: "getCookies failed")
+        }
+    }
+
+    @Command
+    fun stopSession(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(JobIdArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid stopSession args: ${ex.message}")
+            return
+        }
+        mainHandler.post {
+            try {
+                val current = activeSession
+                if (current == null || current.jobId == args.jobId || args.jobId == "*") {
+                    destroyCollectorWebViewLocked()
+                }
+                val res = JSObject()
+                res.put("ok", true)
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                invoke.reject(ex.message ?: "stopSession failed")
+            }
+        }
+    }
+
+    @Command
+    fun saveBackupFile(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(SaveBackupFileArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid saveBackupFile args: ${ex.message}")
+            return
+        }
+
+        val safeFilename = args.filename
+            .replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f\\x7f]"), "_")
+            .trim()
+            .ifEmpty { "newmeet-backup.newmeet" }
+
+        val decodedBytes = try {
+            Base64.decode(args.dataBase64, Base64.DEFAULT)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid base64 backup data: ${ex.message}")
+            return
+        }
+
+        synchronized(pendingBackupLock) {
+            if (pendingBackupBytes != null) {
+                invoke.reject("Another backup save dialog is already open")
+                return
+            }
+            pendingBackupBytes = decodedBytes
+        }
+
+        try {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = args.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+                putExtra(Intent.EXTRA_TITLE, safeFilename)
+            }
+            startActivityForResult(invoke, intent, "onSaveBackupResult")
+        } catch (ex: Exception) {
+            synchronized(pendingBackupLock) {
+                pendingBackupBytes = null
+            }
+            invoke.reject("Failed to open save dialog: ${ex.message}")
+        }
+    }
+
+    @ActivityCallback
+    private fun onSaveBackupResult(invoke: Invoke, result: ActivityResult) {
+        val bytes = synchronized(pendingBackupLock) {
+            val b = pendingBackupBytes
+            pendingBackupBytes = null
+            b
+        }
+
+        if (result.resultCode == Activity.RESULT_CANCELED) {
+            val res = JSObject()
+            res.put("saved", false)
+            res.put("cancelled", true)
+            invoke.resolve(res)
+            return
+        }
+
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null || bytes == null) {
+            invoke.reject("Backup save failed or was interrupted")
+            return
+        }
+
+        try {
+            val out = activity.contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Cannot open output stream for selected file")
+            out.use { stream ->
+                stream.write(bytes)
+                stream.flush()
+            }
+            val res = JSObject()
+            res.put("saved", true)
+            res.put("cancelled", false)
+            invoke.resolve(res)
+        } catch (ex: Exception) {
+            invoke.reject("Failed to write backup file: ${ex.message}")
+        }
+    }
+
+    @Command
+    fun clearSession(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(ClearSessionArgs::class.java)
+        } catch (_: Exception) {
+            ClearSessionArgs()
+        }
+        mainHandler.post {
+            try {
+                val cm = CookieManager.getInstance()
+                val platform = args.platform?.lowercase(Locale.ROOT)
+                if (platform.isNullOrBlank()) {
+                    cm.removeAllCookies { cm.flush() }
+                } else {
+                    val domains = when (platform) {
+                        "douyin" -> listOf("https://www.douyin.com", "https://douyin.com", "https://iesdouyin.com")
+                        "xiaohongshu" -> listOf("https://www.xiaohongshu.com", "https://xiaohongshu.com")
+                        "weibo" -> listOf("https://weibo.com", "https://m.weibo.cn", "https://passport.weibo.com")
+                        else -> emptyList()
+                    }
+                    for (origin in domains) {
+                        val existing = cm.getCookie(origin) ?: continue
+                        existing.split(";").forEach { pair ->
+                            val name = pair.substringBefore("=").trim()
+                            if (name.isNotEmpty()) {
+                                cm.setCookie(origin, "$name=; Max-Age=0; Path=/")
+                            }
+                        }
+                    }
+                    cm.flush()
+                }
+                val res = JSObject()
+                res.put("ok", true)
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                invoke.reject(ex.message ?: "clearSession failed")
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createCollectorWebViewLocked(
+        session: ActiveSession
+    ): WebView {
+        val platform = session.platform
+        val nonce = session.nonce
+        val allowedHosts = session.allowedHosts
+        val wv = WebView(activity)
+        val settings = wv.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.setSupportMultipleWindows(false)
+        settings.loadWithOverviewMode = true
+        settings.useWideViewPort = true
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(wv, true)
+
+        wv.addJavascriptInterface(CollectorJsBridge(nonce), "__nmCollector")
+
+        val hookScript = buildNetworkHookScript(nonce, platform)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val rules = buildOriginRules(platform, allowedHosts)
+            if (rules.isNotEmpty()) {
+                try {
+                    documentStartHandler = WebViewCompat.addDocumentStartJavaScript(wv, hookScript, rules)
+                } catch (_: Throwable) {
+                    documentStartHandler = null
+                }
+            }
+        }
+
+        wv.webChromeClient = WebChromeClient()
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val uri = request?.url ?: return true
+                return !isAllowedUri(uri, platform, allowedHosts)
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                if (url.isNullOrBlank()) return true
+                return !isAllowedUrl(url, platform, allowedHosts)
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (activeSession?.nonce != nonce) return
+                // Fallback injection if document-start script isn't available
+                if (documentStartHandler == null && url != null && isAllowedUrl(url, platform, allowedHosts)) {
+                    view?.evaluateJavascript(hookScript, null)
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (activeSession?.nonce != nonce) return
+                if (url != null && isAllowedUrl(url, platform, allowedHosts)) {
+                    view?.evaluateJavascript(hookScript, null)
+                    view?.evaluateJavascript(buildCaptureScript(nonce, platform), null)
+                    // Delayed second snapshot for SPA hydration
+                    mainHandler.postDelayed({
+                        if (activeSession?.nonce == nonce && collectorWebView === view) {
+                            view?.evaluateJavascript(buildCaptureScript(nonce, platform), null)
+                        }
+                    }, 2200L)
+                }
+            }
+        }
+
+        return wv
+    }
+
+    private fun openVisibleInternal(title: String) {
+        val wv = collectorWebView ?: return
+        val root = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
+
+        ensureModalOverlay(root)
+        modalTitleView?.text = title
+
+        val parent = wv.parent as? ViewGroup
+        if (parent !== modalBody) {
+            parent?.removeView(wv)
+            wv.alpha = 1f
+            wv.translationX = 0f
+            wv.isFocusable = true
+            wv.isFocusableInTouchMode = true
+            wv.isClickable = true
+            wv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            modalBody?.removeAllViews()
+            modalBody?.addView(
+                wv,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        modalOverlay?.visibility = View.VISIBLE
+        modalOverlay?.bringToFront()
+        activeSession = activeSession?.copy(windowVisible = true)
+    }
+
+    private fun hideVisibleInternal() {
+        val wv = collectorWebView ?: return
+        val hidden = offscreenContainer ?: return
+
+        val parent = wv.parent as? ViewGroup
+        if (parent !== hidden) {
+            parent?.removeView(wv)
+            wv.alpha = 0f
+            wv.translationX = 10000f
+            wv.isFocusable = false
+            wv.isFocusableInTouchMode = false
+            wv.isClickable = false
+            wv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            hidden.removeAllViews()
+            hidden.addView(
+                wv,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        modalOverlay?.visibility = View.GONE
+        activeSession = activeSession?.copy(windowVisible = false)
+    }
+
+    private fun ensureModalOverlay(root: FrameLayout) {
+        if (modalOverlay != null) return
+
+        val overlay = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.WHITE)
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+        }
+
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#FAFAFA"))
+            val padH = dp(12)
+            val padV = dp(10)
+            setPadding(padH, padV, padH, padV)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val closeBtn = TextView(activity).apply {
+            text = "关闭"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(Color.parseColor("#52525B"))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener {
+                val jobId = activeSession?.jobId ?: return@setOnClickListener
+                hideVisibleInternal()
+                emitModalAction(jobId, "closed")
+            }
+        }
+
+        val titleView = TextView(activity).apply {
+            text = "登录"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#18181B"))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val doneBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#18181B"))
+            cornerRadius = dp(8).toFloat()
+        }
+        val doneBtn = TextView(activity).apply {
+            text = "完成"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = doneBg
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setOnClickListener {
+                val jobId = activeSession?.jobId ?: return@setOnClickListener
+                hideVisibleInternal()
+                emitModalAction(jobId, "resume")
+            }
+        }
+
+        header.addView(closeBtn)
+        header.addView(titleView)
+        header.addView(doneBtn)
+
+        val divider = View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                1
+            )
+            setBackgroundColor(Color.parseColor("#E4E4E7"))
+        }
+
+        val body = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            setBackgroundColor(Color.WHITE)
+        }
+
+        overlay.addView(header)
+        overlay.addView(divider)
+        overlay.addView(body)
+
+        ViewCompat.setOnApplyWindowInsetsListener(overlay) { _, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            header.setPadding(dp(12), sysBars.top + dp(10), dp(12), dp(10))
+            body.setPadding(0, 0, 0, sysBars.bottom)
+            insets
+        }
+
+        root.addView(overlay)
+        modalOverlay = overlay
+        modalTitleView = titleView
+        modalBody = body
+    }
+
+    private fun destroyCollectorWebViewLocked() {
+        try {
+            documentStartHandler?.remove()
+        } catch (_: Throwable) {
+            // ignore
+        }
+        documentStartHandler = null
+
+        val wv = collectorWebView
+        if (wv != null) {
+            try {
+                wv.stopLoading()
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.removeJavascriptInterface("__nmCollector")
+                wv.destroy()
+            } catch (_: Throwable) {
+                // ignore
+            }
+        }
+        collectorWebView = null
+
+        offscreenContainer?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        offscreenContainer = null
+
+        modalOverlay?.let {
+            it.visibility = View.GONE
+            (it.parent as? ViewGroup)?.removeView(it)
+        }
+        modalOverlay = null
+        modalTitleView = null
+        modalBody = null
+
+        activeSession = null
+    }
+
+    private fun emitModalAction(jobId: String, action: String) {
+        val payload = JSObject()
+        payload.put("jobId", jobId)
+        payload.put("action", action)
+        trigger("modal-action", payload)
+    }
+
+    private inner class CollectorJsBridge(private val expectedNonce: String) {
+        @JavascriptInterface
+        fun onApi(nonce: String?, url: String?, status: Int, bodyText: String?) {
+            val session = activeSession ?: return
+            if (nonce == null || nonce != session.nonce || nonce != expectedNonce) return
+            if (url.isNullOrBlank() || bodyText.isNullOrBlank()) return
+            if (bodyText.length > 2 * 1024 * 1024) return
+            if (!isAllowedUrl(url, session.platform, session.allowedHosts)) return
+            val jobId = session.jobId
+            mainHandler.post {
+                val current = activeSession ?: return@post
+                if (current.nonce != expectedNonce || current.jobId != jobId) return@post
+                val payload = JSObject()
+                payload.put("jobId", jobId)
+                payload.put("url", url)
+                payload.put("status", status)
+                payload.put("bodyText", bodyText)
+                trigger("api-response", payload)
+            }
+        }
+
+        @JavascriptInterface
+        fun onPageState(nonce: String?, jsonPayload: String?) {
+            val session = activeSession ?: return
+            if (nonce == null || nonce != session.nonce || nonce != expectedNonce) return
+            if (jsonPayload.isNullOrBlank()) return
+            if (jsonPayload.length > 2 * 1024 * 1024) return
+            val jobId = session.jobId
+            mainHandler.post {
+                val current = activeSession ?: return@post
+                if (current.nonce != expectedNonce || current.jobId != jobId) return@post
+                val payload = JSObject()
+                payload.put("jobId", jobId)
+                payload.put("payloadJson", jsonPayload)
+                trigger("page-state", payload)
+            }
+        }
+    }
+
+    private fun dp(value: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            activity.resources.displayMetrics
+        ).toInt()
+    }
+
+    private fun defaultTitleForPlatform(platform: String): String = when (platform) {
+        "douyin" -> "登录抖音"
+        "xiaohongshu" -> "登录小红书"
+        "weibo" -> "登录微博"
+        else -> "登录账号"
+    }
+
+    private fun normalizeHost(raw: String): String {
+        return raw.trim().lowercase(Locale.ROOT).trimStart('[').trimEnd(']')
+    }
+
+    private fun isAllowedUrl(urlStr: String, platform: String, allowedHosts: List<String>): Boolean {
+        if (urlStr.contains('\\')) return false
+        return try {
+            isAllowedUri(Uri.parse(urlStr), platform, allowedHosts)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun isAllowedUri(uri: Uri, platform: String, allowedHosts: List<String>): Boolean {
+        val rawStr = uri.toString()
+        if (rawStr.contains('\\')) return false
+        if (!uri.userInfo.isNullOrEmpty()) return false
+        if (uri.port != -1) return false
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+        val allowHttp = platform.equals("weibo", ignoreCase = true)
+        if (scheme != "https" && !(allowHttp && scheme == "http")) {
+            return false
+        }
+        val host = uri.host?.let { normalizeHost(it) } ?: return false
+        if (host.isEmpty() || host.endsWith(".")) return false
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false
+        // Reject raw IPv4/IPv6 literals
+        if (host.contains(":") || host.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$"))) return false
+        return allowedHosts.any { allowed ->
+            host == allowed || host.endsWith(".$allowed")
+        }
+    }
+
+    private fun buildOriginRules(platform: String, allowedHosts: List<String>): Set<String> {
+        val rules = mutableSetOf<String>()
+        val allowHttp = platform.equals("weibo", ignoreCase = true)
+        for (host in allowedHosts) {
+            val clean = normalizeHost(host)
+            if (clean.isEmpty()) continue
+            rules.add("https://$clean")
+            rules.add("https://*.$clean")
+            if (allowHttp) {
+                rules.add("http://$clean")
+                rules.add("http://*.$clean")
+            }
+        }
+        return rules
+    }
+
+    private fun buildNetworkHookScript(nonce: String, platform: String): String {
+        val safeNonce = JSONObject.quote(nonce)
+        val safePlatform = JSONObject.quote(platform)
+        return """
+(function(){
+  try {
+    var NONCE = $safeNonce;
+    var PLATFORM = $safePlatform;
+    if (window.__nmHookInstalled) return;
+    window.__nmHookInstalled = true;
+    var MAX_BODY = 2097152;
+    var PATTERNS = [
+      '/aweme/v1/web/user/profile/',
+      '/aweme/v1/web/aweme/post',
+      '/aweme/v1/web/aweme/favorite',
+      '/aweme/v1/web/aweme/listcollection',
+      '/aweme/v1/web/aweme/recommend',
+      '/aweme/v1/web/aweme/familiar',
+      '/aweme/v1/web/aweme/repost',
+      '/aweme/v1/web/aweme/forward',
+      '/api/sns/web/v1/user_posted',
+      '/api/sns/web/v1/note/like/page',
+      '/api/sns/web/v1/note/collect/page',
+      '/api/sns/web/v2/note/collect/page',
+      '/ajax/profile/info',
+      '/ajax/profile/detail',
+      '/ajax/statuses/mymblog',
+      '/ajax/statuses/likelist',
+      '/api/container/getIndex',
+      '/api/container/getindex'
+    ];
+    function matched(u) {
+      if (!u || typeof u !== 'string') return false;
+      var lu = u.toLowerCase();
+      for (var i = 0; i < PATTERNS.length; i++) {
+        if (lu.indexOf(PATTERNS[i].toLowerCase()) !== -1) return true;
+      }
+      return false;
+    }
+    function emitApi(url, status, text) {
+      try {
+        if (!window.__nmCollector || !text) return;
+        if (text.length > MAX_BODY) return;
+        var t = text.trim();
+        if (t[0] !== '{' && t[0] !== '[') return;
+        window.__nmCollector.onApi(NONCE, String(url), Number(status || 200), t);
+      } catch (e) {}
+    }
+    var origFetch = window.fetch;
+    if (typeof origFetch === 'function') {
+      window.fetch = function() {
+        var reqUrl = '';
+        try {
+          var arg0 = arguments[0];
+          reqUrl = typeof arg0 === 'string' ? arg0 : (arg0 && arg0.url) || '';
+        } catch (e) {}
+        return origFetch.apply(this, arguments).then(function(resp) {
+          try {
+            var fullUrl = (resp && resp.url) || reqUrl;
+            if (resp && resp.ok && matched(fullUrl)) {
+              resp.clone().text().then(function(txt) {
+                emitApi(fullUrl, resp.status, txt);
+              }).catch(function(){});
+            }
+          } catch (e) {}
+          return resp;
+        });
+      };
+    }
+    var origOpen = XMLHttpRequest.prototype.open;
+    var origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function(method, url) {
+      try { this.__nmUrl = String(url || ''); } catch (e) {}
+      return origOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function() {
+      var xhr = this;
+      try {
+        xhr.addEventListener('load', function() {
+          try {
+            var u = xhr.responseURL || xhr.__nmUrl || '';
+            if (xhr.status >= 200 && xhr.status < 300 && matched(u)) {
+              var rt = xhr.responseType || '';
+              if (rt === '' || rt === 'text') {
+                emitApi(u, xhr.status, xhr.responseText || '');
+              } else if (rt === 'json' && xhr.response) {
+                emitApi(u, xhr.status, JSON.stringify(xhr.response));
+              }
+            }
+          } catch (e) {}
+        });
+      } catch (e) {}
+      return origSend.apply(this, arguments);
+    };
+  } catch (e) {}
+})();
+        """.trimIndent()
+    }
+
+    private fun buildCaptureScript(nonce: String, platform: String): String {
+        val safeNonce = JSONObject.quote(nonce)
+        val safePlatform = JSONObject.quote(platform)
+        return """
+(function(){
+  try {
+    var NONCE = $safeNonce;
+    var PLATFORM = $safePlatform;
+    var url = String(window.location.href || '');
+    var title = String(document.title || '');
+    var bodyText = String((document.body && document.body.innerText) || '').slice(0, 3000);
+    var combined = title + '\n' + bodyText;
+
+    var hasCaptcha = /验证码|安全验证|人机验证|拖动滑块|完成拼图|请点击下图|旋转图片|环境异常|访问频次过高/.test(combined)
+      || /captcha|verifycenter|sec\.douyin|baxia/i.test(url);
+    var hasLoginWall = /扫码登录|请先登录|登录后查看更多|立即登录|手机验证码登录|账号登录|登录\/注册/.test(combined)
+      || /passport\.weibo\.com|login\.sina\.com\.cn|\/login\b/i.test(url);
+    var isSinglePost = false;
+    if (PLATFORM === 'douyin') isSinglePost = /\/(?:video|note|slides|share\/video|share\/note)\//.test(url);
+    else if (PLATFORM === 'xiaohongshu') isSinglePost = /\/(?:explore|discovery\/item|search_result)\//.test(url);
+    else if (PLATFORM === 'weibo') isSinglePost = /\/(?:detail|status)\//.test(url);
+
+    var isPrivateHint = /设为私密|已设为私密|暂不公开|隐私保护|内容不可见|私密账号|对方已隐藏|仅自己可见|暂无权限/.test(bodyText);
+
+    function pick(sels) {
+      for (var i = 0; i < sels.length; i++) {
+        var el = document.querySelector(sels[i]);
+        var t = el && (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t) return t;
+      }
+      return undefined;
+    }
+
+    var profile = { stats: [], tags: [] };
+    var cards = [];
+    var ssrState = null;
+
+    if (PLATFORM === 'douyin') {
+      profile.nickname = pick(['[data-e2e="user-info"] h1', 'main h1', 'h1', '.nickname', '[class*="user-name"]']);
+      profile.bio = pick(['[data-e2e="user-info-desc"]', '[class*="signature"]', '[class*="desc"]']);
+      var ipm = bodyText.match(/IP属地[:：]\s*([^\s\n]+)/);
+      if (ipm) profile.ipLocation = ipm[1];
+      var hm = bodyText.match(/抖音号[:：]\s*([A-Za-z0-9._-]+)/);
+      if (hm) profile.handle = hm[1];
+      try {
+        var rdEl = document.getElementById('RENDER_DATA');
+        if (rdEl && rdEl.textContent) {
+          ssrState = ssrState || {};
+          ssrState.renderData = JSON.parse(decodeURIComponent(rdEl.textContent));
+        }
+      } catch (e) {}
+      try {
+        if (window._ROUTER_DATA && typeof window._ROUTER_DATA === 'object') {
+          ssrState = ssrState || {};
+          ssrState.routerData = window._ROUTER_DATA;
+        }
+      } catch (e) {}
+      var dyLinks = document.querySelectorAll('a[href*="/video/"], a[href*="/note/"], a[href*="/slides/"]');
+      var dySeen = {};
+      for (var i = 0; i < dyLinks.length && cards.length < 20; i++) {
+        var a = dyLinks[i];
+        var txt = (a.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txt.length < 2) continue;
+        var key = txt.slice(0, 60);
+        if (dySeen[key]) continue;
+        dySeen[key] = true;
+        var img = a.querySelector('img');
+        cards.push({ text: txt.slice(0, 200), url: a.href || undefined, coverUrl: img ? img.src : undefined });
+      }
+    } else if (PLATFORM === 'xiaohongshu') {
+      profile.nickname = pick(['.user-name', '[class*="user-nickname"]', 'main h1', 'h1']);
+      profile.bio = pick(['.user-desc', '[class*="user-desc"]']);
+      var rid = pick(['.user-redId', '[class*="user-redId"]']);
+      if (rid) profile.handle = rid.replace(/小红书号[:：]\s*/i, '').trim();
+      var xip = pick(['.user-IP', '[class*="user-IP"]']);
+      if (xip) profile.ipLocation = xip.replace(/IP属地[:：]\s*/i, '').trim();
+      try {
+        if (window.__INITIAL_STATE__ && typeof window.__INITIAL_STATE__ === 'object') {
+          ssrState = { initialState: window.__INITIAL_STATE__ };
+        }
+      } catch (e) {}
+      var xCards = document.querySelectorAll('section.note-item, .note-item, [class*="note-item"]');
+      var xSeen = {};
+      for (var j = 0; j < xCards.length && cards.length < 20; j++) {
+        var xc = xCards[j];
+        var tEl = xc.querySelector('.title, .footer .title, a.title');
+        var xTitle = tEl ? (tEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        var xText = xTitle || (xc.textContent || '').replace(/\s+/g, ' ').trim();
+        if (xText.length < 2) continue;
+        var xKey = xText.slice(0, 60);
+        if (xSeen[xKey]) continue;
+        xSeen[xKey] = true;
+        var xa = xc.querySelector('a[href*="/explore/"]');
+        var xImg = xc.querySelector('img');
+        cards.push({
+          title: xTitle ? xTitle.slice(0, 120) : undefined,
+          text: xText.slice(0, 240),
+          url: xa ? xa.href : undefined,
+          coverUrl: xImg ? xImg.src : undefined
+        });
+      }
+    } else if (PLATFORM === 'weibo') {
+      profile.nickname = pick(['[class*="ProfileHeader_name"]', '.profile-name', '.txt-shadow', 'h1']);
+      profile.bio = pick(['[class*="ProfileHeader_intro"]', '[class*="ProfileHeader_desc"]', '.profile-desc', '.item-info-page .m-text-cut']);
+      var wip = bodyText.match(/IP属地[:：]\s*([^\s\n]+)/);
+      if (wip) profile.ipLocation = wip[1];
+      var wCards = document.querySelectorAll('article, [class*="Feed_body"], .wb-text, .weibo-text');
+      var wSeen = {};
+      for (var k = 0; k < wCards.length && cards.length < 20; k++) {
+        var wc = wCards[k];
+        var wText = (wc.textContent || '').replace(/\s+/g, ' ').trim();
+        if (wText.length < 4) continue;
+        var wKey = wText.slice(0, 60);
+        if (wSeen[wKey]) continue;
+        wSeen[wKey] = true;
+        var wImg = wc.querySelector('img');
+        cards.push({
+          text: wText.slice(0, 240),
+          coverUrl: wImg ? wImg.src : undefined
+        });
+      }
+    }
+
+    var safeSsr = null;
+    if (ssrState) {
+      try {
+        var s = JSON.stringify(ssrState);
+        if (s.length <= 1500000) safeSsr = JSON.parse(s);
+      } catch (e) {}
+    }
+
+    var payload = {
+      pageUrl: url,
+      pageTitle: title,
+      signals: {
+        hasLoginWall: hasLoginWall,
+        hasCaptcha: hasCaptcha,
+        isSinglePost: isSinglePost
+      },
+      ssrState: safeSsr,
+      domSnapshot: {
+        profile: profile,
+        cards: cards,
+        bodyTextSample: bodyText.slice(0, 2000),
+        isPrivateHint: isPrivateHint
+      }
+    };
+
+    if (window.__nmCollector) {
+      window.__nmCollector.onPageState(NONCE, JSON.stringify(payload));
+    }
+  } catch (e) {}
+})();
+        """.trimIndent()
+    }
+}

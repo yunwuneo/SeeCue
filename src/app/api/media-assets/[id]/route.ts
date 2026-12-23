@@ -1,10 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
-import {
-  getMediaAssetById,
-  resolveMediaAssetSafePath,
-} from "@/db/repositories";
+import { resolveMediaAssetSafePath } from "@/db/adapters/node-media";
+import { getMediaAssetById } from "@/db/repositories";
 import { AppHttpError, handleApiError } from "@/lib/http";
 import { assertSettingsReadAllowed } from "@/lib/settings-guard";
 
@@ -33,7 +31,7 @@ export async function GET(
       throw new AppHttpError(400, "无效的媒体资源 ID", "invalid_asset_id");
     }
 
-    const asset = getMediaAssetById(id);
+    const asset = await getMediaAssetById(id);
     if (!asset) {
       throw new AppHttpError(404, "媒体资源不存在", "asset_not_found");
     }

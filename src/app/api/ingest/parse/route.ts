@@ -14,7 +14,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const parsed = ParseChatSchema.parse(body);
-    const contact = getContactById(parsed.contactId);
+    const contact = await getContactById(parsed.contactId);
     if (!contact) {
       return NextResponse.json({ error: "联系人不存在" }, { status: 404 });
     }
@@ -31,7 +31,7 @@ export async function POST(request: Request) {
 
     if (parsed.imageDataUrls?.length) {
       for (const dataUrl of parsed.imageDataUrls) {
-        saveMediaAsset({
+        await saveMediaAsset({
           contactId: contact.id,
           assetType: "chat_screenshot",
           dataUrl,

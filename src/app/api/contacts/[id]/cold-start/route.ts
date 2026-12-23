@@ -20,7 +20,7 @@ export async function POST(
 ) {
   try {
     const { id } = await context.params;
-    const contact = getContactById(id);
+    const contact = await getContactById(id);
     if (!contact) {
       return NextResponse.json({ error: "联系人不存在" }, { status: 404 });
     }
@@ -43,7 +43,7 @@ export async function POST(
     const savedAssetIds: string[] = [];
     if (parsed.imageDataUrls?.length) {
       for (const dataUrl of parsed.imageDataUrls) {
-        const asset = saveMediaAsset({
+        const asset = await saveMediaAsset({
           contactId: id,
           assetType: parsed.assetType,
           dataUrl,
@@ -54,21 +54,24 @@ export async function POST(
     }
 
     // Cold-start traits are ALWAYS tagged as low confidence + hypothesis
-    const createdTraits = extracted.traits.map((t) =>
-      createContactTrait({
-        contactId: id,
-        category: t.category,
-        traitKey: t.traitKey,
-        traitValue: t.traitValue,
-        sourceType: "cold_start_social",
-        confidence: "low",
-        status: "hypothesis",
-        evidenceRef: JSON.stringify({
-          assetIds: savedAssetIds,
-          snippet: t.evidenceSnippet,
-        }),
-      })
-    );
+    const createdTraits = [];
+    for (const t of extracted.traits) {
+      createdTraits.push(
+        await createContactTrait({
+          contactId: id,
+          category: t.category,
+          traitKey: t.traitKey,
+          traitValue: t.traitValue,
+          sourceType: "cold_start_social",
+          confidence: "low",
+          status: "hypothesis",
+          evidenceRef: JSON.stringify({
+            assetIds: savedAssetIds,
+            snippet: t.evidenceSnippet,
+          }),
+        })
+      );
+    }
 
     return NextResponse.json({
       traits: createdTraits,

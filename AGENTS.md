@@ -12,34 +12,46 @@
 
 ## 1. 项目概览与实际情况
 
-- **项目名称**：`new-meet`（v0.1.0）— 个性化社交沙盘与沟通参谋（Chat Simulator & Social CRM），面向个人长期自用的**本地私有化** Web 应用。
+- **项目名称**：`new-meet`（v0.1.0）— 个性化社交沙盘与沟通参谋（Chat Simulator & Social CRM），面向个人长期自用的**本地私有化跨端应用**（Windows 桌面端 / Android 移动端 / Web 本机自托管）。
 - **核心模块**（详见 [`docs/architecture.md`](docs/architecture.md)）：
-  1. 自我体系（Self-Profile）：表达风格、绝对雷区与场景化 Few-shot 语料。
-  2. 对方画像冷启动（Target Profile）：社媒截图或文字输入，生成原子化画像条目（冷启动强制标记为 `low / hypothesis`），通过 Diff 提案合入验证或推翻。
+  1. 自我体系（Self-Profile）：表达风格、绝对雷区、场景化 Few-shot 语料与可选真实生活画像（`lifeProfile`）。
+  2. 对方画像冷启动（Target Profile）：社媒截图、文字或主页链接采集（桌面端 Headless 优先 A3 浏览器升级状态机 + Android 原生 WebView 插件），生成原子化画像条目（冷启动强制标记为 `low / hypothesis`），通过 Diff 提案合入验证或推翻。
   3. 多模式综合推演（Strategy & Simulation）：`coach`（实战参谋）/ `sandbox`（发前排雷）/ `postmortem`（上帝视角复盘）。
   4. 长期记忆与反馈闭环（Memory & Feedback Loop）：事实记忆（SQLite FTS5）、实战 Playbook 与画像修正提案。
-- **运行环境与技术栈**（以 `package.json`、`next.config.ts` 为准）：
-  - **运行环境**：Node.js `>= 22.5`（内置 `node:sqlite`，零原生 C++ 编译依赖），包管理器 `pnpm`（仓库使用 `pnpm-lock.yaml`）。
-  - **全栈框架**：Next.js `^15.3.3`（App Router）、React `^19.1.0`、TypeScript `^5.8.3`（`strict: true`，路径别名 `@/* -> ./src/*`）、Tailwind CSS `^4.1.8`。
-  - **本地存储**：`node:sqlite`（`DatabaseSync`，默认 `./data/social-crm.db`，开启 WAL 与 FTS5 全文检索虚拟表 `memory_facts_fts`）+ 本地文件目录（默认 `./data/uploads`）。
-  - **AI 与校验**：`openai` SDK `^4.104.0`（默认单 `DEEPSEEK_API_KEY` 直连 DeepSeek 官方 API：`deepseek-chat` / `deepseek-reasoner` / `deepseek-flash`，可选 `VISION_*` 覆盖其他 OpenAI 兼容视觉接口）+ `zod` `^3.25.56`。
+  5. 便携备份与跨端迁移（Backup & Migration）：纯 JS `.newmeet` 数据包导出/预检/恢复（含媒体可选与 SHA-256 校验，绝不含 AI 钥匙；恢复前自动 `VACUUM INTO` 备份）。
+- **运行环境与技术栈**（以 `package.json`、`next.config.ts`、`src-tauri/Cargo.toml` 为准）：
+  - **运行环境**：Node.js `>= 22.5`（内置 `node:sqlite`，零原生 C++ 编译依赖），包管理器 `pnpm`（仓库使用 `pnpm-lock.yaml`）；原生客户端构建需 Rust + Tauri v2 CLI（Android 另需 Android SDK/NDK）。
+  - **全栈与跨端框架**：Next.js `^15.3.3`（App Router）、React `^19.1.0`、TypeScript `^5.8.3`（`strict: true`，路径别名 `@/* -> ./src/*`）、Tailwind CSS `^4.1.8`、Vite `^8.4.5`（移动端静态 SPA 打包 `vite.mobile.config.ts`）、Tauri v2（`@tauri-apps/api` `^2.13.0`、`@tauri-apps/plugin-opener` `^2.7.3`）。
+  - **本地存储**：异步解耦层 `src/db/adapter.ts` + 共享 SQL `src/db/schema-sql.ts`；Node/Windows 端为 `node:sqlite`（WAL + FTS5）+ `./data/uploads`，Android 端为 Rust `rusqlite`（`bundled` + FTS5）+ `nmmedia://` 自定义协议；便携备份基于 `fflate` `^0.8.4`。
+  - **社媒采集**：桌面端 `playwright-core` `^1.66.1`（探测本机浏览器，Headless 优先按需升级可见窗口）；Android 端 `src-tauri/plugins/social-collector/` 原生 WebView 插件 + 共享解析器 `src/lib/social/parsers/*`。
+  - **AI 与校验**：`openai` SDK `^4.104.0`（默认单 `DEEPSEEK_API_KEY` 直连 DeepSeek 官方 API：`deepseek-chat` / `deepseek-reasoner` / `deepseek-flash`，可选 `VISION_*` 覆盖其他 OpenAI 兼容视觉接口；Android 经 Rust `reqwest` AI 代理转发）+ `zod` `^3.25.56`。
   - **UI 辅助**：`lucide-react`、`clsx`、`tailwind-merge`。
 - **目录与架构边界**：
-  - `src/app/`：App Router 页面（`page.tsx`、`layout.tsx`、`globals.css`）及 REST API Route Handlers（`src/app/api/**`）。
-  - `src/components/`：前端视图与交互组件（`AppShell`、`SelfProfileView`、`ContactProfileView`、`ContactMemoryView`、`SimulationWorkbench`、`ImageDropStrip`）。
-  - `src/db/`：`node:sqlite` 单例与路径解析（`index.ts`）、Schema 初始化（`schema.ts`）、数据仓储层（`repositories.ts`）。
+  - `src/app/`：App Router 页面（`page.tsx`、`layout.tsx`、`globals.css`）及 REST API Route Handlers（`src/app/api/**`，含 `/api/backup/{export,inspect,import}` 与 `/api/social-collect/browser/open-debug`）。
+  - `src/components/`：前端视图与交互组件（`AppShell`、四分区 `settings/EnvSettingsView`、`settings/BackupMigrationSection`、`HomeOverviewView`、`SelfProfileView`、`ContactProfileView`、`ContactMemoryView`、`SimulationWorkbench`、`SocialCollectorPanel`、`guide/`、`about/`、`onboarding/`、`ui/`）。
+  - `src/db/`：异步适配器契约（`adapter.ts`）、共享 DDL 与种子（`schema-sql.ts`）、`node:sqlite` 单例与 bootstrap（`index.ts`、`node-bootstrap.ts`、`schema.ts`）、数据仓储层（`repositories.ts`）。
   - `src/lib/ai/`：AI 客户端与配置状态（`client.ts`）、Zod 结构化输出 Schema（`schemas.ts`）、上下文拼装（`context-assembler.ts`）、核心推演/解析/抽取工作流（`workflows.ts`）。
-  - `src/lib/`：公共工具（`http.ts` 统一 API 错误响应、`image-paste.ts` 图片粘贴处理）。
+  - `src/lib/backup/`：纯 JS `.newmeet` 备份引擎（`schema.ts`、`zip.ts`、`exporter.ts`、`importer.ts`）及 Node 服务端封装（`node-service.ts`）。
+  - `src/lib/social/`：桌面采集状态机（`browser-manager.ts`）、URL/媒体安全与深挖管线及跨端共享解析器（`parsers/*`）。
+  - `src/lib/`：公共工具（`runtime-config.ts`、`api-client.ts`、`settings-nav.ts`、`app-nav.ts`、`http.ts`、`image-paste.ts` 等）。
+  - `src/runtime/mobile/`：Android 静态 SPA 启动桥接、进程内 API 路由与原生适配（`bootstrap.ts`、`local-router.ts`、`tauri-sqlite.ts`、`tauri-media.ts`、`tauri-ai-fetch.ts`、`android-collector.ts`、`android-collector-stub.ts`）。
+  - `src-tauri/`：Tauri v2 统一客户端工程（`desktop/` Windows sidecar 与 Job Object、`mobile/` Rust `rusqlite` actor / `media_store` / `config_store` / `ai_proxy`、`plugins/social-collector/` Android 原生采集插件）。
+  - `scripts/desktop/`：Windows 便携 Node.js 运行时拉取与 Next.js standalone sidecar 组装脚本（`fetch-node-runtime.mjs`、`prepare-standalone.mjs`、`sidecar-entry.cjs`）。
+  - `vite.mobile.config.ts`：移动端静态 SPA Vite 构建配置。
   - `src/types/domain.ts`：领域类型与状态枚举定义。
   - `docs/architecture.md`：架构设计文档。
 - **常用命令**（源自 `package.json`）：
   - 安装依赖：`pnpm install`
-  - 本地开发：`pnpm dev`
+  - 本地开发（Web）：`pnpm dev`
   - 类型检查：`pnpm typecheck`（`tsc --noEmit`）
   - Lint 检查：`pnpm lint`（`next lint`）
-  - 生产构建：`pnpm build`（`next build`）
-  - 生产启动：`pnpm start`（`next start`）
-  - **现状说明**：当前仓库暂未配置自动化测试脚本（`package.json` 无 `test` 命令），也无桌面端（Tauri/Rust）或移动端工程；如后续引入测试框架或新端，须同步更新本节。
+  - 生产构建（Web）：`pnpm build`（`next build`）
+  - 生产启动（Web）：`pnpm start`（`next start`）
+  - 桌面端准备：`pnpm desktop:fetch-node` / `pnpm desktop:prepare`
+  - 桌面端开发/构建：`pnpm desktop:dev` / `pnpm desktop:build`
+  - 移动端 SPA 构建：`pnpm mobile:dev` / `pnpm mobile:build`
+  - Android 初始化与打包：`pnpm mobile:android:init` / `pnpm mobile:android:build`（debug APK）/ `pnpm mobile:android:build:release`（release APK）
+  - **现状说明**：当前仓库暂未配置自动化测试脚本（`package.json` 无 `test` 命令）；如后续引入测试框架，须同步更新本节。
 - **关键工程约束与红线**：
   - `next.config.ts` 中须保持 `"node:sqlite"` 位于 server webpack `externals`；开发态连接单例挂在 `globalThis.__newMeetDb`。
   - API Route Handler 统一使用 `src/lib/http.ts` 的 `handleApiError` 处理 `AiConfigError`、`ZodError` 与未知异常。

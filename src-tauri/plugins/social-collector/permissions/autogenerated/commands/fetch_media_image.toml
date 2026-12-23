@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-fetch-media-image"
+description = "Enables the fetch_media_image command without any pre-configured scope."
+commands.allow = ["fetch_media_image"]
+
+[[permission]]
+identifier = "deny-fetch-media-image"
+description = "Denies the fetch_media_image command without any pre-configured scope."
+commands.deny = ["fetch_media_image"]

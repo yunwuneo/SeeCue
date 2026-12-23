@@ -47,9 +47,9 @@ const UpdateSelfProfileSchema = z.object({
 
 export async function GET() {
   try {
-    const profile = getSelfProfile("default");
-    const samples = listStyleSamples(profile.id);
-    const socialSnapshots = listSelfSocialSnapshots(profile.id, 10);
+    const profile = await getSelfProfile("default");
+    const samples = await listStyleSamples(profile.id);
+    const socialSnapshots = await listSelfSocialSnapshots(profile.id, 10);
     return NextResponse.json({ profile, samples, socialSnapshots });
   } catch (err) {
     return handleApiError(err);
@@ -60,9 +60,9 @@ export async function PUT(request: Request) {
   try {
     const body = await request.json();
     const parsed = UpdateSelfProfileSchema.parse(body);
-    const profile = upsertSelfProfile(parsed);
-    const samples = listStyleSamples(profile.id);
-    const socialSnapshots = listSelfSocialSnapshots(profile.id, 10);
+    const profile = await upsertSelfProfile(parsed);
+    const samples = await listStyleSamples(profile.id);
+    const socialSnapshots = await listSelfSocialSnapshots(profile.id, 10);
     return NextResponse.json({ profile, samples, socialSnapshots });
   } catch (err) {
     return handleApiError(err);

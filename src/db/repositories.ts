@@ -1,10 +1,12 @@
-import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { z } from "zod";
-import { getDb, getUploadDir } from "./index";
-import { DEFAULT_SELF_PROFILE_SEED } from "./schema";
+import {
+  getDefaultDbAdapter,
+  getDefaultMediaStoreAdapter,
+  type DbAdapter,
+} from "./adapter";
+import { DEFAULT_SELF_PROFILE_SEED } from "./schema-sql";
 import { getAiStatus } from "@/lib/ai/client";
+import { base64ToBytes, newEntityId } from "@/lib/bytes";
 import { isAllowedPlatformUrl } from "@/lib/social/url-client";
 import {
   normalizeLessonRuleFingerprint,
@@ -13,6 +15,7 @@ import {
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
   AiRuntimeStatus,
+  AppSettingsSnapshot,
   CachedSocialItemVisualInsight,
   ChatMessageRecord,
   ChatSessionRecord,
@@ -31,6 +34,7 @@ import type {
   ProposalAction,
   ProposalPayload,
   RelationshipStage,
+  RuntimeInfo,
   SelfLifeProfile,
   SelfProfileRecord,
   SimulationFeedback,
@@ -63,7 +67,11 @@ import type {
 } from "@/types/domain";
 
 function newId(prefix: string): string {
-  return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+  return newEntityId(prefix);
+}
+
+function getDbAdapter(): DbAdapter {
+  return getDefaultDbAdapter();
 }
 
 // ==========================================
@@ -157,16 +165,33 @@ function parseSelfLifeProfileColumn(raw: unknown): SelfLifeProfile {
   }
 }
 
-export function getSelfProfile(profileId = "default"): SelfProfileRecord {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT * FROM self_profiles WHERE id = ?")
-    .get(profileId) as Record<string, unknown> | undefined;
+export async function getSelfProfile(
+  profileId = "default"
+): Promise<SelfProfileRecord> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM self_profiles WHERE id = ?",
+    [profileId]
+  );
 
   if (!row) {
-    const fallback = db
-      .prepare("SELECT * FROM self_profiles LIMIT 1")
-      .get() as Record<string, unknown>;
+    const fallback = await db.get<Record<string, unknown>>(
+      "SELECT * FROM self_profiles LIMIT 1"
+    );
+    if (!fallback) {
+      return {
+        id: DEFAULT_SELF_PROFILE_SEED.id,
+        name: DEFAULT_SELF_PROFILE_SEED.name,
+        surfaceStyle: {
+          ...DEFAULT_SELF_PROFILE_SEED.surfaceStyle,
+          catchphrases: [...DEFAULT_SELF_PROFILE_SEED.surfaceStyle.catchphrases],
+        },
+        corePersona: { ...DEFAULT_SELF_PROFILE_SEED.corePersona },
+        antiPatterns: [...DEFAULT_SELF_PROFILE_SEED.antiPatterns],
+        lifeProfile: normalizeSelfLifeProfile(null),
+        updatedAt: Date.now(),
+      };
+    }
     return mapSelfProfile(fallback);
   }
   return mapSelfProfile(row);
@@ -184,28 +209,29 @@ function mapSelfProfile(row: Record<string, unknown>): SelfProfileRecord {
   };
 }
 
-export function upsertSelfProfile(input: {
+export async function upsertSelfProfile(input: {
   id?: string;
   name: string;
   surfaceStyle: SurfaceStyle;
   corePersona: CorePersona;
   antiPatterns: string[];
   lifeProfile?: SelfLifeProfile;
-}): SelfProfileRecord {
-  const db = getDb();
+}): Promise<SelfProfileRecord> {
+  const db = getDbAdapter();
   const id = input.id || "default";
   const now = Date.now();
   let resolvedLifeProfile: SelfLifeProfile;
   if (input.lifeProfile !== undefined) {
     resolvedLifeProfile = normalizeSelfLifeProfile(input.lifeProfile);
   } else {
-    const existingRow = db
-      .prepare("SELECT life_profile FROM self_profiles WHERE id = ?")
-      .get(id) as { life_profile?: string | null } | undefined;
+    const existingRow = await db.get<{ life_profile?: string | null }>(
+      "SELECT life_profile FROM self_profiles WHERE id = ?",
+      [id]
+    );
     resolvedLifeProfile = parseSelfLifeProfileColumn(existingRow?.life_profile);
   }
 
-  db.prepare(
+  await db.run(
     `INSERT INTO self_profiles (id, name, surface_style, core_persona, anti_patterns, life_profile, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
@@ -214,15 +240,16 @@ export function upsertSelfProfile(input: {
        core_persona = excluded.core_persona,
        anti_patterns = excluded.anti_patterns,
        life_profile = excluded.life_profile,
-       updated_at = excluded.updated_at`
-  ).run(
-    id,
-    input.name,
-    JSON.stringify(input.surfaceStyle),
-    JSON.stringify(input.corePersona),
-    JSON.stringify(input.antiPatterns),
-    JSON.stringify(resolvedLifeProfile),
-    now
+       updated_at = excluded.updated_at`,
+    [
+      id,
+      input.name,
+      JSON.stringify(input.surfaceStyle),
+      JSON.stringify(input.corePersona),
+      JSON.stringify(input.antiPatterns),
+      JSON.stringify(resolvedLifeProfile),
+      now,
+    ]
   );
   return getSelfProfile(id);
 }
@@ -232,6 +259,17 @@ export function upsertSelfProfile(input: {
 // ==========================================
 
 const SOCIAL_MEDIA_ANALYSIS_SETTINGS_KEY = "social_media_analysis";
+const UI_PREFERENCES_SETTINGS_KEY = "ui_preferences";
+
+export interface UiPreferences {
+  debugMode: boolean;
+  lastBackupExportAt: string | null;
+}
+
+export const DEFAULT_UI_PREFERENCES: UiPreferences = {
+  debugMode: false,
+  lastBackupExportAt: null,
+};
 
 export const DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS: SocialMediaAnalysisSettings = {
   enabled: true,
@@ -255,7 +293,8 @@ export const SocialMediaAnalysisSettingsSchema = z.object({
 
 export const AppSettingsUpdateSchema = z
   .object({
-    socialMediaAnalysis: SocialMediaAnalysisSettingsSchema.partial().strict(),
+    socialMediaAnalysis: SocialMediaAnalysisSettingsSchema.partial().strict().optional(),
+    debugMode: z.boolean().optional(),
   })
   .strict();
 
@@ -304,16 +343,15 @@ function normalizeSocialMediaAnalysisSettings(
   };
 }
 
-export function getSocialMediaAnalysisSettings(): {
+export async function getSocialMediaAnalysisSettings(): Promise<{
   settings: SocialMediaAnalysisSettings;
   updatedAt: number | null;
-} {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT value_json, updated_at FROM app_settings WHERE key = ?")
-    .get(SOCIAL_MEDIA_ANALYSIS_SETTINGS_KEY) as
-    | { value_json: string; updated_at: number }
-    | undefined;
+}> {
+  const db = getDbAdapter();
+  const row = await db.get<{ value_json: string; updated_at: number }>(
+    "SELECT value_json, updated_at FROM app_settings WHERE key = ?",
+    [SOCIAL_MEDIA_ANALYSIS_SETTINGS_KEY]
+  );
 
   if (!row) {
     return {
@@ -336,34 +374,108 @@ export function getSocialMediaAnalysisSettings(): {
   }
 }
 
-export function updateSocialMediaAnalysisSettings(
+export async function updateSocialMediaAnalysisSettings(
   patch: Partial<SocialMediaAnalysisSettings>
-): { settings: SocialMediaAnalysisSettings; updatedAt: number } {
-  const db = getDb();
-  const current = getSocialMediaAnalysisSettings().settings;
+): Promise<{ settings: SocialMediaAnalysisSettings; updatedAt: number }> {
+  const db = getDbAdapter();
+  const current = (await getSocialMediaAnalysisSettings()).settings;
   const validatedPatch = SocialMediaAnalysisSettingsSchema.partial().strict().parse(patch);
   const next = SocialMediaAnalysisSettingsSchema.parse({
     ...current,
     ...validatedPatch,
   });
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `INSERT INTO app_settings (key, value_json, updated_at)
      VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET
        value_json = excluded.value_json,
-       updated_at = excluded.updated_at`
-  ).run(SOCIAL_MEDIA_ANALYSIS_SETTINGS_KEY, JSON.stringify(next), now);
+       updated_at = excluded.updated_at`,
+    [SOCIAL_MEDIA_ANALYSIS_SETTINGS_KEY, JSON.stringify(next), now]
+  );
   return { settings: next, updatedAt: now };
 }
 
-export function listStyleSamples(profileId = "default"): StyleSampleRecord[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      "SELECT * FROM self_style_samples WHERE profile_id = ? ORDER BY created_at DESC"
-    )
-    .all(profileId) as Record<string, unknown>[];
+export async function getUiPreferences(): Promise<UiPreferences> {
+  const db = getDbAdapter();
+  const row = await db.get<{ value_json: string; updated_at: number }>(
+    "SELECT value_json, updated_at FROM app_settings WHERE key = ?",
+    [UI_PREFERENCES_SETTINGS_KEY]
+  );
+
+  if (!row) {
+    return { ...DEFAULT_UI_PREFERENCES };
+  }
+
+  try {
+    const parsed = JSON.parse(String(row.value_json)) as Record<string, unknown>;
+    return {
+      debugMode:
+        typeof parsed?.debugMode === "boolean"
+          ? parsed.debugMode
+          : DEFAULT_UI_PREFERENCES.debugMode,
+      lastBackupExportAt:
+        typeof parsed?.lastBackupExportAt === "string" && parsed.lastBackupExportAt.trim()
+          ? parsed.lastBackupExportAt
+          : null,
+    };
+  } catch {
+    return { ...DEFAULT_UI_PREFERENCES };
+  }
+}
+
+export async function updateUiPreferences(patch: {
+  debugMode?: boolean;
+  lastBackupExportAt?: string | null;
+}): Promise<UiPreferences> {
+  const db = getDbAdapter();
+  const current = await getUiPreferences();
+  const next: UiPreferences = {
+    debugMode:
+      typeof patch.debugMode === "boolean" ? patch.debugMode : current.debugMode,
+    lastBackupExportAt:
+      patch.lastBackupExportAt !== undefined
+        ? patch.lastBackupExportAt
+        : current.lastBackupExportAt,
+  };
+  const now = Date.now();
+  await db.run(
+    `INSERT INTO app_settings (key, value_json, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       value_json = excluded.value_json,
+       updated_at = excluded.updated_at`,
+    [UI_PREFERENCES_SETTINGS_KEY, JSON.stringify(next), now]
+  );
+  return next;
+}
+
+export async function getAppSettingsSnapshot(
+  runtime?: RuntimeInfo
+): Promise<AppSettingsSnapshot> {
+  const { settings, updatedAt } = await getSocialMediaAnalysisSettings();
+  const { debugMode, lastBackupExportAt } = await getUiPreferences();
+  const aiStatus = getAiStatus();
+  return {
+    socialMediaAnalysis: settings,
+    debugMode,
+    lastBackupExportAt,
+    defaults: DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS,
+    aiVisionAvailable: aiStatus.visionConfigured,
+    visionModel: aiStatus.visionModel,
+    updatedAt,
+    ...(runtime ? { runtime } : {}),
+  };
+}
+
+export async function listStyleSamples(
+  profileId = "default"
+): Promise<StyleSampleRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    "SELECT * FROM self_style_samples WHERE profile_id = ? ORDER BY created_at DESC",
+    [profileId]
+  );
 
   return rows.map((row) => ({
     id: String(row.id),
@@ -376,28 +488,29 @@ export function listStyleSamples(profileId = "default"): StyleSampleRecord[] {
   }));
 }
 
-export function createStyleSample(input: {
+export async function createStyleSample(input: {
   profileId?: string;
   scenarioTag: string;
   contextPrompt: string;
   myActualReply: string;
   whyItWorks?: string;
-}): StyleSampleRecord {
-  const db = getDb();
+}): Promise<StyleSampleRecord> {
+  const db = getDbAdapter();
   const id = newId("smp");
   const now = Date.now();
   const profileId = input.profileId || "default";
-  db.prepare(
+  await db.run(
     `INSERT INTO self_style_samples (id, profile_id, scenario_tag, context_prompt, my_actual_reply, why_it_works, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    profileId,
-    input.scenarioTag,
-    input.contextPrompt,
-    input.myActualReply,
-    input.whyItWorks || null,
-    now
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      profileId,
+      input.scenarioTag,
+      input.contextPrompt,
+      input.myActualReply,
+      input.whyItWorks || null,
+      now,
+    ]
   );
   return {
     id,
@@ -410,43 +523,40 @@ export function createStyleSample(input: {
   };
 }
 
-export function deleteStyleSample(id: string): void {
-  const db = getDb();
-  db.prepare("DELETE FROM self_style_samples WHERE id = ?").run(id);
+export async function deleteStyleSample(id: string): Promise<void> {
+  const db = getDbAdapter();
+  await db.run("DELETE FROM self_style_samples WHERE id = ?", [id]);
 }
 
 // ==========================================
 // 2. Contacts & Atomic Traits
 // ==========================================
 
-export function listContacts(): ContactRecord[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT c.*,
-         (SELECT COUNT(*) FROM profile_change_proposals p WHERE p.contact_id = c.id AND p.status = 'pending') AS pending_proposals_count,
-         (SELECT COUNT(*) FROM chat_sessions s WHERE s.contact_id = c.id) AS sessions_count,
-         (SELECT COUNT(*) FROM contact_traits t WHERE t.contact_id = c.id AND t.status IN ('hypothesis', 'verified')) AS traits_count
-       FROM contacts c
-       ORDER BY c.updated_at DESC`
-    )
-    .all() as Record<string, unknown>[];
+export async function listContacts(): Promise<ContactRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT c.*,
+       (SELECT COUNT(*) FROM profile_change_proposals p WHERE p.contact_id = c.id AND p.status = 'pending') AS pending_proposals_count,
+       (SELECT COUNT(*) FROM chat_sessions s WHERE s.contact_id = c.id) AS sessions_count,
+       (SELECT COUNT(*) FROM contact_traits t WHERE t.contact_id = c.id AND t.status IN ('hypothesis', 'verified')) AS traits_count
+     FROM contacts c
+     ORDER BY c.updated_at DESC`
+  );
 
   return rows.map(mapContact);
 }
 
-export function getContactById(id: string): ContactRecord | null {
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT c.*,
-         (SELECT COUNT(*) FROM profile_change_proposals p WHERE p.contact_id = c.id AND p.status = 'pending') AS pending_proposals_count,
-         (SELECT COUNT(*) FROM chat_sessions s WHERE s.contact_id = c.id) AS sessions_count,
-         (SELECT COUNT(*) FROM contact_traits t WHERE t.contact_id = c.id AND t.status IN ('hypothesis', 'verified')) AS traits_count
-       FROM contacts c
-       WHERE c.id = ?`
-    )
-    .get(id) as Record<string, unknown> | undefined;
+export async function getContactById(id: string): Promise<ContactRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    `SELECT c.*,
+       (SELECT COUNT(*) FROM profile_change_proposals p WHERE p.contact_id = c.id AND p.status = 'pending') AS pending_proposals_count,
+       (SELECT COUNT(*) FROM chat_sessions s WHERE s.contact_id = c.id) AS sessions_count,
+       (SELECT COUNT(*) FROM contact_traits t WHERE t.contact_id = c.id AND t.status IN ('hypothesis', 'verified')) AS traits_count
+     FROM contacts c
+     WHERE c.id = ?`,
+    [id]
+  );
 
   return row ? mapContact(row) : null;
 }
@@ -467,31 +577,33 @@ function mapContact(row: Record<string, unknown>): ContactRecord {
   };
 }
 
-export function createContact(input: {
+export async function createContact(input: {
   nickname: string;
   relationshipStage?: RelationshipStage;
   currentGoal?: string;
   summaryNote?: string;
-}): ContactRecord {
-  const db = getDb();
+}): Promise<ContactRecord> {
+  const db = getDbAdapter();
   const id = newId("cnt");
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `INSERT INTO contacts (id, nickname, relationship_stage, current_goal, summary_note, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    input.nickname.trim(),
-    input.relationshipStage || "initial",
-    input.currentGoal?.trim() || null,
-    input.summaryNote?.trim() || null,
-    now,
-    now
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.nickname.trim(),
+      input.relationshipStage || "initial",
+      input.currentGoal?.trim() || null,
+      input.summaryNote?.trim() || null,
+      now,
+      now,
+    ]
   );
-  return getContactById(id)!;
+  const created = await getContactById(id);
+  return created!;
 }
 
-export function updateContact(
+export async function updateContact(
   id: string,
   patch: Partial<{
     nickname: string;
@@ -499,43 +611,45 @@ export function updateContact(
     currentGoal: string | null;
     summaryNote: string | null;
   }>
-): ContactRecord | null {
-  const existing = getContactById(id);
+): Promise<ContactRecord | null> {
+  const existing = await getContactById(id);
   if (!existing) return null;
-  const db = getDb();
+  const db = getDbAdapter();
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `UPDATE contacts
      SET nickname = ?, relationship_stage = ?, current_goal = ?, summary_note = ?, updated_at = ?
-     WHERE id = ?`
-  ).run(
-    patch.nickname !== undefined ? patch.nickname.trim() : existing.nickname,
-    patch.relationshipStage ?? existing.relationshipStage,
-    patch.currentGoal !== undefined ? patch.currentGoal : existing.currentGoal,
-    patch.summaryNote !== undefined ? patch.summaryNote : existing.summaryNote,
-    now,
-    id
+     WHERE id = ?`,
+    [
+      patch.nickname !== undefined ? patch.nickname.trim() : existing.nickname,
+      patch.relationshipStage ?? existing.relationshipStage,
+      patch.currentGoal !== undefined ? patch.currentGoal : existing.currentGoal,
+      patch.summaryNote !== undefined ? patch.summaryNote : existing.summaryNote,
+      now,
+      id,
+    ]
   );
   return getContactById(id);
 }
 
-export function deleteContact(id: string): void {
-  const db = getDb();
-  db.prepare("DELETE FROM contacts WHERE id = ?").run(id);
+export async function deleteContact(id: string): Promise<void> {
+  const db = getDbAdapter();
+  await db.run("DELETE FROM contacts WHERE id = ?", [id]);
 }
 
-export function listContactTraits(contactId: string): ContactTraitRecord[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT * FROM contact_traits
-       WHERE contact_id = ?
-       ORDER BY
-         CASE status WHEN 'verified' THEN 1 WHEN 'hypothesis' THEN 2 WHEN 'contradicted' THEN 3 ELSE 4 END,
-         CASE confidence WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
-         updated_at DESC`
-    )
-    .all(contactId) as Record<string, unknown>[];
+export async function listContactTraits(
+  contactId: string
+): Promise<ContactTraitRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM contact_traits
+     WHERE contact_id = ?
+     ORDER BY
+       CASE status WHEN 'verified' THEN 1 WHEN 'hypothesis' THEN 2 WHEN 'contradicted' THEN 3 ELSE 4 END,
+       CASE confidence WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
+       updated_at DESC`,
+    [contactId]
+  );
 
   return rows.map(mapTrait);
 }
@@ -557,7 +671,53 @@ function mapTrait(row: Record<string, unknown>): ContactTraitRecord {
   };
 }
 
-export function createContactTrait(input: {
+async function createContactTraitWithDb(
+  db: DbAdapter,
+  input: {
+    contactId: string;
+    category: TraitCategory;
+    traitKey: string;
+    traitValue: string;
+    sourceType: TraitSourceType;
+    confidence: ConfidenceLevel;
+    status: TraitStatus;
+    evidenceRef?: string | null;
+    supersedesTraitId?: string | null;
+  }
+): Promise<ContactTraitRecord> {
+  const id = newId("trt");
+  const now = Date.now();
+  await db.run(
+    `INSERT INTO contact_traits
+     (id, contact_id, category, trait_key, trait_value, source_type, confidence, status, evidence_ref, supersedes_trait_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.contactId,
+      input.category,
+      input.traitKey,
+      input.traitValue,
+      input.sourceType,
+      input.confidence,
+      input.status,
+      input.evidenceRef || null,
+      input.supersedesTraitId || null,
+      now,
+      now,
+    ]
+  );
+  await db.run("UPDATE contacts SET updated_at = ? WHERE id = ?", [
+    now,
+    input.contactId,
+  ]);
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM contact_traits WHERE id = ?",
+    [id]
+  );
+  return mapTrait(row!);
+}
+
+export async function createContactTrait(input: {
   contactId: string;
   category: TraitCategory;
   traitKey: string;
@@ -567,34 +727,12 @@ export function createContactTrait(input: {
   status: TraitStatus;
   evidenceRef?: string | null;
   supersedesTraitId?: string | null;
-}): ContactTraitRecord {
-  const db = getDb();
-  const id = newId("trt");
-  const now = Date.now();
-  db.prepare(
-    `INSERT INTO contact_traits
-     (id, contact_id, category, trait_key, trait_value, source_type, confidence, status, evidence_ref, supersedes_trait_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    input.contactId,
-    input.category,
-    input.traitKey,
-    input.traitValue,
-    input.sourceType,
-    input.confidence,
-    input.status,
-    input.evidenceRef || null,
-    input.supersedesTraitId || null,
-    now,
-    now
-  );
-  db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(now, input.contactId);
-  const row = db.prepare("SELECT * FROM contact_traits WHERE id = ?").get(id) as Record<string, unknown>;
-  return mapTrait(row);
+}): Promise<ContactTraitRecord> {
+  return createContactTraitWithDb(getDbAdapter(), input);
 }
 
-export function updateContactTrait(
+async function updateContactTraitWithDb(
+  db: DbAdapter,
   id: string,
   patch: Partial<{
     category: TraitCategory;
@@ -605,52 +743,71 @@ export function updateContactTrait(
     sourceType: TraitSourceType;
     evidenceRef: string | null;
   }>
-): ContactTraitRecord | null {
-  const db = getDb();
-  const row = db.prepare("SELECT * FROM contact_traits WHERE id = ?").get(id) as
-    | Record<string, unknown>
-    | undefined;
+): Promise<ContactTraitRecord | null> {
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM contact_traits WHERE id = ?",
+    [id]
+  );
   if (!row) return null;
   const existing = mapTrait(row);
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `UPDATE contact_traits
      SET category = ?, trait_key = ?, trait_value = ?, confidence = ?, status = ?, source_type = ?, evidence_ref = ?, updated_at = ?
-     WHERE id = ?`
-  ).run(
-    patch.category ?? existing.category,
-    patch.traitKey ?? existing.traitKey,
-    patch.traitValue ?? existing.traitValue,
-    patch.confidence ?? existing.confidence,
-    patch.status ?? existing.status,
-    patch.sourceType ?? existing.sourceType,
-    patch.evidenceRef !== undefined ? patch.evidenceRef : existing.evidenceRef,
-    now,
-    id
+     WHERE id = ?`,
+    [
+      patch.category ?? existing.category,
+      patch.traitKey ?? existing.traitKey,
+      patch.traitValue ?? existing.traitValue,
+      patch.confidence ?? existing.confidence,
+      patch.status ?? existing.status,
+      patch.sourceType ?? existing.sourceType,
+      patch.evidenceRef !== undefined ? patch.evidenceRef : existing.evidenceRef,
+      now,
+      id,
+    ]
   );
-  const updated = db.prepare("SELECT * FROM contact_traits WHERE id = ?").get(id) as Record<string, unknown>;
-  return mapTrait(updated);
+  const updated = await db.get<Record<string, unknown>>(
+    "SELECT * FROM contact_traits WHERE id = ?",
+    [id]
+  );
+  return mapTrait(updated!);
 }
 
-export function deleteContactTrait(id: string): void {
-  const db = getDb();
-  db.prepare("DELETE FROM contact_traits WHERE id = ?").run(id);
+export async function updateContactTrait(
+  id: string,
+  patch: Partial<{
+    category: TraitCategory;
+    traitKey: string;
+    traitValue: string;
+    confidence: ConfidenceLevel;
+    status: TraitStatus;
+    sourceType: TraitSourceType;
+    evidenceRef: string | null;
+  }>
+): Promise<ContactTraitRecord | null> {
+  return updateContactTraitWithDb(getDbAdapter(), id, patch);
+}
+
+export async function deleteContactTrait(id: string): Promise<void> {
+  const db = getDbAdapter();
+  await db.run("DELETE FROM contact_traits WHERE id = ?", [id]);
 }
 
 // ==========================================
 // 3. Profile Change Proposals (Human-in-the-loop Diff)
 // ==========================================
 
-export function listProposals(
+export async function listProposals(
   contactId: string,
   status: "pending" | "all" = "pending"
-): ProfileChangeProposalRecord[] {
-  const db = getDb();
+): Promise<ProfileChangeProposalRecord[]> {
+  const db = getDbAdapter();
   const sql =
     status === "pending"
       ? "SELECT * FROM profile_change_proposals WHERE contact_id = ? AND status = 'pending' ORDER BY created_at DESC"
       : "SELECT * FROM profile_change_proposals WHERE contact_id = ? ORDER BY created_at DESC";
-  const rows = db.prepare(sql).all(contactId) as Record<string, unknown>[];
+  const rows = await db.all<Record<string, unknown>>(sql, [contactId]);
   return rows.map(mapProposal);
 }
 
@@ -668,52 +825,54 @@ function mapProposal(row: Record<string, unknown>): ProfileChangeProposalRecord 
   };
 }
 
-export function createProposal(input: {
+export async function createProposal(input: {
   contactId: string;
   sourceSessionId?: string | null;
   action: "add" | "verify" | "override" | "contradict";
   targetTraitId?: string | null;
   proposedPayload: ProposalPayload;
   reasoning: string;
-}): ProfileChangeProposalRecord {
-  const db = getDb();
+}): Promise<ProfileChangeProposalRecord> {
+  const db = getDbAdapter();
   const id = newId("prp");
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `INSERT INTO profile_change_proposals
      (id, contact_id, source_session_id, action, target_trait_id, proposed_payload, reasoning, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
-  ).run(
-    id,
-    input.contactId,
-    input.sourceSessionId || null,
-    input.action,
-    input.targetTraitId || null,
-    JSON.stringify(input.proposedPayload),
-    input.reasoning,
-    now
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+    [
+      id,
+      input.contactId,
+      input.sourceSessionId || null,
+      input.action,
+      input.targetTraitId || null,
+      JSON.stringify(input.proposedPayload),
+      input.reasoning,
+      now,
+    ]
   );
-  const row = db
-    .prepare("SELECT * FROM profile_change_proposals WHERE id = ?")
-    .get(id) as Record<string, unknown>;
-  return mapProposal(row);
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM profile_change_proposals WHERE id = ?",
+    [id]
+  );
+  return mapProposal(row!);
 }
 
-export function resolveProposal(
+export async function resolveProposal(
   proposalId: string,
   decision: "accepted" | "rejected"
-): ProfileChangeProposalRecord | null {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT * FROM profile_change_proposals WHERE id = ?")
-    .get(proposalId) as Record<string, unknown> | undefined;
-  if (!row) return null;
+): Promise<ProfileChangeProposalRecord | null> {
+  const db = getDbAdapter();
+  return db.transaction(async (tx) => {
+    const row = await tx.get<Record<string, unknown>>(
+      "SELECT * FROM profile_change_proposals WHERE id = ?",
+      [proposalId]
+    );
+    if (!row) return null;
 
-  const proposal = mapProposal(row);
-  if (proposal.status !== "pending") return proposal;
+    const proposal = mapProposal(row);
+    if (proposal.status !== "pending") return proposal;
 
-  db.exec("BEGIN");
-  try {
     if (decision === "accepted") {
       const payload = proposal.proposedPayload;
       const evidenceRef = JSON.stringify({
@@ -722,7 +881,7 @@ export function resolveProposal(
       });
 
       if (proposal.action === "add") {
-        createContactTrait({
+        await createContactTraitWithDb(tx, {
           contactId: proposal.contactId,
           category: payload.category,
           traitKey: payload.traitKey,
@@ -733,7 +892,7 @@ export function resolveProposal(
           evidenceRef,
         });
       } else if (proposal.action === "verify" && proposal.targetTraitId) {
-        updateContactTrait(proposal.targetTraitId, {
+        await updateContactTraitWithDb(tx, proposal.targetTraitId, {
           traitValue: payload.traitValue,
           confidence: payload.confidence === "low" ? "medium" : payload.confidence,
           status: "verified",
@@ -745,11 +904,11 @@ export function resolveProposal(
         proposal.targetTraitId
       ) {
         // Mark old hypothesis as contradicted and create a new verified trait pointing to it
-        updateContactTrait(proposal.targetTraitId, {
+        await updateContactTraitWithDb(tx, proposal.targetTraitId, {
           status: "contradicted",
         });
         if (proposal.action === "override") {
-          createContactTrait({
+          await createContactTraitWithDb(tx, {
             contactId: proposal.contactId,
             category: payload.category,
             traitKey: payload.traitKey,
@@ -764,19 +923,17 @@ export function resolveProposal(
       }
     }
 
-    db.prepare(
-      "UPDATE profile_change_proposals SET status = ? WHERE id = ?"
-    ).run(decision, proposalId);
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+    await tx.run(
+      "UPDATE profile_change_proposals SET status = ? WHERE id = ?",
+      [decision, proposalId]
+    );
 
-  const updated = db
-    .prepare("SELECT * FROM profile_change_proposals WHERE id = ?")
-    .get(proposalId) as Record<string, unknown>;
-  return mapProposal(updated);
+    const updated = await tx.get<Record<string, unknown>>(
+      "SELECT * FROM profile_change_proposals WHERE id = ?",
+      [proposalId]
+    );
+    return mapProposal(updated!);
+  });
 }
 
 // ==========================================
@@ -798,15 +955,10 @@ const EXT_TO_IMAGE_MIME: Record<string, string> = {
   ".gif": "image/gif",
 };
 
-function toStoredMediaPath(fullPath: string): string {
-  const cwd = path.resolve(process.cwd());
-  const rel = path.relative(cwd, path.resolve(fullPath));
-  const isInsideCwd =
-    rel !== "" &&
-    rel !== ".." &&
-    !rel.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(rel);
-  return isInsideCwd ? rel : fullPath;
+function getExtFromPath(filePath: string): string {
+  const clean = filePath.split("?")[0]?.split("#")[0] || "";
+  const idx = clean.lastIndexOf(".");
+  return idx >= 0 ? clean.slice(idx).toLowerCase() : "";
 }
 
 function mapMediaAsset(row: Record<string, unknown>): MediaAssetRecord {
@@ -821,157 +973,121 @@ function mapMediaAsset(row: Record<string, unknown>): MediaAssetRecord {
   };
 }
 
-export function saveMediaAssetBuffer(input: {
+export async function saveMediaAssetBuffer(input: {
   contactId?: string | null;
   assetType: MediaAssetRecord["assetType"];
-  buffer: Buffer;
+  buffer: Uint8Array;
   mimeType: string;
   extractedSummary?: string;
-}): MediaAssetRecord {
-  const db = getDb();
+}): Promise<MediaAssetRecord> {
+  const db = getDbAdapter();
+  const mediaStore = getDefaultMediaStoreAdapter();
   const normalizedMime = input.mimeType.split(";")[0]?.trim().toLowerCase() || "";
   const ext = ALLOWED_IMAGE_MIME_TO_EXT[normalizedMime];
   if (!ext) {
     throw new Error(`Unsupported media asset mimeType: ${input.mimeType}`);
   }
-  const sha256 = crypto.createHash("sha256").update(input.buffer).digest("hex");
-  const uploadDir = getUploadDir();
-  const fileName = `${sha256.slice(0, 16)}.${ext}`;
-  const fullPath = path.join(uploadDir, fileName);
-  if (!fs.existsSync(fullPath)) {
-    fs.writeFileSync(fullPath, input.buffer);
-  }
+  const saved = await mediaStore.saveBuffer({
+    buffer: input.buffer,
+    mimeType: normalizedMime,
+    ext,
+  });
 
   const id = newId("img");
   const now = Date.now();
-  const storedPath = toStoredMediaPath(fullPath);
   const vlmRawJson = input.extractedSummary ?? null;
-  db.prepare(
+  await db.run(
     `INSERT INTO media_assets (id, contact_id, asset_type, file_path, sha256, vlm_raw_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    input.contactId || null,
-    input.assetType,
-    storedPath,
-    sha256,
-    vlmRawJson,
-    now
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.contactId || null,
+      input.assetType,
+      saved.filePath,
+      saved.sha256,
+      vlmRawJson,
+      now,
+    ]
   );
 
   return {
     id,
     contactId: input.contactId || null,
     assetType: input.assetType,
-    filePath: storedPath,
-    sha256,
+    filePath: saved.filePath,
+    sha256: saved.sha256,
     vlmRawJson,
     createdAt: now,
   };
 }
 
-export function saveMediaAsset(input: {
+export async function saveMediaAsset(input: {
   contactId?: string | null;
   assetType: MediaAssetRecord["assetType"];
   dataUrl: string;
   vlmRawJson?: string | null;
-}): MediaAssetRecord {
-  const db = getDb();
+}): Promise<MediaAssetRecord> {
+  const db = getDbAdapter();
+  const mediaStore = getDefaultMediaStoreAdapter();
   const match = input.dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  const mimeType = match ? match[1].toLowerCase() : "image/png";
   const ext = match ? match[1].split("/")[1].replace("jpeg", "jpg") : "png";
   const base64Body = match ? match[2] : input.dataUrl;
-  const buf = Buffer.from(base64Body, "base64");
-  const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
-
-  const uploadDir = getUploadDir();
-  const fileName = `${sha256.slice(0, 16)}.${ext}`;
-  const fullPath = path.join(uploadDir, fileName);
-  if (!fs.existsSync(fullPath)) {
-    fs.writeFileSync(fullPath, buf);
-  }
+  const bytes = base64ToBytes(base64Body);
+  const saved = await mediaStore.saveBuffer({
+    buffer: bytes,
+    mimeType,
+    ext,
+  });
 
   const id = newId("img");
   const now = Date.now();
-  const relativePath = toStoredMediaPath(fullPath);
-  db.prepare(
+  await db.run(
     `INSERT INTO media_assets (id, contact_id, asset_type, file_path, sha256, vlm_raw_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    input.contactId || null,
-    input.assetType,
-    relativePath,
-    sha256,
-    input.vlmRawJson || null,
-    now
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.contactId || null,
+      input.assetType,
+      saved.filePath,
+      saved.sha256,
+      input.vlmRawJson || null,
+      now,
+    ]
   );
 
   return {
     id,
     contactId: input.contactId || null,
     assetType: input.assetType,
-    filePath: relativePath,
-    sha256,
+    filePath: saved.filePath,
+    sha256: saved.sha256,
     vlmRawJson: input.vlmRawJson || null,
     createdAt: now,
   };
 }
 
-export function getMediaAssetById(assetId: string): MediaAssetRecord | null {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT * FROM media_assets WHERE id = ?")
-    .get(assetId) as Record<string, unknown> | undefined;
+export async function getMediaAssetById(
+  assetId: string
+): Promise<MediaAssetRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM media_assets WHERE id = ?",
+    [assetId]
+  );
   return row ? mapMediaAsset(row) : null;
 }
 
-export function resolveMediaAssetSafePath(asset: MediaAssetRecord): string | null {
-  if (!asset.filePath || typeof asset.filePath !== "string") return null;
-  const uploadDir = getUploadDir();
-  if (!fs.existsSync(uploadDir)) return null;
-
-  const candidate = path.isAbsolute(asset.filePath)
-    ? path.resolve(asset.filePath)
-    : path.resolve(process.cwd(), asset.filePath);
-  if (!fs.existsSync(candidate)) return null;
-
-  let realUploadDir: string;
-  let realCandidate: string;
-  try {
-    realUploadDir = fs.realpathSync(uploadDir);
-    realCandidate = fs.realpathSync(candidate);
-  } catch {
-    return null;
-  }
-
-  const rel = path.relative(realUploadDir, realCandidate);
-  const isInside =
-    rel !== "" &&
-    rel !== ".." &&
-    !rel.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(rel);
-  if (!isInside) return null;
-
-  try {
-    const stat = fs.statSync(realCandidate);
-    if (!stat.isFile()) return null;
-  } catch {
-    return null;
-  }
-  return realCandidate;
-}
-
-export function readMediaAssetAsDataUrl(assetId: string): string | null {
-  const asset = getMediaAssetById(assetId);
+export async function readMediaAssetAsDataUrl(
+  assetId: string
+): Promise<string | null> {
+  const asset = await getMediaAssetById(assetId);
   if (!asset) return null;
-  const safePath = resolveMediaAssetSafePath(asset);
-  if (!safePath) return null;
-  const ext = path.extname(safePath).toLowerCase();
+  const ext = getExtFromPath(asset.filePath);
   const mime = EXT_TO_IMAGE_MIME[ext];
   if (!mime) return null;
   try {
-    const buf = fs.readFileSync(safePath);
-    return `data:${mime};base64,${buf.toString("base64")}`;
+    return await getDefaultMediaStoreAdapter().readAsDataUrl(asset.filePath, mime);
   } catch {
     return null;
   }
@@ -981,7 +1097,7 @@ export function readMediaAssetAsDataUrl(assetId: string): string | null {
 // 5. Chat Sessions & Messages
 // ==========================================
 
-export function createChatSessionWithMessages(input: {
+export async function createChatSessionWithMessages(input: {
   contactId: string;
   source: "screenshot" | "text_paste" | "csv";
   title?: string | null;
@@ -995,49 +1111,50 @@ export function createChatSessionWithMessages(input: {
     quotedContent?: string | null;
     sentAtLabel?: string | null;
   }>;
-}): { session: ChatSessionRecord; messages: ChatMessageRecord[] } {
-  const db = getDb();
+}): Promise<{ session: ChatSessionRecord; messages: ChatMessageRecord[] }> {
+  const db = getDbAdapter();
   const sessionId = newId("ses");
   const now = Date.now();
 
-  db.exec("BEGIN");
-  try {
-    db.prepare(
+  return db.transaction(async (tx) => {
+    await tx.run(
       `INSERT INTO chat_sessions
        (id, contact_id, source, title, summary, mood_arc, occurred_at, extraction_status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
-    ).run(
-      sessionId,
-      input.contactId,
-      input.source,
-      input.title || null,
-      input.summary || null,
-      input.moodArc || null,
-      input.occurredAt || now,
-      now
-    );
-
-    const insertMsg = db.prepare(
-      `INSERT INTO chat_messages
-       (id, session_id, contact_id, sender, msg_type, content, quoted_content, seq_order, sent_at_label)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
-
-    const savedMessages: ChatMessageRecord[] = input.messages.map((m, idx) => {
-      const msgId = newId("msg");
-      const msgType = m.msgType || "text";
-      insertMsg.run(
-        msgId,
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      [
         sessionId,
         input.contactId,
-        m.sender,
-        msgType,
-        m.content,
-        m.quotedContent || null,
-        idx + 1,
-        m.sentAtLabel || null
+        input.source,
+        input.title || null,
+        input.summary || null,
+        input.moodArc || null,
+        input.occurredAt || now,
+        now,
+      ]
+    );
+
+    const savedMessages: ChatMessageRecord[] = [];
+    for (let idx = 0; idx < input.messages.length; idx++) {
+      const m = input.messages[idx];
+      const msgId = newId("msg");
+      const msgType = m.msgType || "text";
+      await tx.run(
+        `INSERT INTO chat_messages
+         (id, session_id, contact_id, sender, msg_type, content, quoted_content, seq_order, sent_at_label)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          msgId,
+          sessionId,
+          input.contactId,
+          m.sender,
+          msgType,
+          m.content,
+          m.quotedContent || null,
+          idx + 1,
+          m.sentAtLabel || null,
+        ]
       );
-      return {
+      savedMessages.push({
         id: msgId,
         sessionId,
         contactId: input.contactId,
@@ -1047,11 +1164,13 @@ export function createChatSessionWithMessages(input: {
         quotedContent: m.quotedContent || null,
         seqOrder: idx + 1,
         sentAtLabel: m.sentAtLabel || null,
-      };
-    });
+      });
+    }
 
-    db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(now, input.contactId);
-    db.exec("COMMIT");
+    await tx.run("UPDATE contacts SET updated_at = ? WHERE id = ?", [
+      now,
+      input.contactId,
+    ]);
 
     return {
       session: {
@@ -1068,13 +1187,10 @@ export function createChatSessionWithMessages(input: {
       },
       messages: savedMessages,
     };
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
 }
 
-export function updateSessionExtraction(
+export async function updateSessionExtraction(
   sessionId: string,
   patch: {
     title?: string;
@@ -1082,35 +1198,37 @@ export function updateSessionExtraction(
     moodArc?: string;
     extractionStatus: "pending" | "done" | "failed";
   }
-): void {
-  const db = getDb();
-  db.prepare(
+): Promise<void> {
+  const db = getDbAdapter();
+  await db.run(
     `UPDATE chat_sessions
      SET title = COALESCE(?, title),
          summary = COALESCE(?, summary),
          mood_arc = COALESCE(?, mood_arc),
          extraction_status = ?
-     WHERE id = ?`
-  ).run(
-    patch.title ?? null,
-    patch.summary ?? null,
-    patch.moodArc ?? null,
-    patch.extractionStatus,
-    sessionId
+     WHERE id = ?`,
+    [
+      patch.title ?? null,
+      patch.summary ?? null,
+      patch.moodArc ?? null,
+      patch.extractionStatus,
+      sessionId,
+    ]
   );
 }
 
-export function listChatSessions(contactId: string): ChatSessionRecord[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT s.*,
-         (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id) AS message_count
-       FROM chat_sessions s
-       WHERE s.contact_id = ?
-       ORDER BY s.created_at DESC`
-    )
-    .all(contactId) as Record<string, unknown>[];
+export async function listChatSessions(
+  contactId: string
+): Promise<ChatSessionRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT s.*,
+       (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id) AS message_count
+     FROM chat_sessions s
+     WHERE s.contact_id = ?
+     ORDER BY s.created_at DESC`,
+    [contactId]
+  );
 
   return rows.map((row) => ({
     id: String(row.id),
@@ -1126,18 +1244,20 @@ export function listChatSessions(contactId: string): ChatSessionRecord[] {
   }));
 }
 
-export function getRecentMessages(contactId: string, limit = 16): ChatMessageRecord[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT m.*
-       FROM chat_messages m
-       JOIN chat_sessions s ON s.id = m.session_id
-       WHERE m.contact_id = ?
-       ORDER BY s.created_at DESC, m.seq_order DESC
-       LIMIT ?`
-    )
-    .all(contactId, limit) as Record<string, unknown>[];
+export async function getRecentMessages(
+  contactId: string,
+  limit = 16
+): Promise<ChatMessageRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT m.*
+     FROM chat_messages m
+     JOIN chat_sessions s ON s.id = m.session_id
+     WHERE m.contact_id = ?
+     ORDER BY s.created_at DESC, m.seq_order DESC
+     LIMIT ?`,
+    [contactId, limit]
+  );
 
   return rows
     .reverse()
@@ -1158,7 +1278,7 @@ export function getRecentMessages(contactId: string, limit = 16): ChatMessageRec
 // 6. Memory Facts (with Hybrid FTS5 + Substring Recall)
 // ==========================================
 
-export function createMemoryFacts(
+export async function createMemoryFacts(
   items: Array<{
     contactId: string;
     category: MemoryFactRecord["category"];
@@ -1166,49 +1286,54 @@ export function createMemoryFacts(
     importance?: number;
     sourceSessionId?: string | null;
   }>
-): MemoryFactRecord[] {
-  const db = getDb();
+): Promise<MemoryFactRecord[]> {
+  if (items.length === 0) return [];
+  const db = getDbAdapter();
   const now = Date.now();
-  const stmt = db.prepare(
-    `INSERT INTO memory_facts
-     (id, contact_id, category, fact_text, importance, is_active, source_session_id, created_at)
-     VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
-  );
-
-  return items.map((item) => {
-    const id = newId("fct");
-    const importance = Math.min(5, Math.max(1, item.importance ?? 3));
-    stmt.run(
-      id,
-      item.contactId,
-      item.category,
-      item.factText,
-      importance,
-      item.sourceSessionId || null,
-      now
-    );
-    return {
-      id,
-      contactId: item.contactId,
-      category: item.category,
-      factText: item.factText,
-      importance,
-      isActive: true,
-      sourceSessionId: item.sourceSessionId || null,
-      createdAt: now,
-    };
+  const created: MemoryFactRecord[] = [];
+  await db.transaction(async (tx) => {
+    for (const item of items) {
+      const id = newId("fct");
+      const importance = Math.min(5, Math.max(1, item.importance ?? 3));
+      await tx.run(
+        `INSERT INTO memory_facts
+         (id, contact_id, category, fact_text, importance, is_active, source_session_id, created_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+        [
+          id,
+          item.contactId,
+          item.category,
+          item.factText,
+          importance,
+          item.sourceSessionId || null,
+          now,
+        ]
+      );
+      created.push({
+        id,
+        contactId: item.contactId,
+        category: item.category,
+        factText: item.factText,
+        importance,
+        isActive: true,
+        sourceSessionId: item.sourceSessionId || null,
+        createdAt: now,
+      });
+    }
   });
+  return created;
 }
 
-export function listMemoryFacts(contactId: string): MemoryFactRecord[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT * FROM memory_facts
-       WHERE contact_id = ?
-       ORDER BY is_active DESC, importance DESC, created_at DESC`
-    )
-    .all(contactId) as Record<string, unknown>[];
+export async function listMemoryFacts(
+  contactId: string
+): Promise<MemoryFactRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM memory_facts
+     WHERE contact_id = ?
+     ORDER BY is_active DESC, importance DESC, created_at DESC`,
+    [contactId]
+  );
 
   return rows.map(mapFact);
 }
@@ -1226,16 +1351,19 @@ function mapFact(row: Record<string, unknown>): MemoryFactRecord {
   };
 }
 
-export function deleteMemoryFact(id: string, contactId?: string): void {
-  const db = getDb();
+export async function deleteMemoryFact(
+  id: string,
+  contactId?: string
+): Promise<void> {
+  const db = getDbAdapter();
   if (contactId) {
-    db.prepare("DELETE FROM memory_facts WHERE id = ? AND contact_id = ?").run(
+    await db.run("DELETE FROM memory_facts WHERE id = ? AND contact_id = ?", [
       id,
-      contactId
-    );
+      contactId,
+    ]);
     return;
   }
-  db.prepare("DELETE FROM memory_facts WHERE id = ?").run(id);
+  await db.run("DELETE FROM memory_facts WHERE id = ?", [id]);
 }
 
 /**
@@ -1244,20 +1372,19 @@ export function deleteMemoryFact(id: string, contactId?: string): void {
  * 2) 2-char CJK / alphanumeric token overlap scoring
  * 3) Always includes top high-importance active facts (e.g. taboos / core preferences)
  */
-export function searchRelevantFacts(
+export async function searchRelevantFacts(
   contactId: string,
   queryText: string,
   limit = 8
-): MemoryFactRecord[] {
-  const db = getDb();
-  const allActive = db
-    .prepare(
-      `SELECT * FROM memory_facts
-       WHERE contact_id = ? AND is_active = 1
-       ORDER BY importance DESC, created_at DESC
-       LIMIT 120`
-    )
-    .all(contactId) as Record<string, unknown>[];
+): Promise<MemoryFactRecord[]> {
+  const db = getDbAdapter();
+  const allActive = await db.all<Record<string, unknown>>(
+    `SELECT * FROM memory_facts
+     WHERE contact_id = ? AND is_active = 1
+     ORDER BY importance DESC, created_at DESC
+     LIMIT 120`,
+    [contactId]
+  );
 
   const facts = allActive.map(mapFact);
   if (facts.length <= limit) return facts;
@@ -1268,13 +1395,12 @@ export function searchRelevantFacts(
   const segments = cleaned.split(/\s+/).filter((s) => s.length >= 3).slice(0, 6);
   for (const seg of segments) {
     try {
-      const ftsRows = db
-        .prepare(
-          `SELECT fact_id FROM memory_facts_fts
-           WHERE contact_id = ? AND memory_facts_fts MATCH ?
-           LIMIT 10`
-        )
-        .all(contactId, `"${seg.replace(/"/g, "")}"`) as Array<{ fact_id: string }>;
+      const ftsRows = await db.all<{ fact_id: string }>(
+        `SELECT fact_id FROM memory_facts_fts
+         WHERE contact_id = ? AND memory_facts_fts MATCH ?
+         LIMIT 10`,
+        [contactId, `"${seg.replace(/"/g, "")}"`]
+      );
       for (const r of ftsRows) ftsHitIds.add(String(r.fact_id));
     } catch {
       // Ignore invalid FTS query syntax safely
@@ -1311,7 +1437,7 @@ export function searchRelevantFacts(
 // 7. Episodic Lessons (Positive / Negative Playbook)
 // ==========================================
 
-export function createEpisodicLessons(
+export async function createEpisodicLessons(
   items: Array<{
     contactId: string;
     polarity: "positive" | "negative";
@@ -1321,52 +1447,57 @@ export function createEpisodicLessons(
     actionableRule: string;
     sourceSessionId?: string | null;
   }>
-): EpisodicLessonRecord[] {
-  const db = getDb();
+): Promise<EpisodicLessonRecord[]> {
+  if (items.length === 0) return [];
+  const db = getDbAdapter();
   const now = Date.now();
-  const stmt = db.prepare(
-    `INSERT INTO episodic_lessons
-     (id, contact_id, polarity, scenario_tag, trigger_action, target_reaction, actionable_rule, evidence_count, source_session_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
-  );
-
-  return items.map((item) => {
-    const id = newId("lsn");
-    stmt.run(
-      id,
-      item.contactId,
-      item.polarity,
-      item.scenarioTag,
-      item.triggerAction,
-      item.targetReaction,
-      item.actionableRule,
-      item.sourceSessionId || null,
-      now
-    );
-    return {
-      id,
-      contactId: item.contactId,
-      polarity: item.polarity,
-      scenarioTag: item.scenarioTag,
-      triggerAction: item.triggerAction,
-      targetReaction: item.targetReaction,
-      actionableRule: item.actionableRule,
-      evidenceCount: 1,
-      sourceSessionId: item.sourceSessionId || null,
-      createdAt: now,
-    };
+  const created: EpisodicLessonRecord[] = [];
+  await db.transaction(async (tx) => {
+    for (const item of items) {
+      const id = newId("lsn");
+      await tx.run(
+        `INSERT INTO episodic_lessons
+         (id, contact_id, polarity, scenario_tag, trigger_action, target_reaction, actionable_rule, evidence_count, source_session_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        [
+          id,
+          item.contactId,
+          item.polarity,
+          item.scenarioTag,
+          item.triggerAction,
+          item.targetReaction,
+          item.actionableRule,
+          item.sourceSessionId || null,
+          now,
+        ]
+      );
+      created.push({
+        id,
+        contactId: item.contactId,
+        polarity: item.polarity,
+        scenarioTag: item.scenarioTag,
+        triggerAction: item.triggerAction,
+        targetReaction: item.targetReaction,
+        actionableRule: item.actionableRule,
+        evidenceCount: 1,
+        sourceSessionId: item.sourceSessionId || null,
+        createdAt: now,
+      });
+    }
   });
+  return created;
 }
 
-export function listEpisodicLessons(contactId: string): EpisodicLessonRecord[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT * FROM episodic_lessons
-       WHERE contact_id = ?
-       ORDER BY polarity ASC, evidence_count DESC, created_at DESC`
-    )
-    .all(contactId) as Record<string, unknown>[];
+export async function listEpisodicLessons(
+  contactId: string
+): Promise<EpisodicLessonRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM episodic_lessons
+     WHERE contact_id = ?
+     ORDER BY polarity ASC, evidence_count DESC, created_at DESC`,
+    [contactId]
+  );
 
   return rows.map(mapLesson);
 }
@@ -1386,29 +1517,27 @@ function mapLesson(row: Record<string, unknown>): EpisodicLessonRecord {
   };
 }
 
-export function getTopLessonsForContext(
+export async function getTopLessonsForContext(
   contactId: string,
   maxNegative = 6,
   maxPositive = 6
-): { negative: EpisodicLessonRecord[]; positive: EpisodicLessonRecord[] } {
-  const db = getDb();
-  const negRows = db
-    .prepare(
-      `SELECT * FROM episodic_lessons
-       WHERE contact_id = ? AND polarity = 'negative'
-       ORDER BY evidence_count DESC, created_at DESC
-       LIMIT ?`
-    )
-    .all(contactId, maxNegative) as Record<string, unknown>[];
+): Promise<{ negative: EpisodicLessonRecord[]; positive: EpisodicLessonRecord[] }> {
+  const db = getDbAdapter();
+  const negRows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM episodic_lessons
+     WHERE contact_id = ? AND polarity = 'negative'
+     ORDER BY evidence_count DESC, created_at DESC
+     LIMIT ?`,
+    [contactId, maxNegative]
+  );
 
-  const posRows = db
-    .prepare(
-      `SELECT * FROM episodic_lessons
-       WHERE contact_id = ? AND polarity = 'positive'
-       ORDER BY evidence_count DESC, created_at DESC
-       LIMIT ?`
-    )
-    .all(contactId, maxPositive) as Record<string, unknown>[];
+  const posRows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM episodic_lessons
+     WHERE contact_id = ? AND polarity = 'positive'
+     ORDER BY evidence_count DESC, created_at DESC
+     LIMIT ?`,
+    [contactId, maxPositive]
+  );
 
   return {
     negative: negRows.map(mapLesson),
@@ -1416,7 +1545,7 @@ export function getTopLessonsForContext(
   };
 }
 
-export function createEpisodicLessonIdempotent(input: {
+export async function createEpisodicLessonIdempotent(input: {
   contactId: string;
   polarity: "positive" | "negative";
   scenarioTag: string;
@@ -1424,19 +1553,18 @@ export function createEpisodicLessonIdempotent(input: {
   targetReaction: string;
   actionableRule: string;
   sourceSessionId?: string | null;
-}): { lesson: EpisodicLessonRecord; deduplicated: boolean } {
-  const db = getDb();
+}): Promise<{ lesson: EpisodicLessonRecord; deduplicated: boolean }> {
+  const db = getDbAdapter();
   const fingerprint = normalizeLessonRuleFingerprint(
     input.polarity,
     input.actionableRule
   );
-  const existingRows = db
-    .prepare(
-      `SELECT * FROM episodic_lessons
-       WHERE contact_id = ? AND polarity = ?
-       ORDER BY created_at DESC`
-    )
-    .all(input.contactId, input.polarity) as Record<string, unknown>[];
+  const existingRows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM episodic_lessons
+     WHERE contact_id = ? AND polarity = ?
+     ORDER BY created_at DESC`,
+    [input.contactId, input.polarity]
+  );
 
   for (const row of existingRows) {
     const existing = mapLesson(row);
@@ -1450,25 +1578,26 @@ export function createEpisodicLessonIdempotent(input: {
 
   const id = newId("lsn");
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `INSERT INTO episodic_lessons
      (id, contact_id, polarity, scenario_tag, trigger_action, target_reaction, actionable_rule, evidence_count, source_session_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
-  ).run(
-    id,
-    input.contactId,
-    input.polarity,
-    input.scenarioTag,
-    input.triggerAction,
-    input.targetReaction,
-    input.actionableRule,
-    input.sourceSessionId || null,
-    now
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    [
+      id,
+      input.contactId,
+      input.polarity,
+      input.scenarioTag,
+      input.triggerAction,
+      input.targetReaction,
+      input.actionableRule,
+      input.sourceSessionId || null,
+      now,
+    ]
   );
-  db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(
+  await db.run("UPDATE contacts SET updated_at = ? WHERE id = ?", [
     now,
-    input.contactId
-  );
+    input.contactId,
+  ]);
 
   return {
     lesson: {
@@ -1487,22 +1616,26 @@ export function createEpisodicLessonIdempotent(input: {
   };
 }
 
-export function deleteEpisodicLesson(id: string, contactId?: string): void {
-  const db = getDb();
+export async function deleteEpisodicLesson(
+  id: string,
+  contactId?: string
+): Promise<void> {
+  const db = getDbAdapter();
   if (contactId) {
-    db.prepare(
-      "DELETE FROM episodic_lessons WHERE id = ? AND contact_id = ?"
-    ).run(id, contactId);
+    await db.run(
+      "DELETE FROM episodic_lessons WHERE id = ? AND contact_id = ?",
+      [id, contactId]
+    );
     return;
   }
-  db.prepare("DELETE FROM episodic_lessons WHERE id = ?").run(id);
+  await db.run("DELETE FROM episodic_lessons WHERE id = ?", [id]);
 }
 
 // ==========================================
 // 8. Simulations & Feedback
 // ==========================================
 
-export function createSimulation(input: {
+export async function createSimulation(input: {
   contactId: string;
   mode: SimulationMode;
   stageSnapshot: string;
@@ -1510,24 +1643,25 @@ export function createSimulation(input: {
   inputContext: string;
   retrievedRefs: SimulationRecord["retrievedRefs"];
   outputJson: SimulationOutput;
-}): SimulationRecord {
-  const db = getDb();
+}): Promise<SimulationRecord> {
+  const db = getDbAdapter();
   const id = newId("sim");
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `INSERT INTO simulations
      (id, contact_id, mode, stage_snapshot, user_goal, input_context, retrieved_refs, output_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    input.contactId,
-    input.mode,
-    input.stageSnapshot,
-    input.userGoal || null,
-    input.inputContext,
-    input.retrievedRefs ? JSON.stringify(input.retrievedRefs) : null,
-    JSON.stringify(input.outputJson),
-    now
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.contactId,
+      input.mode,
+      input.stageSnapshot,
+      input.userGoal || null,
+      input.inputContext,
+      input.retrievedRefs ? JSON.stringify(input.retrievedRefs) : null,
+      JSON.stringify(input.outputJson),
+      now,
+    ]
   );
 
   return {
@@ -1546,16 +1680,18 @@ export function createSimulation(input: {
   };
 }
 
-export function listSimulations(contactId: string, limit = 15): SimulationRecord[] {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT * FROM simulations
-       WHERE contact_id = ?
-       ORDER BY created_at DESC
-       LIMIT ?`
-    )
-    .all(contactId, limit) as Record<string, unknown>[];
+export async function listSimulations(
+  contactId: string,
+  limit = 15
+): Promise<SimulationRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM simulations
+     WHERE contact_id = ?
+     ORDER BY created_at DESC
+     LIMIT ?`,
+    [contactId, limit]
+  );
 
   return rows.map((row) => ({
     id: String(row.id),
@@ -1578,14 +1714,14 @@ export function listSimulations(contactId: string, limit = 15): SimulationRecord
   }));
 }
 
-export function updateSimulationFeedback(
+export async function updateSimulationFeedback(
   id: string,
   patch: {
     selectedOptionIdx?: number | null;
     userFeedback?: SimulationFeedback | null;
     feedbackNote?: string | null;
   }
-): void {
+): Promise<void> {
   const sets: string[] = [];
   const params: Array<string | number | null> = [];
 
@@ -1604,11 +1740,9 @@ export function updateSimulationFeedback(
 
   if (sets.length === 0) return;
 
-  const db = getDb();
+  const db = getDbAdapter();
   params.push(id);
-  db.prepare(`UPDATE simulations SET ${sets.join(", ")} WHERE id = ?`).run(
-    ...params
-  );
+  await db.run(`UPDATE simulations SET ${sets.join(", ")} WHERE id = ?`, params);
 }
 
 // ==========================================
@@ -1915,7 +2049,7 @@ function mapSocialSnapshot(row: Record<string, unknown>): SocialSnapshotRecord {
   };
 }
 
-export function createSocialSnapshot(input: {
+export async function createSocialSnapshot(input: {
   ownerType?: SocialCollectOwnerType;
   contactId?: string | null;
   selfProfileId?: string | null;
@@ -1927,8 +2061,8 @@ export function createSocialSnapshot(input: {
   status?: "collected" | "partial";
   screenshotAssetId?: string | null;
   visualInsights?: Record<string, CachedSocialItemVisualInsight>;
-}): SocialSnapshotRecord {
-  const db = getDb();
+}): Promise<SocialSnapshotRecord> {
+  const db = getDbAdapter();
   const id = newId("snp");
   const now = Date.now();
   const ownerType: SocialCollectOwnerType = input.ownerType ?? "contact";
@@ -1962,122 +2096,130 @@ export function createSocialSnapshot(input: {
       ? "partial"
       : "collected");
 
-  db.prepare(
+  await db.run(
     `INSERT INTO social_snapshots
      (id, owner_type, contact_id, self_profile_id, platform, source_url, resolved_url, profile_json, sections_json, summary_json, visual_insights_json, screenshot_asset_id, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    ownerType,
-    contactId,
-    selfProfileId,
-    input.platform,
-    input.sourceUrl.slice(0, 1000),
-    input.resolvedUrl.slice(0, 1000),
-    JSON.stringify(safeProfile),
-    JSON.stringify(safeSections),
-    visualInsightsJson,
-    input.screenshotAssetId || null,
-    computedStatus,
-    now,
-    now
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      ownerType,
+      contactId,
+      selfProfileId,
+      input.platform,
+      input.sourceUrl.slice(0, 1000),
+      input.resolvedUrl.slice(0, 1000),
+      JSON.stringify(safeProfile),
+      JSON.stringify(safeSections),
+      visualInsightsJson,
+      input.screenshotAssetId || null,
+      computedStatus,
+      now,
+      now,
+    ]
   );
 
   if (ownerType === "contact" && contactId) {
-    db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(now, contactId);
+    await db.run("UPDATE contacts SET updated_at = ? WHERE id = ?", [
+      now,
+      contactId,
+    ]);
   } else if (ownerType === "self" && selfProfileId) {
-    db.prepare("UPDATE self_profiles SET updated_at = ? WHERE id = ?").run(now, selfProfileId);
+    await db.run("UPDATE self_profiles SET updated_at = ? WHERE id = ?", [
+      now,
+      selfProfileId,
+    ]);
   }
 
-  const row = db
-    .prepare("SELECT * FROM social_snapshots WHERE id = ?")
-    .get(id) as Record<string, unknown>;
-  return mapSocialSnapshot(row);
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM social_snapshots WHERE id = ?",
+    [id]
+  );
+  return mapSocialSnapshot(row!);
 }
 
-export function getSocialSnapshotById(id: string): SocialSnapshotRecord | null {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT * FROM social_snapshots WHERE id = ?")
-    .get(id) as Record<string, unknown> | undefined;
+export async function getSocialSnapshotById(
+  id: string
+): Promise<SocialSnapshotRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM social_snapshots WHERE id = ?",
+    [id]
+  );
   return row ? mapSocialSnapshot(row) : null;
 }
 
-export function listSocialSnapshots(
+export async function listSocialSnapshots(
   contactId: string,
   limit = 5
-): SocialSnapshotRecord[] {
-  const db = getDb();
+): Promise<SocialSnapshotRecord[]> {
+  const db = getDbAdapter();
   const safeLimit = Math.min(50, Math.max(1, Math.floor(limit)));
-  const rows = db
-    .prepare(
-      `SELECT * FROM social_snapshots
-       WHERE owner_type = 'contact' AND contact_id = ?
-       ORDER BY created_at DESC
-       LIMIT ?`
-    )
-    .all(contactId, safeLimit) as Record<string, unknown>[];
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM social_snapshots
+     WHERE owner_type = 'contact' AND contact_id = ?
+     ORDER BY created_at DESC
+     LIMIT ?`,
+    [contactId, safeLimit]
+  );
   return rows.map(mapSocialSnapshot);
 }
 
-export function listSelfSocialSnapshots(
+export async function listSelfSocialSnapshots(
   selfProfileId = "default",
   limit = 10
-): SocialSnapshotRecord[] {
-  const db = getDb();
+): Promise<SocialSnapshotRecord[]> {
+  const db = getDbAdapter();
   const safeLimit = Math.min(50, Math.max(1, Math.floor(limit)));
-  const rows = db
-    .prepare(
-      `SELECT * FROM social_snapshots
-       WHERE owner_type = 'self' AND self_profile_id = ?
-       ORDER BY created_at DESC
-       LIMIT ?`
-    )
-    .all(selfProfileId, safeLimit) as Record<string, unknown>[];
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM social_snapshots
+     WHERE owner_type = 'self' AND self_profile_id = ?
+     ORDER BY created_at DESC
+     LIMIT ?`,
+    [selfProfileId, safeLimit]
+  );
   return rows.map(mapSocialSnapshot);
 }
 
-export function getSelfSocialSnapshotById(
+export async function getSelfSocialSnapshotById(
   snapshotId: string,
   selfProfileId = "default"
-): SocialSnapshotRecord | null {
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT * FROM social_snapshots
-       WHERE id = ? AND owner_type = 'self' AND self_profile_id = ?`
-    )
-    .get(snapshotId, selfProfileId) as Record<string, unknown> | undefined;
+): Promise<SocialSnapshotRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    `SELECT * FROM social_snapshots
+     WHERE id = ? AND owner_type = 'self' AND self_profile_id = ?`,
+    [snapshotId, selfProfileId]
+  );
   return row ? mapSocialSnapshot(row) : null;
 }
 
-export function updateSocialSnapshotVisualInsights(
+export async function updateSocialSnapshotVisualInsights(
   snapshotId: string,
   insights: Record<string, CachedSocialItemVisualInsight>
-): void {
-  const db = getDb();
+): Promise<void> {
+  const db = getDbAdapter();
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `UPDATE social_snapshots
      SET visual_insights_json = ?, updated_at = ?
-     WHERE id = ?`
-  ).run(JSON.stringify(insights), now, snapshotId);
+     WHERE id = ?`,
+    [JSON.stringify(insights), now, snapshotId]
+  );
 }
 
-export function upsertSocialSnapshotVisualInsight(
+export async function upsertSocialSnapshotVisualInsight(
   snapshotId: string,
   itemId: string,
   entry: CachedSocialItemVisualInsight
-): void {
-  const db = getDb();
+): Promise<void> {
+  const db = getDbAdapter();
   const now = Date.now();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const row = db
-      .prepare("SELECT visual_insights_json FROM social_snapshots WHERE id = ?")
-      .get(snapshotId) as { visual_insights_json?: unknown } | undefined;
+  await db.transaction(async (tx) => {
+    const row = await tx.get<{ visual_insights_json?: unknown }>(
+      "SELECT visual_insights_json FROM social_snapshots WHERE id = ?",
+      [snapshotId]
+    );
     if (!row) {
-      db.exec("COMMIT");
       return;
     }
     const existing = parseVisualInsightsColumn(row.visual_insights_json);
@@ -2085,80 +2227,79 @@ export function upsertSocialSnapshotVisualInsight(
       ...existing,
       [itemId]: entry,
     };
-    db.prepare(
+    await tx.run(
       `UPDATE social_snapshots
        SET visual_insights_json = ?, updated_at = ?
-       WHERE id = ?`
-    ).run(JSON.stringify(merged), now, snapshotId);
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+       WHERE id = ?`,
+      [JSON.stringify(merged), now, snapshotId]
+    );
+  });
 }
 
-export function updateSelfSocialSnapshotSummary(
+export async function updateSelfSocialSnapshotSummary(
   snapshotId: string,
   summary: SocialSnapshotSummary,
   status?: SocialSnapshotRecord["status"]
-): SocialSnapshotRecord | null {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'self'")
-    .get(snapshotId) as Record<string, unknown> | undefined;
+): Promise<SocialSnapshotRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'self'",
+    [snapshotId]
+  );
   if (!row) return null;
   const existing = mapSocialSnapshot(row);
   const now = Date.now();
   const nextStatus = status ?? existing.status;
-  db.prepare(
+  await db.run(
     `UPDATE social_snapshots
      SET summary_json = ?, status = ?, updated_at = ?
-     WHERE id = ? AND owner_type = 'self'`
-  ).run(JSON.stringify(summary), nextStatus, now, snapshotId);
+     WHERE id = ? AND owner_type = 'self'`,
+    [JSON.stringify(summary), nextStatus, now, snapshotId]
+  );
   if (existing.selfProfileId) {
-    db.prepare("UPDATE self_profiles SET updated_at = ? WHERE id = ?").run(
+    await db.run("UPDATE self_profiles SET updated_at = ? WHERE id = ?", [
       now,
-      existing.selfProfileId
-    );
+      existing.selfProfileId,
+    ]);
   }
   return getSocialSnapshotById(snapshotId);
 }
 
-export function updateSocialSnapshotBuildResult(
+export async function updateSocialSnapshotBuildResult(
   id: string,
   summary: SocialSnapshotSummary
-): SocialSnapshotRecord | null {
-  const db = getDb();
-  const existing = getSocialSnapshotById(id);
+): Promise<SocialSnapshotRecord | null> {
+  const db = getDbAdapter();
+  const existing = await getSocialSnapshotById(id);
   if (!existing || existing.ownerType !== "contact" || !existing.contactId) {
     return null;
   }
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `UPDATE social_snapshots
      SET summary_json = ?, status = 'built', updated_at = ?
-     WHERE id = ? AND owner_type = 'contact'`
-  ).run(JSON.stringify(summary), now, id);
-  db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(
-    now,
-    existing.contactId
+     WHERE id = ? AND owner_type = 'contact'`,
+    [JSON.stringify(summary), now, id]
   );
+  await db.run("UPDATE contacts SET updated_at = ? WHERE id = ?", [
+    now,
+    existing.contactId,
+  ]);
   return getSocialSnapshotById(id);
 }
 
-export function deleteHypothesisTraitsBySnapshotId(
+export async function deleteHypothesisTraitsBySnapshotId(
   contactId: string,
   snapshotId: string
-): number {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT id, evidence_ref FROM contact_traits
-       WHERE contact_id = ?
-         AND status = 'hypothesis'
-         AND source_type = 'cold_start_social'`
-    )
-    .all(contactId) as Array<{ id: string; evidence_ref: string | null }>;
+): Promise<number> {
+  const db = getDbAdapter();
+  const rows = await db.all<{ id: string; evidence_ref: string | null }>(
+    `SELECT id, evidence_ref FROM contact_traits
+     WHERE contact_id = ?
+       AND status = 'hypothesis'
+       AND source_type = 'cold_start_social'`,
+    [contactId]
+  );
 
   const toDelete: string[] = [];
   for (const row of rows) {
@@ -2175,29 +2316,24 @@ export function deleteHypothesisTraitsBySnapshotId(
 
   if (toDelete.length === 0) return 0;
 
-  const delStmt = db.prepare(
-    `DELETE FROM contact_traits
-     WHERE id = ?
-       AND contact_id = ?
-       AND status = 'hypothesis'
-       AND source_type = 'cold_start_social'`
-  );
   let deleted = 0;
-  db.exec("BEGIN");
-  try {
+  await db.transaction(async (tx) => {
     for (const id of toDelete) {
-      const result = delStmt.run(id, contactId);
+      const result = await tx.run(
+        `DELETE FROM contact_traits
+         WHERE id = ?
+           AND contact_id = ?
+           AND status = 'hypothesis'
+           AND source_type = 'cold_start_social'`,
+        [id, contactId]
+      );
       deleted += Number(result.changes ?? 0);
     }
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
   return deleted;
 }
 
-export function commitSocialSnapshotBuildTransaction(input: {
+export async function commitSocialSnapshotBuildTransaction(input: {
   contactId: string;
   snapshotId: string;
   replaceExistingForSnapshot: boolean;
@@ -2215,22 +2351,20 @@ export function commitSocialSnapshotBuildTransaction(input: {
   supplementaryNote?: string;
   summaryKind?: SocialSnapshotSummary["summaryKind"];
   visualAnalysisStats?: VisualAnalysisStats;
-}): {
+}): Promise<{
   snapshot: SocialSnapshotRecord;
   createdTraits: ContactTraitRecord[];
   createdTraitIds: string[];
   deletedCount: number;
-} {
-  const db = getDb();
+}> {
+  const db = getDbAdapter();
   const now = Date.now();
 
-  db.exec("BEGIN");
-  try {
-    const snapRow = db
-      .prepare(
-        "SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'contact' AND contact_id = ?"
-      )
-      .get(input.snapshotId, input.contactId) as Record<string, unknown> | undefined;
+  return db.transaction(async (tx) => {
+    const snapRow = await tx.get<Record<string, unknown>>(
+      "SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'contact' AND contact_id = ?",
+      [input.snapshotId, input.contactId]
+    );
     if (!snapRow) {
       throw new Error("snapshot_not_found");
     }
@@ -2238,14 +2372,13 @@ export function commitSocialSnapshotBuildTransaction(input: {
 
     let deletedCount = 0;
     if (input.replaceExistingForSnapshot) {
-      const existingRows = db
-        .prepare(
-          `SELECT id, evidence_ref FROM contact_traits
-           WHERE contact_id = ?
-             AND status = 'hypothesis'
-             AND source_type = 'cold_start_social'`
-        )
-        .all(input.contactId) as Array<{ id: string; evidence_ref: string | null }>;
+      const existingRows = await tx.all<{ id: string; evidence_ref: string | null }>(
+        `SELECT id, evidence_ref FROM contact_traits
+         WHERE contact_id = ?
+           AND status = 'hypothesis'
+           AND source_type = 'cold_start_social'`,
+        [input.contactId]
+      );
 
       const toDelete: string[] = [];
       for (const row of existingRows) {
@@ -2261,25 +2394,19 @@ export function commitSocialSnapshotBuildTransaction(input: {
       }
 
       if (toDelete.length > 0) {
-        const delStmt = db.prepare(
-          `DELETE FROM contact_traits
-           WHERE id = ?
-             AND contact_id = ?
-             AND status = 'hypothesis'
-             AND source_type = 'cold_start_social'`
-        );
         for (const id of toDelete) {
-          const result = delStmt.run(id, input.contactId);
+          const result = await tx.run(
+            `DELETE FROM contact_traits
+             WHERE id = ?
+               AND contact_id = ?
+               AND status = 'hypothesis'
+               AND source_type = 'cold_start_social'`,
+            [id, input.contactId]
+          );
           deletedCount += Number(result.changes ?? 0);
         }
       }
     }
-
-    const insertTraitStmt = db.prepare(
-      `INSERT INTO contact_traits
-       (id, contact_id, category, trait_key, trait_value, source_type, confidence, status, evidence_ref, supersedes_trait_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'cold_start_social', 'low', 'hypothesis', ?, NULL, ?, ?)`
-    );
 
     const createdTraits: ContactTraitRecord[] = [];
     for (const trait of input.traits.slice(0, 8)) {
@@ -2301,15 +2428,20 @@ export function commitSocialSnapshotBuildTransaction(input: {
         ...(safeAssetIds.length > 0 ? { assetIds: safeAssetIds } : {}),
       };
       const evidenceRefStr = JSON.stringify(evidenceRef);
-      insertTraitStmt.run(
-        traitId,
-        input.contactId,
-        trait.category,
-        trait.traitKey,
-        trait.traitValue,
-        evidenceRefStr,
-        now,
-        now
+      await tx.run(
+        `INSERT INTO contact_traits
+         (id, contact_id, category, trait_key, trait_value, source_type, confidence, status, evidence_ref, supersedes_trait_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'cold_start_social', 'low', 'hypothesis', ?, NULL, ?, ?)`,
+        [
+          traitId,
+          input.contactId,
+          trait.category,
+          trait.traitKey,
+          trait.traitValue,
+          evidenceRefStr,
+          now,
+          now,
+        ]
       );
       createdTraits.push({
         id: traitId,
@@ -2341,35 +2473,30 @@ export function commitSocialSnapshotBuildTransaction(input: {
         : {}),
     };
 
-    db.prepare(
+    await tx.run(
       `UPDATE social_snapshots
        SET summary_json = ?, status = 'built', updated_at = ?
-       WHERE id = ? AND owner_type = 'contact' AND contact_id = ?`
-    ).run(JSON.stringify(summary), now, input.snapshotId, input.contactId);
-
-    db.prepare("UPDATE contacts SET updated_at = ? WHERE id = ?").run(
-      now,
-      input.contactId
+       WHERE id = ? AND owner_type = 'contact' AND contact_id = ?`,
+      [JSON.stringify(summary), now, input.snapshotId, input.contactId]
     );
 
-    const updatedRow = db
-      .prepare(
-        "SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'contact' AND contact_id = ?"
-      )
-      .get(input.snapshotId, input.contactId) as Record<string, unknown>;
+    await tx.run("UPDATE contacts SET updated_at = ? WHERE id = ?", [
+      now,
+      input.contactId,
+    ]);
 
-    db.exec("COMMIT");
+    const updatedRow = await tx.get<Record<string, unknown>>(
+      "SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'contact' AND contact_id = ?",
+      [input.snapshotId, input.contactId]
+    );
 
     return {
-      snapshot: mapSocialSnapshot(updatedRow),
+      snapshot: mapSocialSnapshot(updatedRow!),
       createdTraits,
       createdTraitIds,
       deletedCount,
     };
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
 }
 
 // ==========================================
@@ -2516,38 +2643,40 @@ function extractSimulationPreview(
   return mode === "postmortem" ? "对话复盘分析" : "实战回复参谋";
 }
 
-export function getWorkspaceOverview(aiOverride?: AiRuntimeStatus): WorkspaceOverview {
-  const db = getDb();
+export async function getWorkspaceOverview(
+  aiOverride?: AiRuntimeStatus
+): Promise<WorkspaceOverview> {
+  const db = getDbAdapter();
   const now = Date.now();
   const sevenDaysAgo = now - SEVEN_DAYS_MS;
   const ai = aiOverride ?? getAiStatus();
 
-  const selfRow = (db
-    .prepare("SELECT * FROM self_profiles WHERE id = 'default' LIMIT 1")
-    .get() ??
-    db.prepare("SELECT * FROM self_profiles LIMIT 1").get()) as
-    | Record<string, unknown>
-    | undefined;
+  const selfRow =
+    (await db.get<Record<string, unknown>>(
+      "SELECT * FROM self_profiles WHERE id = 'default' LIMIT 1"
+    )) ??
+    (await db.get<Record<string, unknown>>(
+      "SELECT * FROM self_profiles LIMIT 1"
+    ));
   const selfProfileId = selfRow ? String(selfRow.id) : "default";
   const selfLifeProfile = parseSelfLifeProfileColumn(selfRow?.life_profile);
 
-  const statsRow = db
-    .prepare(
-      `SELECT
-        (SELECT COUNT(*) FROM contacts) AS contacts_count,
-        (SELECT COUNT(*) FROM simulations) AS simulations_total,
-        (SELECT COUNT(*) FROM simulations WHERE created_at >= ?) AS simulations_last_7_days,
-        (SELECT COUNT(*) FROM profile_change_proposals WHERE status = 'pending') AS pending_proposals_count,
-        (SELECT COUNT(*) FROM contact_traits WHERE status = 'verified') AS traits_verified_count,
-        (SELECT COUNT(*) FROM contact_traits WHERE status = 'hypothesis') AS traits_hypothesis_count,
-        (SELECT COUNT(*) FROM memory_facts WHERE is_active = 1) AS memory_facts_active_count,
-        (SELECT COUNT(*) FROM episodic_lessons) AS episodic_lessons_count,
-        (SELECT COUNT(*) FROM chat_sessions) AS chat_sessions_count,
-        (SELECT COUNT(*) FROM self_style_samples) AS style_samples_count,
-        (SELECT COUNT(*) FROM self_style_samples WHERE profile_id = ?) AS self_style_sample_count,
-        (SELECT COUNT(*) FROM social_snapshots WHERE owner_type = 'self' AND self_profile_id = ?) AS self_social_snapshot_count`
-    )
-    .get(sevenDaysAgo, selfProfileId, selfProfileId) as Record<string, unknown>;
+  const statsRow = await db.get<Record<string, unknown>>(
+    `SELECT
+      (SELECT COUNT(*) FROM contacts) AS contacts_count,
+      (SELECT COUNT(*) FROM simulations) AS simulations_total,
+      (SELECT COUNT(*) FROM simulations WHERE created_at >= ?) AS simulations_last_7_days,
+      (SELECT COUNT(*) FROM profile_change_proposals WHERE status = 'pending') AS pending_proposals_count,
+      (SELECT COUNT(*) FROM contact_traits WHERE status = 'verified') AS traits_verified_count,
+      (SELECT COUNT(*) FROM contact_traits WHERE status = 'hypothesis') AS traits_hypothesis_count,
+      (SELECT COUNT(*) FROM memory_facts WHERE is_active = 1) AS memory_facts_active_count,
+      (SELECT COUNT(*) FROM episodic_lessons) AS episodic_lessons_count,
+      (SELECT COUNT(*) FROM chat_sessions) AS chat_sessions_count,
+      (SELECT COUNT(*) FROM self_style_samples) AS style_samples_count,
+      (SELECT COUNT(*) FROM self_style_samples WHERE profile_id = ?) AS self_style_sample_count,
+      (SELECT COUNT(*) FROM social_snapshots WHERE owner_type = 'self' AND self_profile_id = ?) AS self_social_snapshot_count`,
+    [sevenDaysAgo, selfProfileId, selfProfileId]
+  );
 
   const contactsCount = Number(statsRow?.contacts_count ?? 0);
   const simulationsTotal = Number(statsRow?.simulations_total ?? 0);
@@ -2561,24 +2690,22 @@ export function getWorkspaceOverview(aiOverride?: AiRuntimeStatus): WorkspaceOve
       (selfRow && isSelfProfileSeedDeviated(selfRow))
   );
 
-  const pendingProposalRows = db
-    .prepare(
-      `SELECT
-        p.id,
-        p.contact_id,
-        c.nickname AS contact_nickname,
-        c.relationship_stage,
-        p.action,
-        p.proposed_payload,
-        p.reasoning,
-        p.created_at
-      FROM profile_change_proposals p
-      JOIN contacts c ON c.id = p.contact_id
-      WHERE p.status = 'pending'
-      ORDER BY p.created_at DESC
-      LIMIT 5`
-    )
-    .all() as Record<string, unknown>[];
+  const pendingProposalRows = await db.all<Record<string, unknown>>(
+    `SELECT
+      p.id,
+      p.contact_id,
+      c.nickname AS contact_nickname,
+      c.relationship_stage,
+      p.action,
+      p.proposed_payload,
+      p.reasoning,
+      p.created_at
+    FROM profile_change_proposals p
+    JOIN contacts c ON c.id = p.contact_id
+    WHERE p.status = 'pending'
+    ORDER BY p.created_at DESC
+    LIMIT 5`
+  );
 
   const pendingProposals: OverviewPendingProposal[] = pendingProposalRows.map((row) => {
     const rawTraitKey = extractTraitKeyFromPayload(row.proposed_payload);
@@ -2594,26 +2721,24 @@ export function getWorkspaceOverview(aiOverride?: AiRuntimeStatus): WorkspaceOve
     };
   });
 
-  const recentContactRows = db
-    .prepare(
-      `SELECT
-        c.id,
-        c.nickname,
-        c.relationship_stage,
+  const recentContactRows = await db.all<Record<string, unknown>>(
+    `SELECT
+      c.id,
+      c.nickname,
+      c.relationship_stage,
+      c.updated_at,
+      (SELECT COUNT(*) FROM profile_change_proposals p WHERE p.contact_id = c.id AND p.status = 'pending') AS pending_proposals_count,
+      (SELECT COUNT(*) FROM chat_sessions s WHERE s.contact_id = c.id) AS sessions_count,
+      (SELECT COUNT(*) FROM contact_traits t WHERE t.contact_id = c.id AND t.status IN ('hypothesis', 'verified')) AS traits_count,
+      MAX(
         c.updated_at,
-        (SELECT COUNT(*) FROM profile_change_proposals p WHERE p.contact_id = c.id AND p.status = 'pending') AS pending_proposals_count,
-        (SELECT COUNT(*) FROM chat_sessions s WHERE s.contact_id = c.id) AS sessions_count,
-        (SELECT COUNT(*) FROM contact_traits t WHERE t.contact_id = c.id AND t.status IN ('hypothesis', 'verified')) AS traits_count,
-        MAX(
-          c.updated_at,
-          COALESCE((SELECT MAX(sim.created_at) FROM simulations sim WHERE sim.contact_id = c.id), 0),
-          COALESCE((SELECT MAX(cs.created_at) FROM chat_sessions cs WHERE cs.contact_id = c.id), 0)
-        ) AS last_activity_at
-      FROM contacts c
-      ORDER BY last_activity_at DESC, c.updated_at DESC
-      LIMIT 6`
-    )
-    .all() as Record<string, unknown>[];
+        COALESCE((SELECT MAX(sim.created_at) FROM simulations sim WHERE sim.contact_id = c.id), 0),
+        COALESCE((SELECT MAX(cs.created_at) FROM chat_sessions cs WHERE cs.contact_id = c.id), 0)
+      ) AS last_activity_at
+    FROM contacts c
+    ORDER BY last_activity_at DESC, c.updated_at DESC
+    LIMIT 6`
+  );
 
   const recentContacts: OverviewContactSummary[] = recentContactRows.map((row) => ({
     id: String(row.id),
@@ -2625,81 +2750,79 @@ export function getWorkspaceOverview(aiOverride?: AiRuntimeStatus): WorkspaceOve
     lastActivityAt: Number(row.last_activity_at ?? row.updated_at),
   }));
 
-  const activityRows = db
-    .prepare(
-      `SELECT * FROM (
-        SELECT * FROM (
-          SELECT
-            s.id AS id,
-            'simulation' AS kind,
-            'contact' AS owner_type,
-            s.contact_id AS contact_id,
-            c.nickname AS contact_nickname,
-            s.mode AS subtype,
-            COALESCE(s.user_goal, '') AS preview,
-            s.mode AS meta,
-            s.created_at AS created_at
-          FROM simulations s
-          JOIN contacts c ON c.id = s.contact_id
-          ORDER BY s.created_at DESC
-          LIMIT 12
-        )
-        UNION ALL
-        SELECT * FROM (
-          SELECT
-            cs.id AS id,
-            'chat_session' AS kind,
-            'contact' AS owner_type,
-            cs.contact_id AS contact_id,
-            c.nickname AS contact_nickname,
-            cs.source AS subtype,
-            COALESCE(NULLIF(TRIM(cs.summary), ''), NULLIF(TRIM(cs.title), ''), '') AS preview,
-            cs.source AS meta,
-            cs.created_at AS created_at
-          FROM chat_sessions cs
-          JOIN contacts c ON c.id = cs.contact_id
-          ORDER BY cs.created_at DESC
-          LIMIT 12
-        )
-        UNION ALL
-        SELECT * FROM (
-          SELECT
-            p.id AS id,
-            'proposal' AS kind,
-            'contact' AS owner_type,
-            p.contact_id AS contact_id,
-            c.nickname AS contact_nickname,
-            p.status AS subtype,
-            p.reasoning AS preview,
-            p.action AS meta,
-            p.created_at AS created_at
-          FROM profile_change_proposals p
-          JOIN contacts c ON c.id = p.contact_id
-          ORDER BY p.created_at DESC
-          LIMIT 12
-        )
-        UNION ALL
-        SELECT * FROM (
-          SELECT
-            sn.id AS id,
-            'social_snapshot' AS kind,
-            sn.owner_type AS owner_type,
-            sn.contact_id AS contact_id,
-            c.nickname AS contact_nickname,
-            sn.status AS subtype,
-            '' AS preview,
-            sn.platform AS meta,
-            sn.created_at AS created_at
-          FROM social_snapshots sn
-          LEFT JOIN contacts c ON c.id = sn.contact_id
-          ORDER BY sn.created_at DESC
-          LIMIT 12
-        )
+  const activityRows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM (
+      SELECT * FROM (
+        SELECT
+          s.id AS id,
+          'simulation' AS kind,
+          'contact' AS owner_type,
+          s.contact_id AS contact_id,
+          c.nickname AS contact_nickname,
+          s.mode AS subtype,
+          COALESCE(s.user_goal, '') AS preview,
+          s.mode AS meta,
+          s.created_at AS created_at
+        FROM simulations s
+        JOIN contacts c ON c.id = s.contact_id
+        ORDER BY s.created_at DESC
+        LIMIT 12
       )
-      ORDER BY created_at DESC
-      LIMIT 12`
+      UNION ALL
+      SELECT * FROM (
+        SELECT
+          cs.id AS id,
+          'chat_session' AS kind,
+          'contact' AS owner_type,
+          cs.contact_id AS contact_id,
+          c.nickname AS contact_nickname,
+          cs.source AS subtype,
+          COALESCE(NULLIF(TRIM(cs.summary), ''), NULLIF(TRIM(cs.title), ''), '') AS preview,
+          cs.source AS meta,
+          cs.created_at AS created_at
+        FROM chat_sessions cs
+        JOIN contacts c ON c.id = cs.contact_id
+        ORDER BY cs.created_at DESC
+        LIMIT 12
+      )
+      UNION ALL
+      SELECT * FROM (
+        SELECT
+          p.id AS id,
+          'proposal' AS kind,
+          'contact' AS owner_type,
+          p.contact_id AS contact_id,
+          c.nickname AS contact_nickname,
+          p.status AS subtype,
+          p.reasoning AS preview,
+          p.action AS meta,
+          p.created_at AS created_at
+        FROM profile_change_proposals p
+        JOIN contacts c ON c.id = p.contact_id
+        ORDER BY p.created_at DESC
+        LIMIT 12
+      )
+      UNION ALL
+      SELECT * FROM (
+        SELECT
+          sn.id AS id,
+          'social_snapshot' AS kind,
+          sn.owner_type AS owner_type,
+          sn.contact_id AS contact_id,
+          c.nickname AS contact_nickname,
+          sn.status AS subtype,
+          '' AS preview,
+          sn.platform AS meta,
+          sn.created_at AS created_at
+        FROM social_snapshots sn
+        LEFT JOIN contacts c ON c.id = sn.contact_id
+        ORDER BY sn.created_at DESC
+        LIMIT 12
+      )
     )
-    .all() as Record<string, unknown>[];
+    ORDER BY created_at DESC
+    LIMIT 12`
+  );
 
   const simulationIds = activityRows
     .filter((row) => String(row.kind) === "simulation")
@@ -2708,15 +2831,14 @@ export function getWorkspaceOverview(aiOverride?: AiRuntimeStatus): WorkspaceOve
   const simulationContextMap = new Map<string, { mode: SimulationMode; inputContext: string }>();
   if (simulationIds.length > 0) {
     const placeholders = simulationIds.map(() => "?").join(", ");
-    const simRows = db
-      .prepare(
-        `SELECT id, mode, input_context FROM simulations WHERE id IN (${placeholders})`
-      )
-      .all(...simulationIds) as Array<{
+    const simRows = await db.all<{
       id: string;
       mode: string;
       input_context: string;
-    }>;
+    }>(
+      `SELECT id, mode, input_context FROM simulations WHERE id IN (${placeholders})`,
+      simulationIds
+    );
     for (const sim of simRows) {
       simulationContextMap.set(String(sim.id), {
         mode: String(sim.mode) as SimulationMode,

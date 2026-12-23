@@ -1,3 +1,4 @@
+import "@/db/node-bootstrap";
 import type { BrowserContext, Page } from "playwright-core";
 import {
   MAX_TOTAL_ASSETS_PER_SNAPSHOT,
@@ -519,7 +520,7 @@ export async function captureSelectedSocialMedia(params: {
       fetched.mimeType
     );
     assertActive();
-    const saved = saveMediaAssetBuffer({
+    const saved = await saveMediaAssetBuffer({
       contactId: assetContactId,
       assetType: "social_item_image",
       buffer: transcoded.buffer,
@@ -662,7 +663,7 @@ export async function captureSelectedSocialMedia(params: {
                       ) {
                         break;
                       }
-                      const saved = saveMediaAssetBuffer({
+                      const saved = await saveMediaAssetBuffer({
                         contactId: assetContactId,
                         assetType: "social_video_frame",
                         buffer: parsedFrame.buffer,

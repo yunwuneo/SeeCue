@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getContactById } from "@/db/repositories";
 import { AppHttpError, handleApiError } from "@/lib/http";
+import { assertSettingsWriteAllowed } from "@/lib/settings-guard";
 import { startSocialCollectJob } from "@/lib/social/browser-manager";
 
 export const runtime = "nodejs";
@@ -18,6 +19,7 @@ const StartSocialCollectSchema = z.object({
       favorites: z.boolean().optional(),
     })
     .optional(),
+  forceVisible: z.boolean().optional(),
 });
 
 export async function POST(
@@ -25,8 +27,9 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    assertSettingsWriteAllowed(request, { checkEditable: false });
     const { id } = await context.params;
-    const contact = getContactById(id);
+    const contact = await getContactById(id);
     if (!contact) {
       throw new AppHttpError(404, "联系人不存在", "contact_not_found");
     }
@@ -40,6 +43,7 @@ export async function POST(
       inputText: parsed.inputText,
       selectedIndex: parsed.selectedIndex,
       sections: parsed.sections,
+      forceVisible: parsed.forceVisible,
     });
 
     return NextResponse.json({ job }, { status: 202 });

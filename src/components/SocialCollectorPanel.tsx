@@ -3,13 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
-  ArrowDown,
   Bookmark,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Copy,
   ExternalLink,
   EyeOff,
   FilePlus2,
@@ -18,30 +17,29 @@ import {
   Loader2,
   Lock,
   Megaphone,
-  MonitorSmartphone,
-  QrCode,
   RefreshCw,
   RotateCcw,
   ScanEye,
-  ShieldAlert,
   ShieldCheck,
   ThumbsUp,
   Trash2,
   Undo2,
   UserCircle2,
-  UserSearch,
   X,
   XCircle,
 } from "lucide-react";
+import { apiFetch, getClientRuntimePlatform } from "@/lib/api-client";
+import { openExternalUrl } from "@/lib/external-url";
 import {
   parseSocialInput,
   SOCIAL_PLATFORM_META,
   type SocialInputParseResult,
 } from "@/lib/social/url-client";
-import { openSettings } from "@/lib/settings-nav";
+import { openQuickKeyModal, openSettings } from "@/lib/settings-nav";
 import {
   ALL_SOCIAL_SECTION_KEYS,
   type ContactRecord,
+  type RuntimePlatform,
   type SelfSocialFusionDraft,
   type SocialBrowserRuntimeStatus,
   type SocialBusyJobSummary,
@@ -53,6 +51,7 @@ import {
   type SocialSectionResult,
   type SocialSnapshotRecord,
 } from "@/types/domain";
+import { ActionMenu, Button, Drawer, type ActionMenuItem } from "./ui";
 import {
   ColdStartResultPanel,
   type ColdStartIcebreaker,
@@ -157,6 +156,8 @@ interface SocialCollectorPanelProps {
   busyOtherContact: SocialBusyJobSummary | null;
   deepDivePolicy?: SocialMediaAnalysisSettings | null;
   visionConfigured?: boolean;
+  debugMode?: boolean;
+  runtimePlatform?: RuntimePlatform;
   onStatusSync: (payload: {
     browser?: SocialBrowserRuntimeStatus | null;
     activeJob?: SocialCollectJobState | null;
@@ -272,160 +273,227 @@ function canToggleSectionInclude(sec: SocialSectionResult): boolean {
   );
 }
 
-function getWaitMeta(reason?: SocialCollectWaitReason): {
+function formatWaitClock(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function getWaitMeta(
+  reason: SocialCollectWaitReason | undefined,
+  platform: SocialPlatform,
+  runtimePlatform: RuntimePlatform
+): {
   title: string;
-  steps: string[];
-  Icon: typeof QrCode;
+  subline: string;
+  openLabel: string;
+  waitingLabel: string;
 } {
+  const platformName = SOCIAL_PLATFORM_META[platform].label;
+  const surface = runtimePlatform === "android" ? "应用内网页" : "浏览器";
   if (reason === "login") {
     return {
-      title: "请在弹出的内建浏览器中登录账号",
-      steps: [
-        "切换到已弹出的内建浏览器窗口",
-        "扫码或使用手机号完成平台登录（登录态仅保存在本机）",
-        "看到对方主页内容后，回到这里点击「我已完成，继续采集」",
-      ],
-      Icon: QrCode,
+      title: `需要先登录${platformName}`,
+      subline: "登录信息只保存在这台设备上",
+      openLabel: `打开${surface}登录`,
+      waitingLabel: "等你完成登录…",
     };
   }
   if (reason === "captcha") {
     return {
-      title: "平台触发了安全验证，需要你手动通过",
-      steps: [
-        "切换到已弹出的内建浏览器窗口",
-        "手动完成滑块 / 图形验证码校验",
-        "页面恢复正常后，点击「我已完成，继续采集」",
-      ],
-      Icon: ShieldAlert,
+      title: `${platformName}要求做一次安全验证`,
+      subline: "完成后会自动继续",
+      openLabel: `打开${surface}验证`,
+      waitingLabel: "等你完成验证…",
     };
   }
   if (reason === "single_post") {
     return {
-      title: "当前打开的是单条内容页，请点进作者主页",
-      steps: [
-        "在弹出的内建浏览器窗口中，点击作者头像或昵称",
-        "确认页面已跳转到对方的个人主页（可见作品/动态列表）",
-        "回到这里点击「我已完成，继续采集」",
-      ],
-      Icon: UserSearch,
+      title: "这是一条内容，不是主页",
+      subline: "点进作者头像后会自动继续",
+      openLabel: `打开${surface}调整`,
+      waitingLabel: "等你点进作者主页…",
     };
   }
   return {
-    title: "内建浏览器需要你的短暂配合",
-    steps: [
-      "切换到已弹出的内建浏览器窗口查看页面提示",
-      "处理弹窗、验证或登录并停留到对方个人主页",
-      "完成后点击「我已完成，继续采集」",
-    ],
-    Icon: MonitorSmartphone,
+    title: `${platformName}需要你确认一下`,
+    subline: "处理完会自动继续",
+    openLabel: `打开${surface}查看`,
+    waitingLabel: "等你完成确认…",
   };
 }
 
-function getErrorMeta(code?: string): {
-  title: string;
+function getErrorMeta(
+  code?: string,
+  platform?: RuntimePlatform
+): {
+  message: string;
   canCloseAndRetry: boolean;
   canRetry: boolean;
   canEditUrl: boolean;
+  showSettingsLink: boolean;
 } {
+  const isAndroid = platform === "android";
   switch (code) {
     case "invalid_url":
       return {
-        title: "主页链接无法识别或不受支持",
+        message: "这个链接不太对，粘贴抖音、小红书或微博的主页链接试试",
         canCloseAndRetry: false,
         canRetry: false,
         canEditUrl: true,
-      };
-    case "profile_locked":
-      return {
-        title: "内建浏览器登录目录被占用",
-        canCloseAndRetry: true,
-        canRetry: true,
-        canEditUrl: false,
-      };
-    case "browser_launch_failed":
-      return {
-        title: "启动内建浏览器失败",
-        canCloseAndRetry: true,
-        canRetry: true,
-        canEditUrl: false,
-      };
-    case "window_closed":
-      return {
-        title: "内建浏览器窗口已关闭",
-        canCloseAndRetry: false,
-        canRetry: true,
-        canEditUrl: false,
-      };
-    case "busy":
-      return {
-        title: "内建浏览器当前正忙",
-        canCloseAndRetry: false,
-        canRetry: true,
-        canEditUrl: false,
-      };
-    case "navigation_timeout":
-      return {
-        title: "页面加载超时",
-        canCloseAndRetry: false,
-        canRetry: true,
-        canEditUrl: true,
+        showSettingsLink: false,
       };
     case "browser_unavailable":
       return {
-        title: "未检测到可用的本地浏览器",
+        message: "没找到 Chrome 或 Edge",
         canCloseAndRetry: false,
         canRetry: false,
         canEditUrl: false,
+        showSettingsLink: !isAndroid,
       };
-    case "disallowed_navigation":
+    case "profile_locked":
+    case "browser_launch_failed":
       return {
-        title: "检测到跳转到非目标平台域名，已安全中止",
+        message: "浏览器没打开，可能是上次没关干净",
+        canCloseAndRetry: !isAndroid,
+        canRetry: true,
+        canEditUrl: false,
+        showSettingsLink: false,
+      };
+    case "window_closed":
+      return {
+        message: "窗口被关掉了，需要的话再试一次",
+        canCloseAndRetry: false,
+        canRetry: true,
+        canEditUrl: false,
+        showSettingsLink: false,
+      };
+    case "busy":
+      return {
+        message: "正在读取另一位联系人的主页，稍后再试",
+        canCloseAndRetry: false,
+        canRetry: true,
+        canEditUrl: false,
+        showSettingsLink: false,
+      };
+    case "navigation_timeout":
+      return {
+        message: "页面加载太慢，检查网络后再试",
         canCloseAndRetry: false,
         canRetry: true,
         canEditUrl: true,
+        showSettingsLink: false,
+      };
+    case "disallowed_navigation":
+      return {
+        message: "页面跳到了其他网站，已先停下",
+        canCloseAndRetry: false,
+        canRetry: true,
+        canEditUrl: true,
+        showSettingsLink: false,
       };
     case "cancelled":
     case "browser_closed":
       return {
-        title: "采集任务已取消",
+        message: "已取消",
         canCloseAndRetry: false,
         canRetry: true,
         canEditUrl: true,
+        showSettingsLink: false,
       };
     default:
       return {
-        title: "采集过程遇到问题",
+        message: "这次没读成功，稍后再试",
         canCloseAndRetry: false,
         canRetry: true,
         canEditUrl: true,
+        showSettingsLink: false,
       };
   }
 }
 
-function getPhaseLabel(phase: SocialCollectJobState["phase"], platform: SocialPlatform): string {
-  const meta = SOCIAL_PLATFORM_META[platform];
-  switch (phase) {
+function getPhaseLabel(
+  job: SocialCollectJobState,
+  isSelf: boolean
+): string {
+  const meta = SOCIAL_PLATFORM_META[job.platform];
+  switch (job.phase) {
     case "launching":
-      return "正在启动内建浏览器窗口…";
+      return "正在准备…";
     case "navigating":
-      return `正在打开${meta.label}主页…`;
+      return isSelf
+        ? `正在打开你的${meta.label}主页`
+        : `正在打开 TA 的${meta.label}主页`;
     case "profile":
-      return "正在读取主页基础资料…";
+      return "正在读取主页资料";
     case "posts":
-      return `正在读取「${meta.sections.posts.label}」列表…`;
+      return `正在整理「${meta.sections.posts.label}」`;
     case "recommends":
-      return `正在读取「${meta.sections.recommends.label}」列表…`;
+      return `正在整理「${meta.sections.recommends.label}」`;
     case "likes":
-      return `正在读取「${meta.sections.likes.label}」列表…`;
+      return `正在整理「${meta.sections.likes.label}」`;
     case "favorites":
-      return `正在读取「${meta.sections.favorites.label}」列表…`;
+      return `正在整理「${meta.sections.favorites.label}」`;
     case "selecting_media":
-      return "正在智能筛选高画像价值 / 低文案作品…";
-    case "capturing_media":
-      return "正在截取精选作品高清画面 / 视频关键帧…";
+      return "正在挑选值得细看的作品";
+    case "capturing_media": {
+      const mp = job.mediaCaptureProgress;
+      if (mp && mp.total > 0) {
+        return `正在细看精选作品 ${mp.captured}/${mp.total}`;
+      }
+      return "正在细看精选作品";
+    }
     default:
-      return "正在采集中…";
+      return "正在读取…";
   }
+}
+
+function getPhaseProgressPct(job: SocialCollectJobState): number {
+  if (job.status === "completed") return 100;
+  switch (job.phase) {
+    case "launching":
+      return 10;
+    case "navigating":
+      return 22;
+    case "profile":
+      return 34;
+    case "posts":
+      return 48;
+    case "recommends":
+      return 58;
+    case "likes":
+      return 68;
+    case "favorites":
+      return 78;
+    case "selecting_media":
+      return 84;
+    case "capturing_media": {
+      const mp = job.mediaCaptureProgress;
+      if (mp && mp.total > 0) {
+        return Math.min(98, 84 + Math.round((mp.captured / mp.total) * 14));
+      }
+      return 90;
+    }
+    default:
+      return 30;
+  }
+}
+
+function formatLiveCountsLine(job: SocialCollectJobState): string {
+  const meta = SOCIAL_PLATFORM_META[job.platform];
+  const visibleKeys = getVisibleSectionKeys(job.platform);
+  const parts: string[] = [];
+  for (const key of visibleKeys) {
+    const p = job.sectionProgress[key];
+    if (!p) continue;
+    if (p.count > 0) {
+      parts.push(`${meta.sections[key].label} ${p.count}`);
+    } else if (p.status === "private") {
+      parts.push(`${meta.sections[key].label} 未公开`);
+    }
+  }
+  return parts.join(" · ");
 }
 
 export function SocialCollectorPanel({
@@ -437,6 +505,8 @@ export function SocialCollectorPanel({
   busyOtherContact,
   deepDivePolicy = null,
   visionConfigured = false,
+  debugMode = false,
+  runtimePlatform: propRuntimePlatform,
   onStatusSync,
   onRefreshBrowser,
   onCloseBrowser,
@@ -456,6 +526,8 @@ export function SocialCollectorPanel({
   onRebuildingChange,
 }: SocialCollectorPanelProps) {
   const isSelf = owner.type === "self";
+  const runtimePlatform = propRuntimePlatform ?? getClientRuntimePlatform();
+  const isAndroid = runtimePlatform === "android";
   const ownerKey = isSelf ? "self" : owner.contact.id;
   const ownerId = isSelf ? owner.profileId : owner.contact.id;
   const contactObj = owner.type === "contact" ? owner.contact : null;
@@ -481,7 +553,9 @@ export function SocialCollectorPanel({
   // Preview & Build state
   const [previewSnapshot, setPreviewSnapshot] =
     useState<SocialSnapshotRecord | null>(null);
-  const [previewExpanded, setPreviewExpanded] = useState(true);
+  const [detailsDrawerOpen, setDetailsDrawerOpen] = useState(false);
+  const [logsCopied, setLogsCopied] = useState(false);
+  const [openingDebugBrowser, setOpeningDebugBrowser] = useState(false);
   const [activeTab, setActiveTab] = useState<SocialSectionKey>("posts");
   const [onlyDeepDive, setOnlyDeepDive] = useState(false);
   const [includeSections, setIncludeSections] = useState<
@@ -539,9 +613,9 @@ export function SocialCollectorPanel({
   const buildAbortRef = useRef<AbortController | null>(null);
 
   const loadSnapshotIntoPreview = useCallback(
-    (snap: SocialSnapshotRecord, expanded = true) => {
+    (snap: SocialSnapshotRecord, openDrawer = false) => {
       setPreviewSnapshot(snap);
-      setPreviewExpanded(expanded);
+      setDetailsDrawerOpen(openDrawer);
       setOnlyDeepDive(false);
       setExcludedItemIds(new Set());
       setExpandedTabs({
@@ -564,7 +638,7 @@ export function SocialCollectorPanel({
       );
       setActiveTab(firstWithItems || "posts");
 
-      if (snap.summary && !expanded) {
+      if (snap.summary) {
         setBuiltResult({
           snapshotId: snap.id,
           createdTraitIds: snap.summary.createdTraitIds,
@@ -572,7 +646,7 @@ export function SocialCollectorPanel({
           suggestedIcebreakers: snap.summary.suggestedIcebreakers,
           selfFusionCount: snap.summary.selfFusion?.suggestions.length,
         });
-      } else if (expanded) {
+      } else {
         setBuiltResult(null);
       }
     },
@@ -597,10 +671,10 @@ export function SocialCollectorPanel({
     }
   };
 
-  // Notify parent when preview panel opens/closes
+  // Notify parent when preview details drawer opens/closes
   useEffect(() => {
-    onPreviewOpenChange?.(Boolean(previewSnapshot && previewExpanded));
-  }, [previewSnapshot, previewExpanded, onPreviewOpenChange]);
+    onPreviewOpenChange?.(Boolean(previewSnapshot && detailsDrawerOpen));
+  }, [previewSnapshot, detailsDrawerOpen, onPreviewOpenChange]);
 
   // Show undo toast helper (delegates to parent layer when available so hidden never obscures it)
   const showToast = useCallback(
@@ -745,7 +819,7 @@ export function SocialCollectorPanel({
               replaceExistingForSnapshot: options.replace,
             };
 
-        const res = await fetch(buildUrl, {
+        const res = await apiFetch(buildUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(bodyPayload),
@@ -768,7 +842,7 @@ export function SocialCollectorPanel({
           const fusionDraft: SelfSocialFusionDraft | undefined =
             data.fusionDraft || updatedSnap.summary?.selfFusion;
           setPreviewSnapshot(updatedSnap);
-          setPreviewExpanded(false);
+          setDetailsDrawerOpen(false);
           setBuiltResult({
             snapshotId: updatedSnap.id,
             createdTraitIds: [],
@@ -788,7 +862,7 @@ export function SocialCollectorPanel({
             ? data.createdTraitIds
             : [];
           setPreviewSnapshot(updatedSnap);
-          setPreviewExpanded(false);
+          setDetailsDrawerOpen(false);
           setBuiltResult({
             snapshotId: updatedSnap.id,
             createdTraitIds: createdIds,
@@ -821,12 +895,16 @@ export function SocialCollectorPanel({
           msg.includes("DEEPSEEK_API_KEY") ||
           msg.includes("API Key") ||
           msg.includes("AiConfigError") ||
-          msg.includes(".env.local");
+          msg.includes(".env.local") ||
+          msg.includes("钥匙");
         setBuildErrorIsConfig(isConfigError);
-        setBuildError(msg);
-        // Keep preview expanded so user never loses snapshot
+        setBuildError(
+          isConfigError
+            ? "还没填写 AI 钥匙，采集内容已经保存好了"
+            : "生成失败，采集内容已经保存好了"
+        );
+        // Keep snapshot accessible so user never loses it
         setPreviewSnapshot(targetSnapshot);
-        setPreviewExpanded(true);
       } finally {
         if (
           buildAbortRef.current === controller &&
@@ -849,7 +927,7 @@ export function SocialCollectorPanel({
     setStartError(null);
     setActionError(null);
     setPreviewSnapshot(null);
-    setPreviewExpanded(true);
+    setDetailsDrawerOpen(false);
     setOnlyDeepDive(false);
     setBuiltResult(null);
     setBuildError("");
@@ -872,7 +950,7 @@ export function SocialCollectorPanel({
       savedJobId ? `&jobId=${encodeURIComponent(savedJobId)}` : ""
     }`;
 
-    fetch(url, { signal: controller.signal })
+    apiFetch(url, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("status_http_error"))))
       .then((data) => {
         if (controller.signal.aborted || activeOwnerKeyRef.current !== targetOwnerKey) {
@@ -907,7 +985,7 @@ export function SocialCollectorPanel({
             } catch {
               // ignore
             }
-            loadSnapshotIntoPreview(restoredJob.snapshot, true);
+            loadSnapshotIntoPreview(restoredJob.snapshot, false);
             void onRefreshBundle();
           } else if (restoredJob.status === "failed") {
             // Keep failed job visible after refresh so Retry / Edit URL loop works
@@ -953,7 +1031,7 @@ export function SocialCollectorPanel({
       }
       const snap = completedJob.snapshot;
       if (!snap) return;
-      loadSnapshotIntoPreview(snap, true);
+      loadSnapshotIntoPreview(snap, false);
       void onRefreshBundle();
 
       if (!isSelf && autoBuild && !autoBuiltIdsRef.current.has(snap.id)) {
@@ -991,7 +1069,7 @@ export function SocialCollectorPanel({
         const url = `/api/social-collect/status?ownerType=${owner.type}&contactId=${encodeURIComponent(
           ownerId
         )}${activeJobId ? `&jobId=${encodeURIComponent(activeJobId)}` : ""}`;
-        const res = await fetch(url, { signal: controller.signal });
+        const res = await apiFetch(url, { signal: controller.signal });
         if (!res.ok) return;
         const data = await res.json();
         if (controller.signal.aborted || activeOwnerKeyRef.current !== targetOwnerKey) {
@@ -1064,8 +1142,9 @@ export function SocialCollectorPanel({
     return () => window.clearInterval(timer);
   }, [isJobRunning]);
 
-  // Waiting state side effects: wait timer + temporary document.title
+  // Waiting state side effects: wait timer + temporary document.title + immediate refresh on focus/visibility
   const isWaitingForUser = job?.status === "waiting_for_user";
+  const isWaitingVisible = Boolean(isWaitingForUser && job?.windowVisible);
   useEffect(() => {
     if (isWaitingForUser) {
       if (waitStartedAtRef.current === null) {
@@ -1074,7 +1153,7 @@ export function SocialCollectorPanel({
       if (originalTitleRef.current === null) {
         originalTitleRef.current = document.title;
       }
-      document.title = "⏳ 需要你操作 · NewMeet";
+      document.title = "需要你确认 · NewMeet";
     } else {
       waitStartedAtRef.current = null;
       if (originalTitleRef.current !== null) {
@@ -1083,6 +1162,62 @@ export function SocialCollectorPanel({
       }
     }
   }, [isWaitingForUser]);
+
+  useEffect(() => {
+    if (!isWaitingVisible || !activeJobId) return;
+    const targetOwnerKey = ownerKey;
+    const refreshNow = async () => {
+      try {
+        const url = `/api/social-collect/status?ownerType=${owner.type}&contactId=${encodeURIComponent(
+          ownerId
+        )}&jobId=${encodeURIComponent(activeJobId)}`;
+        const res = await apiFetch(url);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (activeOwnerKeyRef.current !== targetOwnerKey) return;
+        onStatusSync({
+          browser: data.browser ?? null,
+          activeJob: data.activeJob || null,
+          busyWithOtherContact: data.busyWithOtherContact || null,
+          browserStatusError: null,
+        });
+        if (data.job) {
+          const nextJob: SocialCollectJobState = data.job;
+          setJob(nextJob);
+          if (!RUNNING_STATUSES.has(nextJob.status)) {
+            setActionError(null);
+            if (nextJob.status === "completed") {
+              handleJobSnapshotReady(nextJob);
+            }
+          }
+        }
+      } catch {
+        // ignore transient refresh errors
+      }
+    };
+    const onFocus = () => {
+      void refreshNow();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshNow();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [
+    isWaitingVisible,
+    activeJobId,
+    ownerKey,
+    owner.type,
+    ownerId,
+    onStatusSync,
+    handleJobSnapshotReady,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -1181,7 +1316,7 @@ export function SocialCollectorPanel({
       const collectUrl = isSelf
         ? "/api/self-profile/social-collect"
         : `/api/contacts/${ownerId}/social-collect`;
-      const res = await fetch(collectUrl, {
+      const res = await apiFetch(collectUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1209,7 +1344,12 @@ export function SocialCollectorPanel({
       }
       if (browser) {
         onStatusSync({
-          browser: { ...browser, windowOpen: true },
+          browser: {
+            ...browser,
+            windowVisible: false,
+            browserRunning: true,
+            mode: "headless",
+          },
           activeJob: nextJob,
           busyWithOtherContact: null,
         });
@@ -1227,7 +1367,7 @@ export function SocialCollectorPanel({
   };
 
   const handleJobAction = async (
-    action: "resume" | "capture_current" | "cancel" | "skip_deep_dive"
+    action: "open_visible" | "resume" | "capture_current" | "cancel" | "skip_deep_dive"
   ) => {
     if (!job || actionPending) return;
     const targetOwnerKey = ownerKey;
@@ -1235,7 +1375,7 @@ export function SocialCollectorPanel({
     setActionError(null);
     setStartError(null);
     try {
-      const res = await fetch(`/api/social-collect/${job.jobId}/action`, {
+      const res = await apiFetch(`/api/social-collect/${job.jobId}/action`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1247,7 +1387,7 @@ export function SocialCollectorPanel({
       const data = await res.json();
       if (activeOwnerKeyRef.current !== targetOwnerKey) return;
       if (!res.ok) {
-        throw new Error(data.error || "操作失败，请重试");
+        throw new Error(data.error || "操作没成功，稍后再试");
       }
       const nextJob: SocialCollectJobState = data.job;
       setJob(nextJob);
@@ -1263,11 +1403,63 @@ export function SocialCollectorPanel({
       }
     } catch (err) {
       if (activeOwnerKeyRef.current !== targetOwnerKey) return;
-      setActionError(err instanceof Error ? err.message : "发送指令失败");
+      setActionError(err instanceof Error ? err.message : "操作没成功，稍后再试");
     } finally {
       if (activeOwnerKeyRef.current === targetOwnerKey) {
         setActionPending(null);
       }
+    }
+  };
+
+  const handleOpenDebugBrowser = async () => {
+    if (job?.status === "waiting_for_user") {
+      await handleJobAction("open_visible");
+      return;
+    }
+    if (job && RUNNING_STATUSES.has(job.status)) {
+      return;
+    }
+    if (openingDebugBrowser) return;
+    setOpeningDebugBrowser(true);
+    setActionError(null);
+    try {
+      const urlCandidate =
+        parseResult?.parsed?.cleanedUrl ||
+        previewSnapshot?.resolvedUrl ||
+        previewSnapshot?.sourceUrl ||
+        undefined;
+      const res = await apiFetch("/api/social-collect/browser/open-debug", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(urlCandidate ? { url: urlCandidate } : {}),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(body.error || "打开调试窗口失败");
+      }
+      onRefreshBrowser();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "打开调试窗口失败");
+    } finally {
+      setOpeningDebugBrowser(false);
+    }
+  };
+
+  const handleCopyLogs = async (logs: SocialCollectJobState["logs"]) => {
+    const text = logs
+      .map(
+        (entry) =>
+          `[${new Date(entry.ts).toLocaleTimeString("zh-CN", {
+            hour12: false,
+          })}] [${entry.level}] ${entry.text}`
+      )
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setLogsCopied(true);
+      window.setTimeout(() => setLogsCopied(false), 1800);
+    } catch {
+      // ignore clipboard errors
     }
   };
 
@@ -1276,7 +1468,7 @@ export function SocialCollectorPanel({
     if (!result.ok) {
       setStartError({
         code: errorCode,
-        message: result.error || "关闭内建浏览器失败，请手动关闭后重试",
+        message: result.error || "没能关闭浏览器，请手动关闭后再试",
       });
       return;
     }
@@ -1289,7 +1481,7 @@ export function SocialCollectorPanel({
     const prevNickname = contactObj.nickname;
     setNicknameUpdating(true);
     try {
-      const res = await fetch(`/api/contacts/${targetContactId}`, {
+      const res = await apiFetch(`/api/contacts/${targetContactId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ nickname: nextNickname }),
@@ -1328,7 +1520,7 @@ export function SocialCollectorPanel({
     }
     setLocalToast(null);
     try {
-      const res = await fetch(`/api/contacts/${toastData.contactId}`, {
+      const res = await apiFetch(`/api/contacts/${toastData.contactId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ nickname: toastData.previousNickname }),
@@ -1415,9 +1607,7 @@ export function SocialCollectorPanel({
         !previewSnapshot)
   );
   const errorCode = startError?.code ?? job?.errorCode;
-  const errorMessage =
-    startError?.message ?? job?.errorMessage ?? "采集未完成，请重试。";
-  const errorMeta = getErrorMeta(errorCode);
+  const errorMeta = getErrorMeta(errorCode, runtimePlatform);
 
   const latestSnapshot = snapshots[0] ?? null;
   const isBrowserUnavailable = Boolean(browser && !browser.available);
@@ -1427,11 +1617,101 @@ export function SocialCollectorPanel({
     setStartError(null);
     setActionError(null);
     setPreviewSnapshot(null);
-    setPreviewExpanded(true);
+    setDetailsDrawerOpen(false);
     setBuiltResult(null);
     setBuildError("");
     setBuildErrorIsConfig(false);
     window.setTimeout(() => textareaRef.current?.focus(), 100);
+  };
+
+  const renderDebugPanel = (activeJob: SocialCollectJobState | null) => {
+    if (!debugMode) return null;
+    const logs = activeJob?.logs ?? [];
+    const targetUrl =
+      activeJob?.resolvedUrl ||
+      activeJob?.inputUrl ||
+      previewSnapshot?.resolvedUrl ||
+      previewSnapshot?.sourceUrl ||
+      parseResult?.parsed?.cleanedUrl ||
+      "";
+    const openDebugLabel = isAndroid ? "在应用内网页中查看" : "打开可见窗口调试";
+    const isMidScroll = Boolean(
+      activeJob &&
+        (activeJob.status === "launching" ||
+          activeJob.status === "navigating" ||
+          activeJob.status === "collecting")
+    );
+
+    return (
+      <div className="space-y-2.5 border-t border-line pt-3 text-[11px] text-fg-muted">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-fg-secondary">
+            调试
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {!isAndroid || activeJob ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={openingDebugBrowser || actionPending === "open_visible"}
+                disabled={isMidScroll}
+                title={isMidScroll ? "等待暂停或空闲时可打开" : undefined}
+                onClick={() => void handleOpenDebugBrowser()}
+              >
+                {openDebugLabel}
+              </Button>
+            ) : null}
+            {logs.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={logsCopied ? Check : Copy}
+                onClick={() => void handleCopyLogs(logs)}
+              >
+                {logsCopied ? "已复制" : "复制运行记录"}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {targetUrl && (
+          <div className="break-words font-mono text-[11px] text-fg-subtle [overflow-wrap:anywhere]">
+            {targetUrl}
+          </div>
+        )}
+
+        {activeJob && <CollectorStepper job={activeJob} />}
+
+        {logs.length > 0 && (
+          <details className="border-t border-line pt-2 text-[11px]">
+            <summary className="cursor-pointer select-none font-medium tabular-nums text-fg-muted hover:text-fg-secondary">
+              运行记录（{logs.length} 条）
+            </summary>
+            <div className="mt-2 max-h-48 space-y-1 overflow-y-auto font-mono text-[10px] tabular-nums">
+              {logs.map((entry, idx) => (
+                <div
+                  key={`${entry.ts}-${idx}`}
+                  className={
+                    entry.level === "error"
+                      ? "text-danger-fg"
+                      : entry.level === "warn"
+                        ? "text-warning-fg"
+                        : "text-fg-muted"
+                  }
+                >
+                  <span className="mr-2 tabular-nums text-fg-subtle">
+                    {new Date(entry.ts).toLocaleTimeString("zh-CN", {
+                      hour12: false,
+                    })}
+                  </span>
+                  {entry.text}
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -1439,137 +1719,108 @@ export function SocialCollectorPanel({
       {/* 1. Running / Waiting State */}
       {job && RUNNING_STATUSES.has(job.status) ? (
         <div className="space-y-3 motion-safe:animate-fade-up">
-          {/* Collapsed single-line target bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-              <PlatformBadge platform={job.platform} />
-              <span
-                className="max-w-[260px] truncate font-mono text-[11px] text-fg-secondary"
-                title={job.resolvedUrl || job.inputUrl}
-              >
-                {job.resolvedUrl || job.inputUrl}
-              </span>
-              <span className="hidden text-[11px] text-fg-subtle sm:inline">
-                {getVisibleSectionKeys(job.platform)
-                  .filter((k) => job.requestedSections[k])
-                  .map((k) => SOCIAL_PLATFORM_META[job.platform].sections[k].label)
-                  .join(" / ") || "仅资料"}
-              </span>
-            </div>
-            <div className="flex shrink-0 items-center gap-3">
-              <span
-                aria-hidden="true"
-                className="tabular-nums text-[11px] text-fg-muted"
-              >
-                已用时 {formatDuration(nowTs - job.startedAt)}
-              </span>
-              {job.status !== "waiting_for_user" && (
-                <button
-                  type="button"
-                  disabled={actionPending === "cancel"}
-                  onClick={() => handleJobAction("cancel")}
-                  className="inline-flex items-center gap-1 rounded-md border border-line px-2.5 py-1 text-[11px] text-fg-muted transition-colors hover:border-danger-border hover:text-danger-fg disabled:opacity-50"
-                >
-                  <X className="h-3 w-3" strokeWidth={1.75} />
-                  取消
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Dynamic step grid stepper (7 steps for Douyin, 6 for others) */}
-          <CollectorStepper job={job} />
-
-          {/* Waiting for user guide card */}
           {job.status === "waiting_for_user" ? (
             (() => {
-              const waitMeta = getWaitMeta(job.waitReason);
-              const WaitIcon = waitMeta.Icon;
+              const waitMeta = getWaitMeta(
+                job.waitReason,
+                job.platform,
+                runtimePlatform
+              );
               const waitedMs =
                 waitStartedAtRef.current !== null
                   ? nowTs - waitStartedAtRef.current
                   : 0;
               const waitedTooLong = waitedMs > 5 * 60 * 1000;
+              const isVisible = Boolean(job.windowVisible);
+              const debugWaitItems: ActionMenuItem[] = debugMode
+                ? [
+                    {
+                      key: "capture_current",
+                      label: "直接采集当前页面",
+                      disabled: Boolean(actionPending),
+                      onSelect: () => void handleJobAction("capture_current"),
+                    },
+                  ]
+                : [];
 
               return (
                 <div
                   role="status"
                   aria-live="polite"
-                  className="rounded-lg border border-line bg-surface p-4 text-xs motion-safe:animate-fade-up"
+                  className="space-y-3 rounded-md border border-line bg-surface px-3.5 py-3 text-xs"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
-                      <div className="relative mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-fg-secondary">
-                        <WaitIcon className="h-4 w-4" strokeWidth={1.75} />
-                        <span
-                          className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-warning-fg"
-                          aria-hidden="true"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <div className="font-medium text-fg">
-                          {waitMeta.title}
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <span
+                        className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning-fg"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[13px] font-medium text-fg">
+                          {isVisible ? waitMeta.waitingLabel : waitMeta.title}
                         </div>
-                        {job.waitMessage && (
-                          <p className="text-[11px] leading-relaxed text-fg-muted">
-                            {job.waitMessage}
-                          </p>
-                        )}
-                        <ol className="list-inside list-decimal space-y-0.5 pt-0.5 text-[11px] leading-relaxed text-fg-secondary">
-                          {waitMeta.steps.map((step, idx) => (
-                            <li key={idx}>{step}</li>
-                          ))}
-                        </ol>
+                        <p className="text-xs text-fg-muted">
+                          {waitMeta.subline}
+                        </p>
                       </div>
                     </div>
-                    <div
-                      aria-hidden="true"
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 py-0.5 text-[11px] tabular-nums text-fg-secondary"
-                    >
-                      <span className="size-1.5 rounded-full bg-warning-fg" aria-hidden="true" />
-                      已等待 {formatDuration(waitedMs)}
-                    </div>
+                    <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
+                      已等 {formatWaitClock(waitedMs)}
+                    </span>
                   </div>
 
                   {waitedTooLong && (
-                    <div className="mt-3 rounded-md border border-line bg-surface-2/60 px-3 py-1.5 text-[11px] text-fg-secondary">
-                      已等待超过 5 分钟，任务仍保持活跃不会自动超时中止；如果该页面无法继续，也可以直接点击「直接采集当前页面」。
-                    </div>
+                    <p className="border-t border-line pt-2 text-[11px] text-fg-muted">
+                      等了有一会儿了，不着急，任务会一直等你。
+                    </p>
                   )}
 
-                  <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {!isVisible ? (
+                      <Button
+                        variant="primary"
+                        loading={actionPending === "open_visible"}
+                        disabled={Boolean(actionPending)}
+                        onClick={() => void handleJobAction("open_visible")}
+                      >
+                        {waitMeta.openLabel}
+                      </Button>
+                    ) : (
+                      <>
+                        <Button
+                          variant="primary"
+                          icon={Check}
+                          loading={actionPending === "resume"}
+                          disabled={Boolean(actionPending)}
+                          onClick={() => void handleJobAction("resume")}
+                        >
+                          我已完成，继续读取
+                        </Button>
+                        {!isAndroid && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={Boolean(actionPending)}
+                            onClick={() => void handleJobAction("open_visible")}
+                          >
+                            前置窗口
+                          </Button>
+                        )}
+                      </>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       disabled={Boolean(actionPending)}
-                      onClick={() => handleJobAction("resume")}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-medium text-on-accent transition-colors hover:bg-accent-strong disabled:opacity-50"
+                      onClick={() => void handleJobAction("cancel")}
                     >
-                      {actionPending === "resume" ? (
-                        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
-                      ) : (
-                        <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      )}
-                      我已完成，继续采集
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(actionPending)}
-                      onClick={() => handleJobAction("capture_current")}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-hover-subtle px-3 py-2 text-xs font-medium text-fg-secondary transition-colors hover:bg-hover-strong disabled:opacity-50"
-                    >
-                      {actionPending === "capture_current" && (
-                        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
-                      )}
-                      直接采集当前页面
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(actionPending)}
-                      onClick={() => handleJobAction("cancel")}
-                      className="ml-auto rounded-md px-3 py-2 text-xs text-fg-muted transition hover:text-danger-fg disabled:opacity-50"
-                    >
-                      取消任务
-                    </button>
+                      取消
+                    </Button>
+                    {debugWaitItems.length > 0 && (
+                      <div className="ml-auto">
+                        <ActionMenu label="调试操作" items={debugWaitItems} />
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -1577,8 +1828,8 @@ export function SocialCollectorPanel({
           ) : (
             (() => {
               const isDeepDive =
-                job.phase === "selecting_media" || job.phase === "capturing_media";
-              const mp = job.mediaCaptureProgress;
+                job.phase === "selecting_media" ||
+                job.phase === "capturing_media";
               const deepDiveElapsedMs =
                 deepDiveStartedAtRef.current !== null
                   ? nowTs - deepDiveStartedAtRef.current
@@ -1586,87 +1837,72 @@ export function SocialCollectorPanel({
               const canSkipDeepDive =
                 isDeepDive &&
                 (job.phase === "capturing_media" || deepDiveElapsedMs >= 20000);
-              const progressPct =
-                mp && mp.total > 0
-                  ? Math.min(100, Math.round((mp.captured / mp.total) * 100))
-                  : null;
+              const progressPct = getPhaseProgressPct(job);
+              const countsLine = formatLiveCountsLine(job);
 
               return (
-                <div
-                  className={`relative overflow-hidden rounded-lg border px-3.5 py-2.5 text-xs ${
-                    isDeepDive
-                      ? "border-accent/35 bg-accent/[0.08] text-accent-fg"
-                      : "border-accent/25 bg-accent/[0.05] text-fg-secondary"
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      {isDeepDive ? (
-                        <ScanEye className="h-3.5 w-3.5 shrink-0 text-accent-fg motion-safe:animate-pulse" strokeWidth={1.75} />
-                      ) : (
-                        <Loader2 className="h-3.5 w-3.5 shrink-0 text-accent-fg motion-safe:animate-spin" strokeWidth={1.75} />
-                      )}
-                      <span className="truncate">
-                        {getPhaseLabel(job.phase, job.platform)}
-                      </span>
-                      {isDeepDive && mp && mp.total > 0 && (
-                        <span className="shrink-0 tabular-nums text-accent-fg/90">
-                          （{mp.captured}/{mp.total} 条
-                          {mp.framesCaptured > 0
-                            ? ` · 已抓 ${mp.framesCaptured} 帧`
-                            : ""}
-                          ）
+                <div className="space-y-2">
+                  <div className="border-y border-line py-2.5 text-[13px] text-fg-secondary">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Loader2
+                          className="size-3.5 shrink-0 text-fg-muted motion-safe:animate-spin"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          {getPhaseLabel(job, isSelf)}
                         </span>
-                      )}
-                    </div>
+                        <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
+                          {formatDuration(nowTs - job.startedAt)}
+                        </span>
+                      </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
-                      {isDeepDive && mp?.currentItemTitle && (
-                        <span className="hidden max-w-[240px] truncate text-[11px] text-accent-fg/75 md:inline">
-                          {mp.currentItemTitle}
-                        </span>
-                      )}
-                      {!isDeepDive && job.logs.length > 0 && (
-                        <span className="hidden max-w-[320px] truncate text-[11px] text-fg-muted md:inline">
-                          {job.logs[job.logs.length - 1].text}
-                        </span>
-                      )}
-                      {canSkipDeepDive && (
-                        <button
-                          type="button"
-                          disabled={actionPending === "skip_deep_dive"}
-                          onClick={() => handleJobAction("skip_deep_dive")}
-                          className="rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 text-[11px] font-medium text-accent-fg transition-colors hover:bg-accent/25 disabled:opacity-50"
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {canSkipDeepDive && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={actionPending === "skip_deep_dive"}
+                            onClick={() =>
+                              void handleJobAction("skip_deep_dive")
+                            }
+                          >
+                            {actionPending === "skip_deep_dive"
+                              ? "正在跳过…"
+                              : "跳过，直接完成"}
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={actionPending === "cancel"}
+                          onClick={() => void handleJobAction("cancel")}
                         >
-                          {actionPending === "skip_deep_dive"
-                            ? "正在跳过…"
-                            : "跳过深挖，直接完成"}
-                        </button>
-                      )}
+                          取消
+                        </Button>
+                      </div>
                     </div>
                   </div>
-                  {isDeepDive && (
+
+                  <div
+                    role="progressbar"
+                    aria-label="读取进度"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={progressPct}
+                    className="h-[2px] w-full overflow-hidden bg-hover"
+                  >
                     <div
-                      role="progressbar"
-                      aria-label="视觉深挖进度"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={progressPct ?? undefined}
-                      className="absolute inset-x-0 bottom-0 h-[2px] bg-hover"
-                    >
-                      <div
-                        className={`h-full bg-accent motion-safe:transition-[width] duration-500 ${
-                          progressPct === null
-                            ? "w-1/3 motion-safe:animate-pulse"
-                            : ""
-                        }`}
-                        style={
-                          progressPct !== null
-                            ? { width: `${Math.max(8, progressPct)}%` }
-                            : undefined
-                        }
-                      />
-                    </div>
+                      className="h-full bg-accent duration-500 motion-safe:transition-[width]"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+
+                  {countsLine && (
+                    <p className="text-[11px] tabular-nums text-fg-subtle">
+                      {countsLine}
+                    </p>
                   )}
                 </div>
               );
@@ -1677,10 +1913,13 @@ export function SocialCollectorPanel({
           {(actionError || startError) && (
             <div
               role="alert"
-              className="flex items-start justify-between gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-xs text-fg-secondary"
+              className="flex items-start justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2 text-xs text-fg-secondary"
             >
               <div className="flex items-start gap-2">
-                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-danger-fg" aria-hidden="true" />
+                <span
+                  className="mt-1.5 size-1.5 shrink-0 rounded-full bg-danger-fg"
+                  aria-hidden="true"
+                />
                 <span>{actionError || startError?.message}</span>
               </div>
               <button
@@ -1697,119 +1936,284 @@ export function SocialCollectorPanel({
             </div>
           )}
 
-          {/* Collapsible real-time log stream */}
-          {job.logs.length > 0 && (
-            <details className="rounded-lg border border-line bg-surface-2/70 px-3 py-2 text-[11px]">
-              <summary className="cursor-pointer select-none font-medium tabular-nums text-fg-muted hover:text-fg-secondary">
-                实时采集日志（{job.logs.length} 条）
-              </summary>
-              <div className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t border-line pt-2 font-mono text-[10px]">
-                {job.logs.map((entry, idx) => (
-                  <div
-                    key={`${entry.ts}-${idx}`}
-                    className={
-                      entry.level === "error"
-                        ? "text-danger-fg"
-                        : entry.level === "warn"
-                          ? "text-warning-fg"
-                          : "text-fg-muted"
-                    }
-                  >
-                    <span className="mr-2 tabular-nums text-fg-subtle">
-                      {new Date(entry.ts).toLocaleTimeString("zh-CN", {
-                        hour12: false,
-                      })}
-                    </span>
-                    {entry.text}
-                  </div>
-                ))}
-              </div>
-            </details>
-          )}
+          {renderDebugPanel(job)}
         </div>
       ) : previewSnapshot ? (
-        /* 2. Preview / Building / Built State */
+        /* 2. Quiet Result-First Summary + Details Drawer */
         <div className="space-y-4 motion-safe:animate-fade-up">
-          {/* Built success bar */}
-          {builtResult && !previewExpanded && (
-            <div className="space-y-3">
-              <div
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
-                  isSelf
-                    ? "border-accent/35 bg-accent/10 text-accent-fg"
-                    : "border-success-border bg-success-bg text-success-fg"
-                }`}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <CheckCircle2
-                    strokeWidth={1.75}
-                    className={`h-4 w-4 shrink-0 ${
-                      isSelf ? "text-accent-fg" : "text-success-fg"
-                    }`}
-                  />
-                  <span className="font-medium tabular-nums">
-                    {isSelf
-                      ? `已生成 ${builtResult.selfFusionCount ?? 0} 条画像融合建议`
-                      : `已生成 ${builtResult.createdTraitIds.length} 条待验证印象`}
-                  </span>
-                  {(() => {
-                    const brief = formatSnapshotBrief(previewSnapshot);
-                    return brief ? (
-                      <span
-                        className={`text-[11px] ${
-                          isSelf ? "text-accent-fg/80" : "text-success-fg/80"
-                        }`}
-                      >
-                        · {brief}
+          {(() => {
+            const platformLabel =
+              SOCIAL_PLATFORM_META[previewSnapshot.platform].label;
+            const handleText = previewSnapshot.profile.handle
+              ? previewSnapshot.profile.handle.startsWith("@")
+                ? previewSnapshot.profile.handle
+                : `@${previewSnapshot.profile.handle}`
+              : previewSnapshot.profile.nickname || "";
+            const titleText = isSelf
+              ? `我的${platformLabel}主页${handleText ? ` · ${handleText}` : ""}`
+              : `TA 的${platformLabel}主页${handleText ? ` · ${handleText}` : ""}`;
+            const brief = formatSnapshotBrief(previewSnapshot);
+            const originalUrl =
+              previewSnapshot.resolvedUrl || previewSnapshot.sourceUrl;
+            const menuItems: ActionMenuItem[] = [
+              {
+                key: "new",
+                label: "再采集一个主页",
+                icon: Link2,
+                onSelect: resetToIdle,
+              },
+              {
+                key: "rebuild",
+                label: isSelf ? "重新生成融合建议" : "重新生成印象",
+                icon: RotateCcw,
+                disabled: !canSubmitBuild,
+                onSelect: () => {
+                  void runBuild(previewSnapshot, {
+                    include: includeSections,
+                    excludedIds: Array.from(excludedItemIds),
+                    note: supplementaryNote,
+                    replace: previewSnapshot.status === "built",
+                  });
+                },
+              },
+            ];
+            if (isSafeHttpUrl(originalUrl)) {
+              menuItems.push({
+                key: "open",
+                label: "打开原主页",
+                icon: ExternalLink,
+                onSelect: () => {
+                  void openExternalUrl(originalUrl);
+                },
+              });
+            }
+
+            return (
+              <div className="space-y-3 border-y border-line py-3.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-sm font-medium text-fg">
+                        {titleText}
                       </span>
-                    ) : null;
-                  })()}
-                  {onScrollToHypotheses && (
-                    <button
-                      type="button"
-                      onClick={onScrollToHypotheses}
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-opacity ${
-                        isSelf
-                          ? "bg-accent/20 text-accent-fg hover:bg-accent/30"
-                          : "bg-success-bg text-success-fg hover:opacity-85"
-                      }`}
-                    >
-                      {isSelf ? "去审阅" : "查看"} <ArrowDown className="h-3 w-3" strokeWidth={1.75} />
-                    </button>
-                  )}
+                      <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
+                        {formatRelativeTime(
+                          previewSnapshot.updatedAt || previewSnapshot.createdAt
+                        )}
+                      </span>
+                    </div>
+                    {brief && (
+                      <p className="text-xs tabular-nums text-fg-subtle">
+                        {brief}
+                      </p>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewExpanded(true)}
-                    className="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2/60 px-2.5 py-1 text-[11px] text-fg-secondary hover:bg-hover"
+
+                {builtResult ? (
+                  <p className="text-xs text-fg-secondary">
+                    {isSelf ? (
+                      <>
+                        已生成{" "}
+                        <span className="font-medium tabular-nums text-fg">
+                          {builtResult.selfFusionCount ?? 0}
+                        </span>{" "}
+                        条画像融合建议
+                      </>
+                    ) : (
+                      <>
+                        已生成{" "}
+                        <span className="font-medium tabular-nums text-fg">
+                          {builtResult.createdTraitIds.length}
+                        </span>{" "}
+                        条待验证印象 · 先当作猜测，聊天中再确认
+                      </>
+                    )}
+                  </p>
+                ) : building ? (
+                  <div className="flex items-center gap-2 text-xs text-fg-secondary">
+                    <Loader2
+                      className="size-3.5 shrink-0 text-fg-muted motion-safe:animate-spin"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {isSelf
+                        ? "正在整理画像融合建议…"
+                        : "正在整理待验证印象…"}
+                    </span>
+                  </div>
+                ) : null}
+
+                {/* Nickname suggestion strip (contact mode only) */}
+                {!isSelf &&
+                  contactObj &&
+                  previewSnapshot.profile.nickname?.trim() &&
+                  previewSnapshot.profile.nickname.trim() !==
+                    contactObj.nickname.trim() &&
+                  !dismissedNicknameSnapIds.has(previewSnapshot.id) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2 text-xs text-fg-secondary">
+                      <span>
+                        联系人名称是「{contactObj.nickname}」，改为「
+                        <span className="font-medium text-fg">
+                          {previewSnapshot.profile.nickname.trim()}
+                        </span>
+                        」？
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="subtle"
+                          size="sm"
+                          loading={nicknameUpdating}
+                          onClick={() =>
+                            void handleUpdateNickname(
+                              previewSnapshot.profile.nickname!.trim()
+                            )
+                          }
+                        >
+                          使用
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setDismissedNicknameSnapIds((prev) => {
+                              const next = new Set(prev);
+                              next.add(previewSnapshot.id);
+                              return next;
+                            })
+                          }
+                        >
+                          忽略
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                {/* Build error */}
+                {buildError && (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2 text-xs text-fg-secondary"
                   >
-                    展开采集记录
-                    <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={resetToIdle}
-                    className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-2.5 py-1 text-[11px] font-medium text-accent-fg hover:bg-accent/20"
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className={`size-1.5 shrink-0 rounded-full ${
+                          buildErrorIsConfig ? "bg-warning-fg" : "bg-danger-fg"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="break-words [overflow-wrap:anywhere]">{buildError}</span>
+                    </div>
+                    {buildErrorIsConfig && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openQuickKeyModal()}
+                      >
+                        填写 AI 钥匙
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {builtResult && onScrollToHypotheses ? (
+                    <Button variant="primary" onClick={onScrollToHypotheses}>
+                      {isSelf ? "去审阅" : "查看印象"}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      icon={FilePlus2}
+                      loading={building}
+                      disabled={!canSubmitBuild}
+                      onClick={() =>
+                        void runBuild(previewSnapshot, {
+                          include: includeSections,
+                          excludedIds: Array.from(excludedItemIds),
+                          note: supplementaryNote,
+                          replace: replaceExisting,
+                        })
+                      }
+                    >
+                      {building
+                        ? isSelf
+                          ? "生成中…"
+                          : "整理中…"
+                        : isSelf
+                          ? "生成画像融合建议"
+                          : "生成待验证印象"}
+                    </Button>
+                  )}
+
+                  <Button
+                    variant="ghost"
+                    onClick={() => setDetailsDrawerOpen(true)}
                   >
-                    <Link2 className="h-3 w-3" strokeWidth={1.75} />
-                    再采集一个主页
-                  </button>
+                    查看采集内容
+                  </Button>
+
+                  <ActionMenu label="更多操作" items={menuItems} />
                 </div>
               </div>
+            );
+          })()}
 
-              {!isSelf && (
-                <ColdStartResultPanel
-                  personaCautionNote={builtResult.personaCautionNote}
-                  suggestedIcebreakers={builtResult.suggestedIcebreakers}
-                />
-              )}
-            </div>
+          {builtResult && !isSelf && (
+            <ColdStartResultPanel
+              personaCautionNote={builtResult.personaCautionNote}
+              suggestedIcebreakers={builtResult.suggestedIcebreakers}
+            />
           )}
 
-          {/* Expanded Snapshot Preview */}
-          {previewExpanded && (
-            <div className="space-y-4 rounded-lg border border-line bg-surface-2/60 p-4">
+          {renderDebugPanel(job)}
+
+          {/* Snapshot Details Drawer */}
+          <Drawer
+            open={detailsDrawerOpen}
+            onClose={() => setDetailsDrawerOpen(false)}
+            title="采集内容明细"
+            width="lg"
+            mobile="fullscreen"
+            footer={
+              <>
+                <Button
+                  variant="ghost"
+                  onClick={() => setDetailsDrawerOpen(false)}
+                >
+                  关闭
+                </Button>
+                <Button
+                  variant="primary"
+                  icon={FilePlus2}
+                  loading={building}
+                  disabled={!canSubmitBuild}
+                  onClick={() =>
+                    void runBuild(previewSnapshot, {
+                      include: includeSections,
+                      excludedIds: Array.from(excludedItemIds),
+                      note: supplementaryNote,
+                      replace: replaceExisting,
+                    })
+                  }
+                >
+                  {building
+                    ? isSelf
+                      ? "生成中…"
+                      : "整理中…"
+                    : previewSnapshot.status === "built"
+                      ? isSelf
+                        ? "重新生成建议"
+                        : "重新生成印象"
+                      : isSelf
+                        ? "生成画像融合建议"
+                        : "生成待验证印象"}
+                </Button>
+              </>
+            }
+          >
+            <div className="space-y-4">
               {/* Account Header */}
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -1893,8 +2297,12 @@ export function SocialCollectorPanel({
                       href={
                         previewSnapshot.resolvedUrl || previewSnapshot.sourceUrl
                       }
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void openExternalUrl(
+                          previewSnapshot.resolvedUrl || previewSnapshot.sourceUrl
+                        );
+                      }}
                       className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2.5 py-1 text-[11px] text-fg-secondary transition-colors hover:border-accent/45 hover:text-fg"
                     >
                       打开原主页
@@ -1923,20 +2331,21 @@ export function SocialCollectorPanel({
                       」？
                     </span>
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={nicknameUpdating}
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        loading={nicknameUpdating}
                         onClick={() =>
-                          handleUpdateNickname(
+                          void handleUpdateNickname(
                             previewSnapshot.profile.nickname!.trim()
                           )
                         }
-                        className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-medium text-on-accent hover:bg-accent-strong disabled:opacity-50"
                       >
                         {nicknameUpdating ? "更新中…" : "使用"}
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
                         onClick={() =>
                           setDismissedNicknameSnapIds((prev) => {
                             const next = new Set(prev);
@@ -1944,10 +2353,9 @@ export function SocialCollectorPanel({
                             return next;
                           })
                         }
-                        className="rounded-md border border-line px-2.5 py-1 text-[11px] text-fg-muted hover:text-fg-secondary"
                       >
                         忽略
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}
@@ -2363,7 +2771,7 @@ export function SocialCollectorPanel({
                                         </span>
                                       )}
                                       {item.publishedAt && (
-                                        <span>{item.publishedAt}</span>
+                                        <span className="tabular-nums">{item.publishedAt}</span>
                                       )}
                                       {item.likesText && (
                                         <span className="inline-flex items-center gap-0.5 tabular-nums">
@@ -2375,8 +2783,10 @@ export function SocialCollectorPanel({
                                     {isSafeHttpUrl(item.url) && (
                                       <a
                                         href={item.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
+                                        onClick={(e) => {
+                                          e.preventDefault();
+                                          if (item.url) void openExternalUrl(item.url);
+                                        }}
                                         className="text-fg-subtle hover:text-accent-fg"
                                         title="查看原内容"
                                         aria-label="查看原内容"
@@ -2463,8 +2873,8 @@ export function SocialCollectorPanel({
                     <div>
                       <div className="font-medium text-fg">
                         {buildErrorIsConfig
-                          ? "尚未配置 AI 模型密钥（采集内容已安全保存）"
-                          : "待验证印象生成失败（采集内容已安全保存）"}
+                          ? "还没填写 AI 钥匙（采集内容已保存）"
+                          : "整理失败（采集内容已保存）"}
                       </div>
                       <p className="mt-0.5 leading-relaxed text-fg-muted">
                         {buildError}
@@ -2474,10 +2884,10 @@ export function SocialCollectorPanel({
                   {buildErrorIsConfig && (
                     <button
                       type="button"
-                      onClick={() => openSettings("deepseek")}
+                      onClick={() => openQuickKeyModal()}
                       className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-line-strong bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-fg-secondary transition-colors hover:bg-hover-strong"
                     >
-                      <span>去设置</span>
+                      <span>填写 AI 钥匙</span>
                       <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   )}
@@ -2495,7 +2905,7 @@ export function SocialCollectorPanel({
                         value={supplementaryNote}
                         onChange={(e) => setSupplementaryNote(e.target.value)}
                         placeholder="可选观察备注（最多 120 字），如：共同朋友提到她本人很慢热"
-                        className="w-full rounded-md border border-line bg-surface px-3 py-2 pr-14 text-xs text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+                        className="w-full rounded-md border border-line bg-surface px-3 py-2 pr-14 text-xs max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
                       />
                       <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] tabular-nums text-fg-subtle">
                         {supplementaryNote.length}/120
@@ -2520,74 +2930,11 @@ export function SocialCollectorPanel({
                   <span className="text-[11px] tabular-nums text-fg-muted">
                     {buildSummaryText}
                   </span>
-
-                  <div className="flex flex-wrap justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (builtResult) {
-                          setPreviewExpanded(false);
-                        } else {
-                          setPreviewSnapshot(null);
-                        }
-                      }}
-                      className="rounded-md border border-line px-3 py-2 text-xs text-fg-muted transition-colors hover:text-fg-secondary disabled:opacity-40"
-                    >
-                      收起
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInputText(
-                          previewSnapshot.resolvedUrl ||
-                            previewSnapshot.sourceUrl
-                        );
-                        setSelectedIndex(0);
-                        setPreviewSnapshot(null);
-                        setBuiltResult(null);
-                        setJob(null);
-                        window.setTimeout(
-                          () => textareaRef.current?.focus(),
-                          100
-                        );
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-3 py-2 text-xs text-fg-secondary transition-colors hover:bg-hover-strong disabled:opacity-40"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      重新采集
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canSubmitBuild}
-                      onClick={() =>
-                        runBuild(previewSnapshot, {
-                          include: includeSections,
-                          excludedIds: Array.from(excludedItemIds),
-                          note: supplementaryNote,
-                          replace: replaceExisting,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-md bg-accent px-4 py-2 text-xs font-medium text-on-accent transition-colors hover:bg-accent-strong disabled:opacity-40"
-                    >
-                      {building ? (
-                        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
-                      ) : (
-                        <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      )}
-                      {building
-                        ? isSelf
-                          ? "生成融合建议中…"
-                          : "生成印象中…"
-                        : isSelf
-                          ? "生成画像融合建议"
-                          : "生成待验证印象"}
-                    </button>
-                  </div>
                 </div>
               </div>
               </fieldset>
             </div>
-          )}
+          </Drawer>
         </div>
       ) : (
         /* 3. Idle / Error State */
@@ -2648,12 +2995,12 @@ export function SocialCollectorPanel({
                 <span className="text-[11px] text-fg-subtle">
                   快捷入口：
                   <span className="ml-1 text-fg-subtle">
-                    （需已在内建浏览器登录抖音）
+                    （需已在{isAndroid ? "应用内网页" : "浏览器"}登录抖音）
                   </span>
                 </span>
                 <button
                   type="button"
-                  title="需已在内建浏览器登录抖音"
+                  title={`需已在${isAndroid ? "应用内网页" : "浏览器"}登录抖音`}
                   onClick={() => {
                     setInputText("https://www.douyin.com/user/self");
                     setSelectedIndex(0);
@@ -2663,7 +3010,7 @@ export function SocialCollectorPanel({
                   className="inline-flex items-center gap-1.5 rounded-md border border-accent/35 bg-accent/10 px-2.5 py-1 text-[11px] font-medium text-accent-fg transition-colors hover:bg-accent/20"
                 >
                   <UserCircle2 className="h-3 w-3 text-accent-fg" strokeWidth={1.75} />
-                  填入我的抖音主页（/user/self）
+                  填入我的抖音主页
                 </button>
               </div>
             )}
@@ -2688,7 +3035,7 @@ export function SocialCollectorPanel({
                     ? "直接粘贴你自己的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始采集）…"
                     : "直接粘贴对方的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始采集）…"
                 }
-                className="w-full rounded-md border border-line bg-surface-2 px-3.5 py-2.5 pr-9 text-sm text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+                className="w-full rounded-md border border-line bg-surface-2 px-3.5 py-2.5 pr-9 text-sm max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
               {inputText && (
                 <button
@@ -2714,24 +3061,31 @@ export function SocialCollectorPanel({
                 {parseResult.parsed ? (
                   <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-surface-2/80 px-3 py-2 text-[11px]">
                     <PlatformBadge platform={parseResult.parsed.platform} />
-                    <span
-                      className="max-w-[340px] truncate font-mono text-fg-secondary"
-                      title={parseResult.parsed.cleanedUrl}
-                    >
-                      {parseResult.parsed.cleanedUrl}
-                    </span>
+                    {debugMode ? (
+                      <span
+                        className="min-w-0 max-w-full truncate font-mono text-fg-secondary sm:max-w-[340px]"
+                        title={parseResult.parsed.cleanedUrl}
+                      >
+                        {parseResult.parsed.cleanedUrl}
+                      </span>
+                    ) : (
+                      <span className="min-w-0 text-fg-secondary">
+                        已识别主页链接
+                      </span>
+                    )}
                     {parseResult.parsed.extractedFromShareText && (
                       <span className="inline-flex items-center gap-1 rounded-md bg-success-bg px-1.5 py-0.5 text-[10px] text-success-fg">
                         <Check className="h-2.5 w-2.5" strokeWidth={1.75} />
                         已从分享文案中提取
                       </span>
                     )}
-                    {parseResult.parsed.removedTrackingParamsCount > 0 && (
-                      <span className="rounded-md bg-hover px-1.5 py-0.5 text-[10px] tabular-nums text-fg-muted">
-                        已清理 {parseResult.parsed.removedTrackingParamsCount}{" "}
-                        个追踪参数
-                      </span>
-                    )}
+                    {debugMode &&
+                      parseResult.parsed.removedTrackingParamsCount > 0 && (
+                        <span className="rounded-md bg-hover px-1.5 py-0.5 text-[10px] tabular-nums text-fg-muted">
+                          已清理 {parseResult.parsed.removedTrackingParamsCount}{" "}
+                          个追踪参数
+                        </span>
+                      )}
                     {parseResult.parsed.isShortLink && (
                       <span className="rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-fg">
                         短链将在采集时自动跳转解析
@@ -2792,7 +3146,7 @@ export function SocialCollectorPanel({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-xs text-fg-secondary">
               <div className="flex items-center gap-2">
                 <span className="size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
-                <span>浏览器状态获取失败，无法确认本机内建浏览器是否就绪。</span>
+                <span>{isAndroid ? "应用内网页暂时没准备好，稍后再试" : "没检测到浏览器状态，点一下重试"}</span>
               </div>
               <button
                 type="button"
@@ -2810,104 +3164,89 @@ export function SocialCollectorPanel({
           )}
 
           {/* No browser guide state */}
-          {isBrowserUnavailable && (
-            <div className="space-y-2.5 rounded-lg border border-line bg-surface p-4 text-xs text-fg-secondary">
+          {isBrowserUnavailable && !isAndroid && (
+            <div className="space-y-2.5 rounded-md border border-line bg-surface px-3.5 py-3 text-xs text-fg-secondary">
               <div className="flex items-start gap-2.5">
                 <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
-                <div className="space-y-1.5">
-                  <div className="font-medium text-fg">
-                    暂未检测到可用的本地浏览器内核
-                  </div>
+                <div className="space-y-1">
+                  <div className="font-medium text-fg">没找到 Chrome 或 Edge</div>
                   <p className="text-[11px] leading-relaxed text-fg-muted">
-                    内建浏览器采集会借用你本机已安装的 Chrome / Edge / Chromium
-                    内核，并使用独立数据目录，不会读取或改动你的日常浏览器数据。
+                    安装其中一个后点「重新检测」即可，登录信息只保存在这台设备上。
                   </p>
-                  <div className="rounded-md border border-line bg-surface-2/60 p-2.5 text-[11px] leading-relaxed text-fg-secondary">
-                    <div>配置方法：</div>
-                    <ol className="mt-1 list-inside list-decimal space-y-0.5">
-                      <li>安装 Google Chrome 或 Microsoft Edge</li>
-                      <li>若安装在非默认路径，可在「环境与模型设置」中填写浏览器路径</li>
-                      <li>保存后点击「重新检测」</li>
-                    </ol>
-                  </div>
-                  {browser?.hint && (
-                    <p className="text-[10px] text-fg-muted">{browser.hint}</p>
-                  )}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 pl-4">
-                <button
-                  type="button"
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  icon={RefreshCw}
+                  loading={browserChecking}
                   onClick={onRefreshBrowser}
-                  disabled={browserChecking}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-fg-secondary hover:bg-hover-strong disabled:opacity-50"
                 >
-                  <RefreshCw
-                    className={`h-3 w-3 ${browserChecking ? "motion-safe:animate-spin" : ""}`}
-                    strokeWidth={1.75}
-                  />
                   重新检测
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openSettings("browser")}
-                  className="inline-flex items-center gap-0.5 rounded-md border border-line-strong bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-fg-secondary hover:bg-hover-strong"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => openSettings("collector")}
                 >
-                  <span>去设置</span>
-                  <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
-                </button>
-                <button
-                  type="button"
+                  去设置
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
                   onClick={onSwitchToManual}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-line bg-transparent px-3 py-1.5 text-[11px] text-fg-secondary hover:bg-hover"
                 >
                   改用文案 / 截图录入
-                </button>
+                </Button>
               </div>
             </div>
           )}
 
           {/* Error Card */}
           {showErrorCard && (
-            <div className="space-y-2.5 rounded-lg border border-line bg-surface p-3.5 text-xs text-fg-secondary">
-              <div className="flex items-start gap-2.5">
-                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-danger-fg" aria-hidden="true" />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="font-medium text-fg">
-                    {errorMeta.title}
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-fg-muted">
-                    {errorMessage}
-                  </p>
-                </div>
+            <div className="space-y-2.5 rounded-md border border-line bg-surface px-3.5 py-3 text-xs text-fg-secondary">
+              <div className="flex items-center gap-2">
+                <span className="size-1.5 shrink-0 rounded-full bg-danger-fg" aria-hidden="true" />
+                <span className="font-medium text-fg">{errorMeta.message}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-2 pl-4">
-                {errorMeta.canCloseAndRetry && (
-                  <button
-                    type="button"
-                    onClick={handleCloseBrowserAndRetry}
-                    className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-transparent px-3 py-1.5 text-[11px] font-medium text-danger-fg transition-colors hover:bg-danger-bg"
+              <div className="flex flex-wrap items-center gap-2 pl-3.5">
+                {errorMeta.showSettingsLink && (
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    onClick={() => openSettings("collector")}
                   >
-                    关闭内建浏览器并重试
-                  </button>
+                    去设置
+                  </Button>
+                )}
+                {errorMeta.canCloseAndRetry && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => void handleCloseBrowserAndRetry()}
+                  >
+                    关闭浏览器并重试
+                  </Button>
                 )}
                 {errorMeta.canRetry && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    icon={RotateCcw}
                     onClick={() =>
-                      handleStartCollect(
+                      void handleStartCollect(
                         inputText.trim() ? undefined : job?.inputUrl
                       )
                     }
-                    className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-surface-2 px-3 py-1.5 text-[11px] font-medium text-fg-secondary hover:bg-hover-strong"
                   >
-                    <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
                     重试
-                  </button>
+                  </Button>
                 )}
                 {errorMeta.canEditUrl && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => {
                       try {
                         window.sessionStorage.removeItem(
@@ -2928,18 +3267,18 @@ export function SocialCollectorPanel({
                         0
                       );
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-hover-subtle px-3 py-1.5 text-[11px] text-fg-secondary hover:bg-hover-strong"
                   >
                     修改链接
-                  </button>
+                  </Button>
                 )}
                 {errorCode === "busy" &&
                   busyOtherContact &&
                   (busyOtherContact.ownerType === "self"
                     ? onSelectSelf
                     : onSelectContact) && (
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={() => {
                         if (busyOtherContact.ownerType === "self") {
                           onSelectSelf?.();
@@ -2947,10 +3286,9 @@ export function SocialCollectorPanel({
                           onSelectContact?.(busyOtherContact.contactId);
                         }
                       }}
-                      className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-surface-2 px-3 py-1.5 text-[11px] text-fg-secondary hover:bg-hover-strong"
                     >
                       查看「{busyOtherContact.contactNickname}」
-                    </button>
+                    </Button>
                   )}
               </div>
             </div>
@@ -3038,7 +3376,7 @@ export function SocialCollectorPanel({
                 <div className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] text-fg-secondary">
                   <span className="size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
                   <span>
-                    内建浏览器正在为「{busyOtherContact.contactNickname}」采集
+                    正在为「{busyOtherContact.contactNickname}」读取主页
                   </span>
                   {(busyOtherContact.ownerType === "self"
                     ? onSelectSelf
@@ -3060,8 +3398,10 @@ export function SocialCollectorPanel({
                 </div>
               )}
 
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                icon={Link2}
+                loading={starting}
                 disabled={
                   starting ||
                   isBrowserUnavailable ||
@@ -3069,15 +3409,9 @@ export function SocialCollectorPanel({
                   !parseResult?.parsed
                 }
                 onClick={() => handleStartCollect()}
-                className="inline-flex items-center gap-1.5 rounded-md bg-accent px-4 py-2 text-xs font-medium text-on-accent transition-colors hover:bg-accent-strong disabled:opacity-40"
               >
-                {starting ? (
-                  <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
-                ) : (
-                  <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                )}
-                {starting ? "正在打开浏览器…" : "打开内建浏览器采集"}
-              </button>
+                {starting ? "正在准备…" : "开始读取主页"}
+              </Button>
             </div>
           </div>
 
@@ -3086,10 +3420,12 @@ export function SocialCollectorPanel({
             <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} />
             <span>
               {isSelf
-                ? "只读取你主页公开可见（或当前登录账号可见）的内容，原始数据与登录态仅保存在本机。"
-                : "只读取对方公开可见（或你的账号可见）的内容，原始数据与登录态仅保存在本机。"}
+                ? "只读取你主页公开可见（或当前登录账号可见）的内容，数据只保存在这台设备上。"
+                : "只读取对方公开可见（或你的账号可见）的内容，数据只保存在这台设备上。"}
             </span>
           </div>
+
+          {renderDebugPanel(job)}
         </div>
       )}
 

@@ -115,7 +115,7 @@ export function NumberStepper({
           onChange={(e) => handleInputChange(e.target.value)}
           onBlur={handleBlur}
           onKeyDown={handleKeyDown}
-          className="h-8 w-12 bg-transparent text-center text-xs font-semibold tabular-nums text-fg focus:bg-hover-subtle focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
+          className="h-8 w-12 bg-transparent text-center text-xs max-md:text-base font-semibold tabular-nums text-fg focus:bg-hover-subtle focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
         />
         <button
           type="button"

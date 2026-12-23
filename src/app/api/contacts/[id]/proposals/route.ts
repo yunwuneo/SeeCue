@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { proposalId, decision } = ResolveProposalSchema.parse(body);
-    const resolved = resolveProposal(proposalId, decision);
+    const resolved = await resolveProposal(proposalId, decision);
     if (!resolved) {
       return NextResponse.json({ error: "提案不存在" }, { status: 404 });
     }

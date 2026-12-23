@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NewMeet</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --canvas: #ffffff;
+        --surface: #f6f7f9;
+        --line: rgb(15 23 42 / 0.1);
+        --fg: #14161a;
+        --fg-muted: #5c6370;
+        --accent: #446089;
+        --danger-fg: #b42c41;
+        --danger-bg: rgb(190 48 70 / 0.08);
+        --danger-border: rgb(190 48 70 / 0.24);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --canvas: #0c0d10;
+          --surface: #111317;
+          --line: rgb(255 255 255 / 0.1);
+          --fg: #f4f4f5;
+          --fg-muted: #a1a1aa;
+          --accent: #8ea4c8;
+          --danger-fg: #f08090;
+          --danger-bg: rgb(244 63 94 / 0.11);
+          --danger-border: rgb(244 63 94 / 0.24);
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--canvas);
+        color: var(--fg);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Microsoft YaHei", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .boot-shell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        padding: 24px;
+        gap: 14px;
+        user-select: none;
+      }
+
+      .spinner {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        border: 2px solid var(--line);
+        border-top-color: var(--accent);
+        animation: spin 0.75s linear infinite;
+      }
+
+      .status {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--fg-muted);
+      }
+
+      .error-box {
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        max-width: 420px;
+        width: 100%;
+        text-align: center;
+      }
+
+      .error-box.visible {
+        display: flex;
+      }
+
+      .error-message {
+        margin: 0;
+        width: 100%;
+        padding: 10px 14px;
+        border-radius: 6px;
+        border: 1px solid var(--danger-border);
+        background: var(--danger-bg);
+        color: var(--danger-fg);
+        font-size: 12px;
+        line-height: 1.5;
+        word-break: break-word;
+        user-select: text;
+      }
+
+      .retry-btn {
+        appearance: none;
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--fg);
+        border-radius: 6px;
+        padding: 7px 14px;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: opacity 0.15s ease;
+      }
+
+      .retry-btn:hover {
+        opacity: 0.85;
+      }
+
+      .retry-btn:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+
+      .hidden {
+        display: none;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .spinner {
+          animation-duration: 2.4s;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="boot-shell" aria-live="polite">
+      <div id="spinner" class="spinner" aria-hidden="true"></div>
+      <p id="status" class="status">正在启动 NewMeet…</p>
+      <div id="error-box" class="error-box" role="alert">
+        <p id="error-message" class="error-message"></p>
+        <button id="retry-btn" class="retry-btn" type="button">重试启动</button>
+      </div>
+    </main>
+
+    <script>
+      (function () {
+        var spinner = document.getElementById("spinner");
+        var status = document.getElementById("status");
+        var errorBox = document.getElementById("error-box");
+        var errorMessage = document.getElementById("error-message");
+        var retryBtn = document.getElementById("retry-btn");
+
+        function showLoading() {
+          spinner.classList.remove("hidden");
+          status.textContent = "正在启动 NewMeet…";
+          status.classList.remove("hidden");
+          errorBox.classList.remove("visible");
+          retryBtn.disabled = false;
+        }
+
+        function showError(payload) {
+          var text = "启动本地服务时出错，请重试。";
+          if (typeof payload === "string" && payload.trim()) {
+            text = payload.trim();
+          } else if (payload && typeof payload.message === "string" && payload.message.trim()) {
+            text = payload.message.trim();
+          }
+          spinner.classList.add("hidden");
+          status.classList.add("hidden");
+          errorMessage.textContent = text;
+          errorBox.classList.add("visible");
+          retryBtn.disabled = false;
+        }
+
+        var internals = window.__TAURI_INTERNALS__;
+        if (internals && typeof internals.invoke === "function") {
+          retryBtn.addEventListener("click", function () {
+            retryBtn.disabled = true;
+            showLoading();
+            internals.invoke("desktop_retry_sidecar").catch(function (err) {
+              showError(err && err.message ? err.message : String(err));
+            });
+          });
+
+          if (typeof internals.transformCallback === "function") {
+            internals
+              .invoke("plugin:event|listen", {
+                event: "sidecar-error",
+                target: { kind: "Any" },
+                handler: internals.transformCallback(function (event) {
+                  showError(event ? event.payload : null);
+                }),
+              })
+              .catch(function () {});
+          }
+
+          internals
+            .invoke("desktop_get_boot_status")
+            .then(function (boot) {
+              if (boot && typeof boot.lastError === "string" && boot.lastError.trim()) {
+                showError(boot.lastError);
+              }
+            })
+            .catch(function () {});
+        }
+      })();
+    </script>
+  </body>
+</html>

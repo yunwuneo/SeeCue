@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { ArrowRight, BookmarkPlus, Check, Copy, Trash2 } from "lucide-react";
+import { apiFetch } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { normalizeLessonRuleFingerprint } from "@/lib/simulation-utils";
 import { ActionMenu, Button } from "@/components/ui";
@@ -65,7 +66,7 @@ export function PostmortemResult({
   const unsavedRows = lessonRows.filter((row) => !row.matchedLesson);
 
   const postLesson = async (item: PostmortemSuggestedLesson) => {
-    const res = await fetch(`/api/contacts/${contactId}/memory`, {
+    const res = await apiFetch(`/api/contacts/${contactId}/memory`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -138,7 +139,7 @@ export function PostmortemResult({
       return next;
     });
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/contacts/${contactId}/memory?type=lesson&itemId=${encodeURIComponent(lessonId)}`,
         { method: "DELETE" }
       );

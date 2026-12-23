@@ -24,6 +24,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { SOCIAL_PLATFORM_META } from "@/lib/social/url-client";
+import { Button } from "./ui/Button";
 import { isTopOverlay, popOverlay, pushOverlay } from "./ui/overlay-stack";
 import {
   ALL_SOCIAL_SECTION_KEYS,
@@ -765,7 +766,7 @@ export function BrowserStatusPill({
     pillClass = "border-warning-border bg-warning-bg text-warning-fg";
   } else if (browser.windowOpen) {
     dotClass = "bg-accent";
-    label = `${browser.browserName || "内建浏览器"} · 窗口已打开`;
+    label = `${browser.browserName || "浏览器"} · 窗口已打开`;
     pillClass = "border-accent/35 bg-accent/[0.08] text-accent-fg";
   } else {
     dotClass = "bg-success-fg";
@@ -782,7 +783,7 @@ export function BrowserStatusPill({
     setConfirmClose(false);
     const result = await onCloseBrowser();
     if (!result.ok) {
-      setCloseError(result.error || "关闭内建浏览器失败，请稍后重试");
+      setCloseError(result.error || "没能关闭浏览器，稍后再试");
       return;
     }
     setOpen(false);
@@ -818,14 +819,14 @@ export function BrowserStatusPill({
           <div
             ref={panelRef}
             role="dialog"
-            aria-label="内建浏览器状态"
+            aria-label="采集浏览器状态"
             style={{ top: panelPos.top, right: panelPos.right }}
             className="fixed z-[55] w-[min(18rem,calc(100vw-1.5rem))] rounded-lg border border-line-strong bg-surface p-3.5 text-xs motion-safe:animate-fade-up"
           >
           <div className="flex items-center justify-between border-b border-line pb-2.5">
             <div className="flex items-center gap-2 font-medium text-fg">
               <Globe className="h-3.5 w-3.5 text-accent-fg" strokeWidth={1.75} aria-hidden="true" />
-              内建采集浏览器
+              采集浏览器
             </div>
             <span className="text-[10px] text-fg-muted">
               {!browser
@@ -868,7 +869,7 @@ export function BrowserStatusPill({
               </span>
             </div>
             <div className="rounded-md border border-line bg-canvas p-2 text-[11px] leading-relaxed text-fg-muted">
-              独立持久化目录仅存放采集登录态（Cookie），不读取或修改你的日常浏览器数据。
+              独立文件夹仅保存你的平台登录状态，不会读取或改动你平时用的浏览器。
             </div>
 
             {busyOtherJob && (
@@ -922,23 +923,18 @@ export function BrowserStatusPill({
                 />
                 重新检测
               </button>
-              <button
+              <Button
                 type="button"
-                onClick={handleCloseClick}
+                variant={confirmClose ? "danger" : "subtle"}
+                size="sm"
+                icon={Square}
+                loading={closingBrowser}
                 disabled={!browser?.windowOpen || closingBrowser}
-                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-35 ${
-                  confirmClose
-                    ? "bg-rose-600 text-white hover:bg-rose-700"
-                    : "border border-line bg-surface-2 text-fg-secondary hover:border-danger-border hover:text-danger-fg"
-                }`}
+                onClick={handleCloseClick}
+                className="flex-1"
               >
-                {closingBrowser ? (
-                  <Loader2 className="h-3 w-3 motion-safe:animate-spin" strokeWidth={1.75} aria-hidden="true" />
-                ) : (
-                  <Square className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                )}
-                {confirmClose ? "确认关闭" : "关闭内建浏览器"}
-              </button>
+                {confirmClose ? "确认关闭" : "关闭浏览器"}
+              </Button>
             </div>
           </div>
           </div>,

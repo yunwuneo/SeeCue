@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { RuntimePlatform } from "@/types/domain";
 import { initSchema } from "./schema";
 
 declare global {
@@ -14,8 +15,23 @@ function normalizePathForCompare(p: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
+export function getDataRootDir(): string {
+  const configured = process.env.NEWMEET_DATA_DIR?.trim();
+  if (configured) {
+    return path.resolve(configured);
+  }
+  return path.resolve(process.cwd(), "data");
+}
+
+export function getRuntimePlatform(): RuntimePlatform {
+  return process.env.NEWMEET_DESKTOP_MODE === "1" ? "desktop" : "web";
+}
+
 export function getDatabasePath(): string {
-  const configured = process.env.DATABASE_PATH?.trim() || "./data/social-crm.db";
+  const configured = process.env.DATABASE_PATH?.trim();
+  if (!configured) {
+    return path.join(getDataRootDir(), "social-crm.db");
+  }
   return path.isAbsolute(configured)
     ? path.resolve(configured)
     : path.resolve(process.cwd(), configured);
@@ -32,7 +48,10 @@ export function isDatabaseRestartRequired(): boolean {
 }
 
 export function resolveUploadDirPath(): string {
-  const configured = process.env.UPLOAD_DIR?.trim() || "./data/uploads";
+  const configured = process.env.UPLOAD_DIR?.trim();
+  if (!configured) {
+    return path.join(getDataRootDir(), "uploads");
+  }
   return path.isAbsolute(configured)
     ? path.resolve(configured)
     : path.resolve(process.cwd(), configured);
@@ -45,8 +64,10 @@ export function getUploadDir(): string {
 }
 
 export function resolveSocialBrowserDataDirPath(): string {
-  const configured =
-    process.env.SOCIAL_BROWSER_DATA_DIR?.trim() || "./data/social-browser";
+  const configured = process.env.SOCIAL_BROWSER_DATA_DIR?.trim();
+  if (!configured) {
+    return path.join(getDataRootDir(), "social-browser");
+  }
   return path.isAbsolute(configured)
     ? path.resolve(configured)
     : path.resolve(process.cwd(), configured);

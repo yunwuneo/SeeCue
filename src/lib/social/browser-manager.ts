@@ -1,3 +1,4 @@
+import "@/db/node-bootstrap";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,6 +8,7 @@ import { getSocialBrowserDataDir, resolveSocialBrowserDataDirPath } from "@/db";
 import {
   createSocialSnapshot,
   getSocialMediaAnalysisSettings,
+  getUiPreferences,
 } from "@/db/repositories";
 import { validateBrowserExecutablePath } from "@/lib/env-config";
 import { AppHttpError } from "@/lib/http";
@@ -28,6 +30,8 @@ import { CollectAbortedError } from "./adapters/common";
 import {
   createInitialAdapterStore,
   type EphemeralItemMedia,
+  type SocialAdapterContext,
+  type SocialPlatformAdapter,
 } from "./adapters/types";
 import { captureSelectedSocialMedia } from "./media-capture";
 import { selectSocialItemsForDeepDive } from "./media-selector";
@@ -44,12 +48,19 @@ const RUNNING_STATUSES = new Set([
   "collecting",
 ]);
 
+const ESCALATE_LOCK_RETRY_DELAYS_MS = [250, 500, 1000, 1500];
+
 interface InternalSocialCollectJob {
   state: SocialCollectJobState;
   abortController: AbortController;
   deepDiveAbortController?: AbortController;
   waitResolver: ((action: "resume" | "capture_current" | "cancel") => void) | null;
+  adapter: SocialPlatformAdapter | null;
+  adapterCtx: SocialAdapterContext | null;
+  detachAdapter: (() => void) | null;
+  detachGuard: (() => Promise<void>) | null;
   detachListeners: (() => void) | null;
+  forceVisible: boolean;
   cancelRequested: boolean;
   captureRequested: boolean;
   skipDeepDiveRequested: boolean;
@@ -59,6 +70,9 @@ interface InternalSocialCollectJob {
 interface CollectorGlobalState {
   context: BrowserContext | null;
   page: Page | null;
+  headless: boolean;
+  escalating: boolean;
+  escalatingPromise: Promise<void> | null;
   executablePath: string | null;
   dataDir: string | null;
   activeJobId: string | null;
@@ -81,6 +95,9 @@ function getCollectorState(): CollectorGlobalState {
     globalThis.__newMeetSocialCollector = {
       context: null,
       page: null,
+      headless: true,
+      escalating: false,
+      escalatingPromise: null,
       executablePath: null,
       dataDir: null,
       activeJobId: null,
@@ -97,6 +114,9 @@ function getCollectorState(): CollectorGlobalState {
     const s = globalThis.__newMeetSocialCollector;
     if (s.closingPromise === undefined) s.closingPromise = null;
     if (s.dataDir === undefined) s.dataDir = null;
+    if (s.headless === undefined) s.headless = true;
+    if (s.escalating === undefined) s.escalating = false;
+    if (s.escalatingPromise === undefined) s.escalatingPromise = null;
     if (!s.contextCloseListeners) s.contextCloseListeners = new WeakMap();
     if (!s.pageCloseListeners) s.pageCloseListeners = new WeakMap();
   }
@@ -304,7 +324,20 @@ export function isBrowserRestartRequired(): {
 export function detectSocialBrowser(): SocialBrowserRuntimeStatus {
   const state = getCollectorState();
   const dataDir = resolveSocialBrowserDataDirPath();
-  const windowOpen = Boolean(state.context);
+  const browserRunning = Boolean(state.context);
+  const windowVisible = Boolean(state.context && !state.headless);
+  const windowOpen = windowVisible;
+  const mode: "headless" | "visible" | undefined = state.context
+    ? state.headless
+      ? "headless"
+      : "visible"
+    : undefined;
+  const runtimeFields = {
+    browserRunning,
+    windowVisible,
+    windowOpen,
+    ...(mode ? { mode } : {}),
+  };
 
   const envPath = process.env.SOCIAL_BROWSER_EXECUTABLE_PATH?.trim();
   if (envPath) {
@@ -316,13 +349,13 @@ export function detectSocialBrowser(): SocialBrowserRuntimeStatus {
         executablePath: validated.realPath,
         source: "env",
         dataDir,
-        windowOpen,
+        ...runtimeFields,
       };
     }
     return {
       available: false,
       dataDir,
-      windowOpen,
+      ...runtimeFields,
       hint: validated.error,
     };
   }
@@ -339,7 +372,7 @@ export function detectSocialBrowser(): SocialBrowserRuntimeStatus {
               executablePath: validated.realPath,
               source: group.source,
               dataDir,
-              windowOpen,
+              ...runtimeFields,
             };
           }
         }
@@ -360,7 +393,7 @@ export function detectSocialBrowser(): SocialBrowserRuntimeStatus {
             executablePath: validated.realPath,
             source: "playwright",
             dataDir,
-            windowOpen,
+            ...runtimeFields,
           };
         }
       }
@@ -372,7 +405,7 @@ export function detectSocialBrowser(): SocialBrowserRuntimeStatus {
   return {
     available: false,
     dataDir,
-    windowOpen,
+    ...runtimeFields,
     hint: "未在本机探测到 Chrome / Edge / Playwright Chromium。请安装 Chrome 或 Edge，或在 .env.local 设置 SOCIAL_BROWSER_EXECUTABLE_PATH。",
   };
 }
@@ -426,15 +459,30 @@ function registerProcessHooksOnce(): void {
   process.once("SIGTERM", cleanup);
 }
 
-function isProfileLockError(err: unknown): boolean {
+function isProfileLockError(
+  err: unknown,
+  options?: { allowTargetClosed?: boolean }
+): boolean {
   const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-  return (
+  if (
     msg.includes("singleton") ||
     msg.includes("processsingleton") ||
     msg.includes("user data directory is already in use") ||
     msg.includes("profile appears to be in use") ||
+    msg.includes("opening in existing browser session") ||
+    msg.includes("ebusy") ||
+    msg.includes("eperm") ||
     msg.includes("lock file")
-  );
+  ) {
+    return true;
+  }
+  if (
+    options?.allowTargetClosed &&
+    msg.includes("target page, context or browser has been closed")
+  ) {
+    return true;
+  }
+  return false;
 }
 
 class CaptureCurrentSignal extends Error {
@@ -507,8 +555,13 @@ function finalizeJobOnClose(
   job.state.updatedAt = Date.now();
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function abortActiveJobOnPageClose(): void {
   const state = getCollectorState();
+  if (state.escalating) return;
   const activeId = state.activeJobId;
   if (!activeId) return;
   const job = state.jobs[activeId];
@@ -521,10 +574,12 @@ function abortActiveJobOnPageClose(): void {
 
 function handleUnexpectedWindowClose(): void {
   const state = getCollectorState();
+  if (state.escalating) return;
   const closingByUs = state.closing;
   const activeId = state.activeJobId;
   state.context = null;
   state.page = null;
+  state.headless = true;
   state.executablePath = null;
   state.dataDir = null;
   clearIdleTimer();
@@ -539,11 +594,61 @@ function handleUnexpectedWindowClose(): void {
   finalizeJobOnClose(job, closingByUs);
 }
 
+async function launchPersistentContextWithOptions(params: {
+  launchDataDir: string;
+  executablePath: string;
+  headless: boolean;
+  retryLockDelaysMs?: readonly number[];
+  allowTargetClosedRetry?: boolean;
+}): Promise<BrowserContext> {
+  const { chromium } = await import("playwright-core");
+  const delays = params.retryLockDelaysMs ?? [];
+  const lockOpts = { allowTargetClosed: Boolean(params.allowTargetClosedRetry) };
+
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    try {
+      return await chromium.launchPersistentContext(params.launchDataDir, {
+        executablePath: params.executablePath,
+        headless: params.headless,
+        viewport: { width: 1280, height: 860 },
+        locale: "zh-CN",
+        timezoneId: "Asia/Shanghai",
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        handleSIGHUP: false,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (isProfileLockError(err, lockOpts) && attempt < delays.length) {
+        await sleep(delays[attempt]);
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (isProfileLockError(lastErr, lockOpts)) {
+    throw new AppHttpError(
+      409,
+      "内建浏览器登录目录正在被另一个进程占用，请先关闭已打开的采集浏览器窗口，或点击“关闭浏览器”后重试。",
+      "profile_locked"
+    );
+  }
+  throw new AppHttpError(
+    500,
+    `启动内建浏览器失败：${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
+    "browser_launch_failed"
+  );
+}
+
 async function ensureBrowserContextAndPage(
   browserStatus: SocialBrowserRuntimeStatus,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { headless?: boolean }
 ): Promise<{ context: BrowserContext; page: Page }> {
   const state = getCollectorState();
+  const desiredHeadless = options?.headless ?? true;
   clearIdleTimer();
   registerProcessHooksOnce();
 
@@ -553,6 +658,23 @@ async function ensureBrowserContextAndPage(
 
   if (signal?.aborted) {
     throw new CollectAbortedError();
+  }
+
+  if (state.context && state.headless !== desiredHeadless) {
+    const staleCtx = state.context;
+    state.context = null;
+    state.page = null;
+    state.headless = true;
+    state.executablePath = null;
+    state.dataDir = null;
+    try {
+      await staleCtx.close();
+    } catch {
+      // Ignore close failure when switching idle browser mode
+    }
+    if (signal?.aborted) {
+      throw new CollectAbortedError();
+    }
   }
 
   if (state.context) {
@@ -575,6 +697,7 @@ async function ensureBrowserContextAndPage(
       // Context went stale; reset and relaunch
       state.context = null;
       state.page = null;
+      state.headless = true;
     }
   }
 
@@ -592,40 +715,18 @@ async function ensureBrowserContextAndPage(
   }
 
   const launchDataDir = getSocialBrowserDataDir();
-  const { chromium } = await import("playwright-core");
-
-  let context: BrowserContext;
-  try {
-    context = await chromium.launchPersistentContext(launchDataDir, {
-      executablePath: exeCheck.realPath,
-      headless: false,
-      viewport: { width: 1280, height: 860 },
-      locale: "zh-CN",
-      timezoneId: "Asia/Shanghai",
-      handleSIGINT: false,
-      handleSIGTERM: false,
-      handleSIGHUP: false,
-    });
-  } catch (err) {
-    if (isProfileLockError(err)) {
-      throw new AppHttpError(
-        409,
-        "内建浏览器登录目录正在被另一个进程占用，请先关闭已打开的采集浏览器窗口，或点击“关闭浏览器”后重试。",
-        "profile_locked"
-      );
-    }
-    throw new AppHttpError(
-      500,
-      `启动内建浏览器失败：${err instanceof Error ? err.message : String(err)}`,
-      "browser_launch_failed"
-    );
-  }
+  const context = await launchPersistentContextWithOptions({
+    launchDataDir,
+    executablePath: exeCheck.realPath,
+    headless: desiredHeadless,
+  });
 
   const existingPages = context.pages();
   const page = existingPages[0] || (await context.newPage());
 
   state.context = context;
   state.page = page;
+  state.headless = desiredHeadless;
   state.executablePath = exeCheck.realPath;
   state.dataDir = launchDataDir;
 
@@ -642,6 +743,7 @@ function attachWindowCloseListeners(context: BrowserContext, page: Page): void {
   }
   const onContextClose = () => {
     const currentState = getCollectorState();
+    if (currentState.escalating) return;
     if (currentState.context === context) {
       handleUnexpectedWindowClose();
     }
@@ -655,6 +757,7 @@ function attachWindowCloseListeners(context: BrowserContext, page: Page): void {
   }
   const onPageClose = () => {
     const currentState = getCollectorState();
+    if (currentState.escalating) return;
     const wasMainPage = currentState.page === page;
     if (wasMainPage) {
       currentState.page = null;
@@ -862,6 +965,7 @@ export type StartSocialCollectInput =
       inputText: string;
       selectedIndex?: number;
       sections?: Partial<Record<SocialSectionKey, boolean>>;
+      forceVisible?: boolean;
     }
   | {
       ownerType: "self";
@@ -870,6 +974,7 @@ export type StartSocialCollectInput =
       inputText: string;
       selectedIndex?: number;
       sections?: Partial<Record<SocialSectionKey, boolean>>;
+      forceVisible?: boolean;
     };
 
 export async function startSocialCollectJob(
@@ -893,6 +998,13 @@ export async function startSocialCollectJob(
       409,
       "内建浏览器正在关闭中，请稍候再启动新的采集任务。",
       "browser_closing"
+    );
+  }
+  if (state.escalating || state.escalatingPromise) {
+    throw new AppHttpError(
+      409,
+      "内建浏览器正在切换可见窗口，请稍候再试。",
+      "browser_escalating"
     );
   }
 
@@ -947,6 +1059,8 @@ export async function startSocialCollectJob(
       requestedSections,
       status: "launching",
       phase: "launching",
+      browserMode: "headless",
+      windowVisible: false,
       sectionProgress: {
         posts: { status: requestedSections.posts ? "pending" : "skipped", count: 0 },
         recommends: {
@@ -965,7 +1079,12 @@ export async function startSocialCollectJob(
     },
     abortController: new AbortController(),
     waitResolver: null,
+    adapter: null,
+    adapterCtx: null,
+    detachAdapter: null,
+    detachGuard: null,
     detachListeners: null,
+    forceVisible: false,
     cancelRequested: false,
     captureRequested: false,
     skipDeepDiveRequested: false,
@@ -1047,13 +1166,21 @@ export async function startSocialCollectJob(
       };
     }
   }
+  const { debugMode } = await getUiPreferences();
+  const initialHeadless = !(debugMode && input.forceVisible === true);
+  job.forceVisible = !initialHeadless;
+  job.state.browserMode = initialHeadless ? "headless" : "visible";
+  job.state.windowVisible = !initialHeadless;
+
   for (const w of resolved.warnings) {
     appendJobLog(job, "warn", w);
   }
   appendJobLog(
     job,
     "info",
-    `已识别平台：${meta.label}，准备使用 ${browserStatus.browserName || "本地浏览器"} 打开`
+    initialHeadless
+      ? `已识别平台：${meta.label}，将在后台静默启动 ${browserStatus.browserName || "本地浏览器"}`
+      : `已识别平台：${meta.label}，将以调试可见模式启动 ${browserStatus.browserName || "本地浏览器"}`
   );
 
   // Start background collection task without blocking HTTP 202 response
@@ -1062,12 +1189,32 @@ export async function startSocialCollectJob(
   return cloneJobState(job.state);
 }
 
+function bindJobDetachListeners(job: InternalSocialCollectJob): void {
+  job.detachListeners = () => {
+    try {
+      job.detachAdapter?.();
+    } catch {
+      // Ignore adapter detach errors
+    }
+    const guardDetach = job.detachGuard;
+    if (guardDetach) {
+      void guardDetach().catch(() => {});
+    }
+  };
+}
+
+function syncJobBrowserMode(job: InternalSocialCollectJob): void {
+  const state = getCollectorState();
+  const isVisible = Boolean(state.context && !state.headless);
+  job.state.browserMode = isVisible ? "visible" : "headless";
+  job.state.windowVisible = isVisible;
+}
+
 async function runCollectJobInBackground(
   job: InternalSocialCollectJob,
   browserStatus: SocialBrowserRuntimeStatus
 ): Promise<void> {
-  let detachGuard: (() => Promise<void>) | null = null;
-  let detachAdapter: (() => void) | null = null;
+  const state = getCollectorState();
   const ephemeralMedia = new Map<string, EphemeralItemMedia>();
 
   try {
@@ -1075,10 +1222,12 @@ async function runCollectJobInBackground(
       throw new CollectAbortedError();
     }
 
-    const { context, page } = await ensureBrowserContextAndPage(
+    const { page: initialPage } = await ensureBrowserContextAndPage(
       browserStatus,
-      job.abortController.signal
+      job.abortController.signal,
+      { headless: !job.forceVisible }
     );
+    syncJobBrowserMode(job);
     if (job.abortController.signal.aborted || job.cancelRequested) {
       throw new CollectAbortedError();
     }
@@ -1086,8 +1235,8 @@ async function runCollectJobInBackground(
     const adapter = getSocialAdapter(job.state.platform);
     const store = createInitialAdapterStore();
 
-    const adapterCtx = {
-      page,
+    const adapterCtx: SocialAdapterContext = {
+      page: initialPage,
       platform: job.state.platform,
       ownerType: job.state.ownerType,
       ephemeralMedia,
@@ -1106,6 +1255,7 @@ async function runCollectJobInBackground(
         else job.state.status = "collecting";
         job.state.waitReason = undefined;
         job.state.waitMessage = undefined;
+        job.state.waitUrl = undefined;
         job.state.updatedAt = Date.now();
       },
       setSectionProgress: (
@@ -1132,6 +1282,19 @@ async function runCollectJobInBackground(
           throw new CollectAbortedError();
         }
 
+        const currentState = getCollectorState();
+        const activePage = job.adapterCtx?.page ?? currentState.page;
+        let currentUrl =
+          job.state.currentUrl || job.state.resolvedUrl || job.state.inputUrl;
+        try {
+          const liveUrl = activePage?.url();
+          if (liveUrl && liveUrl !== "about:blank") {
+            currentUrl = liveUrl;
+          }
+        } catch {
+          // Ignore stale page url read errors
+        }
+
         // Synchronously mount waitResolver and abort listener BEFORE publishing waiting_for_user
         let onAbort: (() => void) | null = null;
         const waitPromise = new Promise<"resume" | "capture_current" | "cancel">(
@@ -1149,11 +1312,15 @@ async function runCollectJobInBackground(
         job.state.status = "waiting_for_user";
         job.state.waitReason = reason;
         job.state.waitMessage = message;
-        job.state.currentUrl = page.url();
+        job.state.waitUrl = currentUrl;
+        job.state.currentUrl = currentUrl;
+        syncJobBrowserMode(job);
         appendJobLog(job, "warn", message);
 
-        // Bring browser window to foreground non-blockingly so we never await before waitResolver mount
-        void page.bringToFront().catch(() => {});
+        // Only bring browser window to front when already visible (never pop open headless mode automatically)
+        if (!currentState.headless && activePage && !activePage.isClosed()) {
+          void activePage.bringToFront().catch(() => {});
+        }
 
         let action: "resume" | "capture_current" | "cancel";
         try {
@@ -1167,6 +1334,8 @@ async function runCollectJobInBackground(
 
         job.state.waitReason = undefined;
         job.state.waitMessage = undefined;
+        job.state.waitUrl = undefined;
+        syncJobBrowserMode(job);
         if (
           action === "cancel" ||
           job.abortController.signal.aborted ||
@@ -1186,13 +1355,13 @@ async function runCollectJobInBackground(
       },
     };
 
+    job.adapter = adapter;
+    job.adapterCtx = adapterCtx;
+
     // IMPORTANT: Attach frame route/navigation guard & passive JSON listeners BEFORE page.goto()
-    detachGuard = await attachMainFrameGuard(page, job);
-    detachAdapter = adapter.attachListeners(adapterCtx);
-    job.detachListeners = () => {
-      detachAdapter?.();
-      void detachGuard?.();
-    };
+    job.detachGuard = await attachMainFrameGuard(initialPage, job);
+    job.detachAdapter = adapter.attachListeners(adapterCtx);
+    bindJobDetachListeners(job);
 
     let collection: SocialProfileCollection;
     try {
@@ -1225,7 +1394,7 @@ async function runCollectJobInBackground(
 
     // Selective media deep-dive pipeline (runs before snapshot persistence)
     try {
-      const { settings: mediaSettings } = getSocialMediaAnalysisSettings();
+      const { settings: mediaSettings } = await getSocialMediaAnalysisSettings();
       job.state.phase = "selecting_media";
       job.state.mediaCaptureProgress = {
         status: "selecting",
@@ -1342,8 +1511,12 @@ async function runCollectJobInBackground(
 
           let captureResult;
           try {
+            const activeContext = state.context;
+            if (!activeContext) {
+              throw new CollectAbortedError("浏览器会话已关闭");
+            }
             captureResult = await captureSelectedSocialMedia({
-              context,
+              context: activeContext,
               platform: collection.platform,
               ownerType: job.state.ownerType,
               contactId:
@@ -1433,7 +1606,7 @@ async function runCollectJobInBackground(
       throw new CollectAbortedError();
     }
 
-    const snapshot = createSocialSnapshot({
+    const snapshot = await createSocialSnapshot({
       ownerType: job.state.ownerType,
       contactId: job.state.ownerType === "contact" ? job.state.ownerId : null,
       selfProfileId: job.state.ownerType === "self" ? job.state.ownerId : null,
@@ -1509,23 +1682,303 @@ async function runCollectJobInBackground(
   } finally {
     ephemeralMedia.clear();
     try {
-      detachAdapter?.();
+      job.detachAdapter?.();
     } catch {
       // Ignore
     }
     try {
-      await detachGuard?.();
+      await job.detachGuard?.();
     } catch {
       // Ignore
     }
+    job.detachAdapter = null;
+    job.detachGuard = null;
     job.detachListeners = null;
+    job.adapterCtx = null;
+    job.adapter = null;
     finalizeActiveJobIfMatches(job.state.jobId);
+
+    // Automatically close visible browser after job finishes when debug mode is disabled,
+    // so cookies persist on disk and the next collection runs silently in headless mode.
+    if (!state.headless && state.context && !state.escalating) {
+      try {
+        const { debugMode } = await getUiPreferences();
+        if (!debugMode && !state.activeJobId && !state.headless && state.context) {
+          await closeSocialBrowser().catch(() => {});
+        }
+      } catch {
+        // Ignore preference read errors during cleanup
+      }
+    }
+    syncJobBrowserMode(job);
+  }
+}
+
+async function escalateJobToVisible(
+  job: InternalSocialCollectJob
+): Promise<SocialCollectJobState> {
+  const state = getCollectorState();
+
+  if (state.closingPromise) {
+    throw new AppHttpError(
+      409,
+      "内建浏览器正在关闭中，请稍候重试。",
+      "browser_closing"
+    );
+  }
+  if (state.escalating || state.escalatingPromise) {
+    throw new AppHttpError(
+      409,
+      "内建浏览器正在切换可见窗口，请稍候重试。",
+      "browser_escalating"
+    );
+  }
+
+  // Idempotent when already visible
+  if (state.context && !state.headless) {
+    const activePage = job.adapterCtx?.page ?? state.page;
+    if (activePage && !activePage.isClosed()) {
+      void activePage.bringToFront().catch(() => {});
+    }
+    syncJobBrowserMode(job);
+    return cloneJobState(job.state);
+  }
+
+  if (state.escalating || state.escalatingPromise) {
+    return cloneJobState(job.state);
+  }
+
+  const browserStatus = detectSocialBrowser();
+  if (!browserStatus.available || !browserStatus.executablePath) {
+    throw new AppHttpError(
+      400,
+      browserStatus.hint || "未探测到可用的本地浏览器",
+      "browser_unavailable"
+    );
+  }
+  const exeCheck = validateBrowserExecutablePath(browserStatus.executablePath);
+  if (!exeCheck.ok) {
+    throw new AppHttpError(400, exeCheck.error, "invalid_browser_executable");
+  }
+
+  const targetCandidates = [
+    job.state.waitUrl,
+    job.state.currentUrl,
+    job.state.resolvedUrl,
+    job.state.inputUrl,
+  ];
+  const targetUrl =
+    targetCandidates.find(
+      (candidate): candidate is string =>
+        Boolean(candidate) &&
+        isAllowedPlatformUrl(candidate!, job.state.platform)
+    ) ||
+    job.state.resolvedUrl ||
+    job.state.inputUrl;
+
+  const isJobAborted = () =>
+    job.cancelRequested || job.abortController.signal.aborted;
+
+  let resolveEscalating!: () => void;
+  const escalatingPromise = new Promise<void>((resolve) => {
+    resolveEscalating = resolve;
+  });
+
+  state.escalating = true;
+  state.escalatingPromise = escalatingPromise;
+  job.state.escalatingToVisible = true;
+  job.state.updatedAt = Date.now();
+  appendJobLog(job, "info", "正在切换为可见浏览器窗口以便完成登录或验证…");
+
+  let newContext: BrowserContext | null = null;
+  let newPage: Page | null = null;
+  let detachedNewListeners = false;
+
+  const cleanupNewContext = async () => {
+    if (!detachedNewListeners) {
+      detachedNewListeners = true;
+      try {
+        job.detachAdapter?.();
+      } catch {
+        // Ignore
+      }
+      job.detachAdapter = null;
+      try {
+        await job.detachGuard?.();
+      } catch {
+        // Ignore
+      }
+      job.detachGuard = null;
+      job.detachListeners = null;
+    }
+    if (newContext) {
+      const toClose = newContext;
+      newContext = null;
+      newPage = null;
+      if (state.context === toClose) {
+        state.context = null;
+        state.page = null;
+        state.headless = true;
+        state.executablePath = null;
+        state.dataDir = null;
+      }
+      await toClose.close().catch(() => {});
+    }
+  };
+
+  try {
+    // 1. Detach old listeners from headless page
+    try {
+      job.detachAdapter?.();
+    } catch {
+      // Ignore
+    }
+    job.detachAdapter = null;
+    try {
+      await job.detachGuard?.();
+    } catch {
+      // Ignore
+    }
+    job.detachGuard = null;
+    job.detachListeners = null;
+
+    // 2. Close headless context cleanly without firing unexpected-close abort
+    const oldContext = state.context;
+    state.context = null;
+    state.page = null;
+    if (oldContext) {
+      await oldContext.close().catch(() => {});
+    }
+
+    if (isJobAborted()) {
+      return cloneJobState(job.state);
+    }
+
+    // 3. Relaunch persistent context in visible mode with lock backoff retry
+    const launchDataDir = getSocialBrowserDataDir();
+    newContext = await launchPersistentContextWithOptions({
+      launchDataDir,
+      executablePath: exeCheck.realPath,
+      headless: false,
+      retryLockDelaysMs: ESCALATE_LOCK_RETRY_DELAYS_MS,
+      allowTargetClosedRetry: true,
+    });
+
+    if (isJobAborted()) {
+      await cleanupNewContext();
+      return cloneJobState(job.state);
+    }
+
+    newPage = newContext.pages()[0] || (await newContext.newPage());
+    if (isJobAborted()) {
+      await cleanupNewContext();
+      return cloneJobState(job.state);
+    }
+
+    state.context = newContext;
+    state.page = newPage;
+    state.headless = false;
+    state.executablePath = exeCheck.realPath;
+    state.dataDir = launchDataDir;
+
+    if (job.adapterCtx) {
+      job.adapterCtx.page = newPage;
+    }
+
+    // 4. Re-attach window close listeners, frame guard, and adapter listeners BEFORE navigating
+    attachWindowCloseListeners(newContext, newPage);
+    job.detachGuard = await attachMainFrameGuard(newPage, job);
+    if (isJobAborted()) {
+      await cleanupNewContext();
+      return cloneJobState(job.state);
+    }
+    if (job.adapter && job.adapterCtx) {
+      job.detachAdapter = job.adapter.attachListeners(job.adapterCtx);
+    }
+    bindJobDetachListeners(job);
+
+    // 5. Navigate to the target wait URL and bring visible window to front
+    await newPage.goto(targetUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: 30000,
+    });
+    if (isJobAborted()) {
+      await cleanupNewContext();
+      return cloneJobState(job.state);
+    }
+    if (newPage.isClosed()) {
+      throw new AppHttpError(500, "可见浏览器窗口已关闭", "window_closed");
+    }
+    void newPage.bringToFront().catch(() => {});
+
+    let finalUrl = targetUrl;
+    try {
+      const liveUrl = newPage.url();
+      if (liveUrl && liveUrl !== "about:blank") {
+        finalUrl = liveUrl;
+      }
+    } catch {
+      // Ignore
+    }
+
+    job.state.browserMode = "visible";
+    job.state.windowVisible = true;
+    job.state.escalatingToVisible = false;
+    job.state.currentUrl = finalUrl;
+    job.state.waitUrl = finalUrl;
+    job.state.updatedAt = Date.now();
+    appendJobLog(
+      job,
+      "info",
+      "已打开可见浏览器窗口，请在弹出窗口完成登录或验证后点击“我已处理好，继续采集”"
+    );
+    return cloneJobState(job.state);
+  } catch (err) {
+    if (isJobAborted()) {
+      await cleanupNewContext();
+      return cloneJobState(job.state);
+    }
+    // If newPage closed or navigation failed while escalating, tear down context cleanly
+    await cleanupNewContext();
+    const errMsg =
+      err instanceof Error ? err.message : "切换可见浏览器窗口失败";
+    job.state.escalatingToVisible = false;
+    job.state.browserMode = state.context && !state.headless ? "visible" : "headless";
+    job.state.windowVisible = Boolean(state.context && !state.headless);
+    job.state.errorCode =
+      err instanceof AppHttpError && err.code ? err.code : "escalate_failed";
+    job.state.errorMessage = errMsg;
+    job.state.updatedAt = Date.now();
+    appendJobLog(job, "error", `切换可见浏览器窗口失败：${errMsg}`);
+
+    // Terminate job cleanly so it never hangs in waiting_for_user
+    if (RUNNING_STATUSES.has(job.state.status)) {
+      job.state.status = "failed";
+      job.state.waitReason = undefined;
+      job.state.waitMessage = undefined;
+      job.state.waitUrl = undefined;
+      job.state.finishedAt = Date.now();
+      job.abortController.abort("escalate_failed");
+      wakeWaiter(job, "cancel");
+    }
+
+    if (err instanceof AppHttpError) {
+      throw err;
+    }
+    throw new AppHttpError(500, errMsg, "escalate_failed");
+  } finally {
+    job.state.escalatingToVisible = false;
+    state.escalating = false;
+    if (state.escalatingPromise === escalatingPromise) {
+      state.escalatingPromise = null;
+    }
+    resolveEscalating();
   }
 }
 
 export async function performJobAction(
   jobId: string,
-  action: "resume" | "capture_current" | "cancel" | "skip_deep_dive",
+  action: "open_visible" | "resume" | "capture_current" | "cancel" | "skip_deep_dive",
   ownerId: string,
   ownerType?: SocialCollectOwnerType
 ): Promise<SocialCollectJobState> {
@@ -1541,6 +1994,17 @@ export async function performJobAction(
       "采集任务不存在或不属于当前对象",
       "job_not_found"
     );
+  }
+
+  if (action === "open_visible") {
+    if (job.state.status !== "waiting_for_user") {
+      throw new AppHttpError(
+        409,
+        "仅在任务等待人工操作时才可切换为可见浏览器窗口",
+        "invalid_state"
+      );
+    }
+    return escalateJobToVisible(job);
   }
 
   if (action === "skip_deep_dive") {
@@ -1572,6 +2036,7 @@ export async function performJobAction(
     job.state.status = "cancelled";
     job.state.waitReason = undefined;
     job.state.waitMessage = undefined;
+    job.state.waitUrl = undefined;
     job.state.errorCode = "cancelled";
     job.state.errorMessage = "采集任务已取消";
     job.state.finishedAt = Date.now();
@@ -1581,6 +2046,13 @@ export async function performJobAction(
     return cloneJobState(job.state);
   }
 
+  if (state.escalating || state.escalatingPromise) {
+    throw new AppHttpError(
+      409,
+      "内建浏览器正在切换可见窗口，请稍候再试。",
+      "browser_escalating"
+    );
+  }
   if (job.state.status !== "waiting_for_user" || !job.waitResolver) {
     throw new AppHttpError(
       409,
@@ -1592,10 +2064,97 @@ export async function performJobAction(
   // Synchronously transition state before waking the waiter
   job.state.waitReason = undefined;
   job.state.waitMessage = undefined;
+  job.state.waitUrl = undefined;
   job.state.status = "collecting";
   job.state.updatedAt = Date.now();
   wakeWaiter(job, action);
   return cloneJobState(job.state);
+}
+
+function validateDebugBrowserUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed === "about:blank") return "about:blank";
+  if (!isAllowedPlatformUrl(trimmed)) {
+    throw new AppHttpError(
+      400,
+      "调试浏览器仅支持 about:blank 或已支持的社交媒体平台官方域名",
+      "invalid_url"
+    );
+  }
+  return new URL(trimmed).toString();
+}
+
+export async function openDebugBrowserWindow(url?: string): Promise<{
+  browser: SocialBrowserRuntimeStatus;
+  url: string;
+}> {
+  const { debugMode } = await getUiPreferences();
+  if (!debugMode) {
+    throw new AppHttpError(
+      403,
+      "请先在设置中开启调试模式后再打开调试浏览器窗口。",
+      "debug_mode_required"
+    );
+  }
+
+  const state = getCollectorState();
+  if (state.closingPromise) {
+    throw new AppHttpError(
+      409,
+      "内建浏览器正在关闭中，请稍候重试。",
+      "browser_closing"
+    );
+  }
+  if (state.escalating || state.escalatingPromise) {
+    throw new AppHttpError(
+      409,
+      "内建浏览器正在切换可见窗口，请稍候重试。",
+      "browser_escalating"
+    );
+  }
+  if (state.activeJobId) {
+    const active = state.jobs[state.activeJobId];
+    if (active && RUNNING_STATUSES.has(active.state.status)) {
+      throw new AppHttpError(
+        409,
+        "当前已有正在进行的采集任务，请勿在任务运行时打开独立调试窗口。",
+        "busy"
+      );
+    }
+  }
+
+  const targetUrl = url ? validateDebugBrowserUrl(url) : undefined;
+  const browserStatus = detectSocialBrowser();
+  if (!browserStatus.available || !browserStatus.executablePath) {
+    throw new AppHttpError(
+      400,
+      browserStatus.hint || "未探测到可用的本地浏览器",
+      "browser_unavailable"
+    );
+  }
+
+  // If a headless context is lingering idle, close it before opening visible debug window
+  if (state.context && state.headless) {
+    await closeSocialBrowser().catch(() => {});
+  }
+
+  const { page } = await ensureBrowserContextAndPage(browserStatus, undefined, {
+    headless: false,
+  });
+
+  if (targetUrl) {
+    await page.goto(targetUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: 30000,
+    });
+  }
+  void page.bringToFront().catch(() => {});
+  scheduleIdleClose();
+
+  return {
+    browser: detectSocialBrowser(),
+    url: page.url(),
+  };
 }
 
 export async function closeSocialBrowser(): Promise<{
@@ -1604,6 +2163,14 @@ export async function closeSocialBrowser(): Promise<{
 }> {
   const state = getCollectorState();
   clearIdleTimer();
+
+  if (state.escalatingPromise) {
+    try {
+      await state.escalatingPromise;
+    } catch {
+      // Proceed to close whatever context remains
+    }
+  }
 
   if (state.closingPromise) {
     const closed = await state.closingPromise;
@@ -1640,6 +2207,7 @@ export async function closeSocialBrowser(): Promise<{
       if (state.context === ctx) {
         state.context = null;
         state.page = null;
+        state.headless = true;
         state.executablePath = null;
         state.dataDir = null;
       }

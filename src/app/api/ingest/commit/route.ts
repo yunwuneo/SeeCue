@@ -29,12 +29,12 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const parsed = CommitIngestSchema.parse(body);
-    const contact = getContactById(parsed.contactId);
+    const contact = await getContactById(parsed.contactId);
     if (!contact) {
       return NextResponse.json({ error: "联系人不存在" }, { status: 404 });
     }
 
-    const { session, messages } = createChatSessionWithMessages({
+    const { session, messages } = await createChatSessionWithMessages({
       contactId: contact.id,
       source: parsed.source,
       title: parsed.title || null,

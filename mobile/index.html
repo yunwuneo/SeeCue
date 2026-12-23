@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN" class="h-full">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <title>NewMeet · 聊天参谋与关系笔记</title>
+    <script>
+      (function(){var m="system";try{var s=localStorage.getItem("newmeet:theme");if(s==="light"||s==="dark"||s==="system")m=s;}catch(e){}try{var d=m==="dark"||(m==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=d?"dark":"light";var el=document.documentElement;el.classList.toggle("dark",d);el.style.colorScheme=r;el.dataset.themeMode=m;}catch(e){}})();
+    </script>
+  </head>
+  <body class="h-screen supports-[height:100dvh]:h-dvh w-screen overflow-hidden bg-canvas text-fg antialiased selection:bg-accent/25 selection:text-fg">
+    <div id="root" class="h-full w-full overflow-hidden"></div>
+    <script type="module" src="/src/mobile-entry.tsx"></script>
+  </body>
+</html>

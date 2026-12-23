@@ -56,25 +56,25 @@ const TOUR_STEPS: TourStep[] = [
     target: "nav-home",
     title: "工作台概览",
     description: "查看准备进度、近 7 天推演和待确认更新，随时继续跟进最近联系人。",
-    fallbackHint: "位于左侧边栏顶部；窄屏可先点击左上角菜单展开。",
+    fallbackHint: "位于左侧边栏顶部，或手机底部导航的「概览」。",
   },
   {
     target: "sidebar-settings",
-    title: "AI 密钥与设置",
-    description: "在这里填入 DeepSeek 密钥并测试连接，看图模型与社媒深挖参数也收在这里。",
-    fallbackHint: "位于左侧边栏顶部右侧；窄屏可先点击左上角菜单展开。",
+    title: "AI 钥匙与设置",
+    description: "在这里填入 DeepSeek AI 钥匙并测试连接，看图设置与社媒深挖参数也收在这里。",
+    fallbackHint: "位于左侧边栏顶部右侧，或手机底部导航的「设置」。",
   },
   {
     target: "nav-self",
     title: "完善我的风格",
     description: "写下你的口癖、标点习惯、绝对雷区和原话样例，让 AI 回复更贴近本人。",
-    fallbackHint: "位于左侧边栏；窄屏可先点击左上角菜单展开。",
+    fallbackHint: "位于左侧边栏，或手机底部导航的「我」。",
   },
   {
     target: "nav-new-contact",
     title: "新建联系人",
     description: "为沟通对象建档并选择关系阶段，之后就能在参谋台、对方画像和记忆里持续跟进。",
-    fallbackHint: "位于左侧边栏联系人列表旁，也可直接从概览页点击「新建联系人」。",
+    fallbackHint: "位于左侧边栏联系人列表旁，或手机「联系人」页右上角。",
   },
   {
     target: "home-actions",
@@ -86,7 +86,7 @@ const TOUR_STEPS: TourStep[] = [
     target: "nav-guide",
     title: "使用文档与引导",
     description: "随时在这里查看图文用法、隐私承诺，或重新播放本引导。",
-    fallbackHint: "位于左侧边栏底部区域；窄屏可先点击左上角菜单展开。",
+    fallbackHint: "位于左侧边栏底部区域，或手机「设置」页底部入口。",
   },
 ];
 

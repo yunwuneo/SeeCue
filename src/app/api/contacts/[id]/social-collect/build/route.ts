@@ -42,7 +42,7 @@ export async function POST(
 ) {
   try {
     const { id } = await context.params;
-    const contact = getContactById(id);
+    const contact = await getContactById(id);
     if (!contact) {
       throw new AppHttpError(404, "联系人不存在", "contact_not_found");
     }
@@ -50,7 +50,7 @@ export async function POST(
     const body = await request.json();
     const parsed = BuildSocialProfileSchema.parse(body);
 
-    const snapshot = getSocialSnapshotById(parsed.snapshotId);
+    const snapshot = await getSocialSnapshotById(parsed.snapshotId);
     if (!snapshot || snapshot.contactId !== contact.id) {
       throw new AppHttpError(404, "采集快照不存在或不属于该联系人", "snapshot_not_found");
     }
@@ -127,7 +127,7 @@ export async function POST(
 
     // Filter out old hypotheses belonging to this snapshot in memory before calling AI;
     // never delete DB rows before extractColdStartProfile succeeds.
-    const existingTraitKeys = listContactTraits(contact.id)
+    const existingTraitKeys = (await listContactTraits(contact.id))
       .filter((t) => {
         if (t.status !== "hypothesis" && t.status !== "verified") return false;
         if (
@@ -191,7 +191,7 @@ export async function POST(
     // (including captured media assetIds), and update snapshot summary/status inside a single SQLite transaction.
     let commitResult;
     try {
-      commitResult = commitSocialSnapshotBuildTransaction({
+      commitResult = await commitSocialSnapshotBuildTransaction({
         contactId: contact.id,
         snapshotId: snapshot.id,
         replaceExistingForSnapshot: parsed.replaceExistingForSnapshot,

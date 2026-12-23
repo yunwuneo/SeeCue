@@ -34,13 +34,13 @@ export async function POST(
 ) {
   try {
     const { id } = await context.params;
-    if (!getContactById(id)) {
+    if (!(await getContactById(id))) {
       return NextResponse.json({ error: "联系人不存在" }, { status: 404 });
     }
     const body = await request.json();
     const parsed = AddMemorySchema.parse(body);
     if (parsed.type === "fact") {
-      const [fact] = createMemoryFacts([
+      const [fact] = await createMemoryFacts([
         {
           contactId: id,
           category: parsed.category,
@@ -50,7 +50,7 @@ export async function POST(
       ]);
       return NextResponse.json({ fact }, { status: 201 });
     }
-    const { lesson, deduplicated } = createEpisodicLessonIdempotent({
+    const { lesson, deduplicated } = await createEpisodicLessonIdempotent({
       contactId: id,
       polarity: parsed.polarity,
       scenarioTag: parsed.scenarioTag,
@@ -80,9 +80,9 @@ export async function DELETE(
       return NextResponse.json({ error: "缺少 type 或 itemId 参数" }, { status: 400 });
     }
     if (type === "fact") {
-      deleteMemoryFact(itemId, id);
+      await deleteMemoryFact(itemId, id);
     } else if (type === "lesson") {
-      deleteEpisodicLesson(itemId, id);
+      await deleteEpisodicLesson(itemId, id);
     } else {
       return NextResponse.json({ error: "无效的 type 参数" }, { status: 400 });
     }

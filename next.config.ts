@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  output: process.env.NEWMEET_STANDALONE === "1" ? "standalone" : undefined,
   serverExternalPackages: ["playwright-core"],
   webpack: (config, { isServer }) => {
     if (isServer) {

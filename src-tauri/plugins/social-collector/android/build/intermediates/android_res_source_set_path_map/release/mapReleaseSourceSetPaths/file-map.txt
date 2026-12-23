@@ -1,0 +1,9 @@
+com.newmeet.socialcollector.tauri-plugin-social-collector-pngs-0 C:\Users\zewen\repos\new-meet\src-tauri\plugins\social-collector\android\build\generated\res\pngs\release
+com.newmeet.socialcollector.tauri-plugin-social-collector-updated_navigation_xml-1 C:\Users\zewen\repos\new-meet\src-tauri\plugins\social-collector\android\build\generated\updated_navigation_xml\release
+com.newmeet.socialcollector.tauri-plugin-social-collector-mergeReleaseResources-2 C:\Users\zewen\repos\new-meet\src-tauri\plugins\social-collector\android\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
+com.newmeet.socialcollector.tauri-plugin-social-collector-mergeReleaseResources-3 C:\Users\zewen\repos\new-meet\src-tauri\plugins\social-collector\android\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
+com.newmeet.socialcollector.tauri-plugin-social-collector-release-4 C:\Users\zewen\repos\new-meet\src-tauri\plugins\social-collector\android\build\intermediates\merged_res\release\mergeReleaseResources
+com.newmeet.socialcollector.tauri-plugin-social-collector-release-5 C:\Users\zewen\repos\new-meet\src-tauri\plugins\social-collector\android\build\intermediates\packaged_res\release\packageReleaseResources
+com.newmeet.socialcollector.tauri-plugin-social-collector-main-6 C:\Users\zewen\repos\new-meet\src-tauri\plugins\social-collector\android\src\main\res
+com.newmeet.socialcollector.tauri-plugin-social-collector-release-7 C:\Users\zewen\repos\new-meet\src-tauri\plugins\social-collector\android\src\release\res
+gradleHome-0 C:\Users\zewen\.gradle

@@ -8,8 +8,8 @@ import type {
   SocialSectionKey,
   SocialSectionResult,
 } from "@/types/domain";
-import { parseCountNumber } from "./adapters/common";
-import type { EphemeralItemMedia } from "./adapters/types";
+import { parseCountNumber } from "./parsers/common";
+import type { EphemeralItemMedia } from "./parsers/types";
 
 export type MediaSelectionSkipReason =
   | "disabled"

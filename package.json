@@ -8,10 +8,22 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "desktop:fetch-node": "node scripts/desktop/fetch-node-runtime.mjs",
+    "desktop:prepare": "node scripts/desktop/prepare-standalone.mjs",
+    "desktop:dev": "tauri dev --config src-tauri/tauri.desktop.conf.json",
+    "desktop:build": "node scripts/desktop/prepare-standalone.mjs && tauri build --config src-tauri/tauri.desktop.conf.json",
+    "mobile:dev": "vite -c vite.mobile.config.ts --port 1420",
+    "mobile:build": "vite build -c vite.mobile.config.ts",
+    "mobile:android:init": "tauri android init --config src-tauri/tauri.mobile.conf.json",
+    "mobile:android:build": "pnpm mobile:build && tauri android build --config src-tauri/tauri.mobile.conf.json --apk --debug --target aarch64 --target x86_64",
+    "mobile:android:build:release": "pnpm mobile:build && tauri android build --config src-tauri/tauri.mobile.conf.json --apk --target aarch64"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "clsx": "^2.1.1",
+    "fflate": "^0.8.4",
     "lucide-react": "^0.511.0",
     "next": "^15.3.3",
     "openai": "^4.104.0",
@@ -23,11 +35,15 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.8",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^22.15.29",
     "@types/react": "^19.1.6",
     "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^6.3.1",
     "postcss": "^8.5.4",
     "tailwindcss": "^4.1.8",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "vite": "^8.4.5"
   }
 }

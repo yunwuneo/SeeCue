@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const ai = getAiStatus();
-    const overview = getWorkspaceOverview(ai);
+    const overview = await getWorkspaceOverview(ai);
     return NextResponse.json(overview, {
       headers: {
         "Cache-Control": "no-store, max-age=0",

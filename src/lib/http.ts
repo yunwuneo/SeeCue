@@ -1,3 +1,4 @@
+import "@/db/node-bootstrap";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AiConfigError } from "@/lib/ai/client";

@@ -1,0 +1,383 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, Download, Loader2, Upload } from "lucide-react";
+import { apiFetch, getClientRuntimePlatform, isMobileLocalRuntime } from "@/lib/api-client";
+import { bytesToBase64 } from "@/lib/bytes";
+import { Button, ConfirmModal, Modal } from "@/components/ui";
+import type { BackupInspectResult, RuntimePlatform } from "@/types/domain";
+import { getPlainBackupError } from "./ai-error-copy";
+
+export interface BackupMigrationSectionProps {
+  lastBackupExportAt?: string | null;
+  runtimePlatform?: RuntimePlatform;
+  onBackupChanged?: () => Promise<void> | void;
+  onToast?: (message: string) => void;
+}
+
+function formatMegabytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0.1 MB";
+  const mb = bytes / (1024 * 1024);
+  if (mb < 0.1) return "0.1 MB";
+  return `${mb.toFixed(mb >= 10 ? 0 : 1)} MB`;
+}
+
+function formatDateLabel(raw?: string | null): string {
+  if (!raw) return "";
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw.slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function formatExportFilename(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `newmeet-backup-${y}-${m}-${d}.newmeet`;
+}
+
+function triggerBrowserDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+    link.remove();
+  }, 1000);
+}
+
+export function BackupMigrationSection({
+  lastBackupExportAt,
+  runtimePlatform,
+  onBackupChanged,
+  onToast,
+}: BackupMigrationSectionProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const effectivePlatform = runtimePlatform ?? getClientRuntimePlatform();
+  const isAndroidRuntime = effectivePlatform === "android" || isMobileLocalRuntime();
+
+  // Export state
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [includeMedia, setIncludeMedia] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [exportResult, setExportResult] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  // Import state
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectError, setInspectError] = useState<string | null>(null);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [pendingInspect, setPendingInspect] = useState<BackupInspectResult | null>(
+    null
+  );
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const handleStartExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setExportError(null);
+    setExportResult(null);
+    try {
+      const res = await apiFetch(
+        `/api/backup/export?includeMedia=${includeMedia ? "1" : "0"}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(getPlainBackupError(errBody.code, errBody.error, "export"));
+      }
+      const blob = await res.blob();
+      const filename = formatExportFilename();
+      if (isAndroidRuntime) {
+        const buffer = await blob.arrayBuffer();
+        const dataBase64 = bytesToBase64(new Uint8Array(buffer));
+        const tauriInvoke = (
+          window as unknown as {
+            __TAURI_INTERNALS__?: {
+              invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+            };
+          }
+        ).__TAURI_INTERNALS__?.invoke;
+        if (typeof tauriInvoke !== "function") {
+          throw new Error("导出没成功，稍后再试");
+        }
+        const saveRes = await tauriInvoke<{ saved: boolean; cancelled: boolean }>(
+          "plugin:social-collector|save_backup_file",
+          {
+            request: {
+              filename,
+              dataBase64,
+              mimeType: "application/octet-stream",
+            },
+          }
+        );
+        if (saveRes?.cancelled) {
+          return;
+        }
+        if (!saveRes?.saved) {
+          throw new Error("导出没成功，稍后再试");
+        }
+      } else {
+        triggerBrowserDownload(blob, filename);
+      }
+      setExportResult(`已导出 · ${formatMegabytes(blob.size)}`);
+      setExportModalOpen(false);
+      await onBackupChanged?.();
+      onToast?.(`已导出 · ${formatMegabytes(blob.size)}`);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : "导出没成功，稍后再试"
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handlePickImportFile = () => {
+    if (inspecting || importing) return;
+    setInspectError(null);
+    setImportError(null);
+    fileInputRef.current?.click();
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setInspecting(true);
+    setInspectError(null);
+    setImportError(null);
+    setPendingFile(null);
+    setPendingInspect(null);
+
+    try {
+      const bytes = await file.arrayBuffer();
+      const res = await apiFetch("/api/backup/inspect", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+        },
+        body: bytes,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.valid) {
+        setInspectError(
+          getPlainBackupError(body.code, body.error || body.errors?.[0], "inspect")
+        );
+        return;
+      }
+      setPendingFile(file);
+      setPendingInspect(body as BackupInspectResult);
+    } catch {
+      setInspectError("文件已损坏，无法读取");
+    } finally {
+      setInspecting(false);
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!pendingFile || importing) return;
+    setImporting(true);
+    setImportError(null);
+    try {
+      const bytes = await pendingFile.arrayBuffer();
+      const res = await apiFetch("/api/backup/import", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+        },
+        body: bytes,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(getPlainBackupError(body.code, body.error, "import"));
+      }
+      setPendingFile(null);
+      setPendingInspect(null);
+      await onBackupChanged?.();
+      onToast?.("导入完成");
+    } catch (err) {
+      setPendingFile(null);
+      setPendingInspect(null);
+      setImportError(
+        err instanceof Error ? err.message : "导入没成功，当前数据未受影响"
+      );
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const manifestDate = pendingInspect
+    ? formatDateLabel(pendingInspect.manifest.exportedAt)
+    : "";
+  const contactsCount = pendingInspect?.manifest.counts.contacts ?? 0;
+  const recordsCount = pendingInspect?.manifest.counts.records ?? 0;
+
+  return (
+    <div className="space-y-2">
+      <div className="divide-y divide-line border-y border-line">
+        {/* Export Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+          <div className="min-w-0 space-y-1">
+            <div className="text-[13px] font-medium text-fg">导出数据包</div>
+            <p className="text-xs text-fg-muted">
+              换设备或留底时使用
+              {lastBackupExportAt && (
+                <span className="ml-2 tabular-nums text-fg-subtle">
+                  上次导出：{formatDateLabel(lastBackupExportAt)}
+                </span>
+              )}
+            </p>
+            {exportResult && (
+              <p className="inline-flex items-center gap-1.5 text-xs tabular-nums text-success-fg">
+                <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{exportResult}</span>
+              </p>
+            )}
+          </div>
+          <Button
+            variant="primary"
+            icon={Download}
+            onClick={() => {
+              setExportError(null);
+              setExportModalOpen(true);
+            }}
+          >
+            导出
+          </Button>
+        </div>
+
+        {/* Import Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+          <div className="min-w-0 space-y-1">
+            <div className="text-[13px] font-medium text-fg">导入数据包</div>
+            <p className="text-xs text-fg-muted">从另一台设备搬过来</p>
+            {inspectError && (
+              <p className="inline-flex items-center gap-1.5 text-xs text-danger-fg">
+                <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{inspectError}</span>
+              </p>
+            )}
+            {importError && (
+              <p className="inline-flex items-center gap-1.5 text-xs text-danger-fg">
+                <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{importError}</span>
+              </p>
+            )}
+          </div>
+          <Button
+            variant="ghost"
+            icon={Upload}
+            loading={inspecting}
+            disabled={importing}
+            onClick={handlePickImportFile}
+          >
+            {inspecting ? "正在读取…" : "导入"}
+          </Button>
+        </div>
+      </div>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={isAndroidRuntime ? "*/*" : ".newmeet,.zip"}
+        className="sr-only"
+        onChange={(e) => void handleFileChange(e)}
+      />
+
+      {/* Export Options Modal */}
+      <Modal
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        onBeforeClose={() => !exporting}
+        title="导出数据包"
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              disabled={exporting}
+              onClick={() => setExportModalOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              icon={Download}
+              loading={exporting}
+              onClick={() => void handleStartExport()}
+            >
+              {exporting ? "正在导出…" : "开始导出"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line bg-surface-2/50 px-3 py-2.5 text-xs text-fg-secondary">
+            <input
+              type="checkbox"
+              checked={includeMedia}
+              disabled={exporting}
+              onChange={(e) => setIncludeMedia(e.target.checked)}
+              className="mt-0.5 size-4 shrink-0 cursor-pointer rounded border-line-strong bg-canvas accent-accent"
+            />
+            <span>包含截图和图片（文件会更大）</span>
+          </label>
+          <p className="text-xs leading-relaxed text-fg-muted">
+            AI 钥匙不会被导出，换设备后需要重新填写。
+          </p>
+          {exportError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-fg"
+            >
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>{exportError}</span>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Import Confirmation Modal */}
+      <ConfirmModal
+        open={Boolean(pendingInspect && !importing)}
+        onCancel={() => {
+          setPendingFile(null);
+          setPendingInspect(null);
+        }}
+        onConfirm={() => void handleConfirmImport()}
+        title="用这个数据包替换现在的数据？"
+        description={`数据包来自 ${manifestDate} · ${contactsCount} 位联系人 · ${recordsCount} 条记录。导入后，这台设备上现有的联系人、印象和聊天记录都会被替换。导入前我们会自动备份一份当前数据。`}
+        confirmLabel="替换并导入"
+        cancelLabel="先不导入"
+        tone="danger"
+        requireAck="我已了解，当前数据会被替换"
+      />
+
+      {/* Blocking Import Progress Modal */}
+      <Modal
+        open={importing}
+        onClose={() => {}}
+        onBeforeClose={() => false}
+        hideCloseButton
+        title="正在导入"
+        size="sm"
+      >
+        <div className="flex items-center gap-3 py-2 text-[13px] text-fg-secondary">
+          <Loader2 className="size-4 shrink-0 text-accent motion-safe:animate-spin" strokeWidth={1.75} aria-hidden="true" />
+          <span>正在导入，请不要关闭应用…</span>
+        </div>
+      </Modal>
+    </div>
+  );
+}

@@ -1,0 +1,15 @@
+[default]
+description = "Default permissions for the NewMeet social-collector plugin"
+permissions = [
+  "allow-resolve-url",
+  "allow-fetch-media-image",
+  "allow-get-status",
+  "allow-start-session",
+  "allow-open-visible",
+  "allow-hide-visible",
+  "allow-trigger-capture",
+  "allow-get-cookies",
+  "allow-stop-session",
+  "allow-clear-session",
+  "allow-save-backup-file",
+]

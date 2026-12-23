@@ -8,7 +8,7 @@ import {
   ChevronRight,
   Circle,
   FileDiff,
-  Menu,
+  KeyRound,
   MessagesSquare,
   Plus,
   RefreshCw,
@@ -33,7 +33,8 @@ export interface HomeOverviewViewProps {
   loading: boolean;
   error: string | null;
   onRefresh: () => void;
-  onOpenMobileNav: () => void;
+  onOpenMobileNav?: () => void;
+  onOpenQuickKey?: () => void;
   onCreateContact: () => void;
   onOpenContact: (
     contactId: string,
@@ -136,7 +137,7 @@ export function HomeOverviewView({
   loading,
   error,
   onRefresh,
-  onOpenMobileNav,
+  onOpenQuickKey,
   onCreateContact,
   onOpenContact,
   onOpenSelf,
@@ -153,10 +154,13 @@ export function HomeOverviewView({
     ? [
         {
           id: "ai",
-          title: "配置 AI 密钥",
+          title: "填写 AI 钥匙",
           done: readiness.aiConfigured,
-          actionLabel: readiness.aiConfigured ? "已就绪" : "去配置",
-          onClick: () => onOpenSettings("deepseek"),
+          actionLabel: readiness.aiConfigured ? "已就绪" : "去填写",
+          onClick: () =>
+            !readiness.aiConfigured && onOpenQuickKey
+              ? onOpenQuickKey()
+              : onOpenSettings("ai"),
         },
         {
           id: "self",
@@ -206,13 +210,6 @@ export function HomeOverviewView({
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas text-fg">
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4 md:px-6">
         <div className="flex min-w-0 items-center gap-2">
-          <IconButton
-            icon={Menu}
-            label="打开导航菜单"
-            size="sm"
-            onClick={onOpenMobileNav}
-            className="md:hidden"
-          />
           <h1 className="truncate text-sm font-medium text-fg">概览</h1>
         </div>
         <IconButton
@@ -395,26 +392,51 @@ export function HomeOverviewView({
             aria-label="快捷操作"
             className="flex flex-wrap items-center gap-2"
           >
-            {primaryContact ? (
-              <Button
-                variant="primary"
-                icon={ArrowRight}
-                onClick={() => onOpenContact(primaryContact.id, "workbench")}
-              >
-                <span className="max-w-[180px] truncate">
-                  继续跟进 · {primaryContact.nickname}
-                </span>
-              </Button>
+            {readiness && !readiness.aiConfigured && onOpenQuickKey ? (
+              <>
+                <Button variant="primary" icon={KeyRound} onClick={onOpenQuickKey}>
+                  填写 AI 钥匙
+                </Button>
+                {primaryContact ? (
+                  <Button
+                    variant="ghost"
+                    icon={ArrowRight}
+                    onClick={() => onOpenContact(primaryContact.id, "workbench")}
+                  >
+                    <span className="max-w-[180px] truncate">
+                      继续跟进 · {primaryContact.nickname}
+                    </span>
+                  </Button>
+                ) : (
+                  <Button variant="ghost" icon={Plus} onClick={onCreateContact}>
+                    新建联系人
+                  </Button>
+                )}
+              </>
             ) : (
-              <Button variant="primary" icon={Plus} onClick={onCreateContact}>
-                新建联系人
-              </Button>
-            )}
+              <>
+                {primaryContact ? (
+                  <Button
+                    variant="primary"
+                    icon={ArrowRight}
+                    onClick={() => onOpenContact(primaryContact.id, "workbench")}
+                  >
+                    <span className="max-w-[180px] truncate">
+                      继续跟进 · {primaryContact.nickname}
+                    </span>
+                  </Button>
+                ) : (
+                  <Button variant="primary" icon={Plus} onClick={onCreateContact}>
+                    新建联系人
+                  </Button>
+                )}
 
-            {primaryContact && (
-              <Button variant="subtle" icon={Plus} onClick={onCreateContact}>
-                新建联系人
-              </Button>
+                {primaryContact && (
+                  <Button variant="ghost" icon={Plus} onClick={onCreateContact}>
+                    新建联系人
+                  </Button>
+                )}
+              </>
             )}
 
             <Button variant="ghost" icon={UserRound} onClick={onOpenSelf}>

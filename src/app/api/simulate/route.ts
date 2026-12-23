@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const parsed = SimulateRequestSchema.parse(body);
 
-    if (!getContactById(parsed.contactId)) {
+    if (!(await getContactById(parsed.contactId))) {
       return NextResponse.json({ error: "联系人不存在" }, { status: 404 });
     }
 
@@ -72,7 +72,7 @@ export async function PATCH(request: Request) {
   try {
     const body = await request.json();
     const { simulationId, ...patch } = FeedbackSchema.parse(body);
-    updateSimulationFeedback(simulationId, patch);
+    await updateSimulationFeedback(simulationId, patch);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);

@@ -16,6 +16,7 @@ export interface DrawerProps {
   description?: string;
   side?: "right" | "left";
   width?: DrawerWidth;
+  mobile?: "sheet" | "fullscreen";
   headerActions?: React.ReactNode;
   footer?: React.ReactNode;
   keepMounted?: boolean;
@@ -25,10 +26,10 @@ export interface DrawerProps {
 }
 
 const WIDTH_CLASSES: Record<DrawerWidth, string> = {
-  sm: "max-w-[380px]",
-  md: "max-w-[480px]",
-  lg: "max-w-[640px]",
-  xl: "max-w-[760px]",
+  sm: "md:max-w-[380px]",
+  md: "md:max-w-[480px]",
+  lg: "md:max-w-[640px]",
+  xl: "md:max-w-[760px]",
 };
 
 const FOCUSABLE_SELECTOR = [
@@ -53,6 +54,7 @@ export function Drawer({
   description,
   side = "right",
   width = "md",
+  mobile = "sheet",
   headerActions,
   footer,
   keepMounted = false,
@@ -61,11 +63,13 @@ export function Drawer({
   children,
 }: DrawerProps) {
   const [mounted, setMounted] = useState(false);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
   const titleId = useId();
   const overlayId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const prevFocusedRef = useRef<HTMLElement | null>(null);
+  const dragStartYRef = useRef<number | null>(null);
   const onCloseRef = useRef(onClose);
   const onBeforeCloseRef = useRef(onBeforeClose);
   onCloseRef.current = onClose;
@@ -75,10 +79,42 @@ export function Drawer({
     setMounted(true);
   }, []);
 
+  useEffect(() => {
+    if (!open) {
+      setDragOffsetY(0);
+      dragStartYRef.current = null;
+    }
+  }, [open]);
+
   const requestClose = useCallback(() => {
     if (onBeforeCloseRef.current && !onBeforeCloseRef.current()) return;
     onCloseRef.current();
   }, []);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (mobile !== "sheet") return;
+    if (window.matchMedia("(min-width: 768px)").matches) return;
+    if (e.touches.length !== 1) return;
+    dragStartYRef.current = e.touches[0].clientY;
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (dragStartYRef.current === null || mobile !== "sheet") return;
+    const delta = e.touches[0].clientY - dragStartYRef.current;
+    if (delta > 0) {
+      setDragOffsetY(delta);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (dragStartYRef.current === null) return;
+    const shouldClose = dragOffsetY > 96;
+    dragStartYRef.current = null;
+    setDragOffsetY(0);
+    if (shouldClose) {
+      requestClose();
+    }
+  };
 
   useEffect(() => {
     const el = rootRef.current;
@@ -153,13 +189,22 @@ export function Drawer({
   if (!mounted) return null;
   if (!open && !keepMounted) return null;
 
+  const isSheetMobile = mobile === "sheet";
+  const isFullscreenMobile = mobile === "fullscreen";
+
   return createPortal(
     <div
       ref={rootRef}
       aria-hidden={keepMounted && !open ? true : undefined}
       className={cn(
         "fixed inset-0 z-40 flex",
-        side === "right" ? "justify-end" : "justify-start",
+        isSheetMobile
+          ? side === "right"
+            ? "max-md:items-end md:justify-end"
+            : "max-md:items-end md:justify-start"
+          : side === "right"
+            ? "justify-end"
+            : "justify-start",
         !open && keepMounted && "hidden"
       )}
     >
@@ -174,15 +219,55 @@ export function Drawer({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
+        style={
+          isSheetMobile && dragOffsetY > 0
+            ? { transform: `translateY(${dragOffsetY}px)`, transition: "none" }
+            : undefined
+        }
         className={cn(
-          "relative z-50 flex h-full w-full flex-col bg-surface focus:outline-none",
-          side === "right"
-            ? "border-l border-line-strong motion-safe:animate-drawer-in"
-            : "border-r border-line-strong motion-safe:animate-drawer-in-left",
+          "relative z-50 flex w-full flex-col bg-surface focus:outline-none",
+          isSheetMobile
+            ? cn(
+                "max-md:inset-x-0 max-md:bottom-0 max-md:top-auto max-md:h-auto max-md:max-h-[90dvh] max-md:w-full max-md:max-w-none max-md:rounded-t-xl max-md:border-t max-md:border-line-strong max-md:motion-safe:animate-sheet-up",
+                "md:h-full",
+                side === "right"
+                  ? "md:border-l md:border-line-strong md:motion-safe:animate-drawer-in"
+                  : "md:border-r md:border-line-strong md:motion-safe:animate-drawer-in-left"
+              )
+            : isFullscreenMobile
+              ? cn(
+                  "max-md:inset-0 max-md:h-dvh max-md:w-full max-md:max-w-none max-md:rounded-none max-md:pt-safe max-md:pb-safe",
+                  "md:h-full",
+                  side === "right"
+                    ? "md:border-l md:border-line-strong md:motion-safe:animate-drawer-in"
+                    : "md:border-r md:border-line-strong md:motion-safe:animate-drawer-in-left"
+                )
+              : cn(
+                  "h-full",
+                  side === "right"
+                    ? "border-l border-line-strong motion-safe:animate-drawer-in"
+                    : "border-r border-line-strong motion-safe:animate-drawer-in-left"
+                ),
           WIDTH_CLASSES[width]
         )}
       >
-        <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4">
+        {isSheetMobile && (
+          <div
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            className="flex shrink-0 touch-none justify-center pt-1 md:hidden"
+            aria-hidden="true"
+          >
+            <div className="mx-auto my-2 h-1 w-8 rounded-full bg-line-strong" />
+          </div>
+        )}
+        <div
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4"
+        >
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="truncate text-sm font-medium text-fg">
               {title}
@@ -196,9 +281,21 @@ export function Drawer({
             <IconButton icon={X} label="关闭" size="sm" onClick={requestClose} />
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">{children}</div>
+        <div
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto px-4 py-4",
+            isSheetMobile && !footer && "pb-safe"
+          )}
+        >
+          {children}
+        </div>
         {footer && (
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-4 py-3">
+          <div
+            className={cn(
+              "flex shrink-0 items-center justify-end gap-2 border-t border-line px-4 py-3",
+              isSheetMobile && "pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+            )}
+          >
             {footer}
           </div>
         )}

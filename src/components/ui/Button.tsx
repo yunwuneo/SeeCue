@@ -40,10 +40,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   const isDisabled = disabled || loading;
   const sizeClass =
     size === "sm"
-      ? "h-7 px-2.5 text-xs gap-1.5"
+      ? "h-7 max-md:min-h-10 px-2.5 text-xs gap-1.5"
       : variant === "primary"
-        ? "h-8 px-3.5 text-[13px] gap-1.5"
-        : "h-8 px-3 text-[13px] gap-1.5";
+        ? "h-8 max-md:min-h-11 px-3.5 text-[13px] gap-1.5"
+        : "h-8 max-md:min-h-11 px-3 text-[13px] gap-1.5";
 
   return (
     <button
