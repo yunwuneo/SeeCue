@@ -113,6 +113,114 @@ export const SessionExtractionSchema = z.object({
     .default([]),
 });
 
+export const SingleActionTagEnum = z.enum([
+  "receive",
+  "deescalate",
+  "tease",
+  "nudge",
+  "invite",
+  "clarify",
+  "close",
+]);
+
+const optionalTrimmedString = z.preprocess((val) => {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val !== "string") return val;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}, z.string().optional());
+
+const softStringList = (maxLen: number) =>
+  z
+    .array(z.string())
+    .nullish()
+    .transform((arr) => (arr ?? []).slice(0, maxLen));
+
+export const SafetyNoticeSchema = z.object({
+  level: z.enum(["caution", "crisis"]),
+  categories: softStringList(4),
+  summary: z.string(),
+  immediateActions: softStringList(4),
+  helpResources: softStringList(3),
+});
+
+export const OptionalSafetyNoticeSchema = z.preprocess((val) => {
+  if (
+    val === null ||
+    val === undefined ||
+    typeof val !== "object" ||
+    Array.isArray(val)
+  ) {
+    return undefined;
+  }
+  const obj = val as Record<string, unknown>;
+  if (Object.keys(obj).length === 0) return undefined;
+  if (obj.level === "none" || obj.level === null || obj.level === undefined) {
+    return undefined;
+  }
+  const summary = typeof obj.summary === "string" ? obj.summary.trim() : "";
+  const actions = Array.isArray(obj.immediateActions)
+    ? obj.immediateActions.filter(
+        (x) => typeof x === "string" && x.trim().length > 0
+      )
+    : [];
+  const help = Array.isArray(obj.helpResources)
+    ? obj.helpResources.filter(
+        (x) => typeof x === "string" && x.trim().length > 0
+      )
+    : [];
+  if (!summary && actions.length === 0 && help.length === 0) {
+    return undefined;
+  }
+  return {
+    ...obj,
+    summary,
+  };
+}, SafetyNoticeSchema.optional());
+
+export const EvidenceSummarySchema = z.object({
+  observedFacts: softStringList(4),
+  inferences: softStringList(3),
+  unknowns: softStringList(3),
+});
+
+export const OptionalEvidenceSummarySchema = z.preprocess((val) => {
+  if (
+    val === null ||
+    val === undefined ||
+    typeof val !== "object" ||
+    Array.isArray(val)
+  ) {
+    return undefined;
+  }
+  const obj = val as Record<string, unknown>;
+  if (Object.keys(obj).length === 0) return undefined;
+  return obj;
+}, EvidenceSummarySchema.optional());
+
+export const FollowUpBranchesSchema = z.object({
+  positive: optionalTrimmedString,
+  ambiguous: optionalTrimmedString,
+  rejectOrCool: optionalTrimmedString,
+});
+
+const OptionalFollowUpBranchesSchema = z.preprocess((val) => {
+  if (
+    val === null ||
+    val === undefined ||
+    typeof val !== "object" ||
+    Array.isArray(val)
+  ) {
+    return undefined;
+  }
+  const obj = val as Record<string, unknown>;
+  const hasAny = ["positive", "ambiguous", "rejectOrCool"].some(
+    (k) => typeof obj[k] === "string" && (obj[k] as string).trim().length > 0
+  );
+  if (!hasAny) return undefined;
+  return obj;
+}, FollowUpBranchesSchema.optional());
+
 // Stage 1: Strategy Brain (Pure reasoning, no persona style interference)
 export const CoachStrategyStageSchema = z.object({
   situationAnalysis: z.object({
@@ -120,6 +228,8 @@ export const CoachStrategyStageSchema = z.object({
     subtext: z.string(),
     emotionalTemperature: z.string(),
     confidenceCaveat: z.string(),
+    emotionAnchor: optionalTrimmedString,
+    evidenceSummary: OptionalEvidenceSummarySchema,
   }),
   antiPitfallAlerts: z.array(z.string()).default([]),
   rawOptions: z.array(
@@ -130,8 +240,16 @@ export const CoachStrategyStageSchema = z.object({
       strategicIntent: z.string(),
       keyPointsToConvey: z.string(),
       pitfallCheck: z.string(),
+      primaryAction: z.preprocess((val) => {
+        if (typeof val !== "string") return undefined;
+        const normalized = val.trim().toLowerCase();
+        return !normalized || normalized === "none" ? undefined : normalized;
+      }, SingleActionTagEnum.optional()),
+      followUpBranches: OptionalFollowUpBranchesSchema,
     })
   ),
+  observationWindow: optionalTrimmedString,
+  safetyNotice: OptionalSafetyNoticeSchema,
 });
 
 // Stage 2: Persona Stylizer (Translate strategy intent into user's authentic voice)
@@ -152,6 +270,7 @@ export const SandboxOutputSchema = z.object({
     oocCheck: z.string(),
     strengths: z.array(z.string()).default([]),
     risks: z.array(z.string()).default([]),
+    boundaryCheck: optionalTrimmedString,
   }),
   branches: z.array(
     z.object({
@@ -165,6 +284,8 @@ export const SandboxOutputSchema = z.object({
     })
   ),
   saferRewrite: z.array(z.string()).optional(),
+  evidenceSummary: OptionalEvidenceSummarySchema,
+  safetyNotice: OptionalSafetyNoticeSchema,
 });
 
 export const PostmortemSuggestedLessonSchema = z.object({
@@ -191,6 +312,10 @@ export const PostmortemOutputSchema = z.object({
   extractedTakeaways: z.array(z.string()).default([]),
   suggestedLessons: z.array(PostmortemSuggestedLessonSchema).max(6).default([]),
   nextStepAdvice: z.string(),
+  emotionAnchor: optionalTrimmedString,
+  evidenceSummary: OptionalEvidenceSummarySchema,
+  observationWindow: optionalTrimmedString,
+  safetyNotice: OptionalSafetyNoticeSchema,
 });
 
 // ==========================================

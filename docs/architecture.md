@@ -210,3 +210,32 @@
 - **ZIP 防护**：限制总归档体积（`500 MB`）、解压总大小（`1 GB`）、条目数上限（`5000`）、压缩比阈值（`100:1`，超过 `1024 B` 检查）、manifest（`2 MB`）、database（`100 MB`）与单媒体文件（`50 MB`）；拦截路径穿越（zip-slip）、未知条目、重复条目及篡改校验和。
 - **内容与版本校验**：媒体文件同时核验允许扩展名（`jpg/jpeg/png/webp/gif`）与二进制魔数；`schemaVersion` 高于当前客户端时返回 `409 newer_version` 阻止降级损坏。
 - **原子恢复与 `VACUUM INTO`**：恢复前在 `data/backups/` 自动执行 `VACUUM INTO 'pre-restore-<timestamp>.db'`（Android 对应 `mobile_db_pre_restore_backup`）并保留最近 `3` 份；随后在单事务内按逆序清空、正序插入并重建/校验外键一致性，失败自动回滚。
+
+## 11. 心理学与领域知识底座、双阶段按需路由与合规边界
+
+### 11.1 模块边界与零依赖约束
+
+- **目录与构成**：`src/lib/knowledge/` 共 7 个纯 TypeScript 模块（`types.ts`、`core-principles.ts`、`safety.ts`、`analysis-modules.ts`、`generation-modules.ts`、`router.ts`、`index.ts`），零 `node:*`、零外部运行时依赖、零 `process.env` 读取，可在 Node.js 服务端、桌面 sidecar 与 Android 静态 SPA 中直接复用。
+- **内核与卡片体系**：当前内核版本 `goutoujunshi-1.0.0`，包含常驻分析微内核（`ANALYSIS_CORE_KERNEL`，硬上限 `<= 380` 字）、常驻生成微内核（`GENERATION_CORE_KERNEL`，硬上限 `<= 180` 字，零学术黑话且强制声明 `surfaceStyle` / `antiPatterns` / Few-shot 最高优先级），以及 **15 张分析卡**（`kb-*`）与 **7 张生成表达卡**（`expr-*`）。
+- **知识溯源**：推演记录 `retrievedRefs` 扩展可选字段 `knowledgeIds`、`knowledgeLabels` 与 `knowledgeRefs`，前端结果区顶栏「`i`」按钮可展开查看档案计数与中文「参考原则」标题（优先读 `knowledgeLabels`，缺失时经 `getKnowledgeTitleById` 查表映射并过滤未映射英文 ID）。
+
+### 11.2 双阶段按需路由与字符预算策略
+
+由 `routeKnowledge` 与 `refineGenerationRoute` 依据关系阶段、加权输入通道（`draft` / `goal` / `query` / `recent` / `stage1`）及记忆提示按需装配，并严格执行字符硬上限：
+
+| 模式 / 阶段 | 卡片上限 | 字符硬上限 | 路由策略 |
+|---|---|---|---|
+| `coach` Stage 1（分析） | `<= 3` 张 | `<= 1,550` 字 | 危机模式强制置顶 `kb-safety-crisis-cn`；非危机零命中时按阶段兜底（`work`/`friend` 允许 0 张） |
+| `coach` Stage 2（生成） | `<= 3` 张 | `<= 1,050` 字 | 吸收 Stage 1 摘要、`primaryAction` 与 `safetyNotice.level` 二次路由，保持风格最高优先级 |
+| `sandbox` / `postmortem`（单调用） | 分析 `<= 2` 张 + 生成 `<= 1` 张 | 分析 `<= 1,150` + 生成 `<= 560`（合计 `<= 1,700`） | 按预算贪心装填，避免稀释当前对话与记忆事实 |
+
+### 11.3 安全评估、危机强制兜底与向后兼容
+
+- **本地规则扫描**：`assessSafetyRisk` 覆盖 7 类风险（`physical_violence`、`sexual_coercion`、`stalking_harassment`、`coercive_control`、`self_harm_threat`、`breakup_escalation`、`romance_scam`），内置日常口头禅与玩笑语境豁免（避免“笑死/累死/打游戏/跟踪进度”误报），仅历史记忆命中时降为 `caution`，不锁死当前正常对话。
+- **危机覆盖与代码级兜底**：当判定 `level === "crisis"`（`forceSafetyMode: true`）时，置顶注入 `CRISIS_OVERRIDE_HEADER` 并剔除暧昧/推进卡片；输出经 `ensureCrisisSafetyNotice` 强校验兜底，即使模型漏填或误降级，也强制返回 `level: "crisis"`、`110` / `120` 与“通过当地政府、妇联或司法行政机关官方渠道核实”指引，严禁内置未核实地方热线号码。
+- **输出扩展与旧记录兼容**：`SimulationOutput` 三种结构新增均为可选字段（`safetyNotice`、`evidenceSummary`、`emotionAnchor`、`observationWindow`、`boundaryCheck`、`primaryAction`、`followUpBranches`）；前端组件（`SafetyAlertBanner`、`CoachResult`、`SandboxResult`、`PostmortemResult`）在旧历史记录缺少对应字段时不渲染空容器、空标题或孤立分割线，工作台末尾仅保留单行非专业参考轻落款。
+
+### 11.4 开源许可致谢与自动校验
+
+- **许可文件**：仓库根目录 `THIRD_PARTY_LICENSES.md` 与「关于 NewMeet」页「开源许可与知识致谢」区块均完整保留 `goutoujunshi` 的 MIT License 英文原文及版权声明（`Copyright (c) 2026 powerycy`）。
+- **自动化校验门禁**：`pnpm check:knowledge`（`scripts/check-knowledge.mjs`）静态与运行时校验 6 道门禁：零 `node:*`/外部依赖边界、卡片 ID 与阶段完整性、内核与单卡静态字符上限、生成侧零学术黑话与风格锚点、安全红线锚点/禁未核实热线/`THIRD_PARTY_LICENSES.md` 完整性，以及危机覆盖、口头禅防误报与动态预算回归。

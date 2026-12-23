@@ -14,6 +14,7 @@ import { apiFetch } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
+import { getKnowledgeTitleById } from "@/lib/knowledge/titles";
 import { OPEN_SETTINGS_EVENT, openQuickKeyModal } from "@/lib/settings-nav";
 import {
   clampString,
@@ -23,6 +24,7 @@ import {
 import {
   ActionMenu,
   Button,
+  IconButton,
   SegmentedControl,
   type TabItem,
 } from "./ui";
@@ -30,6 +32,7 @@ import { ImageDropStrip } from "./ImageDropStrip";
 import { CoachResult } from "./workbench/CoachResult";
 import { SandboxResult } from "./workbench/SandboxResult";
 import { PostmortemResult } from "./workbench/PostmortemResult";
+import { SafetyAlertBanner } from "./workbench/SafetyAlertBanner";
 import { HistoryDrawer } from "./workbench/HistoryDrawer";
 import {
   FEEDBACK_PREFIX_BY_MODE,
@@ -107,6 +110,7 @@ export function SimulationWorkbench({
   const [livePath, setLivePath] = useState<LivePath>("reply");
   const [mobilePane, setMobilePane] = useState<MobilePane>("input");
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [refsOpen, setRefsOpen] = useState(false);
 
   // Three completely independent drafts
   const [coachDraft, setCoachDraft] = useState<CoachDraft>({
@@ -197,6 +201,10 @@ export function SimulationWorkbench({
     if (!meta) return null;
     return allSims.find((sim) => sim.id === meta.originSimId) ?? null;
   }, [activeSim, originMap, allSims]);
+
+  useEffect(() => {
+    setRefsOpen(false);
+  }, [activeSim?.id]);
 
   const canSubmit = useMemo(() => {
     if (activeMode === "coach") {
@@ -486,9 +494,37 @@ export function SimulationWorkbench({
   };
 
   const hasContextHistory = traitsCount > 0 || lessons.length > 0 || factsCount > 0;
+  const knowledgeLabels = useMemo(() => {
+    const refs = activeSim?.retrievedRefs;
+    if (!refs) return [];
+    const rawLabels =
+      refs.knowledgeLabels && refs.knowledgeLabels.length > 0
+        ? refs.knowledgeLabels
+        : (refs.knowledgeIds ?? []).map((id) => {
+            const title = getKnowledgeTitleById(id).trim();
+            return title === id ? "" : title;
+          });
+    const seen = new Set<string>();
+    const clean: string[] = [];
+    for (const label of rawLabels) {
+      const trimmed = label.trim();
+      if (!trimmed || /^(?:kb|expr)-[a-z0-9-]+$/i.test(trimmed) || seen.has(trimmed)) {
+        continue;
+      }
+      seen.add(trimmed);
+      clean.push(trimmed);
+    }
+    return clean;
+  }, [activeSim?.retrievedRefs]);
+
   const refsSummary = activeSim?.retrievedRefs
     ? `参考了 ${activeSim.retrievedRefs.traitIds.length} 条印象、${activeSim.retrievedRefs.lessonIds.length} 条经验、${activeSim.retrievedRefs.factIds.length} 件记住的事、${activeSim.retrievedRefs.sampleIds.length} 条我的原话`
     : null;
+  const refsTooltipText = refsSummary
+    ? knowledgeLabels.length > 0
+      ? `${refsSummary}；参考原则：${knowledgeLabels.join("、")}`
+      : refsSummary
+    : undefined;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
@@ -846,7 +882,7 @@ export function SimulationWorkbench({
           {activeSim ? (
             <>
               {/* Result Header */}
-              <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-5">
+              <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-4 sm:px-5">
                 <div className="flex min-w-0 items-center gap-2 text-xs">
                   <span className="shrink-0 font-medium text-fg-secondary">
                     {MODE_LABEL[activeSim.mode]}
@@ -876,16 +912,18 @@ export function SimulationWorkbench({
                   )}
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  {refsSummary && (
-                    <span
-                      tabIndex={0}
-                      title={refsSummary}
-                      aria-label={refsSummary}
-                      className="inline-flex size-7 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-hover-subtle hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
-                    >
-                      <Info className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    </span>
+                <div className="flex shrink-0 items-center gap-1 max-md:gap-3">
+                  {activeSim.retrievedRefs && (
+                    <IconButton
+                      icon={Info}
+                      size="md"
+                      label="查看本次参考依据"
+                      title={refsTooltipText}
+                      active={refsOpen}
+                      aria-expanded={refsOpen}
+                      aria-controls={refsOpen ? "wb-refs-panel" : undefined}
+                      onClick={() => setRefsOpen((prev) => !prev)}
+                    />
                   )}
                   <ActionMenu
                     label="结果操作"
@@ -902,9 +940,37 @@ export function SimulationWorkbench({
                 </div>
               </div>
 
+              {refsOpen && activeSim.retrievedRefs && (
+                <div
+                  id="wb-refs-panel"
+                  className="max-h-36 shrink-0 space-y-1 overflow-y-auto break-words border-b border-line bg-surface/50 px-4 py-2.5 text-xs leading-relaxed sm:px-5"
+                >
+                  <div>
+                    <span className="text-fg-subtle">档案参考：</span>
+                    <span className="tabular-nums text-fg-secondary">
+                      {activeSim.retrievedRefs.traitIds.length} 条印象 ·{" "}
+                      {activeSim.retrievedRefs.lessonIds.length} 条经验 ·{" "}
+                      {activeSim.retrievedRefs.factIds.length} 件记住的事 ·{" "}
+                      {activeSim.retrievedRefs.sampleIds.length} 条我的原话
+                    </span>
+                  </div>
+                  {knowledgeLabels.length > 0 && (
+                    <div>
+                      <span className="text-fg-subtle">参考原则：</span>
+                      <span className="text-fg-secondary">
+                        {knowledgeLabels.join("、")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Result Scroll Area */}
-              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
                 <div className="max-w-[760px] space-y-8">
+                  {activeSim.outputJson.safetyNotice && (
+                    <SafetyAlertBanner notice={activeSim.outputJson.safetyNotice} />
+                  )}
                   {activeSim.outputJson.mode === "coach" && (
                     <CoachResult
                       output={activeSim.outputJson}
@@ -932,6 +998,9 @@ export function SimulationWorkbench({
                       onRefresh={onRefresh}
                     />
                   )}
+                  <p className="border-t border-line pt-4 text-[11px] leading-relaxed text-fg-subtle">
+                    建议仅作个人沟通参考，不构成专业心理咨询、医疗诊断或法律意见。
+                  </p>
                 </div>
               </div>
 

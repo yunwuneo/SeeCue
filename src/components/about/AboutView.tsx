@@ -5,12 +5,14 @@ import {
   ArchiveRestore,
   BookOpen,
   ChevronLeft,
+  ChevronRight,
   FileText,
   Globe,
   HardDrive,
   MessagesSquare,
   RotateCcw,
   Settings2,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   SunMoon,
@@ -94,7 +96,7 @@ export function AboutView({
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-2xl px-5 py-7 md:px-8 md:py-9">
+        <div className="mx-auto w-full max-w-2xl px-5 py-7 md:px-8 md:py-9 max-md:pb-8">
           {tab === "about" ? (
             <div className="space-y-8">
               <section className="space-y-2.5">
@@ -159,6 +161,76 @@ export function AboutView({
                     </div>
                   ))}
                 </dl>
+              </section>
+
+              <section
+                aria-label={ABOUT_INFO.usageBoundary.title}
+                className="rounded-lg border border-warning-border bg-warning-bg px-4 py-3.5"
+              >
+                <div className="flex items-center gap-2 text-warning-fg">
+                  <ShieldAlert
+                    className="size-4 shrink-0"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <h2 className="text-[13px] font-medium">
+                    {ABOUT_INFO.usageBoundary.title}
+                  </h2>
+                </div>
+                <ol className="mt-2.5 space-y-1.5">
+                  {ABOUT_INFO.usageBoundary.points.map((point, idx) => (
+                    <li
+                      key={point}
+                      className="flex items-start gap-2 text-[13px] leading-relaxed text-fg-secondary"
+                    >
+                      <span className="mt-0.5 shrink-0 text-xs font-medium tabular-nums text-warning-fg">
+                        {idx + 1}.
+                      </span>
+                      <span>{point}</span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+
+              <section aria-label="开源许可与知识致谢" className="space-y-3">
+                <h2 className="text-xs font-medium text-fg-secondary">
+                  开源许可与知识致谢
+                </h2>
+                <div className="divide-y divide-line border-y border-line">
+                  {ABOUT_INFO.openSourceCredits.map((credit) => (
+                    <article key={credit.name} className="space-y-2.5 py-3.5">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <span className="text-[13px] font-medium text-fg">
+                            {credit.name}
+                          </span>
+                          <span className="rounded border border-line-strong bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium text-fg-muted">
+                            {credit.license}
+                          </span>
+                        </div>
+                        <span className="text-[11px] tabular-nums text-fg-subtle">
+                          {credit.copyright}
+                        </span>
+                      </div>
+                      <p className="text-xs leading-relaxed text-fg-muted">
+                        {credit.summary}
+                      </p>
+                      <details className="group text-xs text-fg-subtle">
+                        <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded py-0.5 transition-colors hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 max-md:min-h-9 [&::-webkit-details-marker]:hidden">
+                          <ChevronRight
+                            className="size-3.5 shrink-0 motion-safe:transition-transform group-open:rotate-90"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          <span>查看完整 {credit.license} 原文</span>
+                        </summary>
+                        <pre className="mt-2.5 max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-line bg-surface/60 p-3 font-mono text-[11px] leading-relaxed text-fg-muted">
+                          {credit.licenseText}
+                        </pre>
+                      </details>
+                    </article>
+                  ))}
+                </div>
               </section>
 
               <section

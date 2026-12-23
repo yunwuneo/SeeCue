@@ -192,6 +192,48 @@ export interface ProfileChangeProposalRecord {
   createdAt: number;
 }
 
+export type SafetyRiskLevel = "none" | "caution" | "crisis";
+
+export type SafetyCategory =
+  | "physical_violence"
+  | "sexual_coercion"
+  | "stalking_harassment"
+  | "coercive_control"
+  | "self_harm_threat"
+  | "breakup_escalation"
+  | "romance_scam";
+
+export type SingleActionTag =
+  | "receive"
+  | "deescalate"
+  | "tease"
+  | "nudge"
+  | "invite"
+  | "clarify"
+  | "close";
+
+export interface SafetyNotice {
+  level: "caution" | "crisis";
+  categories: string[];
+  summary: string;
+  immediateActions: string[];
+  helpResources: string[];
+}
+
+export interface EvidenceSummary {
+  observedFacts: string[];
+  inferences: string[];
+  unknowns: string[];
+}
+
+export interface SimulationKnowledgeRefs {
+  kernelVersion: string;
+  analysisIds: string[];
+  generationIds: string[];
+  safetyLevel: SafetyRiskLevel;
+  safetyCategories?: SafetyCategory[];
+}
+
 export interface CoachStrategyOption {
   riskLevel: "conservative" | "balanced" | "bold";
   riskLabel: string;
@@ -200,6 +242,12 @@ export interface CoachStrategyOption {
   pitfallCheck: string;
   messages: string[]; // 分条发送的拟真参考台词
   toneNotes: string;
+  primaryAction?: SingleActionTag;
+  followUpBranches?: {
+    positive?: string;
+    ambiguous?: string;
+    rejectOrCool?: string;
+  };
 }
 
 export interface CoachSimulationOutput {
@@ -209,9 +257,13 @@ export interface CoachSimulationOutput {
     subtext: string;
     emotionalTemperature: string;
     confidenceCaveat: string;
+    emotionAnchor?: string;
+    evidenceSummary?: EvidenceSummary;
   };
   antiPitfallAlerts: string[];
   options: CoachStrategyOption[];
+  observationWindow?: string;
+  safetyNotice?: SafetyNotice;
 }
 
 export interface SandboxReactionBranch {
@@ -231,9 +283,12 @@ export interface SandboxSimulationOutput {
     oocCheck: string;
     strengths: string[];
     risks: string[];
+    boundaryCheck?: string;
   };
   branches: SandboxReactionBranch[];
   saferRewrite?: string[];
+  evidenceSummary?: EvidenceSummary;
+  safetyNotice?: SafetyNotice;
 }
 
 export interface PostmortemTurningPoint {
@@ -260,6 +315,10 @@ export interface PostmortemSimulationOutput {
   extractedTakeaways: string[];
   suggestedLessons?: PostmortemSuggestedLesson[];
   nextStepAdvice: string;
+  emotionAnchor?: string;
+  evidenceSummary?: EvidenceSummary;
+  observationWindow?: string;
+  safetyNotice?: SafetyNotice;
 }
 
 export type SimulationOutput =
@@ -279,6 +338,9 @@ export interface SimulationRecord {
     lessonIds: string[];
     sampleIds: string[];
     traitIds: string[];
+    knowledgeIds?: string[];
+    knowledgeLabels?: string[];
+    knowledgeRefs?: SimulationKnowledgeRefs;
   } | null;
   outputJson: SimulationOutput;
   selectedOptionIdx: number | null;
