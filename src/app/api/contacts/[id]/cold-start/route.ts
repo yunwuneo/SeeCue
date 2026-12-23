@@ -38,6 +38,7 @@ export async function POST(
       contactNickname: contact.nickname,
       rawText: parsed.rawText,
       imageDataUrls: parsed.imageDataUrls,
+      signal: request.signal,
     });
 
     const savedAssetIds: string[] = [];

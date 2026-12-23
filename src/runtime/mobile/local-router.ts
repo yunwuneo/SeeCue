@@ -16,8 +16,10 @@ import {
   deleteStyleSample,
   getAppSettingsSnapshot,
   getContactById,
+  getPrivacyLockPublicState,
   getSelfProfile,
   getSelfSocialSnapshotById,
+  getSimulationById,
   getSocialSnapshotById,
   getWorkspaceOverview,
   listChatSessions,
@@ -30,19 +32,29 @@ import {
   listSimulations,
   listSocialSnapshots,
   listStyleSamples,
+  resetWorkspaceDatabase,
   resolveProposal,
   saveMediaAsset,
   updateContact,
   updateContactTrait,
+  updatePrivacyLockConfig,
+  UpdatePrivacyLockSchema,
   updateSelfSocialSnapshotSummary,
   updateSimulationFeedback,
   updateSocialMediaAnalysisSettings,
   updateUiPreferences,
   upsertSelfProfile,
+  verifyPrivacyLockPin,
 } from "@/db/repositories";
-import { AiConfigError, getAiStatus, isSameOriginUrl } from "@/lib/ai/client";
+import {
+  AiConfigError,
+  getAiStatus,
+  isAbortError,
+  isSameOriginUrl,
+} from "@/lib/ai/client";
 import {
   analyzeSnapshotSelectedMedia,
+  archiveSimulationToMemory,
   distillSelfProfileFromChats,
   distillSelfProfileFromSocial,
   extractColdStartProfile,
@@ -66,9 +78,12 @@ import type {
   SocialSnapshotSummary,
   TraitEvidenceRef,
 } from "@/types/domain";
+import { syncAndroidPrivacyScreen } from "@/lib/privacy-lock";
 import { mobileSocialCollector } from "./android-collector";
+import { BackupLockBusyError, withBackupLock } from "./backup-bridge";
 import {
   getMobilePublicConfig,
+  resetMobileConfig,
   testMobileAiConnection,
   updateMobileConfig,
   type RustPublicConfigResponse,
@@ -127,6 +142,9 @@ function jsonResponse(
 }
 
 function handleLocalError(err: unknown): Response {
+  if (isAbortError(err)) {
+    throw new DOMException("Aborted", "AbortError");
+  }
   if (err instanceof LocalHttpError) {
     return jsonResponse(
       {
@@ -134,6 +152,12 @@ function handleLocalError(err: unknown): Response {
         ...(err.code !== undefined ? { code: err.code } : {}),
         ...(err.details !== undefined ? { details: err.details } : {}),
       },
+      err.statusCode
+    );
+  }
+  if (err instanceof BackupLockBusyError) {
+    return jsonResponse(
+      { error: err.message, code: err.code },
       err.statusCode
     );
   }
@@ -251,12 +275,28 @@ async function readOptionalJsonBody(init?: RequestInit): Promise<unknown> {
   }
 }
 
-async function readBackupBytes(init?: RequestInit): Promise<Uint8Array> {
+function decodeHeaderPassword(headers?: HeadersInit): string | null {
+  if (!headers) return null;
+  const h = new Headers(headers);
+  const raw = h.get("x-newmeet-backup-password");
+  if (!raw) return null;
+  try {
+    const decoded = decodeURIComponent(raw);
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return raw.length > 0 ? raw : null;
+  }
+}
+
+async function readBackupPayload(
+  init?: RequestInit
+): Promise<{ bytes: Uint8Array; password: string | null }> {
   if (!init?.body) {
     throw new LocalHttpError(400, "上传的备份文件为空", "invalid_archive");
   }
 
   let bytes: Uint8Array;
+  let password: string | null = decodeHeaderPassword(init.headers);
   if (init.body instanceof FormData) {
     const file = init.body.get("file");
     if (!(file instanceof File)) {
@@ -265,6 +305,10 @@ async function readBackupBytes(init?: RequestInit): Promise<Uint8Array> {
         "请在表单字段 file 中上传 .newmeet 或 .zip 备份文件",
         "invalid_archive"
       );
+    }
+    const pwdField = init.body.get("password");
+    if (typeof pwdField === "string" && pwdField.length > 0) {
+      password = pwdField;
     }
     if (file.size > BACKUP_LIMITS.MAX_ARCHIVE_BYTES) {
       throw new LocalHttpError(413, "备份文件过大", "too_large");
@@ -284,24 +328,7 @@ async function readBackupBytes(init?: RequestInit): Promise<Uint8Array> {
   if (bytes.byteLength > BACKUP_LIMITS.MAX_ARCHIVE_BYTES) {
     throw new LocalHttpError(413, "备份文件过大", "too_large");
   }
-  return bytes;
-}
-
-let backupLockActive = false;
-async function withBackupLock<T>(fn: () => Promise<T>): Promise<T> {
-  if (backupLockActive) {
-    throw new LocalHttpError(
-      409,
-      "正在执行备份导出或恢复任务，请稍候再试。",
-      "backup_busy"
-    );
-  }
-  backupLockActive = true;
-  try {
-    return await fn();
-  } finally {
-    backupLockActive = false;
-  }
+  return { bytes, password };
 }
 
 function buildEnvSettingsResponse(
@@ -315,12 +342,12 @@ function buildEnvSettingsResponse(
 
   if (cfg.secrets.DEEPSEEK_API_KEY.isPlaceholder) {
     warnings.push(
-      "DEEPSEEK_API_KEY 当前仍是示例占位值，请替换为真实 API Key。"
+      "AI 钥匙当前仍是示例文字，请替换为你的真实钥匙。"
     );
   }
   if (cfg.secrets.VISION_API_KEY.isPlaceholder) {
     warnings.push(
-      "VISION_API_KEY 当前仍是示例占位值，请替换为真实 API Key。"
+      "看图钥匙当前仍是示例文字，请替换为你的真实钥匙。"
     );
   }
   if (
@@ -328,7 +355,7 @@ function buildEnvSettingsResponse(
     !isSameOriginUrl(ai.visionBaseUrl, ai.deepseekBaseUrl)
   ) {
     warnings.push(
-      "VISION_BASE_URL 与 DEEPSEEK_BASE_URL 不同源且未配置 VISION_API_KEY，出于安全考虑已禁止回退使用 DEEPSEEK_API_KEY。"
+      "看图服务和主服务地址不同，请为看图服务单独填写 AI 钥匙。"
     );
   }
 
@@ -536,6 +563,7 @@ const SelfLifeProfileSchema = z.object({
     .object({
       lastMergedAt: z.number().finite().optional(),
       mergedSnapshotIds: z.array(z.string().max(80)).max(50).optional(),
+      templateConfirmedAt: z.number().finite().optional(),
     })
     .optional(),
 });
@@ -559,9 +587,26 @@ const UpdateSelfProfileSchema = z.object({
   lifeProfile: SelfLifeProfileSchema.optional(),
 });
 
-const DistillSchema = z.object({
-  rawChatText: z.string().min(20, "请至少粘贴 20 字以上的历史聊天记录以便提取风格"),
-});
+const DistillSchema = z
+  .object({
+    rawChatText: z.string().max(12000, "聊天记录最多支持 12000 字").optional(),
+    imageDataUrls: z
+      .array(
+        z
+          .string()
+          .refine((s) => s.startsWith("data:image/"), "截图格式不正确，请重新上传")
+      )
+      .max(6, "最多上传 6 张聊天截图")
+      .optional(),
+  })
+  .refine(
+    (d) =>
+      (d.rawChatText?.trim().length ?? 0) >= 20 ||
+      (d.imageDataUrls?.length ?? 0) >= 1,
+    {
+      message: "请至少粘贴 20 字以上的聊天记录，或上传 1 张聊天截图",
+    }
+  );
 
 const CreateSampleSchema = z.object({
   scenarioTag: z.string().min(1),
@@ -609,6 +654,25 @@ const SimulateRequestSchema = z.object({
     .enum(["initial", "warming", "flirting", "cooling", "dating", "work", "friend"])
     .optional(),
   imageDataUrls: z.array(z.string().min(1)).max(4).optional(),
+  baseSimulationId: z.string().trim().min(1).optional(),
+  refinementPreset: z
+    .enum([
+      "shorter",
+      "relaxed",
+      "less_polite",
+      "different_angle",
+      "restrained_rewrite",
+    ])
+    .optional(),
+  refinementNote: z.string().max(200).optional(),
+  archiveToMemory: z.boolean().optional(),
+});
+
+const ArchiveSimulationSchema = z.object({
+  simulationId: z.string().trim().min(1),
+  title: z.string().max(80).optional(),
+  runExtraction: z.boolean().default(true),
+  includePostmortemLessons: z.boolean().default(true),
 });
 
 const FeedbackSchema = z.object({
@@ -621,9 +685,25 @@ const FeedbackSchema = z.object({
   feedbackNote: z.string().nullable().optional(),
 });
 
+const EnvTestTargetOverrideSchema = z
+  .object({
+    apiKey: z.string().max(512).optional(),
+    baseUrl: z.string().max(512).optional(),
+    model: z.string().max(128).optional(),
+  })
+  .strict();
+
 const EnvTestSchema = z
   .object({
     target: z.enum(["deepseek", "vision", "all"]).default("all"),
+    verifyQuota: z.boolean().optional(),
+    overrides: z
+      .object({
+        deepseek: EnvTestTargetOverrideSchema.optional(),
+        vision: EnvTestTargetOverrideSchema.optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -813,8 +893,9 @@ export async function handleMobileApiRequest(
         return jsonResponse({ contact });
       }
       if (method === "DELETE") {
-        await deleteContact(id);
-        return jsonResponse({ ok: true });
+        await mobileSocialCollector.cancelContactJobs(id);
+        const result = await deleteContact(id);
+        return jsonResponse({ ok: true, ...result });
       }
     }
 
@@ -840,6 +921,7 @@ export async function handleMobileApiRequest(
         contactNickname: contact.nickname,
         rawText: parsed.rawText,
         imageDataUrls: parsed.imageDataUrls,
+        signal,
       });
       assertNotAborted(signal);
 
@@ -959,6 +1041,49 @@ export async function handleMobileApiRequest(
       }
     }
 
+    // POST /api/contacts/:id/archive-simulation
+    const archiveSimMatch = pathname.match(
+      /^\/api\/contacts\/([^/]+)\/archive-simulation$/
+    );
+    if (archiveSimMatch && method === "POST") {
+      const id = decodeURIComponent(archiveSimMatch[1]);
+      const contact = await getContactById(id);
+      if (!contact) {
+        return jsonResponse({ error: "联系人不存在" }, 404);
+      }
+      const parsed = ArchiveSimulationSchema.parse(await readJsonBody(init));
+      const simulation = await getSimulationById(parsed.simulationId);
+      if (!simulation || simulation.contactId !== contact.id) {
+        return jsonResponse(
+          { error: "参谋记录不存在或不属于该联系人", code: "simulation_not_found" },
+          404
+        );
+      }
+      const result = await archiveSimulationToMemory({
+        contactId: contact.id,
+        contactNickname: contact.nickname,
+        simulation,
+        title: parsed.title,
+        runExtraction: parsed.runExtraction,
+        includePostmortemLessons: parsed.includePostmortemLessons,
+        signal,
+      });
+      assertNotAborted(signal);
+      return jsonResponse(
+        {
+          alreadyArchived: result.alreadyArchived,
+          session: result.session,
+          messagesCount: result.messagesCount,
+          reusedParsedMessages: result.reusedParsedMessages,
+          extraction: result.extraction,
+          postmortemLessonsAdded: result.postmortemLessonsAdded,
+          extractionError: result.extractionError,
+          simulation: result.simulation ?? simulation,
+        },
+        200
+      );
+    }
+
     // POST /api/contacts/:id/proposals
     const proposalsMatch = pathname.match(/^\/api\/contacts\/([^/]+)\/proposals$/);
     if (proposalsMatch && method === "POST") {
@@ -995,10 +1120,54 @@ export async function handleMobileApiRequest(
 
     // POST /api/self-profile/distill
     if (pathname === "/api/self-profile/distill" && method === "POST") {
-      const { rawChatText } = DistillSchema.parse(await readJsonBody(init));
-      const result = await distillSelfProfileFromChats(rawChatText);
+      const parsed = DistillSchema.parse(await readJsonBody(init));
+      const trimmedText = parsed.rawChatText?.trim() || "";
+      const images = parsed.imageDataUrls || [];
+      let source: "text" | "screenshot" | "mixed" = "text";
+      let transcript = trimmedText;
+      let parsedTranscript: string | undefined;
+      let selfMessageCount: number | undefined;
+      let totalMessageCount: number | undefined;
+
+      if (images.length > 0) {
+        const ocr = await parseChatToMessages({
+          contactNickname: "对方",
+          imageDataUrls: images,
+          signal,
+        });
+        assertNotAborted(signal);
+        totalMessageCount = ocr.messages.length;
+        selfMessageCount = ocr.messages.filter((m) => m.sender === "self").length;
+        if (!trimmedText && selfMessageCount === 0) {
+          throw new LocalHttpError(
+            400,
+            "截图里没有识别到你发出的消息（右侧气泡），请换一张包含你回复的截图",
+            "no_self_messages"
+          );
+        }
+        const formatted = ocr.messages
+          .filter((m) => m.sender !== "system")
+          .map((m) => `${m.sender === "self" ? "我" : "对方"}：${m.content}`)
+          .join("\n");
+        parsedTranscript = formatted;
+        if (trimmedText) {
+          source = "mixed";
+          transcript = `【粘贴的聊天记录】\n${trimmedText}\n\n【从截图识别的聊天记录】\n${formatted}`;
+        } else {
+          source = "screenshot";
+          transcript = formatted;
+        }
+      }
+
+      const result = await distillSelfProfileFromChats(transcript, signal);
       assertNotAborted(signal);
-      return jsonResponse({ distilled: result });
+      return jsonResponse({
+        distilled: result,
+        source,
+        ...(parsedTranscript !== undefined ? { parsedTranscript } : {}),
+        ...(selfMessageCount !== undefined ? { selfMessageCount } : {}),
+        ...(totalMessageCount !== undefined ? { totalMessageCount } : {}),
+      });
     }
 
     // /api/self-profile/samples
@@ -1076,6 +1245,7 @@ export async function handleMobileApiRequest(
         contactNickname: contact.nickname,
         rawText: parsed.rawText,
         imageDataUrls: parsed.imageDataUrls,
+        signal,
       });
       assertNotAborted(signal);
       if (parsed.imageDataUrls?.length) {
@@ -1117,8 +1287,12 @@ export async function handleMobileApiRequest(
             contactNickname: contact.nickname,
             sessionId: session.id,
             messages,
+            signal,
           });
         } catch (err) {
+          if (signal?.aborted || isAbortError(err)) {
+            throw err;
+          }
           extractionError =
             err instanceof Error
               ? err.message
@@ -1140,14 +1314,39 @@ export async function handleMobileApiRequest(
     if (pathname === "/api/simulate") {
       if (method === "POST") {
         const parsed = SimulateRequestSchema.parse(await readJsonBody(init));
-        if (!(await getContactById(parsed.contactId))) {
+        const contact = await getContactById(parsed.contactId);
+        if (!contact) {
           return jsonResponse({ error: "联系人不存在" }, 404);
+        }
+        if (parsed.mode === "postmortem" && parsed.refinementPreset) {
+          return jsonResponse(
+            { error: "复盘模式暂不支持微调重写" },
+            400
+          );
+        }
+        let baseSimulation = undefined;
+        if (parsed.baseSimulationId) {
+          const found = await getSimulationById(parsed.baseSimulationId);
+          if (!found || found.contactId !== parsed.contactId) {
+            return jsonResponse(
+              { error: "未找到对应的历史推演记录" },
+              404
+            );
+          }
+          if (found.mode !== parsed.mode) {
+            return jsonResponse(
+              { error: "微调记录与当前推演模式不一致" },
+              400
+            );
+          }
+          baseSimulation = found;
         }
         const hasDraft = Boolean(parsed.draftMessage?.trim());
         const hasInputContext = Boolean(parsed.inputContext.trim());
         const hasImages = Boolean(
           parsed.imageDataUrls && parsed.imageDataUrls.length > 0
         );
+        const hasBase = Boolean(baseSimulation);
         if (parsed.mode !== "sandbox" && hasDraft) {
           return jsonResponse(
             { error: "仅草稿排雷模式支持 draftMessage 字段" },
@@ -1155,21 +1354,87 @@ export async function handleMobileApiRequest(
           );
         }
         if (parsed.mode === "sandbox") {
-          if (!hasDraft && !hasInputContext) {
+          if (!hasDraft && !hasInputContext && !hasBase) {
             return jsonResponse(
               { error: "请填写你打算发出去的草稿内容" },
               400
             );
           }
-        } else if (!hasInputContext && !hasImages) {
+        } else if (!hasInputContext && !hasImages && !hasBase) {
           return jsonResponse(
             { error: "请输入聊天记录或粘贴对话截图" },
             400
           );
         }
-        const simulation = await runSimulationWorkflow(parsed);
+        const runResult = await runSimulationWorkflow({
+          ...parsed,
+          baseSimulation,
+          signal,
+        });
         assertNotAborted(signal);
-        return jsonResponse({ simulation }, 201);
+        let simulation = runResult.simulation;
+        let archiveResult:
+          | {
+              ok: true;
+              alreadyArchived: boolean;
+              sessionId: string;
+              messagesCount: number;
+              factsCount: number;
+              lessonsCount: number;
+              proposalsCount: number;
+              extractionError: string | null;
+            }
+          | { ok: false; error: string }
+          | undefined;
+
+        if (parsed.mode === "postmortem" && parsed.archiveToMemory === true) {
+          try {
+            const archived = await archiveSimulationToMemory({
+              contactId: contact.id,
+              contactNickname: contact.nickname,
+              simulation,
+              title: runResult.inferredTitle,
+              runExtraction: true,
+              includePostmortemLessons: true,
+              inMemoryParsedMessages: runResult.parsedMessages,
+              signal,
+            });
+            if (archived.simulation) {
+              simulation = archived.simulation;
+            }
+            archiveResult = {
+              ok: true,
+              alreadyArchived: archived.alreadyArchived,
+              sessionId: archived.session.id,
+              messagesCount: archived.messagesCount,
+              factsCount: archived.extraction?.facts.length ?? 0,
+              lessonsCount:
+                (archived.extraction?.lessons.length ?? 0) +
+                archived.postmortemLessonsAdded,
+              proposalsCount: archived.extraction?.proposals.length ?? 0,
+              extractionError: archived.extractionError,
+            };
+          } catch (archErr) {
+            if (signal?.aborted || isAbortError(archErr)) {
+              throw archErr;
+            }
+            archiveResult = {
+              ok: false,
+              error:
+                archErr instanceof Error
+                  ? archErr.message
+                  : "复盘已生成，但自动归档记忆失败",
+            };
+          }
+        }
+
+        return jsonResponse(
+          {
+            simulation,
+            ...(archiveResult !== undefined ? { archiveResult } : {}),
+          },
+          201
+        );
       }
       if (method === "PATCH") {
         const { simulationId, ...patch } = FeedbackSchema.parse(
@@ -1230,34 +1495,165 @@ export async function handleMobileApiRequest(
 
     // POST /api/settings/env/test
     if (pathname === "/api/settings/env/test" && method === "POST") {
-      const { target } = EnvTestSchema.parse(await readJsonBody(init));
-      const res = await testMobileAiConnection(target);
+      const { target, verifyQuota, overrides } = EnvTestSchema.parse(
+        await readJsonBody(init)
+      );
+      const res = await testMobileAiConnection(target, {
+        verifyQuota,
+        overrides,
+      });
       return jsonResponse(res);
     }
 
-    // GET /api/backup/export
-    if (pathname === "/api/backup/export" && method === "GET") {
-      const includeMediaParam = url.searchParams.get("includeMedia");
-      const includeMediaAssets =
-        includeMediaParam === null
-          ? true
-          : includeMediaParam !== "0" &&
-            includeMediaParam.toLowerCase() !== "false";
+    // /api/settings/lock
+    if (pathname === "/api/settings/lock") {
+      if (method === "GET") {
+        const state = await getPrivacyLockPublicState();
+        return jsonResponse(state);
+      }
+      if (method === "PUT") {
+        const parsed = UpdatePrivacyLockSchema.parse(await readJsonBody(init));
+        const res = await updatePrivacyLockConfig(parsed);
+        if (!res.ok) {
+          return jsonResponse(
+            {
+              error: res.error,
+              code: res.code,
+              ...(res.lockoutUntil !== undefined
+                ? { lockoutUntil: res.lockoutUntil }
+                : {}),
+              ...(res.failedAttempts !== undefined
+                ? { failedAttempts: res.failedAttempts }
+                : {}),
+            },
+            res.status
+          );
+        }
+        return jsonResponse(res.state);
+      }
+    }
 
-      const { archiveBytes, manifest, skippedMediaCount } = await withBackupLock(
-        async () => {
+    // POST /api/settings/lock/verify
+    if (pathname === "/api/settings/lock/verify" && method === "POST") {
+      const { pin } = z.object({ pin: z.string() }).strict().parse(await readJsonBody(init));
+      const res = await verifyPrivacyLockPin(pin);
+      return jsonResponse(
+        {
+          ok: res.ok,
+          failedAttempts: res.failedAttempts,
+          lockoutUntil: res.lockoutUntil,
+          ...(res.code ? { code: res.code } : {}),
+          ...(res.error ? { error: res.error } : {}),
+        },
+        res.status
+      );
+    }
+
+    // POST /api/settings/reset
+    if (pathname === "/api/settings/reset" && method === "POST") {
+      const ResetSchema = z
+        .object({
+          confirmPhrase: z.literal("DELETE_ALL_DATA"),
+          clearApiKeys: z.boolean().default(false),
+          clearSocialSession: z.boolean().default(true),
+        })
+        .strict();
+      const parsed = ResetSchema.parse(await readJsonBody(init));
+
+      const result = await withBackupLock(async () => {
+        const warnings: string[] = [];
+        let clearedSocialSession = false;
+        let clearedApiKeys = false;
+
+        if (parsed.clearSocialSession) {
+          try {
+            mobileSocialCollector.clearAllJobs();
+            await mobileSocialCollector.closeBrowser();
+            const invokeFn = (
+              window as unknown as {
+                __TAURI_INTERNALS__?: {
+                  invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+                };
+              }
+            ).__TAURI_INTERNALS__?.invoke;
+            if (typeof invokeFn === "function") {
+              await invokeFn("plugin:social-collector|clear_session", {
+                request: {},
+              });
+            }
+            clearedSocialSession = true;
+          } catch (err) {
+            warnings.push(
+              `清理社媒会话时出错：${err instanceof Error ? err.message : String(err)}`
+            );
+          }
+        }
+
+        await resetWorkspaceDatabase();
+        await syncAndroidPrivacyScreen(true);
+
+        const mediaRes = await getDefaultMediaStoreAdapter().clearAllFiles();
+
+        if (parsed.clearApiKeys) {
+          await resetMobileConfig();
+          clearedApiKeys = true;
+        }
+
+        return {
+          ok: true,
+          clearedAt: new Date().toISOString(),
+          deletedMediaFiles: mediaRes.deletedFiles,
+          deletedBackupFiles: 0,
+          clearedSocialSession,
+          clearedApiKeys,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        };
+      });
+
+      return jsonResponse(result, 200);
+    }
+
+    // GET & POST /api/backup/export
+    if (pathname === "/api/backup/export" && (method === "GET" || method === "POST")) {
+      let includeMediaAssets = true;
+      let password: string | undefined;
+
+      if (method === "GET") {
+        const includeMediaParam = url.searchParams.get("includeMedia");
+        includeMediaAssets =
+          includeMediaParam === null
+            ? true
+            : includeMediaParam !== "0" &&
+              includeMediaParam.toLowerCase() !== "false";
+      } else {
+        const parsed = z
+          .object({
+            includeMedia: z.boolean().optional(),
+            password: z.string().optional(),
+          })
+          .strict()
+          .parse(await readJsonBody(init));
+        includeMediaAssets = parsed.includeMedia !== false;
+        password =
+          typeof parsed.password === "string" && parsed.password.length > 0
+            ? parsed.password
+            : undefined;
+      }
+
+      const { archiveBytes, manifest, skippedMediaCount, encrypted } =
+        await withBackupLock(async () => {
           const result = await buildBackupArchive({
             db: getDefaultDbAdapter(),
             mediaStore: getDefaultMediaStoreAdapter(),
             sourcePlatform: platform,
             includeMediaAssets,
+            password,
           });
           await updateUiPreferences({
             lastBackupExportAt: result.manifest.exportedAt,
           });
           return result;
-        }
-      );
+        });
 
       const filename = formatExportFilename(manifest.exportedAt);
       const statsHeader = JSON.stringify({
@@ -1265,6 +1661,7 @@ export async function handleMobileApiRequest(
         schemaVersion: manifest.schemaVersion,
         appVersion: manifest.appVersion,
         includeMediaAssets: manifest.includeMediaAssets,
+        encrypted,
         contacts: manifest.counts.contacts ?? 0,
         records: manifest.counts.records ?? 0,
         mediaCount: manifest.mediaCount,
@@ -1293,24 +1690,62 @@ export async function handleMobileApiRequest(
 
     // POST /api/backup/inspect
     if (pathname === "/api/backup/inspect" && method === "POST") {
-      const bytes = await readBackupBytes(init);
-      const result = await inspectBackupArchive(bytes, {
-        db: getDefaultDbAdapter(),
-      });
-      return jsonResponse(result, 200);
+      const { bytes, password } = await readBackupPayload(init);
+      try {
+        const result = await inspectBackupArchive(bytes, {
+          db: getDefaultDbAdapter(),
+          password,
+        });
+        return jsonResponse(result, 200);
+      } catch (err) {
+        if (
+          err instanceof BackupError &&
+          (err.code === "password_required" || err.code === "invalid_password")
+        ) {
+          return jsonResponse(
+            {
+              valid: false,
+              encrypted: true,
+              code: err.code,
+              error: err.message,
+            },
+            401
+          );
+        }
+        throw err;
+      }
     }
 
     // POST /api/backup/import
     if (pathname === "/api/backup/import" && method === "POST") {
-      const bytes = await readBackupBytes(init);
-      const result = await withBackupLock(() =>
-        importBackupArchive(bytes, {
-          db: getDefaultDbAdapter(),
-          mediaStore: getDefaultMediaStoreAdapter(),
-          createPreRestoreBackup: createMobilePreRestoreBackup,
-        })
-      );
-      return jsonResponse(result, 200);
+      const { bytes, password } = await readBackupPayload(init);
+      try {
+        const result = await withBackupLock(() =>
+          importBackupArchive(bytes, {
+            db: getDefaultDbAdapter(),
+            mediaStore: getDefaultMediaStoreAdapter(),
+            password,
+            createPreRestoreBackup: createMobilePreRestoreBackup,
+          })
+        );
+        return jsonResponse(result, 200);
+      } catch (err) {
+        if (
+          err instanceof BackupError &&
+          (err.code === "password_required" || err.code === "invalid_password")
+        ) {
+          return jsonResponse(
+            {
+              valid: false,
+              encrypted: true,
+              code: err.code,
+              error: err.message,
+            },
+            401
+          );
+        }
+        throw err;
+      }
     }
 
     // GET /api/social-collect/status
@@ -1521,6 +1956,7 @@ export async function handleMobileApiRequest(
           snapshot,
           includedSections: new Set(includedSectionKeys),
           excludedItemIds: excludedSet,
+          signal,
         });
       const extracted = await extractColdStartProfile({
         contactNickname: contact.nickname,
@@ -1528,6 +1964,7 @@ export async function handleMobileApiRequest(
         visualInsights,
         supplementaryNote,
         existingTraitKeys,
+        signal,
       });
       assertNotAborted(signal);
 
@@ -1705,6 +2142,7 @@ export async function handleMobileApiRequest(
           snapshot,
           includedSections: includedSectionSet,
           excludedItemIds,
+          signal,
         });
       const fusionDraft = await distillSelfProfileFromSocial({
         currentProfile,
@@ -1712,6 +2150,7 @@ export async function handleMobileApiRequest(
         filteredSections,
         visualInsights,
         visualAnalysisStats,
+        signal,
       });
       assertNotAborted(signal);
 

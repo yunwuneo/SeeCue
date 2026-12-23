@@ -20,6 +20,7 @@ export interface ModalProps {
   hideCloseButton?: boolean;
   onBeforeClose?: () => boolean;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  elevated?: boolean;
   children: React.ReactNode;
 }
 
@@ -55,6 +56,7 @@ export function Modal({
   hideCloseButton = false,
   onBeforeClose,
   initialFocusRef,
+  elevated = false,
   children,
 }: ModalProps) {
   const [mounted, setMounted] = useState(false);
@@ -143,11 +145,19 @@ export function Modal({
   if (!mounted || !open) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[51] flex items-center justify-center p-4">
+    <div
+      className={cn(
+        "fixed inset-0 flex items-center justify-center p-4",
+        elevated ? "z-[110]" : "z-[51]"
+      )}
+    >
       <div
         aria-hidden="true"
         onClick={requestClose}
-        className="absolute inset-0 z-[51] bg-scrim motion-safe:animate-overlay-in"
+        className={cn(
+          "absolute inset-0 bg-scrim motion-safe:animate-overlay-in",
+          elevated ? "z-[110]" : "z-[51]"
+        )}
       />
       <div
         ref={panelRef}
@@ -156,7 +166,8 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cn(
-          "relative z-[52] flex max-h-[85vh] w-full flex-col overflow-hidden rounded-lg border border-line-strong bg-surface focus:outline-none motion-safe:animate-fade-up",
+          "relative flex max-h-[85vh] supports-[height:100dvh]:max-h-[85dvh] w-full flex-col overflow-hidden rounded-lg border border-line-strong bg-surface focus:outline-none motion-safe:animate-fade-up",
+          elevated ? "z-[111]" : "z-[52]",
           SIZE_CLASSES[size]
         )}
       >

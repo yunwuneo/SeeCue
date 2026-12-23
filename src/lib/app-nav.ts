@@ -2,12 +2,14 @@ import type { SettingsSectionId } from "./settings-nav";
 
 export type AppView = "home" | "self" | "contact" | "guide" | "about" | "settings";
 export type ContactTabKey = "workbench" | "profile" | "memory";
+export type SelfTabKey = "style" | "anti" | "presence" | "samples";
 export type AboutTabKey = "about" | "privacy";
 
 export interface NavigateDetail {
   view: AppView;
   contactId?: string;
   contactTab?: ContactTabKey;
+  selfTab?: SelfTabKey;
   settingsSection?: SettingsSectionId;
   guideSection?: string;
   aboutTab?: AboutTabKey;

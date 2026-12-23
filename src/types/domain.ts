@@ -27,6 +27,34 @@ export type TraitStatus = "hypothesis" | "verified" | "contradicted" | "archived
 export type SimulationMode = "coach" | "sandbox" | "postmortem";
 export type SimulationFeedback = "adopted" | "ooc" | "too_cringey" | "worked" | "backfired";
 
+export type SimulationRefinementPreset =
+  | "shorter"
+  | "relaxed"
+  | "less_polite"
+  | "different_angle"
+  | "restrained_rewrite";
+
+export interface SimulationRefinementMeta {
+  baseSimulationId: string;
+  preset: SimulationRefinementPreset;
+  note?: string;
+  reusedStrategy?: boolean;
+}
+
+export interface SimulationParsedSourceMeta {
+  source: "screenshot" | "text_paste";
+  inferredTitle?: string;
+  messages?: Array<{
+    sender: "self" | "target" | "system";
+    msgType: "text" | "sticker" | "image_desc" | "quote";
+    content: string;
+    quotedContent?: string | null;
+    sentAtLabel?: string | null;
+  }>;
+  archivedSessionId?: string;
+  archivedAt?: number;
+}
+
 export interface SurfaceStyle {
   sentenceLength: string;      // 如：短句为主，习惯把一句话拆成 2-3 条发
   punctuationHabit: string;    // 如：句尾少用句号和感叹号，常用空格或直接换行
@@ -52,6 +80,7 @@ export interface SelfLifeProfile {
   sourceSummary?: {
     lastMergedAt?: number;
     mergedSnapshotIds?: string[];
+    templateConfirmedAt?: number;
   };
 }
 
@@ -212,6 +241,8 @@ export interface CoachSimulationOutput {
   };
   antiPitfallAlerts: string[];
   options: CoachStrategyOption[];
+  refinement?: SimulationRefinementMeta;
+  sourceMeta?: SimulationParsedSourceMeta;
 }
 
 export interface SandboxReactionBranch {
@@ -234,6 +265,8 @@ export interface SandboxSimulationOutput {
   };
   branches: SandboxReactionBranch[];
   saferRewrite?: string[];
+  refinement?: SimulationRefinementMeta;
+  sourceMeta?: SimulationParsedSourceMeta;
 }
 
 export interface PostmortemTurningPoint {
@@ -260,6 +293,8 @@ export interface PostmortemSimulationOutput {
   extractedTakeaways: string[];
   suggestedLessons?: PostmortemSuggestedLesson[];
   nextStepAdvice: string;
+  refinement?: SimulationRefinementMeta;
+  sourceMeta?: SimulationParsedSourceMeta;
 }
 
 export type SimulationOutput =
@@ -723,6 +758,8 @@ export type EnvConnectionTestErrorCode =
   | "not_configured"
   | "blocked_host"
   | "auth_failed"
+  | "insufficient_balance"
+  | "rate_limited"
   | "model_not_found"
   | "timeout"
   | "redirect_blocked"
@@ -843,6 +880,7 @@ export interface BackupManifest {
 
 export interface BackupInspectResult {
   valid: boolean;
+  encrypted: boolean;
   manifest: BackupManifest;
   errors?: string[];
   warnings?: string[];

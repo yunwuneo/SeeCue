@@ -1,10 +1,13 @@
 import {
-  createEpisodicLessons,
+  createChatSessionWithMessages,
+  createEpisodicLessonIdempotent,
   createMemoryFacts,
   createProposal,
   createSimulation,
+  getChatSessionById,
   getSocialMediaAnalysisSettings,
   listContactTraits,
+  markSimulationArchived,
   normalizeSelfLifeProfile,
   readMediaAssetAsDataUrl,
   updateSessionExtraction,
@@ -14,6 +17,7 @@ import {
   generateStructuredJson,
   generateVisionStructuredJson,
   getAiStatus,
+  isAbortError,
 } from "./client";
 import {
   assembleContext,
@@ -28,6 +32,7 @@ import {
   ColdStartProfileSchema,
   PostmortemOutputSchema,
   SandboxOutputSchema,
+  SandboxRewriteOnlySchema,
   SelfProfileDistillSchema,
   SelfSocialDistillSchema,
   SessionExtractionSchema,
@@ -38,20 +43,28 @@ import {
   clampString,
   formatSandboxInputContext,
   normalizeLessonRuleFingerprint,
+  parseSandboxInputContext,
 } from "@/lib/simulation-utils";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
   CachedSocialItemVisualInsight,
   ChatMessageRecord,
+  ChatSessionRecord,
   CoachSimulationOutput,
+  EpisodicLessonRecord,
+  MemoryFactRecord,
   PostmortemSuggestedLesson,
+  ProfileChangeProposalRecord,
   RelationshipStage,
+  SandboxSimulationOutput,
   SelfProfileRecord,
   SelfSocialFusionDraft,
   SelfSocialFusionSuggestionItem,
   SimulationMode,
   SimulationOutput,
+  SimulationParsedSourceMeta,
   SimulationRecord,
+  SimulationRefinementPreset,
   SocialProfileCollection,
   SocialSectionItem,
   SocialSectionKey,
@@ -64,18 +77,24 @@ import type {
 // 1. Self-Profile Distillation
 // ==========================================
 
-export async function distillSelfProfileFromChats(rawChatText: string) {
+export async function distillSelfProfileFromChats(
+  rawChatText: string,
+  signal?: AbortSignal
+) {
   return generateStructuredJson({
     schema: SelfProfileDistillSchema,
+    signal,
     systemPrompt: `你是一位资深的语言风格分析专家与人物写作教练。
 任务：从用户提供的历史真实聊天记录中，深度蒸馏出用户的“个人沟通风格档案”。
+关键要求：
+- 记录中通常标注了「我：」与「对方：」。**只基于「我：」的发言**提炼口癖、断句、标点、语气和幽默方式，严禁把「对方：」的说话习惯混入用户档案！
 重点关注：
 1. 表层习惯（句长、标点、是否爱拆条发、高频口癖、表情克制程度）
 2. 性格底色（幽默方式、表达边界、松弛感/克制感）
 3. 绝对雷区 Anti-Patterns（推测用户绝不会说出口的油腻/讨好/客服腔/说教表达）
-4. 从原文本中挑选 2~4 条最具代表性的真实回复作为 Few-shot 切片。
+4. 从原文本中挑选 2~4 条最具代表性的真实回复作为 Few-shot 切片（myActualReply 必须来自「我：」的发言）。
 要求：描述必须具体可操作，像给编剧写的角色说话手册，杜绝空泛的褒义形容词。`,
-    userPrompt: `以下是我本人的真实历史聊天文本（注意识别其中属于“我”的发言风格）：\n\n${rawChatText}`,
+    userPrompt: `以下是我本人的真实历史聊天文本（请仅基于「我：」的发言提炼我的说话风格）：\n\n${rawChatText}`,
     schemaHint: `{
   "surfaceStyle": {
     "sentenceLength": "string",
@@ -122,18 +141,44 @@ function escapePromptTagContent(text: string): string {
   return text.replace(/</g, "\\u003c");
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(`Timeout after ${ms}ms (${label})`));
-    }, ms);
-  });
-  // Prevent unhandled rejection if the underlying request rejects after timing out
-  promise.catch(() => {});
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
+function withTimeoutSignal<T>(
+  fn: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+  label: string,
+  parentSignal?: AbortSignal
+): Promise<T> {
+  if (parentSignal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  const onParentAbort = () => {
+    controller.abort(parentSignal?.reason ?? new DOMException("Aborted", "AbortError"));
+  };
+  if (parentSignal) {
+    parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error(`Timeout after ${ms}ms (${label})`));
+  }, ms);
+
+  return fn(controller.signal)
+    .catch((err) => {
+      if (parentSignal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      if (timedOut) {
+        throw new Error(`Timeout after ${ms}ms (${label})`);
+      }
+      throw err;
+    })
+    .finally(() => {
+      clearTimeout(timer);
+      if (parentSignal) {
+        parentSignal.removeEventListener("abort", onParentAbort);
+      }
+    });
 }
 
 function isVisualInsightCacheHit(
@@ -152,11 +197,15 @@ export async function analyzeSnapshotSelectedMedia(params: {
   excludedItemIds?: Set<string>;
   includedSections?: Set<SocialSectionKey>;
   maxItemsOverride?: number;
+  signal?: AbortSignal;
 }): Promise<{
   visualInsights: Record<string, CachedSocialItemVisualInsight>;
   stats: VisualAnalysisStats;
 }> {
-  const { snapshot, excludedItemIds, includedSections, maxItemsOverride } = params;
+  const { snapshot, excludedItemIds, includedSections, maxItemsOverride, signal } = params;
+  if (signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
   let insightsMap: Record<string, CachedSocialItemVisualInsight> = {
     ...(snapshot.visualInsights || {}),
   };
@@ -301,6 +350,9 @@ export async function analyzeSnapshotSelectedMedia(params: {
 
   const workers = Array.from({ length: workerCount }, async () => {
     while (cursor < toAnalyze.length) {
+      if (signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
       const current = toAnalyze[cursor++];
       if (!current) continue;
       const assetIds = current.item.media!.capturedAssetIds;
@@ -311,6 +363,10 @@ export async function analyzeSnapshotSelectedMedia(params: {
             assetIds.map((assetId) => readMediaAssetAsDataUrl(assetId))
           )
         ).filter((url): url is string => Boolean(url));
+
+        if (signal?.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
 
         if (imageDataUrls.length === 0) {
           failedCount += 1;
@@ -346,17 +402,24 @@ ${escapePromptTagContent(workContextText)}
 
 请按要求提取该作品的客观视觉洞察 JSON。`;
 
-        const insight = await withTimeout(
-          generateVisionStructuredJson({
-            schema: SocialItemVisualInsightSchema,
-            systemPrompt,
-            userPrompt,
-            imageDataUrls,
-            schemaHint,
-          }),
+        const insight = await withTimeoutSignal(
+          (itemSignal) =>
+            generateVisionStructuredJson({
+              schema: SocialItemVisualInsightSchema,
+              systemPrompt,
+              userPrompt,
+              imageDataUrls,
+              schemaHint,
+              signal: itemSignal,
+            }),
           25_000,
-          `visual_analysis_${current.item.id}`
+          `visual_analysis_${current.item.id}`,
+          signal
         );
+
+        if (signal?.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
 
         const cachedEntry: CachedSocialItemVisualInsight = {
           itemId: current.item.id,
@@ -378,6 +441,9 @@ ${escapePromptTagContent(workContextText)}
         );
         analyzedCount += 1;
       } catch (err) {
+        if (signal?.aborted || isAbortError(err)) {
+          throw err;
+        }
         console.warn(
           `[VisualAnalysis] Failed for item ${current.item.id}:`,
           err instanceof Error ? err.message : String(err)
@@ -458,8 +524,9 @@ export async function distillSelfProfileFromSocial(params: {
   filteredSections: Partial<Record<SocialSectionKey, SocialSectionResult>>;
   visualInsights: Record<string, CachedSocialItemVisualInsight>;
   visualAnalysisStats: VisualAnalysisStats;
+  signal?: AbortSignal;
 }): Promise<SelfSocialFusionDraft> {
-  const { currentProfile, snapshot, filteredSections, visualInsights, visualAnalysisStats } = params;
+  const { currentProfile, snapshot, filteredSections, visualInsights, visualAnalysisStats, signal } = params;
 
   const validItemsById = new Map<string, SocialSectionItem>();
   const sanitizedSections: Record<string, { status: string; items: Array<Record<string, unknown>> }> = {};
@@ -572,6 +639,7 @@ ${escapePromptTagContent(JSON.stringify(sanitizedPayload, null, 2))}
     schemaHint,
     useReasoner: false,
     temperature: 0.3,
+    signal,
   });
 
   const mergedLifeProfile = normalizeSelfLifeProfile({
@@ -629,6 +697,7 @@ export async function extractColdStartProfile(params: {
   visualInsights?: Record<string, CachedSocialItemVisualInsight>;
   supplementaryNote?: string;
   existingTraitKeys?: string[];
+  signal?: AbortSignal;
 }) {
   const hasImages = Boolean(params.imageDataUrls && params.imageDataUrls.length > 0);
 
@@ -768,6 +837,7 @@ ${JSON.stringify(sanitizedPayload, null, 2).replace(/</g, "\\u003c")}
       userPrompt,
       schemaHint,
       temperature: 0.35,
+      signal: params.signal,
     });
   }
 
@@ -809,6 +879,7 @@ ${params.rawText ? `补充的公开文字/简介/朋友圈文案：\n${params.ra
       userPrompt,
       imageDataUrls: params.imageDataUrls,
       schemaHint,
+      signal: params.signal,
     });
   }
 
@@ -818,6 +889,7 @@ ${params.rawText ? `补充的公开文字/简介/朋友圈文案：\n${params.ra
     userPrompt,
     schemaHint,
     temperature: 0.4,
+    signal: params.signal,
   });
 }
 
@@ -829,6 +901,7 @@ export async function parseChatToMessages(params: {
   contactNickname: string;
   rawText?: string;
   imageDataUrls?: string[];
+  signal?: AbortSignal;
 }) {
   const systemPrompt = `你是精准的聊天记录结构化解析器。
 任务：将微信/社交媒体聊天截图或粘贴文本解析为按时间排序的标准化对话数组。
@@ -859,6 +932,7 @@ export async function parseChatToMessages(params: {
       userPrompt: `对方昵称：${params.contactNickname}。请按图片顺序解析这些聊天截图，合并重叠消息并准确区分 self（右侧）和 target（左侧）。${params.rawText ? `\n补充说明：${params.rawText}` : ""}`,
       imageDataUrls: params.imageDataUrls,
       schemaHint,
+      signal: params.signal,
     });
   }
 
@@ -868,6 +942,7 @@ export async function parseChatToMessages(params: {
     userPrompt: `对方昵称：${params.contactNickname}。\n请将以下聊天文本解析为结构化对话（注意结合前缀如“我:”“TA:”“${params.contactNickname}:”或上下文逻辑判断 sender）：\n\n${params.rawText || ""}`,
     schemaHint,
     temperature: 0.1,
+    signal: params.signal,
   });
 }
 
@@ -880,6 +955,7 @@ export async function extractMemoryFromSession(params: {
   contactNickname: string;
   sessionId: string;
   messages: ChatMessageRecord[];
+  signal?: AbortSignal;
 }) {
   const existingTraits = (await listContactTraits(params.contactId)).filter(
     (t) => t.status === "hypothesis" || t.status === "verified"
@@ -953,6 +1029,7 @@ ${transcript}`,
   ]
 }`,
       temperature: 0.3,
+      signal: params.signal,
     });
 
     await updateSessionExtraction(params.sessionId, {
@@ -975,20 +1052,19 @@ ${transcript}`,
           )
         : [];
 
-    const savedLessons =
-      extracted.lessons.length > 0
-        ? await createEpisodicLessons(
-            extracted.lessons.map((l) => ({
-              contactId: params.contactId,
-              polarity: l.polarity,
-              scenarioTag: l.scenarioTag,
-              triggerAction: l.triggerAction,
-              targetReaction: l.targetReaction,
-              actionableRule: l.actionableRule,
-              sourceSessionId: params.sessionId,
-            }))
-          )
-        : [];
+    const savedLessons: EpisodicLessonRecord[] = [];
+    for (const l of extracted.lessons) {
+      const { lesson } = await createEpisodicLessonIdempotent({
+        contactId: params.contactId,
+        polarity: l.polarity,
+        scenarioTag: l.scenarioTag,
+        triggerAction: l.triggerAction,
+        targetReaction: l.targetReaction,
+        actionableRule: l.actionableRule,
+        sourceSessionId: params.sessionId,
+      });
+      savedLessons.push(lesson);
+    }
 
     const validTraitIds = new Set(existingTraits.map((t) => t.id));
     const savedProposals = [];
@@ -1060,6 +1136,27 @@ function sanitizeSuggestedLessons(
   return result;
 }
 
+const REFINEMENT_PRESET_INSTRUCTIONS: Record<SimulationRefinementPreset, string> = {
+  shorter:
+    "更简短克制：每套方案控制在 1 条极短消息（或 2 条超短句），字数压到上一版的一半左右，去除任何多余铺垫、解释和废话。",
+  relaxed:
+    "更松弛自然：去掉紧绷感、刻意感与用力过猛的措辞，像熟人随手打出来的字一样轻松、留白、有呼吸感。",
+  less_polite:
+    "别太客气：去掉客服腔、过分周到和礼貌客套（如“不好意思/方便吗/谢谢/打扰”），平视对话、带一点轻微主见或调侃。",
+  restrained_rewrite:
+    "用更克制语气重写：用户反馈上一版「不像我」或「有点油」。彻底砍掉油腻感、土味情话、夸张语气词、过多表情和过度热情，回到冷静、克制、平实、有边界感的真人口吻。",
+  different_angle:
+    "换个完全不同的切入方向，不要重复上一版的策略名称、核心切入点和台词结构。",
+};
+
+type ParsedChatMessageInput = NonNullable<SimulationParsedSourceMeta["messages"]>[number];
+
+export interface SimulationWorkflowRunResult {
+  simulation: SimulationRecord;
+  parsedMessages?: ParsedChatMessageInput[];
+  inferredTitle?: string;
+}
+
 export async function runSimulationWorkflow(params: {
   contactId: string;
   mode: SimulationMode;
@@ -1068,31 +1165,69 @@ export async function runSimulationWorkflow(params: {
   draftMessage?: string;
   stageOverride?: RelationshipStage;
   imageDataUrls?: string[];
-}): Promise<SimulationRecord> {
-  // If user pasted screenshots directly into the workbench, parse them first into text context
-  const rawContext = params.inputContext.trim();
-  const rawDraft =
+  baseSimulation?: SimulationRecord;
+  refinementPreset?: SimulationRefinementPreset;
+  refinementNote?: string;
+  signal?: AbortSignal;
+}): Promise<SimulationWorkflowRunResult> {
+  if (params.signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+
+  const baseSim = params.baseSimulation;
+  const preset = params.refinementPreset;
+  const note = params.refinementNote?.trim() || undefined;
+  const isRefining = Boolean(baseSim && preset);
+
+  // If refining from a base simulation, reuse its persisted inputContext (avoid duplicate OCR)
+  let rawContext = params.inputContext.trim();
+  let rawDraft =
     params.mode === "sandbox" ? params.draftMessage?.trim() || "" : "";
   let effectiveContext = rawContext;
+  let effectiveGoal = params.userGoal;
+
+  if (baseSim) {
+    if (effectiveGoal === undefined && baseSim.userGoal) {
+      effectiveGoal = baseSim.userGoal;
+    }
+    if (params.mode === "sandbox") {
+      const parsedBase = parseSandboxInputContext(baseSim.inputContext);
+      if (!rawDraft) rawDraft = parsedBase.draftMessage.trim();
+      if (!rawContext) {
+        rawContext = parsedBase.chatContext.trim();
+        effectiveContext = rawContext;
+      }
+    } else if (!rawContext) {
+      rawContext = baseSim.inputContext.trim();
+      effectiveContext = rawContext;
+    }
+  }
 
   const initialQueryText =
     params.mode === "sandbox" && rawDraft
       ? [rawDraft, rawContext].filter(Boolean).join("\n")
-      : rawContext || params.userGoal || "";
+      : rawContext || effectiveGoal || "";
 
   const baseCtx = await assembleContext({
     contactId: params.contactId,
     queryText: initialQueryText,
-    stageOverride: params.stageOverride,
-    userGoal: params.userGoal,
+    stageOverride: params.stageOverride ?? (baseSim ? (baseSim.stageSnapshot as RelationshipStage) : undefined),
+    userGoal: effectiveGoal,
   });
+
+  let parsedMessages: ParsedChatMessageInput[] | undefined;
+  let inferredTitle: string | undefined;
+  let sourceMeta: SimulationParsedSourceMeta;
 
   if (params.imageDataUrls && params.imageDataUrls.length > 0) {
     const parsed = await parseChatToMessages({
       contactNickname: baseCtx.contact.nickname,
       rawText: rawContext || undefined,
       imageDataUrls: params.imageDataUrls,
+      signal: params.signal,
     });
+    inferredTitle = clampString(parsed.inferredTitle || "", 40) || undefined;
+    parsedMessages = parsed.messages.slice(0, 120);
     const parsedTranscript = parsed.messages
       .map((m) => {
         const who =
@@ -1108,45 +1243,166 @@ export async function runSimulationWorkflow(params: {
     effectiveContext = rawContext
       ? `${rawContext}\n\n[截图解析出的对话]\n${parsedTranscript}`
       : parsedTranscript;
+    sourceMeta = {
+      source: "screenshot",
+      ...(inferredTitle ? { inferredTitle } : {}),
+      messages: parsedMessages,
+    };
+  } else if (baseSim?.outputJson.sourceMeta) {
+    const prev = baseSim.outputJson.sourceMeta;
+    sourceMeta = {
+      source: prev.source,
+      ...(prev.inferredTitle ? { inferredTitle: prev.inferredTitle } : {}),
+      ...(prev.messages ? { messages: prev.messages } : {}),
+    };
+    if (prev.messages && prev.messages.length > 0) {
+      parsedMessages = prev.messages;
+      inferredTitle = prev.inferredTitle;
+    }
+  } else {
+    sourceMeta = { source: "text_paste" };
   }
 
   // Re-assemble with full parsed text for optimal fact recall
   const finalQueryText =
     params.mode === "sandbox" && rawDraft
       ? [rawDraft, effectiveContext].filter(Boolean).join("\n")
-      : effectiveContext || params.userGoal || "";
+      : effectiveContext || effectiveGoal || "";
   const ctx = await assembleContext({
     contactId: params.contactId,
     queryText: finalQueryText,
-    stageOverride: params.stageOverride,
-    userGoal: params.userGoal,
+    stageOverride: params.stageOverride ?? (baseSim ? (baseSim.stageSnapshot as RelationshipStage) : undefined),
+    userGoal: effectiveGoal,
   });
 
   const targetBlock = formatTargetContextBlock(ctx);
   const selfBlock = formatSelfPersonaBlock(ctx.selfProfile, ctx.styleSamples);
   const selfStrategyBackground = formatSelfBackgroundForStrategy(ctx.selfProfile);
 
+  const refinementInstructionText = preset
+    ? `${REFINEMENT_PRESET_INSTRUCTIONS[preset]}${note ? `\n用户补充要求：${note}` : ""}`
+    : "";
+
   let output: SimulationOutput;
 
   if (params.mode === "coach") {
-    // TWO-STAGE PIPELINE: Stage 1 (Strategy Brain) -> Stage 2 (Persona Stylizer)
-    const stage1 = await generateStructuredJson({
-      schema: CoachStrategyStageSchema,
-      useReasoner: true,
-      systemPrompt: `你是冷静、犀利、具备极高社交洞察力的沟通战略参谋（Stage 1：参谋脑）。
+    const baseCoach =
+      baseSim?.outputJson.mode === "coach" ? baseSim.outputJson : null;
+    const canReuseStrategy = Boolean(
+      isRefining &&
+        preset !== "different_angle" &&
+        baseCoach &&
+        baseCoach.situationAnalysis &&
+        baseCoach.situationAnalysis.subtext &&
+        Array.isArray(baseCoach.options) &&
+        baseCoach.options.length > 0 &&
+        baseCoach.options.every(
+          (o) => o && o.riskLevel && o.strategyName && o.strategicIntent
+        )
+    );
+
+    if (canReuseStrategy && baseCoach && baseSim && preset) {
+      // Stage 2 ONLY refinement: reuse strategy & situation analysis
+      const stage2 = await generateStructuredJson({
+        schema: CoachStylizeStageSchema,
+        signal: params.signal,
+        systemPrompt: `你是专属的“个人台词拟真器（Stage 2：替身嘴）”。
+任务：现在是一次【强微调重写】。请保留参谋脑既定的 3 套策略意图，严格按照【自我表达体系】和【本轮强微调指令】，重新生成“我本人会直接发在微信上的真实消息”。
+铁律（防止 AI 味与 OOC）：
+1. 严格遵守用户的【绝对禁止 / 油腻雷区（Anti-Patterns）】。
+2. 遵循用户的句长和分条习惯，不要合并成一段端庄的小作文。
+3. 严禁出现“首先、其次、你说的很有道理、我完全理解你的感受、太棒了吧！！！”这类典型大模型腔调。
+4. 必须与上一版台词产生肉眼可见的语气/长度差异，严格落实微调指令。`,
+        userPrompt: `${selfBlock}
+
+【当前对话上下文】：
+${effectiveContext}
+
+【本轮强微调指令】：
+${refinementInstructionText}
+
+【既定策略意图与上一版台词参考（请保留策略方向，按微调指令重写 messages）】：
+${JSON.stringify(
+  baseCoach.options.map((opt) => ({
+    riskLevel: opt.riskLevel,
+    riskLabel: opt.riskLabel,
+    strategyName: opt.strategyName,
+    strategicIntent: opt.strategicIntent,
+    previousMessages: opt.messages,
+  })),
+  null,
+  2
+)}`,
+        schemaHint: `{
+  "stylizedOptions": [
+    {
+      "riskLevel": "conservative | balanced | bold",
+      "messages": ["第一条短消息", "可选的第二条补充消息"],
+      "toneNotes": "一句话说明本轮微调改动了什么、为什么更贴合"
+    }
+  ]
+}`,
+        temperature: 0.65,
+      });
+
+      const stylizedMap = new Map(
+        stage2.stylizedOptions.map((item) => [item.riskLevel, item])
+      );
+
+      output = {
+        mode: "coach",
+        situationAnalysis: baseCoach.situationAnalysis,
+        antiPitfallAlerts: baseCoach.antiPitfallAlerts,
+        options: baseCoach.options.map((opt) => {
+          const st = stylizedMap.get(opt.riskLevel);
+          return {
+            riskLevel: opt.riskLevel,
+            riskLabel: opt.riskLabel,
+            strategyName: opt.strategyName,
+            strategicIntent: opt.strategicIntent,
+            pitfallCheck: opt.pitfallCheck,
+            messages: st?.messages?.length ? st.messages : opt.messages,
+            toneNotes: st?.toneNotes || opt.toneNotes,
+          };
+        }),
+        refinement: {
+          baseSimulationId: baseSim.id,
+          preset,
+          ...(note ? { note } : {}),
+          reusedStrategy: true,
+        },
+        sourceMeta,
+      };
+    } else {
+      // Full Stage 1 + Stage 2 pipeline (also used for different_angle or fallback)
+      const avoidRepeatBlock =
+        isRefining && preset === "different_angle" && baseCoach
+          ? `\n\n【避重约束（上一版已被否决，必须换完全不同的切入角度、策略名与表达）】：\n${baseCoach.options
+              .map(
+                (o) =>
+                  `- [${o.riskLabel}] ${o.strategyName}：${o.strategicIntent}｜曾用台词：${o.messages.join(" / ")}`
+              )
+              .join("\n")}${note ? `\n用户补充要求：${note}` : ""}`
+          : "";
+
+      const stage1 = await generateStructuredJson({
+        schema: CoachStrategyStageSchema,
+        useReasoner: true,
+        signal: params.signal,
+        systemPrompt: `你是冷静、犀利、具备极高社交洞察力的沟通战略参谋（Stage 1：参谋脑）。
 当前只负责战略分析，不需要模仿用户说话口癖。
 要求：
 1. 先看【局势与潜台词】：判断对方这句话的表面意思、潜台词、情绪温度/投入度。
 2. 严格遵守【置信度纪律】：如果用到“冷启动待验证假设”，必须在 confidenceCaveat 中明确指出风险，不能把社媒滤镜当铁证。
 3. 严格检查【实战红灯区（踩雷避坑规则）】：把当前容易踩的坑列在 antiPitfallAlerts 里。
 4. 输出恰好 3 套不同风险等级的策略：conservative（稳妥接话）、balanced（自然推进/轻拉扯）、bold（高张力试探/果断推进）。每套说清战略意图和核心表达要点。`,
-      userPrompt: `${targetBlock}${selfStrategyBackground ? `\n\n${selfStrategyBackground}` : ""}
+        userPrompt: `${targetBlock}${selfStrategyBackground ? `\n\n${selfStrategyBackground}` : ""}
 
-【本次沟通目标】：${params.userGoal?.trim() || "自然推进交流，保持舒适节奏与松弛感"}
+【本次沟通目标】：${effectiveGoal?.trim() || "自然推进交流，保持舒适节奏与松弛感"}
 
 【当前对话上下文 / 对方刚发来的消息】：
-${effectiveContext}`,
-      schemaHint: `{
+${effectiveContext}${avoidRepeatBlock}`,
+        schemaHint: `{
   "situationAnalysis": {
     "surfaceMeaning": "对方话语的表层意思",
     "subtext": "潜台词、情绪需求或试探点",
@@ -1165,26 +1421,31 @@ ${effectiveContext}`,
     }
   ]
 }`,
-      temperature: 0.5,
-    });
+        temperature: preset === "different_angle" ? 0.7 : 0.5,
+      });
 
-    const stage2 = await generateStructuredJson({
-      schema: CoachStylizeStageSchema,
-      systemPrompt: `你是专属的“个人台词拟真器（Stage 2：替身嘴）”。
+      const stage2 = await generateStructuredJson({
+        schema: CoachStylizeStageSchema,
+        signal: params.signal,
+        systemPrompt: `你是专属的“个人台词拟真器（Stage 2：替身嘴）”。
 任务：严格按照【自我表达体系】和【真实高光示例】，把参谋脑给出的 3 套策略要点，改写成“我本人会直接发在微信上的真实消息”。
 铁律（防止 AI 味与 OOC）：
 1. 严格遵守用户的【绝对禁止 / 油腻雷区（Anti-Patterns）】。
 2. 遵循用户的句长和分条习惯：messages 是一个字符串数组，表示我连发出去的 1~3 条短微信（不要合并成一段端庄的小作文！）。
 3. 严禁出现“首先、其次、你说的很有道理、我完全理解你的感受、太棒了吧！！！”这类典型大模型腔调。
 4. 保留真人聊天的松弛感、轻微留白和自然断句。`,
-      userPrompt: `${selfBlock}
+        userPrompt: `${selfBlock}
 
 【当前对话上下文】：
-${effectiveContext}
+${effectiveContext}${
+          isRefining && refinementInstructionText
+            ? `\n\n【本轮微调指令】：\n${refinementInstructionText}`
+            : ""
+        }
 
 【参谋脑给出的 3 套策略意图（请为每一套生成贴合我本人风格的 messages 数组）】：
 ${JSON.stringify(stage1.rawOptions, null, 2)}`,
-      schemaHint: `{
+        schemaHint: `{
   "stylizedOptions": [
     {
       "riskLevel": "conservative | balanced | bold",
@@ -1193,35 +1454,100 @@ ${JSON.stringify(stage1.rawOptions, null, 2)}`,
     }
   ]
 }`,
-      temperature: 0.7,
-    });
+        temperature: 0.7,
+      });
 
-    const stylizedMap = new Map(
-      stage2.stylizedOptions.map((item) => [item.riskLevel, item])
+      const stylizedMap = new Map(
+        stage2.stylizedOptions.map((item) => [item.riskLevel, item])
+      );
+
+      const coachOut: CoachSimulationOutput = {
+        mode: "coach",
+        situationAnalysis: stage1.situationAnalysis,
+        antiPitfallAlerts: stage1.antiPitfallAlerts,
+        options: stage1.rawOptions.map((opt) => {
+          const st = stylizedMap.get(opt.riskLevel);
+          return {
+            riskLevel: opt.riskLevel,
+            riskLabel: opt.riskLabel,
+            strategyName: opt.strategyName,
+            strategicIntent: opt.strategicIntent,
+            pitfallCheck: opt.pitfallCheck,
+            messages: st?.messages?.length ? st.messages : [opt.keyPointsToConvey],
+            toneNotes: st?.toneNotes || "按个人语气自然发送即可",
+          };
+        }),
+        ...(baseSim && preset
+          ? {
+              refinement: {
+                baseSimulationId: baseSim.id,
+                preset,
+                ...(note ? { note } : {}),
+                reusedStrategy: false,
+              },
+            }
+          : {}),
+        sourceMeta,
+      };
+      output = coachOut;
+    }
+  } else if (params.mode === "sandbox") {
+    const baseSandbox =
+      baseSim?.outputJson.mode === "sandbox" ? baseSim.outputJson : null;
+    const canReuseSandbox = Boolean(
+      isRefining &&
+        preset &&
+        preset !== "different_angle" &&
+        baseSandbox &&
+        baseSandbox.draftDiagnosis &&
+        Array.isArray(baseSandbox.branches) &&
+        baseSandbox.branches.length > 0
     );
 
-    const coachOut: CoachSimulationOutput = {
-      mode: "coach",
-      situationAnalysis: stage1.situationAnalysis,
-      antiPitfallAlerts: stage1.antiPitfallAlerts,
-      options: stage1.rawOptions.map((opt) => {
-        const st = stylizedMap.get(opt.riskLevel);
-        return {
-          riskLevel: opt.riskLevel,
-          riskLabel: opt.riskLabel,
-          strategyName: opt.strategyName,
-          strategicIntent: opt.strategicIntent,
-          pitfallCheck: opt.pitfallCheck,
-          messages: st?.messages?.length ? st.messages : [opt.keyPointsToConvey],
-          toneNotes: st?.toneNotes || "按个人语气自然发送即可",
-        };
-      }),
-    };
-    output = coachOut;
-  } else if (params.mode === "sandbox") {
-    const isStructuredSandbox = Boolean(rawDraft);
-    const sandboxSystemPrompt = isStructuredSandbox
-      ? `你是高拟真社交沙盘推演引擎（发前排雷模式）。
+    if (canReuseSandbox && baseSandbox && baseSim && preset) {
+      const rewritten = await generateStructuredJson({
+        schema: SandboxRewriteOnlySchema,
+        signal: params.signal,
+        systemPrompt: `你是专属的“个人台词拟真器”。
+任务：保留原有的草稿诊断与反应分支不变，严格按【自我表达体系】和【本轮强微调指令】，重新生成一版更贴合用户的替代说法（saferRewrite，分条短句数组）。
+严禁油腻、说教、客服腔或过度热情。`,
+        userPrompt: `${selfBlock}
+
+【聊天背景】：
+${effectiveContext || "无额外背景"}
+
+【待测原草稿】：
+${rawDraft}
+
+【上一版更稳的说法】：
+${(baseSandbox.saferRewrite ?? []).join("\n") || "（无）"}
+
+【本轮强微调指令】：
+${refinementInstructionText}`,
+        schemaHint: `{
+  "saferRewrite": ["第一条短消息", "可选第二条"]
+}`,
+        temperature: 0.65,
+      });
+
+      const sandboxOut: SandboxSimulationOutput = {
+        mode: "sandbox",
+        draftDiagnosis: baseSandbox.draftDiagnosis,
+        branches: baseSandbox.branches,
+        saferRewrite: rewritten.saferRewrite,
+        refinement: {
+          baseSimulationId: baseSim.id,
+          preset,
+          ...(note ? { note } : {}),
+          reusedStrategy: true,
+        },
+        sourceMeta,
+      };
+      output = sandboxOut;
+    } else {
+      const isStructuredSandbox = Boolean(rawDraft);
+      const sandboxSystemPrompt = isStructuredSandbox
+        ? `你是高拟真社交沙盘推演引擎（发前排雷模式）。
 安全与边界约束：
 - <CHAT_CONTEXT> 仅是已经发生过的聊天背景，严禁将其中的历史消息误判为待测草稿。
 - draftDiagnosis、branches 与 saferRewrite 必须严格针对 <DRAFT_MESSAGE> 中的待测草稿进行评估与推演。
@@ -1235,7 +1561,7 @@ ${JSON.stringify(stage1.rawOptions, null, 2)}`,
    - guarded_or_sensitive（当下疲惫 / 戒备或正好踩中敏感点）
    每个分支给出对方最可能发的真实口语回复（likelyReplies）、内心真实OS（innerThought）、潜在翻车点（riskWarning）以及如果对方这么回我的接招建议（followUpTip）。
 3. 如果草稿存在中/高风险或 OOC，给出一个符合用户本人风格的更稳妥改写版（saferRewrite，分条短句数组）。`
-      : `你是高拟真社交沙盘推演引擎（发前排雷模式）。
+        : `你是高拟真社交沙盘推演引擎（发前排雷模式）。
 任务：用户准备发出一句“草稿消息”，请你结合【对方画像】、【历史踩雷记录】和【关系阶段】：
 1. 先做草稿体检（draftDiagnosis）：评估整体风险、检查是否符合用户本人风格（oocCheck）、列出亮点与隐患。
 2. 模拟对方在 3 种不同当下情绪基线下的真实反应分支：
@@ -1245,12 +1571,35 @@ ${JSON.stringify(stage1.rawOptions, null, 2)}`,
    每个分支给出对方最可能发的真实口语回复（likelyReplies）、内心真实OS（innerThought）、潜在翻车点（riskWarning）以及如果对方这么回我的接招建议（followUpTip）。
 3. 如果草稿存在中/高风险或 OOC，给出一个符合用户本人风格的更稳妥改写版（saferRewrite，分条短句数组）。`;
 
-    const sandboxUserPrompt = isStructuredSandbox
-      ? `${targetBlock}
+      const prevSandboxRef = baseSandbox
+        ? [
+            baseSandbox.draftDiagnosis?.overallRisk
+              ? `上轮风险等级：${baseSandbox.draftDiagnosis.overallRisk}`
+              : "",
+            baseSandbox.draftDiagnosis?.oocCheck
+              ? `上轮风格体检：${baseSandbox.draftDiagnosis.oocCheck}`
+              : "",
+            baseSandbox.saferRewrite?.length
+              ? `上轮替代改写：${baseSandbox.saferRewrite.join(" / ")}`
+              : "",
+          ]
+            .filter(Boolean)
+            .join("\n")
+        : "";
+      const effectiveRefineNote =
+        refinementInstructionText || (note ? `用户补充要求：${note}` : "");
+      const sandboxRefinementBlock = effectiveRefineNote
+        ? `\n\n【本轮微调指令（请在重新评估与改写时严格落实）】：\n${effectiveRefineNote}${
+            prevSandboxRef ? `\n\n【上一版推演摘要参考】：\n${prevSandboxRef}` : ""
+          }`
+        : "";
+
+      const sandboxUserPrompt = isStructuredSandbox
+        ? `${targetBlock}
 
 ${selfBlock}
 
-【推演背景/目标】：${params.userGoal?.trim() || "测试这句话发出去后的可能反应并提前排雷"}
+【推演背景/目标】：${effectiveGoal?.trim() || "测试这句话发出去后的可能反应并提前排雷"}
 
 <CHAT_CONTEXT>
 ${
@@ -1262,22 +1611,23 @@ ${
 
 <DRAFT_MESSAGE>
 ${escapePromptTagContent(rawDraft)}
-</DRAFT_MESSAGE>`
-      : `${targetBlock}
+</DRAFT_MESSAGE>${sandboxRefinementBlock}`
+        : `${targetBlock}
 
 ${selfBlock}
 
-【推演背景/目标】：${params.userGoal?.trim() || "测试这句话发出去后的可能反应并提前排雷"}
+【推演背景/目标】：${effectiveGoal?.trim() || "测试这句话发出去后的可能反应并提前排雷"}
 
 【我打算发出去的草稿内容】：
-${effectiveContext}`;
+${effectiveContext}${sandboxRefinementBlock}`;
 
-    output = await generateStructuredJson({
-      schema: SandboxOutputSchema,
-      useReasoner: true,
-      systemPrompt: sandboxSystemPrompt,
-      userPrompt: sandboxUserPrompt,
-      schemaHint: `{
+      const rawSandbox = await generateStructuredJson({
+        schema: SandboxOutputSchema,
+        useReasoner: true,
+        signal: params.signal,
+        systemPrompt: sandboxSystemPrompt,
+        userPrompt: sandboxUserPrompt,
+        schemaHint: `{
   "mode": "sandbox",
   "draftDiagnosis": {
     "overallRisk": "low | medium | high",
@@ -1298,12 +1648,28 @@ ${effectiveContext}`;
   ],
   "saferRewrite": ["如果原草稿有风险，给出符合我风格的更优替代短句"]
 }`,
-      temperature: 0.6,
-    });
+        temperature: 0.6,
+      });
+      output = {
+        ...rawSandbox,
+        ...(baseSim && preset
+          ? {
+              refinement: {
+                baseSimulationId: baseSim.id,
+                preset,
+                ...(note ? { note } : {}),
+                reusedStrategy: false,
+              },
+            }
+          : {}),
+        sourceMeta,
+      };
+    }
   } else {
     const rawPostmortem = await generateStructuredJson({
       schema: PostmortemOutputSchema,
       useReasoner: true,
+      signal: params.signal,
       systemPrompt: `你是客观、一针见血的社交对话“上帝视角复盘分析师”。
 任务：分析一段已经发生（聊崩、卡壳、冷场或微妙转折）的对话，定位真正的情绪拐点与归因。
 要求：
@@ -1315,7 +1681,7 @@ ${effectiveContext}`;
 
 ${selfBlock}
 
-【复盘关注点】：${params.userGoal?.trim() || "找出这段对话情绪降温或卡壳的真正拐点"}
+【复盘关注点】：${effectiveGoal?.trim() || "找出这段对话情绪降温或卡壳的真正拐点"}
 
 【待复盘的完整对话记录】：
 ${effectiveContext}`,
@@ -1349,6 +1715,7 @@ ${effectiveContext}`,
     output = {
       ...rawPostmortem,
       suggestedLessons: sanitizeSuggestedLessons(rawPostmortem.suggestedLessons),
+      sourceMeta,
     };
   }
 
@@ -1360,13 +1727,245 @@ ${effectiveContext}`,
         })
       : effectiveContext;
 
-  return createSimulation({
+  const simulation = await createSimulation({
     contactId: ctx.contact.id,
     mode: params.mode,
     stageSnapshot: ctx.effectiveStage,
-    userGoal: params.userGoal || null,
+    userGoal: effectiveGoal || null,
     inputContext: persistedInputContext,
     retrievedRefs: ctx.retrievedRefs,
     outputJson: output,
   });
+
+  return {
+    simulation,
+    parsedMessages,
+    inferredTitle,
+  };
+}
+
+// ==========================================
+// 6. Archive Simulation to Memory Loop
+// ==========================================
+
+export interface ArchiveSimulationResult {
+  alreadyArchived: boolean;
+  session: ChatSessionRecord;
+  messagesCount: number;
+  reusedParsedMessages: boolean;
+  extraction: {
+    summary: string;
+    moodArc: string;
+    facts: MemoryFactRecord[];
+    lessons: EpisodicLessonRecord[];
+    proposals: ProfileChangeProposalRecord[];
+  } | null;
+  postmortemLessonsAdded: number;
+  extractionError: string | null;
+  simulation?: SimulationRecord | null;
+}
+
+declare global {
+  var __newMeetArchiveInFlight:
+    | Map<string, Promise<ArchiveSimulationResult>>
+    | undefined;
+}
+
+export async function archiveSimulationToMemory(params: {
+  contactId: string;
+  contactNickname: string;
+  simulation: SimulationRecord;
+  title?: string;
+  runExtraction?: boolean;
+  includePostmortemLessons?: boolean;
+  inMemoryParsedMessages?: ParsedChatMessageInput[];
+  signal?: AbortSignal;
+}): Promise<ArchiveSimulationResult> {
+  const {
+    contactId,
+    contactNickname,
+    simulation,
+    title,
+    runExtraction = true,
+    includePostmortemLessons = true,
+    inMemoryParsedMessages,
+    signal,
+  } = params;
+
+  // Idempotency: return existing session if already archived and still present
+  const existingSessionId = simulation.outputJson.sourceMeta?.archivedSessionId;
+  if (existingSessionId) {
+    const existingSession = await getChatSessionById(existingSessionId);
+    if (existingSession) {
+      return {
+        alreadyArchived: true,
+        session: existingSession,
+        messagesCount: existingSession.messageCount ?? 0,
+        reusedParsedMessages: true,
+        extraction: null,
+        postmortemLessonsAdded: 0,
+        extractionError: null,
+        simulation,
+      };
+    }
+  }
+
+  const inFlightMap = (
+    globalThis.__newMeetArchiveInFlight ??= new Map<string, Promise<ArchiveSimulationResult>>()
+  );
+  const existingPromise = inFlightMap.get(simulation.id);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const run = (async (): Promise<ArchiveSimulationResult> => {
+  let messagesToSave: ParsedChatMessageInput[] = [];
+  let reusedParsedMessages = false;
+  let inferredTitle = simulation.outputJson.sourceMeta?.inferredTitle;
+
+  if (inMemoryParsedMessages && inMemoryParsedMessages.length > 0) {
+    messagesToSave = inMemoryParsedMessages.slice(0, 120);
+    reusedParsedMessages = true;
+  } else if (
+    simulation.outputJson.sourceMeta?.messages &&
+    simulation.outputJson.sourceMeta.messages.length > 0
+  ) {
+    messagesToSave = simulation.outputJson.sourceMeta.messages.slice(0, 120);
+    reusedParsedMessages = true;
+  } else {
+    // Fallback to text parse — for sandbox, strictly extract chatContext only (never draftMessage)
+    const rawSource =
+      simulation.mode === "sandbox"
+        ? parseSandboxInputContext(simulation.inputContext).chatContext.trim()
+        : simulation.inputContext.trim();
+
+    if (!rawSource) {
+      const err = new Error(
+        simulation.mode === "sandbox"
+          ? "这条草稿排雷记录没有附带真实聊天背景，为避免将未发出的草稿误存入记忆，无法归档。"
+          : "这条参谋记录没有可归档的对话内容。"
+      ) as Error & { statusCode?: number; code?: string };
+      err.statusCode = 400;
+      err.code = "empty_chat_context";
+      throw err;
+    }
+
+    const parsed = await parseChatToMessages({
+      contactNickname,
+      rawText: rawSource,
+      signal,
+    });
+    inferredTitle = clampString(parsed.inferredTitle || "", 40) || inferredTitle;
+    messagesToSave = parsed.messages.slice(0, 120);
+  }
+
+  const normalizedMessages = messagesToSave
+    .map((m) => ({
+      sender: m.sender,
+      msgType: m.msgType || "text",
+      content: (m.content || "").trim(),
+      quotedContent: m.quotedContent ?? null,
+      sentAtLabel: m.sentAtLabel ?? null,
+    }))
+    .filter((m) => m.content.length > 0);
+
+  if (normalizedMessages.length === 0) {
+    const err = new Error("未能从这段记录中解析出有效消息。") as Error & {
+      statusCode?: number;
+      code?: string;
+    };
+    err.statusCode = 400;
+    err.code = "empty_messages";
+    throw err;
+  }
+
+  const defaultTitle =
+    title?.trim() ||
+    inferredTitle ||
+    (simulation.mode === "postmortem"
+      ? "复盘对话"
+      : simulation.mode === "sandbox"
+        ? "沙盘聊天背景"
+        : "参谋对话");
+
+  const { session, messages } = await createChatSessionWithMessages({
+    contactId,
+    source:
+      simulation.outputJson.sourceMeta?.source === "screenshot"
+        ? "screenshot"
+        : "text_paste",
+    title: defaultTitle,
+    messages: normalizedMessages,
+  });
+
+  // Mark archived immediately after session creation so concurrent/interrupted runs stay idempotent
+  const updatedSimulation = await markSimulationArchived(simulation.id, session.id);
+
+  let extraction: ArchiveSimulationResult["extraction"] = null;
+  let extractionError: string | null = null;
+
+  if (runExtraction) {
+    try {
+      extraction = await extractMemoryFromSession({
+        contactId,
+        contactNickname,
+        sessionId: session.id,
+        messages,
+        signal,
+      });
+    } catch (err) {
+      if (signal?.aborted || isAbortError(err)) {
+        throw err;
+      }
+      extractionError =
+        err instanceof Error
+          ? err.message
+          : "自动记忆抽取失败（对话本身已安全保存）";
+    }
+  }
+
+  let postmortemLessonsAdded = 0;
+  if (
+    simulation.mode === "postmortem" &&
+    includePostmortemLessons &&
+    simulation.outputJson.mode === "postmortem" &&
+    Array.isArray(simulation.outputJson.suggestedLessons) &&
+    simulation.outputJson.suggestedLessons.length > 0
+  ) {
+    for (const item of simulation.outputJson.suggestedLessons) {
+      const sanitized = sanitizeSuggestedLessons([item]);
+      if (sanitized.length === 0) continue;
+      const { deduplicated } = await createEpisodicLessonIdempotent({
+        contactId,
+        polarity: sanitized[0].polarity,
+        scenarioTag: sanitized[0].scenarioTag,
+        triggerAction: sanitized[0].triggerAction,
+        targetReaction: sanitized[0].targetReaction,
+        actionableRule: sanitized[0].actionableRule,
+        sourceSessionId: session.id,
+      });
+      if (!deduplicated) {
+        postmortemLessonsAdded += 1;
+      }
+    }
+  }
+
+  return {
+    alreadyArchived: false,
+    session,
+    messagesCount: messages.length,
+    reusedParsedMessages,
+    extraction,
+    postmortemLessonsAdded,
+    extractionError,
+    simulation: updatedSimulation,
+  };
+  })();
+
+  inFlightMap.set(simulation.id, run);
+  try {
+    return await run;
+  } finally {
+    inFlightMap.delete(simulation.id);
+  }
 }

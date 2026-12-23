@@ -2,7 +2,7 @@
 
 import { ImagePlus, X, AlertTriangle } from "lucide-react";
 import { fileToDataUrl } from "@/lib/image-paste";
-import { openSettings } from "@/lib/settings-nav";
+import { openQuickKeyModal, openSettings } from "@/lib/settings-nav";
 import { cn } from "@/lib/cn";
 import { Button } from "./ui";
 
@@ -73,30 +73,46 @@ export function ImageDropStrip({
           <div className="flex items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-bg px-2.5 py-1.5 text-xs text-warning-fg">
             <span className="flex min-w-0 items-center gap-1.5 truncate">
               <AlertTriangle className="size-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} aria-hidden="true" />
-              <span className="truncate">看图功能未配置，截图暂时读不了</span>
+              <span className="truncate">
+                {!deepseekConfigured
+                  ? "还没填写 AI 钥匙，填好后即可读截图"
+                  : "看图功能未配置，截图暂时读不了"}
+              </span>
             </span>
             <Button
               variant="ghost"
               size="sm"
               className="h-6 px-2 text-xs text-warning-fg hover:bg-warning-bg hover:text-fg"
-              onClick={() => openSettings("ai")}
+              onClick={() =>
+                !deepseekConfigured
+                  ? openQuickKeyModal({ reason: "填好 AI 钥匙后即可识别聊天截图" })
+                  : openSettings("ai")
+              }
             >
-              去设置
+              {!deepseekConfigured ? "去填写" : "去设置"}
             </Button>
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-fg">
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} aria-hidden="true" />
-              <span>当前未配置看图功能，截图暂时读不了。</span>
+              <span>
+                {!deepseekConfigured
+                  ? "还没填写 AI 钥匙，填好后即可读截图。"
+                  : "当前未配置看图功能，截图暂时读不了。"}
+              </span>
             </div>
             <Button
               variant="ghost"
               size="sm"
               className="h-6 px-2 text-xs text-warning-fg hover:bg-warning-bg hover:text-fg"
-              onClick={() => openSettings("ai")}
+              onClick={() =>
+                !deepseekConfigured
+                  ? openQuickKeyModal({ reason: "填好 AI 钥匙后即可识别聊天截图" })
+                  : openSettings("ai")
+              }
             >
-              去设置
+              {!deepseekConfigured ? "去填写" : "去设置"}
             </Button>
           </div>
         )
@@ -116,7 +132,7 @@ export function ImageDropStrip({
               <img
                 src={src}
                 alt={`截图 ${idx + 1}`}
-                className="h-full w-full object-cover"
+                className="nm-sensitive-media h-full w-full object-cover"
               />
               <button
                 type="button"

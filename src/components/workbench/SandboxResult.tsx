@@ -135,7 +135,7 @@ export function SandboxResult({
                 {branch.likelyReplies.map((reply, rIdx) => (
                   <div
                     key={rIdx}
-                    className="max-w-full rounded-lg border border-line px-3 py-1.5 text-[13px] leading-relaxed text-fg-secondary"
+                    className="nm-sensitive max-w-full rounded-lg border border-line px-3 py-1.5 text-[13px] leading-relaxed text-fg-secondary"
                   >
                     {reply}
                   </div>
@@ -187,14 +187,44 @@ export function SandboxResult({
           </div>
 
           <div className="flex flex-col items-start gap-1.5">
-            {saferRewrite.map((line, idx) => (
-              <div
-                key={idx}
-                className="max-w-[90%] rounded-lg bg-hover px-3 py-2 text-[13px] leading-relaxed text-fg"
-              >
-                {line}
-              </div>
-            ))}
+            {saferRewrite.map((line, idx) => {
+              const bubbleKey = `sandbox-safer-${idx}`;
+              const bubbleCopied = copiedKey === bubbleKey;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => onCopy(bubbleKey, [line])}
+                  title="点击复制这条"
+                  className={cn(
+                    "nm-sensitive group/bubble relative inline-flex max-w-[90%] items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] leading-relaxed transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+                    bubbleCopied
+                      ? "bg-success-bg text-success-fg"
+                      : "bg-hover text-fg hover:bg-hover-strong"
+                  )}
+                >
+                  <span className="min-w-0 flex-1">{line}</span>
+                  <span
+                    aria-live="polite"
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1 text-[11px] transition-opacity",
+                      bubbleCopied
+                        ? "text-success-fg opacity-100"
+                        : "text-fg-subtle opacity-60 sm:opacity-0 sm:group-hover/bubble:opacity-100 sm:group-focus-visible/bubble:opacity-100"
+                    )}
+                  >
+                    {bubbleCopied ? (
+                      <>
+                        <Check className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span>已复制</span>
+                      </>
+                    ) : (
+                      <Copy className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </section>
       )}

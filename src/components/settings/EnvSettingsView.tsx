@@ -13,6 +13,8 @@ import {
   ExternalLink,
   FolderOpen,
   Globe,
+  KeyRound,
+  Lock,
   RefreshCw,
   Save,
   Shield,
@@ -46,12 +48,24 @@ import type {
 import { BackupMigrationSection } from "./BackupMigrationSection";
 import { ConnectionTestCard } from "./ConnectionTestCard";
 import { EnvTextField } from "./EnvTextField";
+import {
+  COMPATIBLE_PROVIDER_PRESETS,
+  DEEPSEEK_DEFAULT_URL,
+  DEEPSEEK_KEY_URL,
+  findPresetByBaseUrl,
+} from "./provider-presets";
 import { SecretField } from "./SecretField";
 import { SocialDeepDiveSection } from "./SocialDeepDiveSection";
 import { Switch } from "./Switch";
+import {
+  PinSetupModal,
+  type PinSetupMode,
+} from "@/components/security/PinSetupModal";
+import {
+  type AutoLockPolicy,
+  type PrivacyLockPublicState,
+} from "@/lib/privacy-lock";
 
-const DEEPSEEK_KEY_URL = "https://platform.deepseek.com/api_keys";
-const DEEPSEEK_DEFAULT_URL = "https://api.deepseek.com";
 const CHROME_DOWNLOAD_URL = "https://www.google.com/chrome/";
 const EDGE_DOWNLOAD_URL = "https://www.microsoft.com/edge";
 
@@ -68,6 +82,12 @@ export interface EnvSettingsViewProps {
   lastBackupExportAt?: string | null;
   onAppSettingsChanged?: (next: AppSettingsSnapshot) => void;
   onBackupChanged?: () => Promise<void> | void;
+  onWorkspaceReset?: () => Promise<void> | void;
+  privacyBlur?: boolean;
+  onTogglePrivacyBlur?: (next: boolean) => void;
+  lockState?: PrivacyLockPublicState | null;
+  onLockStateChange?: (next: PrivacyLockPublicState) => void;
+  onLockNow?: () => void;
   onOpenGuide?: () => void;
   onOpenAbout?: () => void;
   onReplayTour?: () => void;
@@ -103,6 +123,13 @@ const THEME_ITEMS: Array<TabItem<ThemeMode>> = [
   { value: "system", label: "跟随系统" },
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
+];
+
+const AUTO_LOCK_ITEMS: Array<TabItem<AutoLockPolicy>> = [
+  { value: "immediate", label: "立即" },
+  { value: "60s", label: "1 分钟" },
+  { value: "300s", label: "5 分钟" },
+  { value: "never", label: "从不" },
 ];
 
 function tryGetOrigin(rawUrl: string): string | null {
@@ -160,6 +187,12 @@ export function EnvSettingsView({
   lastBackupExportAt: propLastBackupExportAt,
   onAppSettingsChanged,
   onBackupChanged,
+  onWorkspaceReset,
+  privacyBlur = false,
+  onTogglePrivacyBlur,
+  lockState,
+  onLockStateChange,
+  onLockNow,
   onOpenGuide,
   onOpenAbout,
   onReplayTour,
@@ -218,6 +251,9 @@ export function EnvSettingsView({
     string | null
   >(propLastBackupExportAt ?? null);
   const [inlineToast, setInlineToast] = useState<string | null>(null);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinModalMode, setPinModalMode] = useState<PinSetupMode>("enable");
+  const [updatingLock, setUpdatingLock] = useState(false);
 
   // Connection test states
   const [testingTarget, setTestingTarget] = useState<
@@ -239,6 +275,7 @@ export function EnvSettingsView({
   });
 
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastPassedDsFingerprintRef = useRef<string | null>(null);
   const saveToastTimerRef = useRef<number | null>(null);
   const inlineToastTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -502,15 +539,113 @@ export function EnvSettingsView({
 
   const hasOriginWarning = originWarnings.deepseek || originWarnings.vision;
 
+  const buildTargetFingerprint = useCallback(
+    (target: "deepseek" | "vision") => {
+      if (!data) return null;
+      if (target === "deepseek") {
+        const dsKey =
+          secretDrafts.DEEPSEEK_API_KEY.mode === "set"
+            ? secretDrafts.DEEPSEEK_API_KEY.value.trim()
+            : secretDrafts.DEEPSEEK_API_KEY.mode === "clear"
+              ? "__CLEARED__"
+              : "__SAVED__";
+        const dsBase = getEffectiveDraftPlainValue(
+          "DEEPSEEK_BASE_URL",
+          data,
+          plainDrafts
+        );
+        const dsModel = getEffectiveDraftPlainValue(
+          "DEEPSEEK_CHAT_MODEL",
+          data,
+          plainDrafts
+        );
+        return JSON.stringify({ target, dsKey, dsBase, dsModel });
+      }
+      const vKey =
+        secretDrafts.VISION_API_KEY.mode === "set"
+          ? secretDrafts.VISION_API_KEY.value.trim()
+          : secretDrafts.VISION_API_KEY.mode === "clear"
+            ? "__CLEARED__"
+            : "__SAVED__";
+      const vBase =
+        plainDrafts.VISION_BASE_URL !== undefined
+          ? plainDrafts.VISION_BASE_URL || ""
+          : data.values.VISION_BASE_URL.value;
+      const vModel = getEffectiveDraftPlainValue(
+        "VISION_MODEL",
+        data,
+        plainDrafts
+      );
+      return JSON.stringify({ target, vKey, vBase, vModel });
+    },
+    [data, plainDrafts, secretDrafts]
+  );
+
   const runConnectionTest = useCallback(
-    async (target: "deepseek" | "vision") => {
+    async (
+      target: "deepseek" | "vision",
+      options?: { useSavedOnly?: boolean }
+    ) => {
       setTestingTarget(target);
       setTestRateLimitErrors((prev) => ({ ...prev, [target]: null }));
+      const useDraftOverrides = !options?.useSavedOnly && Boolean(data);
+      const fingerprintAtStart = useDraftOverrides
+        ? buildTargetFingerprint(target)
+        : null;
+
       try {
+        const overrides: {
+          deepseek?: { apiKey?: string; baseUrl?: string; model?: string };
+          vision?: { apiKey?: string; baseUrl?: string; model?: string };
+        } = {};
+
+        if (useDraftOverrides && data) {
+          const dsOv: { apiKey?: string; baseUrl?: string; model?: string } = {};
+          if (secretDrafts.DEEPSEEK_API_KEY.mode === "set") {
+            dsOv.apiKey = secretDrafts.DEEPSEEK_API_KEY.value.trim();
+          }
+          if (plainDrafts.DEEPSEEK_BASE_URL !== undefined) {
+            dsOv.baseUrl =
+              plainDrafts.DEEPSEEK_BASE_URL === null
+                ? data.values.DEEPSEEK_BASE_URL.defaultValue
+                : plainDrafts.DEEPSEEK_BASE_URL.trim() ||
+                  data.values.DEEPSEEK_BASE_URL.defaultValue;
+          }
+          if (plainDrafts.DEEPSEEK_CHAT_MODEL !== undefined) {
+            dsOv.model =
+              plainDrafts.DEEPSEEK_CHAT_MODEL === null
+                ? data.values.DEEPSEEK_CHAT_MODEL.defaultValue
+                : plainDrafts.DEEPSEEK_CHAT_MODEL.trim() ||
+                  data.values.DEEPSEEK_CHAT_MODEL.defaultValue;
+          }
+          if (Object.keys(dsOv).length > 0) {
+            overrides.deepseek = dsOv;
+          }
+
+          if (target === "vision") {
+            const vOv: { apiKey?: string; baseUrl?: string; model?: string } = {};
+            if (secretDrafts.VISION_API_KEY.mode === "set") {
+              vOv.apiKey = secretDrafts.VISION_API_KEY.value.trim();
+            }
+            if (plainDrafts.VISION_BASE_URL !== undefined) {
+              vOv.baseUrl = plainDrafts.VISION_BASE_URL?.trim() || "";
+            }
+            if (plainDrafts.VISION_MODEL !== undefined) {
+              vOv.model = plainDrafts.VISION_MODEL?.trim() || "";
+            }
+            if (Object.keys(vOv).length > 0) {
+              overrides.vision = vOv;
+            }
+          }
+        }
+
         const res = await apiFetch("/api/settings/env/test", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ target }),
+          body: JSON.stringify({
+            target,
+            ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
+          }),
         });
         const body = await res.json().catch(() => ({}));
         if (!mountedRef.current) return;
@@ -529,9 +664,14 @@ export function EnvSettingsView({
           return;
         }
         const typed = body as EnvConnectionTestResponse;
+        const targetRes = typed[target] ?? null;
+        if (target === "deepseek") {
+          lastPassedDsFingerprintRef.current =
+            targetRes?.ok && fingerprintAtStart ? fingerprintAtStart : null;
+        }
         setTestResults((prev) => ({
           ...prev,
-          [target]: typed[target] ?? null,
+          [target]: targetRes,
         }));
       } catch {
         if (!mountedRef.current) return;
@@ -545,7 +685,7 @@ export function EnvSettingsView({
         }
       }
     },
-    []
+    [buildTargetFingerprint, data, plainDrafts, secretDrafts]
   );
 
   const jumpToSection = useCallback((rawSection: string) => {
@@ -589,6 +729,11 @@ export function EnvSettingsView({
 
     const prevDsConfigured = data.secrets.DEEPSEEK_API_KEY.configured;
     const deepseekKeyChanged = secretDrafts.DEEPSEEK_API_KEY.mode === "set";
+    const savingDsFingerprint = buildTargetFingerprint("deepseek");
+    const justPassedThisDraft = Boolean(
+      savingDsFingerprint &&
+        lastPassedDsFingerprintRef.current === savingDsFingerprint
+    );
 
     const payload: EnvSettingsUpdatePayload = {};
     const secretsPayload: Partial<Record<EnvSecretKey, EnvSecretFieldUpdate>> =
@@ -626,7 +771,7 @@ export function EnvSettingsView({
         const code = typeof body.code === "string" ? body.code : "";
         if (code === "api_key_required_on_base_url_change") {
           const msg = String(body.error || "");
-          const isVision = msg.includes("VISION_BASE_URL");
+          const isVision = msg.includes("看图") || msg.includes("VISION_BASE_URL");
           const targetSecretKey: EnvSecretKey = isVision
             ? "VISION_API_KEY"
             : "DEEPSEEK_API_KEY";
@@ -650,8 +795,13 @@ export function EnvSettingsView({
       setSecretDrafts(INITIAL_SECRET_DRAFTS);
       setPlainDrafts({});
       setResetNonce((n) => n + 1);
-      setTestResults({ deepseek: null, vision: null });
+      if (!justPassedThisDraft) {
+        setTestResults({ deepseek: null, vision: null });
+      } else {
+        setTestResults((prev) => ({ ...prev, vision: null }));
+      }
       setTestRateLimitErrors({ deepseek: null, vision: null });
+      lastPassedDsFingerprintRef.current = null;
 
       const toastMsg = updated.requiresRestart
         ? "已保存，重新打开应用后生效"
@@ -671,9 +821,10 @@ export function EnvSettingsView({
 
       if (
         updated.secrets.DEEPSEEK_API_KEY.configured &&
-        (!prevDsConfigured || deepseekKeyChanged)
+        (!prevDsConfigured || deepseekKeyChanged) &&
+        !justPassedThisDraft
       ) {
-        void runConnectionTest("deepseek");
+        void runConnectionTest("deepseek", { useSavedOnly: true });
       }
     } catch {
       if (mountedRef.current) {
@@ -692,6 +843,7 @@ export function EnvSettingsView({
     plainDrafts,
     onSaved,
     runConnectionTest,
+    buildTargetFingerprint,
   ]);
 
   // Ctrl/Cmd + S shortcut
@@ -875,11 +1027,13 @@ export function EnvSettingsView({
         },
         {
           id: "data",
-          label: "数据备份与迁移",
+          label: "数据与安全",
           Icon: ArchiveRestore,
-          statusText: effectiveLastBackupExportAt
-            ? `上次导出 ${effectiveLastBackupExportAt.slice(0, 10)}`
-            : "导出或搬移本地数据",
+          statusText: lockState?.enabled
+            ? "应用锁已开启"
+            : effectiveLastBackupExportAt
+              ? `上次导出 ${effectiveLastBackupExportAt.slice(0, 10)}`
+              : "隐私、备份与数据管理",
         },
         {
           id: "advanced",
@@ -988,6 +1142,28 @@ export function EnvSettingsView({
   const dsIsOfficial = isOfficialDeepSeekUrl(
     data.values.DEEPSEEK_BASE_URL.effectiveValue
   );
+  const dsCanTest =
+    secretDrafts.DEEPSEEK_API_KEY.mode === "set"
+      ? Boolean(secretDrafts.DEEPSEEK_API_KEY.value.trim())
+      : secretDrafts.DEEPSEEK_API_KEY.mode === "clear"
+        ? false
+        : dsConfigured && !originWarnings.deepseek;
+
+  const visionCanTest =
+    secretDrafts.VISION_API_KEY.mode === "set"
+      ? Boolean(secretDrafts.VISION_API_KEY.value.trim())
+      : secretDrafts.VISION_API_KEY.mode === "clear"
+        ? false
+        : (data.aiStatus.visionConfigured || dsCanTest) &&
+          !originWarnings.vision;
+
+  const effectiveDsBaseDraft = getEffectiveDraftPlainValue(
+    "DEEPSEEK_BASE_URL",
+    data,
+    plainDrafts
+  );
+  const activeCustomPreset = findPresetByBaseUrl(effectiveDsBaseDraft);
+
   const showSaveBar =
     data.editable &&
     activeSection !== "data" &&
@@ -1167,7 +1343,11 @@ export function EnvSettingsView({
           ref={contentScrollRef}
           className={cn(
             "min-h-0 flex-1 overflow-y-auto px-4 py-5 md:block md:px-8",
-            mobileDetailOpen ? "block" : "hidden"
+            mobileDetailOpen
+              ? showSaveBar
+                ? "block"
+                : "block max-md:pb-safe"
+              : "hidden"
           )}
         >
           <div className="max-w-2xl space-y-6">
@@ -1317,6 +1497,7 @@ export function EnvSettingsView({
                   <ConnectionTestCard
                     target="deepseek"
                     configured={dsConfigured}
+                    canTestOverride={dsCanTest}
                     hasUnsavedChanges={dirtyStats.deepseekDirty}
                     testing={testingTarget === "deepseek"}
                     otherTesting={
@@ -1330,32 +1511,68 @@ export function EnvSettingsView({
                 </div>
 
                 {providerPreset === "custom" && (
-                  <div className="grid gap-4 border-t border-line pt-4 md:grid-cols-2">
-                    <EnvTextField
-                      label="服务地址"
-                      envKey="DEEPSEEK_BASE_URL"
-                      state={data.values.DEEPSEEK_BASE_URL}
-                      draftValue={plainDrafts.DEEPSEEK_BASE_URL}
-                      onChange={(next) =>
-                        handleSetPlainDraft("DEEPSEEK_BASE_URL", next)
-                      }
-                      placeholder={DEEPSEEK_DEFAULT_URL}
-                      mono
-                      disabled={readOnly}
-                      hideEnvKey
-                    />
-                    <EnvTextField
-                      label="模型名称"
-                      envKey="DEEPSEEK_CHAT_MODEL"
-                      state={data.values.DEEPSEEK_CHAT_MODEL}
-                      draftValue={plainDrafts.DEEPSEEK_CHAT_MODEL}
-                      onChange={(next) =>
-                        handleSetPlainDraft("DEEPSEEK_CHAT_MODEL", next)
-                      }
-                      mono
-                      disabled={readOnly}
-                      hideEnvKey
-                    />
+                  <div className="space-y-4 border-t border-line pt-4">
+                    <div className="space-y-2">
+                      <div className="text-[11px] text-fg-subtle">快速选择常用服务</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {COMPATIBLE_PROVIDER_PRESETS.map((preset) => {
+                          const selected = activeCustomPreset?.id === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              disabled={readOnly}
+                              onClick={() => {
+                                handleSetPlainDraft(
+                                  "DEEPSEEK_BASE_URL",
+                                  preset.baseUrl
+                                );
+                                handleSetPlainDraft(
+                                  "DEEPSEEK_CHAT_MODEL",
+                                  preset.model
+                                );
+                              }}
+                              className={cn(
+                                "rounded-md border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:opacity-50",
+                                selected
+                                  ? "border-accent/60 bg-accent/10 font-medium text-fg"
+                                  : "border-line bg-surface-2/50 text-fg-muted hover:bg-hover hover:text-fg"
+                              )}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <EnvTextField
+                        label="服务地址"
+                        envKey="DEEPSEEK_BASE_URL"
+                        state={data.values.DEEPSEEK_BASE_URL}
+                        draftValue={plainDrafts.DEEPSEEK_BASE_URL}
+                        onChange={(next) =>
+                          handleSetPlainDraft("DEEPSEEK_BASE_URL", next)
+                        }
+                        placeholder={DEEPSEEK_DEFAULT_URL}
+                        mono
+                        disabled={readOnly}
+                        hideEnvKey
+                      />
+                      <EnvTextField
+                        label="模型名称"
+                        envKey="DEEPSEEK_CHAT_MODEL"
+                        state={data.values.DEEPSEEK_CHAT_MODEL}
+                        draftValue={plainDrafts.DEEPSEEK_CHAT_MODEL}
+                        onChange={(next) =>
+                          handleSetPlainDraft("DEEPSEEK_CHAT_MODEL", next)
+                        }
+                        mono
+                        disabled={readOnly}
+                        hideEnvKey
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -1494,6 +1711,7 @@ export function EnvSettingsView({
                       <ConnectionTestCard
                         target="vision"
                         configured={data.aiStatus.visionConfigured}
+                        canTestOverride={visionCanTest}
                         hasUnsavedChanges={
                           dirtyStats.visionOwnDirty ||
                           visionAffectedByDeepseekDirty
@@ -1525,11 +1743,11 @@ export function EnvSettingsView({
                     <span className="size-1.5 shrink-0 rounded-full bg-success-fg" aria-hidden="true" />
                     <span>
                       使用系统内置网页
-                      {data.browserStatus.webviewVersion ? (
+                      {effectiveDebugMode && data.browserStatus.webviewVersion ? (
                         <span className="ml-1.5 tabular-nums text-fg-subtle">
                           · WebView {data.browserStatus.webviewVersion}
                         </span>
-                      ) : data.browserStatus.browserName ? (
+                      ) : effectiveDebugMode && data.browserStatus.browserName ? (
                         <span className="ml-1.5 tabular-nums text-fg-subtle">
                           · {data.browserStatus.browserName}
                         </span>
@@ -1609,19 +1827,192 @@ export function EnvSettingsView({
               />
             </div>
 
-            {/* Section 3: 数据备份与迁移 */}
-            <div className={activeSection === "data" ? "min-w-0 space-y-4" : "hidden"}>
+            {/* Section 3: 数据与安全 */}
+            <div className={activeSection === "data" ? "min-w-0 space-y-6" : "hidden"}>
               <h2 className="hidden text-sm font-medium text-fg md:block">
-                数据备份与迁移
+                数据与安全
               </h2>
+
+              {/* Privacy & App Lock */}
+              <div className="space-y-2">
+                <div className="text-xs font-medium text-fg-secondary">隐私与锁屏</div>
+                <div className="divide-y divide-line border-y border-line">
+                  <div className="py-4">
+                    <Switch
+                      id="settings-privacy-blur"
+                      checked={privacyBlur}
+                      onChange={(next) => onTogglePrivacyBlur?.(next)}
+                      label="防窥模糊"
+                      description={
+                        isAndroid
+                          ? "遮罩联系人与敏感文字，轻点临时清晰"
+                          : "遮罩联系人与敏感文字，悬停时临时清晰（Alt + P）"
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-3 py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[13px] font-medium text-fg">
+                          应用锁
+                        </div>
+                        <p className="text-xs text-fg-muted">
+                          {lockState?.enabled
+                            ? "已开启 4–6 位数字密码锁"
+                            : "打开或切回前台时要求输入数字密码"}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {lockState?.enabled ? (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              icon={KeyRound}
+                              onClick={() => {
+                                setPinModalMode("change");
+                                setPinModalOpen(true);
+                              }}
+                            >
+                              改密
+                            </Button>
+                            {onLockNow && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={Lock}
+                                onClick={onLockNow}
+                              >
+                                立即锁定
+                              </Button>
+                            )}
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setPinModalMode("disable");
+                                setPinModalOpen(true);
+                              }}
+                            >
+                              关闭
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            icon={Lock}
+                            onClick={() => {
+                              setPinModalMode("enable");
+                              setPinModalOpen(true);
+                            }}
+                          >
+                            开启
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    {lockState?.enabled && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <span className="text-xs text-fg-muted">切后台自动锁定</span>
+                        <SegmentedControl<AutoLockPolicy>
+                          ariaLabel="切后台自动锁定"
+                          size="sm"
+                          value={lockState.autoLockPolicy}
+                          items={AUTO_LOCK_ITEMS}
+                          onChange={(nextPolicy) => {
+                            if (updatingLock) return;
+                            setUpdatingLock(true);
+                            void (async () => {
+                              try {
+                                const res = await apiFetch("/api/settings/lock", {
+                                  method: "PUT",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ autoLockPolicy: nextPolicy }),
+                                });
+                                if (res.ok) {
+                                  const updated = (await res.json()) as PrivacyLockPublicState;
+                                  onLockStateChange?.(updated);
+                                } else {
+                                  showInlineToast("保存失败，稍后再试");
+                                }
+                              } catch {
+                                showInlineToast("保存失败，稍后再试");
+                              } finally {
+                                setUpdatingLock(false);
+                              }
+                            })();
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {isAndroid && (
+                    <div className="py-4">
+                      <Switch
+                        id="settings-android-privacy-screen"
+                        checked={lockState?.privacyScreenEnabled !== false}
+                        disabled={updatingLock}
+                        onChange={(next) => {
+                          if (updatingLock) return;
+                          setUpdatingLock(true);
+                          void (async () => {
+                            try {
+                              const res = await apiFetch("/api/settings/lock", {
+                                method: "PUT",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ privacyScreenEnabled: next }),
+                              });
+                              if (res.ok) {
+                                const updated = (await res.json()) as PrivacyLockPublicState;
+                                onLockStateChange?.(updated);
+                              } else {
+                                showInlineToast("保存失败，稍后再试");
+                              }
+                            } catch {
+                              showInlineToast("保存失败，稍后再试");
+                            } finally {
+                              setUpdatingLock(false);
+                            }
+                          })();
+                        }}
+                        label="防截屏与录屏"
+                        description="在系统切换器与截图中隐藏界面内容"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
               <BackupMigrationSection
                 lastBackupExportAt={effectiveLastBackupExportAt}
                 runtimePlatform={effectivePlatform}
+                canClearApiKeys={data.editable}
                 onBackupChanged={async () => {
                   await fetchAppSettings();
                   await onBackupChanged?.();
                 }}
+                onWorkspaceReset={onWorkspaceReset}
                 onToast={showInlineToast}
+              />
+
+              <PinSetupModal
+                open={pinModalOpen}
+                mode={pinModalMode}
+                onClose={() => setPinModalOpen(false)}
+                onUpdated={(next) => {
+                  onLockStateChange?.(next);
+                  showInlineToast(
+                    pinModalMode === "disable"
+                      ? "已关闭应用锁"
+                      : pinModalMode === "change"
+                        ? "已修改解锁密码"
+                        : "已开启应用锁"
+                  );
+                }}
               />
             </div>
 

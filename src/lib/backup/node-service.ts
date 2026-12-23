@@ -22,11 +22,13 @@ declare global {
   var __newMeetBackupLockActive: boolean | undefined;
 }
 
-export async function runWithBackupLock<T>(fn: () => Promise<T>): Promise<T> {
+export async function withDataMaintenanceLock<T>(
+  fn: () => Promise<T>
+): Promise<T> {
   if (globalThis.__newMeetBackupLockActive) {
     throw new AppHttpError(
       409,
-      "正在执行备份导出或恢复任务，请稍候再试。",
+      "正在执行备份导出、恢复或数据清理任务，请稍候再试。",
       "backup_busy"
     );
   }
@@ -36,6 +38,30 @@ export async function runWithBackupLock<T>(fn: () => Promise<T>): Promise<T> {
   } finally {
     globalThis.__newMeetBackupLockActive = false;
   }
+}
+
+export const runWithBackupLock = withDataMaintenanceLock;
+
+export function clearNodeBackupsDir(): number {
+  const backupsDir = path.join(getDataRootDir(), "backups");
+  if (!fs.existsSync(backupsDir)) return 0;
+  let deleted = 0;
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(backupsDir);
+  } catch {
+    return 0;
+  }
+  for (const name of entries) {
+    if (!/^pre-restore-.*\.db$/.test(name)) continue;
+    try {
+      fs.unlinkSync(path.join(backupsDir, name));
+      deleted += 1;
+    } catch {
+      // Ignore single-file delete error
+    }
+  }
+  return deleted;
 }
 
 export function translateBackupError(err: unknown): never {
@@ -92,9 +118,19 @@ export async function createPreRestoreSqliteBackup(): Promise<string | null> {
   return targetPath;
 }
 
-export async function readBackupBytesFromRequest(
+function decodePasswordHeader(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const decoded = decodeURIComponent(raw);
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return raw.length > 0 ? raw : null;
+  }
+}
+
+export async function readBackupPayloadFromRequest(
   request: Request
-): Promise<Uint8Array> {
+): Promise<{ bytes: Uint8Array; password: string | null }> {
   const contentLengthHeader = request.headers.get("content-length");
   if (contentLengthHeader) {
     const declared = Number(contentLengthHeader);
@@ -114,6 +150,9 @@ export async function readBackupBytesFromRequest(
   const mediaType = contentTypeRaw.split(";")[0]?.trim().toLowerCase() || "";
 
   let bytes: Uint8Array;
+  let password: string | null = decodePasswordHeader(
+    request.headers.get("x-newmeet-backup-password")
+  );
   if (mediaType === "multipart/form-data") {
     let formData: FormData;
     try {
@@ -128,6 +167,10 @@ export async function readBackupBytesFromRequest(
         "请在表单字段 file 中上传 .newmeet 或 .zip 备份文件",
         "invalid_archive"
       );
+    }
+    const formPwd = formData.get("password");
+    if (typeof formPwd === "string" && formPwd.length > 0) {
+      password = formPwd;
     }
     if (file.size > BACKUP_LIMITS.MAX_ARCHIVE_BYTES) {
       throw new AppHttpError(
@@ -158,19 +201,28 @@ export async function readBackupBytesFromRequest(
     );
   }
 
+  return { bytes, password };
+}
+
+export async function readBackupBytesFromRequest(
+  request: Request
+): Promise<Uint8Array> {
+  const { bytes } = await readBackupPayloadFromRequest(request);
   return bytes;
 }
 
 export async function exportBackupFromNode(
-  includeMediaAssets: boolean
+  includeMediaAssets: boolean,
+  password?: string
 ): Promise<BuildBackupArchiveResult> {
-  return runWithBackupLock(async () => {
+  return withDataMaintenanceLock(async () => {
     try {
       const result = await buildBackupArchive({
         db: getDefaultDbAdapter(),
         mediaStore: getDefaultMediaStoreAdapter(),
         sourcePlatform: getRuntimePlatform(),
         includeMediaAssets,
+        password: password || undefined,
       });
       // Persist last successful export time for the Settings UI
       await updateUiPreferences({
@@ -184,11 +236,13 @@ export async function exportBackupFromNode(
 }
 
 export async function inspectBackupFromNode(
-  archiveBytes: Uint8Array
+  archiveBytes: Uint8Array,
+  password?: string | null
 ): Promise<BackupInspectResult> {
   try {
     return await inspectBackupArchive(archiveBytes, {
       db: getDefaultDbAdapter(),
+      password,
     });
   } catch (err) {
     translateBackupError(err);
@@ -196,13 +250,15 @@ export async function inspectBackupFromNode(
 }
 
 export async function importBackupFromNode(
-  archiveBytes: Uint8Array
+  archiveBytes: Uint8Array,
+  password?: string | null
 ): Promise<BackupImportResult> {
-  return runWithBackupLock(async () => {
+  return withDataMaintenanceLock(async () => {
     try {
       return await importBackupArchive(archiveBytes, {
         db: getDefaultDbAdapter(),
         mediaStore: getDefaultMediaStoreAdapter(),
+        password,
         createPreRestoreBackup: createPreRestoreSqliteBackup,
       });
     } catch (err) {

@@ -31,6 +31,7 @@ import {
   type BackupTableName,
   type DetectedRasterInfo,
 } from "./schema";
+import { decryptBackupBytes, isEncryptedBackupBytes } from "./crypto";
 import { extractAndValidateBackupZip } from "./zip";
 
 export interface VerifiedBackupPackage {
@@ -38,13 +39,19 @@ export interface VerifiedBackupPackage {
   dump: BackupDatabaseDump;
   mediaFiles: Map<string, { bytes: Uint8Array; detected: DetectedRasterInfo }>;
   warnings: string[];
+  encrypted: boolean;
 }
 
 export async function verifyBackupPackage(
-  archiveBytes: Uint8Array
+  archiveBytes: Uint8Array,
+  password?: string | null
 ): Promise<VerifiedBackupPackage> {
+  const encrypted = isEncryptedBackupBytes(archiveBytes);
+  const zipBytes = encrypted
+    ? await decryptBackupBytes(archiveBytes, password)
+    : archiveBytes;
   const { manifestBytes, databaseBytes, mediaFiles } =
-    extractAndValidateBackupZip(archiveBytes);
+    extractAndValidateBackupZip(zipBytes);
 
   // 1. Parse & validate manifest.json
   let rawManifest: unknown;
@@ -253,6 +260,7 @@ export async function verifyBackupPackage(
     dump,
     mediaFiles: verifiedMedia,
     warnings,
+    encrypted,
   };
 }
 
@@ -282,15 +290,16 @@ export async function readExistingTableCounts(
 
 export async function inspectBackupArchive(
   archiveBytes: Uint8Array,
-  options?: { db?: DbAdapter }
+  options?: { db?: DbAdapter; password?: string | null }
 ): Promise<BackupInspectResult> {
-  const verified = await verifyBackupPackage(archiveBytes);
+  const verified = await verifyBackupPackage(archiveBytes, options?.password);
   const existingCounts = options?.db
     ? await readExistingTableCounts(options.db)
     : undefined;
 
   return {
     valid: true,
+    encrypted: verified.encrypted,
     manifest: verified.manifest,
     ...(verified.warnings.length > 0 ? { warnings: verified.warnings } : {}),
     ...(existingCounts ? { existingCounts } : {}),
@@ -300,6 +309,7 @@ export async function inspectBackupArchive(
 export interface ImportBackupArchiveOptions {
   db: DbAdapter;
   mediaStore: MediaStoreAdapter;
+  password?: string | null;
   createPreRestoreBackup?: () => Promise<string | null>;
   now?: Date;
 }
@@ -341,7 +351,7 @@ export async function importBackupArchive(
   const importedAt = (options.now ?? new Date()).toISOString();
 
   // 1. Full pre-restore verification before touching disk or DB
-  const verified = await verifyBackupPackage(archiveBytes);
+  const verified = await verifyBackupPackage(archiveBytes, options.password);
 
   // 2. Optional safety snapshot (e.g. SQLite VACUUM INTO on Node)
   let safetyBackupPath: string | undefined;

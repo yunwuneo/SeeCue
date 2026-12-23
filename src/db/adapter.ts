@@ -35,6 +35,7 @@ export interface MediaStoreAdapter {
   readAsDataUrl(filePath: string, mimeType: string): Promise<string>;
   readBuffer(filePath: string): Promise<Uint8Array>;
   deleteFile(filePath: string): Promise<void>;
+  clearAllFiles(): Promise<{ deletedFiles: number }>;
   getUploadDirLabel(): string;
 }
 

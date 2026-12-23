@@ -29,6 +29,11 @@ sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"
 url = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+hmac = "0.12"
+tokio = { version = "1", features = ["sync", "macros"] }
 tauri-plugin-social-collector = { path = "plugins/social-collector" }
 
 [target.'cfg(windows)'.dependencies]

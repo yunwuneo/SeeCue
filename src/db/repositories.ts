@@ -13,6 +13,20 @@ import {
   parseSandboxInputContext,
 } from "@/lib/simulation-utils";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
+import { BACKUP_TABLES_REVERSE_ORDER } from "@/lib/backup/schema";
+import {
+  DEFAULT_PRIVACY_LOCK_STORED,
+  PIN_PBKDF2_ITERATIONS,
+  PRIVACY_LOCK_SETTING_KEY,
+  computeLockoutUntilMs,
+  hashPin,
+  isValidPinFormat,
+  toPublicPrivacyLockState,
+  verifyPinHash,
+  type AutoLockPolicy,
+  type PrivacyLockPublicState,
+  type PrivacyLockStoredConfig,
+} from "@/lib/privacy-lock";
 import type {
   AiRuntimeStatus,
   AppSettingsSnapshot,
@@ -130,14 +144,24 @@ export function normalizeSelfLifeProfile(raw: unknown): SelfLifeProfile {
     rawSource && typeof rawSource.lastMergedAt === "number" && Number.isFinite(rawSource.lastMergedAt)
       ? rawSource.lastMergedAt
       : undefined;
+  const templateConfirmedAt =
+    rawSource &&
+    typeof rawSource.templateConfirmedAt === "number" &&
+    Number.isFinite(rawSource.templateConfirmedAt) &&
+    rawSource.templateConfirmedAt > 0
+      ? rawSource.templateConfirmedAt
+      : undefined;
   const mergedSnapshotIds = rawSource
     ? normalizeStringList(rawSource.mergedSnapshotIds, 50, 80)
     : [];
 
   const sourceSummary =
-    lastMergedAt !== undefined || mergedSnapshotIds.length > 0
+    lastMergedAt !== undefined ||
+    templateConfirmedAt !== undefined ||
+    mergedSnapshotIds.length > 0
       ? {
           ...(lastMergedAt !== undefined ? { lastMergedAt } : {}),
+          ...(templateConfirmedAt !== undefined ? { templateConfirmedAt } : {}),
           ...(mergedSnapshotIds.length > 0 ? { mergedSnapshotIds } : {}),
         }
       : undefined;
@@ -468,6 +492,270 @@ export async function getAppSettingsSnapshot(
   };
 }
 
+// ==========================================
+// 1c. Privacy Lock Settings (NEVER in backup allowlist)
+// ==========================================
+
+const AUTO_LOCK_POLICIES = new Set<AutoLockPolicy>([
+  "immediate",
+  "60s",
+  "300s",
+  "never",
+]);
+
+export async function getPrivacyLockStoredConfig(): Promise<PrivacyLockStoredConfig> {
+  const db = getDbAdapter();
+  const row = await db.get<{ value_json: string; updated_at: number }>(
+    "SELECT value_json, updated_at FROM app_settings WHERE key = ?",
+    [PRIVACY_LOCK_SETTING_KEY]
+  );
+  if (!row) return { ...DEFAULT_PRIVACY_LOCK_STORED };
+  try {
+    const parsed = JSON.parse(String(row.value_json)) as Partial<PrivacyLockStoredConfig>;
+    const policy =
+      parsed.autoLockPolicy && AUTO_LOCK_POLICIES.has(parsed.autoLockPolicy)
+        ? parsed.autoLockPolicy
+        : DEFAULT_PRIVACY_LOCK_STORED.autoLockPolicy;
+    return {
+      enabled: Boolean(parsed.enabled),
+      salt: typeof parsed.salt === "string" && parsed.salt ? parsed.salt : null,
+      pinHash:
+        typeof parsed.pinHash === "string" && parsed.pinHash
+          ? parsed.pinHash
+          : null,
+      iterations:
+        typeof parsed.iterations === "number" &&
+        Number.isFinite(parsed.iterations) &&
+        parsed.iterations >= 50_000
+          ? Math.trunc(parsed.iterations)
+          : PIN_PBKDF2_ITERATIONS,
+      autoLockPolicy: policy,
+      privacyScreenEnabled:
+        typeof parsed.privacyScreenEnabled === "boolean"
+          ? parsed.privacyScreenEnabled
+          : true,
+      failedAttempts:
+        typeof parsed.failedAttempts === "number" &&
+        Number.isFinite(parsed.failedAttempts)
+          ? Math.max(0, Math.trunc(parsed.failedAttempts))
+          : 0,
+      lockoutUntil:
+        typeof parsed.lockoutUntil === "number" &&
+        Number.isFinite(parsed.lockoutUntil)
+          ? Math.max(0, Math.trunc(parsed.lockoutUntil))
+          : 0,
+      updatedAt: Number(row.updated_at || parsed.updatedAt || 0),
+    };
+  } catch {
+    return { ...DEFAULT_PRIVACY_LOCK_STORED };
+  }
+}
+
+async function savePrivacyLockStoredConfig(
+  cfg: PrivacyLockStoredConfig
+): Promise<PrivacyLockStoredConfig> {
+  const db = getDbAdapter();
+  const now = Date.now();
+  const next: PrivacyLockStoredConfig = { ...cfg, updatedAt: now };
+  await db.run(
+    `INSERT INTO app_settings (key, value_json, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       value_json = excluded.value_json,
+       updated_at = excluded.updated_at`,
+    [PRIVACY_LOCK_SETTING_KEY, JSON.stringify(next), now]
+  );
+  return next;
+}
+
+export async function getPrivacyLockPublicState(): Promise<PrivacyLockPublicState> {
+  const cfg = await getPrivacyLockStoredConfig();
+  return toPublicPrivacyLockState(cfg);
+}
+
+export const UpdatePrivacyLockSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    newPin: z.string().optional(),
+    currentPin: z.string().optional(),
+    autoLockPolicy: z.enum(["immediate", "60s", "300s", "never"]).optional(),
+    privacyScreenEnabled: z.boolean().optional(),
+  })
+  .strict();
+
+export async function updatePrivacyLockConfig(
+  input: z.infer<typeof UpdatePrivacyLockSchema>
+): Promise<
+  | { ok: true; state: PrivacyLockPublicState }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      error: string;
+      lockoutUntil?: number;
+      failedAttempts?: number;
+    }
+> {
+  const current = await getPrivacyLockStoredConfig();
+  const now = Date.now();
+  const hasExistingPin = Boolean(current.enabled && current.pinHash && current.salt);
+
+  const requiresCurrentPin =
+    hasExistingPin &&
+    (input.enabled === false || typeof input.newPin === "string");
+
+  if (requiresCurrentPin) {
+    if (current.lockoutUntil > now) {
+      return {
+        ok: false,
+        status: 429,
+        code: "pin_locked_out",
+        error: "输错次数过多，请稍后再试",
+        lockoutUntil: current.lockoutUntil,
+        failedAttempts: current.failedAttempts,
+      };
+    }
+    const candidate = input.currentPin ?? "";
+    const matched = await verifyPinHash(
+      candidate,
+      current.salt!,
+      current.pinHash!,
+      current.iterations
+    );
+    if (!matched) {
+      const nextAttempts = current.failedAttempts + 1;
+      const nextLockout = computeLockoutUntilMs(nextAttempts, now);
+      await savePrivacyLockStoredConfig({
+        ...current,
+        failedAttempts: nextAttempts,
+        lockoutUntil: nextLockout,
+      });
+      return {
+        ok: false,
+        status: nextLockout > now ? 429 : 401,
+        code: nextLockout > now ? "pin_locked_out" : "invalid_pin",
+        error:
+          nextLockout > now
+            ? "输错次数过多，请稍后再试"
+            : "当前解锁密码不正确",
+        lockoutUntil: nextLockout,
+        failedAttempts: nextAttempts,
+      };
+    }
+  }
+
+  let next: PrivacyLockStoredConfig = { ...current };
+
+  if (typeof input.newPin === "string") {
+    if (!isValidPinFormat(input.newPin)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_pin_format",
+        error: "解锁密码需为 4–6 位纯数字",
+      };
+    }
+    const hashed = await hashPin(input.newPin);
+    next.salt = hashed.salt;
+    next.pinHash = hashed.pinHash;
+    next.iterations = hashed.iterations;
+    next.failedAttempts = 0;
+    next.lockoutUntil = 0;
+    if (input.enabled === undefined) {
+      next.enabled = true;
+    }
+  }
+
+  if (input.enabled !== undefined) {
+    if (input.enabled && (!next.salt || !next.pinHash)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "pin_required",
+        error: "请先设置 4–6 位数字解锁密码",
+      };
+    }
+    next.enabled = input.enabled;
+    if (!input.enabled) {
+      next.salt = null;
+      next.pinHash = null;
+      next.failedAttempts = 0;
+      next.lockoutUntil = 0;
+    }
+  }
+
+  if (input.autoLockPolicy !== undefined) {
+    next.autoLockPolicy = input.autoLockPolicy;
+  }
+  if (input.privacyScreenEnabled !== undefined) {
+    next.privacyScreenEnabled = input.privacyScreenEnabled;
+  }
+  if (requiresCurrentPin) {
+    next.failedAttempts = 0;
+    next.lockoutUntil = 0;
+  }
+
+  const saved = await savePrivacyLockStoredConfig(next);
+  return { ok: true, state: toPublicPrivacyLockState(saved) };
+}
+
+export async function verifyPrivacyLockPin(pin: string): Promise<{
+  ok: boolean;
+  status: number;
+  code?: string;
+  error?: string;
+  failedAttempts: number;
+  lockoutUntil: number;
+}> {
+  const current = await getPrivacyLockStoredConfig();
+  const now = Date.now();
+  if (!current.enabled || !current.salt || !current.pinHash) {
+    return { ok: true, status: 200, failedAttempts: 0, lockoutUntil: 0 };
+  }
+  if (current.lockoutUntil > now) {
+    return {
+      ok: false,
+      status: 429,
+      code: "pin_locked_out",
+      error: "输错次数过多，请稍后再试",
+      failedAttempts: current.failedAttempts,
+      lockoutUntil: current.lockoutUntil,
+    };
+  }
+  const matched = await verifyPinHash(
+    pin,
+    current.salt,
+    current.pinHash,
+    current.iterations
+  );
+  if (matched) {
+    if (current.failedAttempts > 0 || current.lockoutUntil > 0) {
+      await savePrivacyLockStoredConfig({
+        ...current,
+        failedAttempts: 0,
+        lockoutUntil: 0,
+      });
+    }
+    return { ok: true, status: 200, failedAttempts: 0, lockoutUntil: 0 };
+  }
+
+  const nextAttempts = current.failedAttempts + 1;
+  const nextLockout = computeLockoutUntilMs(nextAttempts, now);
+  await savePrivacyLockStoredConfig({
+    ...current,
+    failedAttempts: nextAttempts,
+    lockoutUntil: nextLockout,
+  });
+  return {
+    ok: false,
+    status: nextLockout > now ? 429 : 401,
+    code: nextLockout > now ? "pin_locked_out" : "invalid_pin",
+    error: nextLockout > now ? "输错次数过多，请稍后再试" : "密码不正确",
+    failedAttempts: nextAttempts,
+    lockoutUntil: nextLockout,
+  };
+}
+
 export async function listStyleSamples(
   profileId = "default"
 ): Promise<StyleSampleRecord[]> {
@@ -632,9 +920,274 @@ export async function updateContact(
   return getContactById(id);
 }
 
-export async function deleteContact(id: string): Promise<void> {
+function normalizeBasenameKey(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  return (idx >= 0 ? normalized.slice(idx + 1) : normalized).toLowerCase();
+}
+
+function collectAssetIdsFromSectionsJson(raw: unknown, out: Set<string>): void {
+  if (typeof raw !== "string" || !raw.trim()) return;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    for (const secKey of ALL_SOCIAL_SECTION_KEYS) {
+      const sec = parsed[secKey] as { items?: unknown[] } | undefined;
+      if (!sec || !Array.isArray(sec.items)) continue;
+      for (const item of sec.items) {
+        if (!item || typeof item !== "object") continue;
+        const media = (item as { media?: unknown }).media as
+          | {
+              capturedAssetIds?: unknown[];
+              capturedMedia?: Array<{ assetId?: unknown }>;
+            }
+          | undefined;
+        if (!media) continue;
+        if (Array.isArray(media.capturedAssetIds)) {
+          for (const aid of media.capturedAssetIds) {
+            if (typeof aid === "string" && aid.trim()) out.add(aid.trim());
+          }
+        }
+        if (Array.isArray(media.capturedMedia)) {
+          for (const ref of media.capturedMedia) {
+            if (ref && typeof ref.assetId === "string" && ref.assetId.trim()) {
+              out.add(ref.assetId.trim());
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed sections_json
+  }
+}
+
+export async function deleteContact(id: string): Promise<{
+  deleted: boolean;
+  deletedMediaFiles: number;
+  failedMediaFiles: number;
+}> {
   const db = getDbAdapter();
-  await db.run("DELETE FROM contacts WHERE id = ?", [id]);
+
+  const txResult = await db.transaction(async (tx) => {
+    const contactRow = await tx.get<{ id: string; avatar_asset_id: string | null }>(
+      "SELECT id, avatar_asset_id FROM contacts WHERE id = ?",
+      [id]
+    );
+    if (!contactRow) {
+      return { deleted: false, orphanFilePaths: [] as string[] };
+    }
+
+    // 1. Primary owned media_assets
+    const primaryAssets = await tx.all<{ id: string; file_path: string }>(
+      "SELECT id, file_path FROM media_assets WHERE contact_id = ?",
+      [id]
+    );
+
+    const candidateFilePaths = new Map<string, string>();
+    for (const row of primaryAssets) {
+      if (row.file_path) {
+        candidateFilePaths.set(normalizeBasenameKey(row.file_path), row.file_path);
+      }
+    }
+
+    // 2. Supplemental referenced asset IDs
+    const supplementalIds = new Set<string>();
+    if (contactRow.avatar_asset_id && contactRow.avatar_asset_id.trim()) {
+      supplementalIds.add(contactRow.avatar_asset_id.trim());
+    }
+
+    const contactSnapshots = await tx.all<{
+      screenshot_asset_id: string | null;
+      sections_json: string | null;
+    }>(
+      "SELECT screenshot_asset_id, sections_json FROM social_snapshots WHERE owner_type = 'contact' AND contact_id = ?",
+      [id]
+    );
+    for (const snap of contactSnapshots) {
+      if (snap.screenshot_asset_id && snap.screenshot_asset_id.trim()) {
+        supplementalIds.add(snap.screenshot_asset_id.trim());
+      }
+      collectAssetIdsFromSectionsJson(snap.sections_json, supplementalIds);
+    }
+
+    const traits = await tx.all<{ evidence_ref: string | null }>(
+      "SELECT evidence_ref FROM contact_traits WHERE contact_id = ?",
+      [id]
+    );
+    for (const tr of traits) {
+      if (!tr.evidence_ref) continue;
+      try {
+        const ref = JSON.parse(tr.evidence_ref) as { assetIds?: unknown[] };
+        if (Array.isArray(ref?.assetIds)) {
+          for (const aid of ref.assetIds) {
+            if (typeof aid === "string" && aid.trim()) {
+              supplementalIds.add(aid.trim());
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed evidence_ref
+      }
+    }
+
+    // Remove assets referenced by self social_snapshots
+    const selfProtectedIds = new Set<string>();
+    const selfSnapshots = await tx.all<{
+      screenshot_asset_id: string | null;
+      sections_json: string | null;
+    }>(
+      "SELECT screenshot_asset_id, sections_json FROM social_snapshots WHERE owner_type = 'self'"
+    );
+    for (const snap of selfSnapshots) {
+      if (snap.screenshot_asset_id && snap.screenshot_asset_id.trim()) {
+        selfProtectedIds.add(snap.screenshot_asset_id.trim());
+      }
+      collectAssetIdsFromSectionsJson(snap.sections_json, selfProtectedIds);
+    }
+
+    // Also protect assets still referenced by other contacts
+    const otherContactProtectedIds = new Set<string>();
+    const otherSnapshots = await tx.all<{
+      screenshot_asset_id: string | null;
+      sections_json: string | null;
+    }>(
+      "SELECT screenshot_asset_id, sections_json FROM social_snapshots WHERE owner_type = 'contact' AND contact_id != ?",
+      [id]
+    );
+    for (const snap of otherSnapshots) {
+      if (snap.screenshot_asset_id && snap.screenshot_asset_id.trim()) {
+        otherContactProtectedIds.add(snap.screenshot_asset_id.trim());
+      }
+      collectAssetIdsFromSectionsJson(snap.sections_json, otherContactProtectedIds);
+    }
+    const otherTraits = await tx.all<{ evidence_ref: string | null }>(
+      "SELECT evidence_ref FROM contact_traits WHERE contact_id != ?",
+      [id]
+    );
+    for (const tr of otherTraits) {
+      if (!tr.evidence_ref) continue;
+      try {
+        const ref = JSON.parse(tr.evidence_ref) as { assetIds?: unknown[] };
+        if (Array.isArray(ref?.assetIds)) {
+          for (const aid of ref.assetIds) {
+            if (typeof aid === "string" && aid.trim()) {
+              otherContactProtectedIds.add(aid.trim());
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed evidence_ref
+      }
+    }
+
+    const primaryIdSet = new Set(primaryAssets.map((r) => r.id));
+    const deletableSupplementalIds = Array.from(supplementalIds).filter(
+      (aid) =>
+        !primaryIdSet.has(aid) &&
+        !selfProtectedIds.has(aid) &&
+        !otherContactProtectedIds.has(aid)
+    );
+
+    if (deletableSupplementalIds.length > 0) {
+      const placeholders = deletableSupplementalIds.map(() => "?").join(", ");
+      const unownedRows = await tx.all<{ id: string; file_path: string }>(
+        `SELECT id, file_path FROM media_assets WHERE contact_id IS NULL AND id IN (${placeholders})`,
+        deletableSupplementalIds
+      );
+      if (unownedRows.length > 0) {
+        const delIds = unownedRows.map((r) => r.id);
+        for (const r of unownedRows) {
+          if (r.file_path) {
+            candidateFilePaths.set(normalizeBasenameKey(r.file_path), r.file_path);
+          }
+        }
+        const delPlaceholders = delIds.map(() => "?").join(", ");
+        await tx.run(
+          `DELETE FROM media_assets WHERE id IN (${delPlaceholders})`,
+          delIds
+        );
+      }
+    }
+
+    // 3. Delete contact (cascades contact-owned rows including media_assets)
+    await tx.run("DELETE FROM contacts WHERE id = ?", [id]);
+
+    // 4. Determine orphan files by comparing normalized basename against remaining rows
+    const orphanFilePaths: string[] = [];
+    if (candidateFilePaths.size > 0) {
+      const remainingRows = await tx.all<{ file_path: string }>(
+        "SELECT DISTINCT file_path FROM media_assets"
+      );
+      const remainingBasenames = new Set<string>();
+      for (const r of remainingRows) {
+        if (r.file_path) {
+          remainingBasenames.add(normalizeBasenameKey(r.file_path));
+        }
+      }
+      for (const [baseKey, origPath] of candidateFilePaths.entries()) {
+        if (!remainingBasenames.has(baseKey)) {
+          orphanFilePaths.push(origPath);
+        }
+      }
+    }
+
+    return { deleted: true, orphanFilePaths };
+  });
+
+  if (!txResult.deleted) {
+    return { deleted: false, deletedMediaFiles: 0, failedMediaFiles: 0 };
+  }
+
+  let deletedMediaFiles = 0;
+  let failedMediaFiles = 0;
+  const mediaStore = getDefaultMediaStoreAdapter();
+  for (const fp of txResult.orphanFilePaths) {
+    try {
+      await mediaStore.deleteFile(fp);
+      deletedMediaFiles += 1;
+    } catch (err) {
+      failedMediaFiles += 1;
+      console.warn("[deleteContact] Failed to delete orphan media file:", fp, err);
+    }
+  }
+
+  return { deleted: true, deletedMediaFiles, failedMediaFiles };
+}
+
+export async function resetWorkspaceDatabase(): Promise<void> {
+  const db = getDbAdapter();
+  await db.transaction(async (tx) => {
+    await tx.exec("PRAGMA defer_foreign_keys = ON;");
+    for (const table of BACKUP_TABLES_REVERSE_ORDER) {
+      await tx.run(`DELETE FROM ${table}`);
+      if (table === "memory_facts") {
+        await tx.exec("DELETE FROM memory_facts_fts;");
+      }
+    }
+    await tx.run(
+      `INSERT INTO self_profiles (id, name, surface_style, core_persona, anti_patterns, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        DEFAULT_SELF_PROFILE_SEED.id,
+        DEFAULT_SELF_PROFILE_SEED.name,
+        JSON.stringify(DEFAULT_SELF_PROFILE_SEED.surfaceStyle),
+        JSON.stringify(DEFAULT_SELF_PROFILE_SEED.corePersona),
+        JSON.stringify(DEFAULT_SELF_PROFILE_SEED.antiPatterns),
+        Date.now(),
+      ]
+    );
+  });
+
+  try {
+    await db.exec("VACUUM;");
+  } catch (err) {
+    console.warn("[resetWorkspaceDatabase] VACUUM failed:", err);
+  }
+  try {
+    await db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+  } catch (err) {
+    console.warn("[resetWorkspaceDatabase] wal_checkpoint failed:", err);
+  }
 }
 
 export async function listContactTraits(
@@ -1217,6 +1770,32 @@ export async function updateSessionExtraction(
   );
 }
 
+export async function getChatSessionById(
+  id: string
+): Promise<ChatSessionRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    `SELECT s.*,
+       (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id) AS message_count
+     FROM chat_sessions s
+     WHERE s.id = ?`,
+    [id]
+  );
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    contactId: String(row.contact_id),
+    source: String(row.source) as ChatSessionRecord["source"],
+    title: row.title ? String(row.title) : null,
+    summary: row.summary ? String(row.summary) : null,
+    moodArc: row.mood_arc ? String(row.mood_arc) : null,
+    occurredAt: row.occurred_at ? Number(row.occurred_at) : null,
+    extractionStatus: String(row.extraction_status) as ChatSessionRecord["extractionStatus"],
+    createdAt: Number(row.created_at),
+    messageCount: Number(row.message_count ?? 0),
+  };
+}
+
 export async function listChatSessions(
   contactId: string
 ): Promise<ChatSessionRecord[]> {
@@ -1680,20 +2259,8 @@ export async function createSimulation(input: {
   };
 }
 
-export async function listSimulations(
-  contactId: string,
-  limit = 15
-): Promise<SimulationRecord[]> {
-  const db = getDbAdapter();
-  const rows = await db.all<Record<string, unknown>>(
-    `SELECT * FROM simulations
-     WHERE contact_id = ?
-     ORDER BY created_at DESC
-     LIMIT ?`,
-    [contactId, limit]
-  );
-
-  return rows.map((row) => ({
+function mapSimulation(row: Record<string, unknown>): SimulationRecord {
+  return {
     id: String(row.id),
     contactId: String(row.contact_id),
     mode: String(row.mode) as SimulationMode,
@@ -1711,7 +2278,69 @@ export async function listSimulations(
       : null,
     feedbackNote: row.feedback_note ? String(row.feedback_note) : null,
     createdAt: Number(row.created_at),
-  }));
+  };
+}
+
+export async function getSimulationById(
+  id: string
+): Promise<SimulationRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM simulations WHERE id = ?",
+    [id]
+  );
+  return row ? mapSimulation(row) : null;
+}
+
+export async function listSimulations(
+  contactId: string,
+  limit = 15
+): Promise<SimulationRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM simulations
+     WHERE contact_id = ?
+     ORDER BY created_at DESC
+     LIMIT ?`,
+    [contactId, limit]
+  );
+
+  return rows.map(mapSimulation);
+}
+
+export async function markSimulationArchived(
+  simulationId: string,
+  sessionId: string
+): Promise<SimulationRecord | null> {
+  const db = getDbAdapter();
+  const archivedAt = Date.now();
+  return db.transaction(async (tx) => {
+    const row = await tx.get<Record<string, unknown>>(
+      "SELECT * FROM simulations WHERE id = ?",
+      [simulationId]
+    );
+    if (!row) return null;
+    const outputJson = JSON.parse(String(row.output_json)) as SimulationOutput;
+    const prevSourceMeta = outputJson.sourceMeta;
+    const nextOutput: SimulationOutput = {
+      ...outputJson,
+      sourceMeta: {
+        source: prevSourceMeta?.source ?? "text_paste",
+        ...(prevSourceMeta?.inferredTitle ? { inferredTitle: prevSourceMeta.inferredTitle } : {}),
+        ...(prevSourceMeta?.messages ? { messages: prevSourceMeta.messages } : {}),
+        archivedSessionId: sessionId,
+        archivedAt,
+      },
+    };
+    await tx.run("UPDATE simulations SET output_json = ? WHERE id = ?", [
+      JSON.stringify(nextOutput),
+      simulationId,
+    ]);
+    return {
+      ...mapSimulation(row),
+      outputJson: nextOutput,
+    };
+  });
 }
 
 export async function updateSimulationFeedback(
@@ -2687,6 +3316,7 @@ export async function getWorkspaceOverview(
     selfStyleSampleCount > 0 ||
       selfSocialSnapshotCount > 0 ||
       hasSelfLifeProfileContent(selfLifeProfile) ||
+      Boolean(selfLifeProfile.sourceSummary?.templateConfirmedAt) ||
       (selfRow && isSelfProfileSeedDeviated(selfRow))
   );
 

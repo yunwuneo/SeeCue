@@ -10,6 +10,9 @@ const COMMANDS: &[&str] = &[
     "stop_session",
     "clear_session",
     "save_backup_file",
+    "save_backup_from_path",
+    "pick_backup_file",
+    "set_privacy_screen",
 ];
 
 fn main() {

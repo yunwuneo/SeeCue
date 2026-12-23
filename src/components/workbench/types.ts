@@ -3,6 +3,7 @@ import type {
   SimulationFeedback,
   SimulationMode,
   SimulationRecord,
+  SimulationRefinementPreset,
 } from "@/types/domain";
 
 export type WorkbenchScene = "live" | "review";
@@ -10,10 +11,17 @@ export type LivePath = "reply" | "draft";
 export type MobilePane = "input" | "result";
 export type HistoryFilter = "all" | SimulationMode;
 
+export interface ParsedImageContext {
+  text: string;
+  imageCount: number;
+  expanded: boolean;
+}
+
 export interface CoachDraft {
   context: string;
   goal: string;
   images: string[];
+  parsedImageContext?: ParsedImageContext | null;
 }
 
 export interface SandboxDraft {
@@ -21,6 +29,7 @@ export interface SandboxDraft {
   background: string;
   worry: string;
   images: string[];
+  parsedImageContext?: ParsedImageContext | null;
   originSimId?: string;
   originLabel?: string;
 }
@@ -29,12 +38,39 @@ export interface PostmortemDraft {
   context: string;
   focus: string;
   images: string[];
+  parsedImageContext?: ParsedImageContext | null;
+  archiveToMemory: boolean;
 }
 
 export interface OriginMeta {
   originSimId: string;
   originLabel?: string;
 }
+
+export const REFINEMENT_CHIPS: Array<{
+  preset: SimulationRefinementPreset;
+  label: string;
+}> = [
+  { preset: "shorter", label: "更简短" },
+  { preset: "relaxed", label: "更松弛" },
+  { preset: "less_polite", label: "别太客气" },
+  { preset: "different_angle", label: "换个方向" },
+];
+
+export type ArchiveMemoryState =
+  | { status: "idle" }
+  | { status: "archiving" }
+  | {
+      status: "archived";
+      sessionId: string;
+      alreadyArchived?: boolean;
+      messagesCount?: number;
+      factsCount?: number;
+      lessonsCount?: number;
+      proposalsCount?: number;
+      extractionError?: string | null;
+    }
+  | { status: "error"; message: string };
 
 export const MODE_LABEL: Record<SimulationMode, string> = {
   coach: "想怎么回",

@@ -143,6 +143,35 @@ export class NodeMediaAdapter implements MediaStoreAdapter {
     }
   }
 
+  async clearAllFiles(): Promise<{ deletedFiles: number }> {
+    const uploadDir = getUploadDir();
+    let deletedFiles = 0;
+    const clearDir = (dir: string) => {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const fullPath = path.join(dir, entry.name);
+        try {
+          if (entry.isDirectory()) {
+            clearDir(fullPath);
+            fs.rmdirSync(fullPath);
+          } else {
+            fs.unlinkSync(fullPath);
+            deletedFiles += 1;
+          }
+        } catch {
+          // Ignore single-file unlink errors (e.g. ENOENT / busy)
+        }
+      }
+    };
+    clearDir(uploadDir);
+    return { deletedFiles };
+  }
+
   getUploadDirLabel(): string {
     return getUploadDir();
   }

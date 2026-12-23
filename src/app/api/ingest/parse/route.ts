@@ -27,6 +27,7 @@ export async function POST(request: Request) {
       contactNickname: contact.nickname,
       rawText: parsed.rawText,
       imageDataUrls: parsed.imageDataUrls,
+      signal: request.signal,
     });
 
     if (parsed.imageDataUrls?.length) {

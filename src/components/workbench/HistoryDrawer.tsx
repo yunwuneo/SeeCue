@@ -78,7 +78,7 @@ export function HistoryDrawer({
                   <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-secondary">
                     {HISTORY_MODE_LABEL[sim.mode]}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-[13px]">
+                  <span className="nm-sensitive min-w-0 flex-1 truncate text-[13px]">
                     {getSimulationSummary(sim)}
                   </span>
                   <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-fg-subtle">

@@ -80,6 +80,10 @@ enum DbCommand {
         asset_id: String,
         reply: mpsc::Sender<Result<Option<String>, String>>,
     },
+    WithConnection {
+        op: Box<dyn FnOnce(&Connection) -> Result<JsonValue, String> + Send>,
+        reply: mpsc::Sender<Result<JsonValue, String>>,
+    },
 }
 
 pub struct SqliteActor {
@@ -238,6 +242,14 @@ impl SqliteActor {
                                 });
                             let _ = reply.send(res);
                         }
+                        DbCommand::WithConnection { op, reply } => {
+                            let res = if active_tx.is_some() {
+                                Err("BACKUP_ERROR:409:busy:数据库正在执行其他事务，请稍后重试".to_string())
+                            } else {
+                                op(&conn)
+                            };
+                            let _ = reply.send(res);
+                        }
                     }
                 }
             })
@@ -260,6 +272,16 @@ impl SqliteActor {
             .map_err(|_| "SQLite actor thread stopped".to_string())?;
         rx.recv()
             .map_err(|_| "SQLite actor reply dropped".to_string())?
+    }
+
+    pub fn with_connection<F>(&self, f: F) -> Result<JsonValue, String>
+    where
+        F: FnOnce(&Connection) -> Result<JsonValue, String> + Send + 'static,
+    {
+        self.call(|reply| DbCommand::WithConnection {
+            op: Box::new(f),
+            reply,
+        })
     }
 
     fn call<T>(
@@ -518,6 +540,21 @@ fn run_batch(
         })?;
         Ok(())
     }
+}
+
+pub fn create_pre_restore_backup_for_conn(
+    conn: &Connection,
+    backups_dir: &PathBuf,
+) -> Result<Option<String>, String> {
+    create_pre_restore_backup(conn, backups_dir)
+}
+
+pub fn json_to_sql_value_pub(val: &JsonValue) -> Result<SqlValue, String> {
+    json_to_sql_value(val)
+}
+
+pub fn sql_value_ref_to_json_pub(val: ValueRef<'_>) -> JsonValue {
+    sql_value_ref_to_json(val)
 }
 
 fn create_pre_restore_backup(

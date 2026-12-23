@@ -280,7 +280,7 @@ function PrivacyBoundaryDiagram() {
       viewBox="0 0 640 250"
       className="block h-auto w-full"
       role="img"
-      aria-label="本地数据与联网隐私边界图：左侧你的设备本地默认离线保存 AI 钥匙配置、本地档案库和本地图片目录；右侧上方是你配置的 AI 服务，仅在主动点击时直连发送当前内容；右侧下方是手动导出的 .newmeet 数据包，仅在手动导出时离开设备且不含 AI 钥匙"
+      aria-label="本地数据与联网隐私边界图：左侧你的设备本地默认离线保存 AI 钥匙配置、本地档案库和本地图片目录；右侧上方是你配置的 AI 服务，仅在主动点击时直连发送当前内容；右侧下方是手动导出的 .newmeet 数据包，仅在手动导出时离开设备，可选密码加密且不含 AI 钥匙"
     >
       <defs>
         <marker
@@ -376,7 +376,7 @@ function PrivacyBoundaryDiagram() {
       <rect x="404" y="142" width="216" height="72" rx="10" fill="var(--nm-surface-2)" stroke="var(--nm-line-strong)" strokeWidth="1" />
       <text x="512" y="165" textAnchor="middle" fontSize="12" fontWeight="600" fill="var(--nm-fg)">导出数据包（.newmeet）</text>
       <text x="512" y="184" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">仅手动导出离开设备</text>
-      <text x="512" y="200" textAnchor="middle" fontSize="10.5" fill="var(--nm-success-fg)">不含 AI 钥匙</text>
+      <text x="512" y="200" textAnchor="middle" fontSize="10.5" fill="var(--nm-success-fg)">可选密码加密 · 不含钥匙</text>
 
       {/* Bottom right note */}
       <text x="618" y="236" textAnchor="end" fontSize="10.5" fill="var(--nm-fg-muted)">

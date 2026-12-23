@@ -111,6 +111,7 @@
   --animate-sheet-up: sheet-up 0.2s ease-out both;
   --animate-overlay-in: overlay-in 0.15s ease-out both;
   --animate-tour-ring: tour-ring 2.2s ease-in-out infinite;
+  --animate-shake: shake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
 @utility pt-safe {
@@ -147,6 +148,35 @@
 @keyframes tour-ring {
   0%, 100% { border-color: color-mix(in srgb, var(--nm-accent) 45%, transparent); }
   50% { border-color: var(--nm-accent); }
+}
+@keyframes shake {
+  10%, 90% { transform: translateX(-2px); }
+  20%, 80% { transform: translateX(4px); }
+  30%, 50%, 70% { transform: translateX(-6px); }
+  40%, 60% { transform: translateX(6px); }
+}
+
+/* Privacy Blur Mode */
+.nm-sensitive,
+.nm-sensitive-media {
+  transition: filter 160ms ease;
+}
+
+[data-privacy-blur="true"] .nm-sensitive {
+  filter: blur(6px);
+}
+
+[data-privacy-blur="true"] .nm-sensitive-media {
+  filter: blur(14px);
+}
+
+[data-privacy-blur="true"] .nm-sensitive:hover,
+[data-privacy-blur="true"] .nm-sensitive:focus,
+[data-privacy-blur="true"] .nm-sensitive[data-peek="true"],
+[data-privacy-blur="true"] .nm-sensitive-media:hover,
+[data-privacy-blur="true"] .nm-sensitive-media:focus,
+[data-privacy-blur="true"] .nm-sensitive-media[data-peek="true"] {
+  filter: none;
 }
 
 @layer base {

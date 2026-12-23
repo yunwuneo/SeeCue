@@ -9,8 +9,9 @@ import {
   isBlockedMetadataHostname,
 } from "@/lib/env-config";
 import { AppHttpError, handleApiError } from "@/lib/http";
-import { assertSettingsWriteAllowed } from "@/lib/settings-guard";
+import { assertSettingsWriteAllowed, isWebEnvEditEnabled } from "@/lib/settings-guard";
 import type {
+  EnvConnectionTestErrorCode,
   EnvConnectionTestResponse,
   EnvConnectionTestTargetResult,
 } from "@/types/domain";
@@ -25,11 +26,30 @@ const NO_STORE_HEADERS = {
 const TEST_COOLDOWN_MS = 1500;
 const REQUEST_TIMEOUT_MS = 8000;
 const MAX_MODELS_BODY_BYTES = 512 * 1024;
+const MAX_ERROR_BODY_BYTES = 8 * 1024;
 const PLACEHOLDER_DEEPSEEK_KEY = "sk-your-deepseek-api-key";
+const OFFICIAL_DEEPSEEK_ORIGIN = "https://api.deepseek.com";
+const BALANCE_ERROR_RE = /insufficient_balance|insufficient_quota|balance/i;
+
+const TargetOverrideSchema = z
+  .object({
+    apiKey: z.string().max(512).optional(),
+    baseUrl: z.string().max(512).optional(),
+    model: z.string().max(128).optional(),
+  })
+  .strict();
 
 const TestRequestSchema = z
   .object({
     target: z.enum(["deepseek", "vision", "all"]).default("all"),
+    verifyQuota: z.boolean().optional(),
+    overrides: z
+      .object({
+        deepseek: TargetOverrideSchema.optional(),
+        vision: TargetOverrideSchema.optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -52,6 +72,18 @@ function getTestGuardState(): EnvTestGuardState {
   return globalThis.__newMeetEnvTestGuard;
 }
 
+function tryGetOrigin(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 async function assertTargetHostAllowedForTest(
   rawBaseUrl: string
 ): Promise<{ ok: true; normalizedBase: string } | { ok: false; message: string }> {
@@ -59,33 +91,32 @@ async function assertTargetHostAllowedForTest(
   try {
     parsed = new URL(rawBaseUrl.trim());
   } catch {
-    return { ok: false, message: "接口地址不是合法的 URL。" };
+    return { ok: false, message: "服务地址格式不正确，请检查是否完整。" };
   }
 
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return { ok: false, message: "接口地址仅支持 HTTP/HTTPS 协议。" };
+    return { ok: false, message: "服务地址仅支持 https:// 或本地 http://。" };
   }
 
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
-    return { ok: false, message: "接口地址不允许包含凭据、查询参数或 hash 片段。" };
+    return { ok: false, message: "服务地址不能包含账号密码或多余参数。" };
   }
 
   const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
   if (isBlockedMetadataHostname(hostname)) {
     return {
       ok: false,
-      message: "已拦截对元数据、链路本地或未指定地址的连接测试。",
+      message: "这个服务地址不可用，请换成安全的 HTTPS 地址。",
     };
   }
 
   if (parsed.protocol === "http:" && !isAllowedHttpPlaintextHost(hostname)) {
     return {
       ok: false,
-      message: "公网地址禁止使用明文 HTTP 连接测试，请改用 HTTPS。",
+      message: "公网服务地址必须使用加密的 https:// 连接。",
     };
   }
 
-  // Literal IP: already checked by isBlockedMetadataHostname above
   if (isIP(hostname) === 0) {
     let records: Array<{ address: string; family: number }>;
     try {
@@ -93,20 +124,20 @@ async function assertTargetHostAllowedForTest(
     } catch {
       return {
         ok: false,
-        message: "域名解析失败，无法连接到目标服务器。",
+        message: "无法解析这个服务地址，请检查网络或地址拼写。",
       };
     }
     if (!records || records.length === 0) {
       return {
         ok: false,
-        message: "未能解析目标域名地址。",
+        message: "无法解析这个服务地址，请检查地址拼写。",
       };
     }
     for (const rec of records) {
       if (isBlockedIpAddress(rec.address)) {
         return {
           ok: false,
-          message: "目标域名解析到了被禁止的链路本地、元数据、未指定或多播地址，已拦截。",
+          message: "这个服务地址不可用，请换成安全的 HTTPS 地址。",
         };
       }
       if (
@@ -115,7 +146,7 @@ async function assertTargetHostAllowedForTest(
       ) {
         return {
           ok: false,
-          message: "明文 HTTP 目标域名解析到了公网地址，为防止 API Key 明文泄露已拦截，请改用 HTTPS。",
+          message: "公网服务地址必须使用加密的 https:// 连接。",
         };
       }
     }
@@ -124,14 +155,12 @@ async function assertTargetHostAllowedForTest(
   return { ok: true, normalizedBase: rawBaseUrl.trim().replace(/\/+$/, "") };
 }
 
-async function readBoundedJson(response: Response): Promise<unknown | null> {
-  const contentType = response.headers.get("content-type")?.toLowerCase() || "";
-  if (!contentType.includes("json")) {
-    await response.body?.cancel().catch(() => {});
-    return null;
-  }
+async function readBoundedText(
+  response: Response,
+  maxBytes: number
+): Promise<string> {
   const reader = response.body?.getReader();
-  if (!reader) return null;
+  if (!reader) return "";
 
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -139,12 +168,19 @@ async function readBoundedJson(response: Response): Promise<unknown | null> {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      total += value.byteLength;
-      if (total > MAX_MODELS_BODY_BYTES) {
+      const remaining = maxBytes - total;
+      if (remaining <= 0) {
         await reader.cancel().catch(() => {});
-        return null;
+        break;
+      }
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        await reader.cancel().catch(() => {});
+        break;
       }
       chunks.push(value);
+      total += value.byteLength;
     }
   } catch (err) {
     if (
@@ -153,15 +189,95 @@ async function readBoundedJson(response: Response): Promise<unknown | null> {
     ) {
       throw err;
     }
+  }
+  if (chunks.length === 0) return "";
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+}
+
+async function readBoundedJson(response: Response): Promise<unknown | null> {
+  const contentType = response.headers.get("content-type")?.toLowerCase() || "";
+  if (!contentType.includes("json")) {
+    await response.body?.cancel().catch(() => {});
     return null;
   }
-
+  const text = await readBoundedText(response, MAX_MODELS_BODY_BYTES);
+  if (!text) return null;
   try {
-    const merged = Buffer.concat(chunks.map((c) => Buffer.from(c)));
-    return JSON.parse(merged.toString("utf8"));
+    return JSON.parse(text);
   } catch {
     return null;
   }
+}
+
+async function readErrorDetails(response: Response): Promise<string> {
+  try {
+    const raw = await readBoundedText(response, MAX_ERROR_BODY_BYTES);
+    if (!raw) return "";
+    try {
+      const parsed = JSON.parse(raw) as {
+        error?: { code?: unknown; type?: unknown; message?: unknown } | string;
+        code?: unknown;
+        type?: unknown;
+        message?: unknown;
+      };
+      const parts: string[] = [];
+      if (parsed.error && typeof parsed.error === "object") {
+        if (typeof parsed.error.code === "string") parts.push(parsed.error.code);
+        if (typeof parsed.error.type === "string") parts.push(parsed.error.type);
+        if (typeof parsed.error.message === "string")
+          parts.push(parsed.error.message);
+      } else if (typeof parsed.error === "string") {
+        parts.push(parsed.error);
+      }
+      if (typeof parsed.code === "string") parts.push(parsed.code);
+      if (typeof parsed.type === "string") parts.push(parsed.type);
+      if (typeof parsed.message === "string") parts.push(parsed.message);
+      return parts.join(" ") || raw;
+    } catch {
+      return raw;
+    }
+  } catch {
+    return "";
+  }
+}
+
+function classifyHttpError(
+  status: number,
+  errorDetails: string,
+  options: { isChatCompletion: boolean }
+): { errorCode: EnvConnectionTestErrorCode; message: string } {
+  const hasBalanceHint = BALANCE_ERROR_RE.test(errorDetails);
+  if (
+    status === 402 ||
+    ((status === 400 || status === 403 || status === 429) && hasBalanceHint)
+  ) {
+    return {
+      errorCode: "insufficient_balance",
+      message: "账户余额不足，请到服务商处充值后再试",
+    };
+  }
+  if (status === 401 || status === 403) {
+    return {
+      errorCode: "auth_failed",
+      message: "钥匙不对，请检查是否复制完整",
+    };
+  }
+  if (status === 429) {
+    return {
+      errorCode: "rate_limited",
+      message: "服务请求太频繁，稍后再试",
+    };
+  }
+  if (options.isChatCompletion && status === 404) {
+    return {
+      errorCode: "model_not_found",
+      message: "没找到对应的模型名称，请检查模型设置",
+    };
+  }
+  return {
+    errorCode: "upstream_error",
+    message: "服务暂时没回应，稍后再试",
+  };
 }
 
 function classifyFetchError(err: unknown): {
@@ -174,12 +290,12 @@ function classifyFetchError(err: unknown): {
   ) {
     return {
       errorCode: "timeout",
-      message: "连接测试超时（超过 8 秒）。",
+      message: "连接超时，请检查网络后再试",
     };
   }
   return {
     errorCode: "network_error",
-    message: "网络请求失败，请检查网络连通性或接口地址。",
+    message: "连不上服务，请检查网络后再试",
   };
 }
 
@@ -187,6 +303,8 @@ async function probeOpenAiCompatibleEndpoint(params: {
   baseUrl: string;
   apiKey: string;
   model: string;
+  verifyQuota?: boolean;
+  skipQuotaProbe?: boolean;
   reusedDeepseek?: boolean;
 }): Promise<EnvConnectionTestTargetResult> {
   const extra =
@@ -207,8 +325,98 @@ async function probeOpenAiCompatibleEndpoint(params: {
     };
   }
 
+  const normalizedBase = hostCheck.normalizedBase;
+  const shouldVerifyQuota = Boolean(params.verifyQuota && !params.skipQuotaProbe);
+  const isOfficialDeepSeek =
+    tryGetOrigin(normalizedBase) === OFFICIAL_DEEPSEEK_ORIGIN;
+  let quotaVerified = Boolean(params.skipQuotaProbe);
+
+  // Step 0: Official DeepSeek zero-token balance check when verifyQuota is enabled
+  if (shouldVerifyQuota && isOfficialDeepSeek) {
+    const balanceStartedAt = Date.now();
+    let balanceResp: Response;
+    try {
+      balanceResp = await fetch(`${normalizedBase}/user/balance`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${params.apiKey}`,
+          Accept: "application/json",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (err) {
+      const classified = classifyFetchError(err);
+      return {
+        configured: true,
+        ok: false,
+        baseUrl: params.baseUrl,
+        model: params.model,
+        method: "models",
+        latencyMs: Date.now() - balanceStartedAt,
+        ...classified,
+        ...extra,
+      };
+    }
+
+    if (balanceResp.status >= 300 && balanceResp.status < 400) {
+      await balanceResp.body?.cancel().catch(() => {});
+      return {
+        configured: true,
+        ok: false,
+        baseUrl: params.baseUrl,
+        model: params.model,
+        method: "models",
+        latencyMs: Date.now() - balanceStartedAt,
+        errorCode: "redirect_blocked",
+        message: "连不上服务，请检查网络后再试",
+        ...extra,
+      };
+    }
+
+    if (balanceResp.ok) {
+      const balanceJson = await readBoundedJson(balanceResp).catch(() => null);
+      const isAvailable =
+        balanceJson && typeof balanceJson === "object"
+          ? (balanceJson as { is_available?: unknown }).is_available
+          : undefined;
+      if (isAvailable === false) {
+        return {
+          configured: true,
+          ok: false,
+          baseUrl: params.baseUrl,
+          model: params.model,
+          method: "models",
+          latencyMs: Date.now() - balanceStartedAt,
+          errorCode: "insufficient_balance",
+          message: "账户余额不足，请到服务商处充值后再试",
+          ...extra,
+        };
+      }
+      quotaVerified = true;
+    } else if (balanceResp.status !== 404 && balanceResp.status !== 405) {
+      const errDetails = await readErrorDetails(balanceResp);
+      const classified = classifyHttpError(balanceResp.status, errDetails, {
+        isChatCompletion: false,
+      });
+      return {
+        configured: true,
+        ok: false,
+        baseUrl: params.baseUrl,
+        model: params.model,
+        method: "models",
+        latencyMs: Date.now() - balanceStartedAt,
+        ...classified,
+        ...extra,
+      };
+    } else {
+      await balanceResp.body?.cancel().catch(() => {});
+    }
+  }
+
+  // Step 1: zero-token GET /models probe
   const startedAt = Date.now();
-  const modelsUrl = `${hostCheck.normalizedBase}/models`;
+  const modelsUrl = `${normalizedBase}/models`;
   let modelsResp: Response;
   try {
     modelsResp = await fetch(modelsUrl, {
@@ -244,27 +452,17 @@ async function probeOpenAiCompatibleEndpoint(params: {
       method: "models",
       latencyMs: Date.now() - startedAt,
       errorCode: "redirect_blocked",
-      message: "接口返回了重定向响应，出于安全考虑已拦截跟随。",
+      message: "连不上服务，请检查网络后再试",
       ...extra,
     };
   }
 
-  if (modelsResp.status === 401 || modelsResp.status === 403) {
-    await modelsResp.body?.cancel().catch(() => {});
-    return {
-      configured: true,
-      ok: false,
-      baseUrl: params.baseUrl,
-      model: params.model,
-      method: "models",
-      latencyMs: Date.now() - startedAt,
-      errorCode: "auth_failed",
-      message: `鉴权失败（HTTP ${modelsResp.status}），请检查 API Key 是否正确且有效。`,
-      ...extra,
-    };
-  }
+  let modelsLatencyMs = Date.now() - startedAt;
+  let modelFoundInList: boolean | null = null;
+  let modelsOk = false;
 
   if (modelsResp.ok) {
+    modelsOk = true;
     let json: unknown | null;
     try {
       json = await readBoundedJson(modelsResp);
@@ -281,8 +479,7 @@ async function probeOpenAiCompatibleEndpoint(params: {
         ...extra,
       };
     }
-    const latencyMs = Date.now() - startedAt;
-    let modelFoundInList: boolean | null = null;
+    modelsLatencyMs = Date.now() - startedAt;
     if (
       json &&
       typeof json === "object" &&
@@ -299,43 +496,32 @@ async function probeOpenAiCompatibleEndpoint(params: {
       }
     }
 
-    if (modelFoundInList === false) {
+    // Return immediately if quota doesn't need a follow-up chat completion probe
+    if (!shouldVerifyQuota || quotaVerified) {
       return {
         configured: true,
         ok: true,
         baseUrl: params.baseUrl,
         model: params.model,
         method: "models",
-        latencyMs,
-        modelFoundInList: false,
-        message: `接口连接与鉴权成功，但模型列表未显式包含 ${params.model}（部分兼容代理或视觉模型可能不列在 /models 中）。`,
+        latencyMs: modelsLatencyMs,
+        modelFoundInList,
+        message:
+          modelFoundInList === false
+            ? `连接成功，但模型列表里没看到 ${params.model}。`
+            : "连接成功",
         ...extra,
       };
     }
-
-    return {
-      configured: true,
-      ok: true,
-      baseUrl: params.baseUrl,
-      model: params.model,
-      method: "models",
-      latencyMs,
-      modelFoundInList,
-      message:
-        modelFoundInList === true
-          ? `连接成功，鉴权通过且已找到模型 ${params.model}（零 Token 探测）。`
-          : "连接与鉴权成功（零 Token 探测，未返回可核对的模型列表）。",
-      ...extra,
-    };
-  }
-
-  // Fallback to minimal chat completion probe when /models is unsupported
-  if (
+  } else if (
     modelsResp.status !== 404 &&
     modelsResp.status !== 405 &&
     modelsResp.status !== 501
   ) {
-    await modelsResp.body?.cancel().catch(() => {});
+    const errDetails = await readErrorDetails(modelsResp);
+    const classified = classifyHttpError(modelsResp.status, errDetails, {
+      isChatCompletion: false,
+    });
     return {
       configured: true,
       ok: false,
@@ -343,16 +529,29 @@ async function probeOpenAiCompatibleEndpoint(params: {
       model: params.model,
       method: "models",
       latencyMs: Date.now() - startedAt,
-      errorCode: "upstream_error",
-      message: `上游接口返回异常状态（HTTP ${modelsResp.status}）。`,
+      ...classified,
       ...extra,
     };
+  } else {
+    await modelsResp.body?.cancel().catch(() => {});
+    if (quotaVerified) {
+      return {
+        configured: true,
+        ok: true,
+        baseUrl: params.baseUrl,
+        model: params.model,
+        method: "models",
+        latencyMs: Date.now() - startedAt,
+        modelFoundInList: null,
+        message: "连接成功",
+        ...extra,
+      };
+    }
   }
 
-  await modelsResp.body?.cancel().catch(() => {});
-
+  // Step 2: minimal POST /chat/completions probe (fallback for /models 404/405/501 or non-official verifyQuota)
   const chatStartedAt = Date.now();
-  const chatUrl = `${hostCheck.normalizedBase}/chat/completions`;
+  const chatUrl = `${normalizedBase}/chat/completions`;
   let chatResp: Response;
   try {
     chatResp = await fetch(chatUrl, {
@@ -365,7 +564,7 @@ async function probeOpenAiCompatibleEndpoint(params: {
       body: JSON.stringify({
         model: params.model,
         messages: [{ role: "user", content: "hi" }],
-        max_tokens: 4,
+        max_tokens: 16,
       }),
       redirect: "manual",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -385,9 +584,9 @@ async function probeOpenAiCompatibleEndpoint(params: {
   }
 
   const chatLatencyMs = Date.now() - chatStartedAt;
-  await chatResp.body?.cancel().catch(() => {});
 
   if (chatResp.status >= 300 && chatResp.status < 400) {
+    await chatResp.body?.cancel().catch(() => {});
     return {
       configured: true,
       ok: false,
@@ -396,40 +595,16 @@ async function probeOpenAiCompatibleEndpoint(params: {
       method: "chat_completion",
       latencyMs: chatLatencyMs,
       errorCode: "redirect_blocked",
-      message: "接口返回了重定向响应，出于安全考虑已拦截跟随。",
-      ...extra,
-    };
-  }
-
-  if (chatResp.status === 401 || chatResp.status === 403) {
-    return {
-      configured: true,
-      ok: false,
-      baseUrl: params.baseUrl,
-      model: params.model,
-      method: "chat_completion",
-      latencyMs: chatLatencyMs,
-      errorCode: "auth_failed",
-      message: `鉴权失败（HTTP ${chatResp.status}），请检查 API Key 是否正确且有效。`,
-      ...extra,
-    };
-  }
-
-  if (chatResp.status === 404) {
-    return {
-      configured: true,
-      ok: false,
-      baseUrl: params.baseUrl,
-      model: params.model,
-      method: "chat_completion",
-      latencyMs: chatLatencyMs,
-      errorCode: "model_not_found",
-      message: `模型或接口路径不存在（HTTP 404）：${params.model}。`,
+      message: "连不上服务，请检查网络后再试",
       ...extra,
     };
   }
 
   if (!chatResp.ok) {
+    const errDetails = await readErrorDetails(chatResp);
+    const classified = classifyHttpError(chatResp.status, errDetails, {
+      isChatCompletion: true,
+    });
     return {
       configured: true,
       ok: false,
@@ -437,11 +612,12 @@ async function probeOpenAiCompatibleEndpoint(params: {
       model: params.model,
       method: "chat_completion",
       latencyMs: chatLatencyMs,
-      errorCode: "upstream_error",
-      message: `上游接口返回异常状态（HTTP ${chatResp.status}）。`,
+      ...classified,
       ...extra,
     };
   }
+
+  await chatResp.body?.cancel().catch(() => {});
 
   return {
     configured: true,
@@ -449,9 +625,9 @@ async function probeOpenAiCompatibleEndpoint(params: {
     baseUrl: params.baseUrl,
     model: params.model,
     method: "chat_completion",
-    latencyMs: chatLatencyMs,
-    modelFoundInList: null,
-    message: `连接成功，已通过最小化对话探测验证模型 ${params.model}。`,
+    latencyMs: modelsOk ? modelsLatencyMs + chatLatencyMs : chatLatencyMs,
+    modelFoundInList,
+    message: "连接成功",
     ...extra,
   };
 }
@@ -467,16 +643,24 @@ export async function POST(request: Request) {
     try {
       body = await request.json();
     } catch {
-      throw new AppHttpError(400, "请求体必须是合法 JSON。", "invalid_json");
+      throw new AppHttpError(400, "请求格式不正确。", "invalid_json");
     }
 
-    const { target } = TestRequestSchema.parse(body);
+    const { target, verifyQuota, overrides } = TestRequestSchema.parse(body);
+
+    if (overrides !== undefined && !isWebEnvEditEnabled()) {
+      throw new AppHttpError(
+        403,
+        "当前环境已禁止修改配置，不能使用自定义服务地址或钥匙进行测试。",
+        "env_edit_disabled"
+      );
+    }
 
     const now = Date.now();
     if (guard.inFlight || now - guard.lastRunAt < TEST_COOLDOWN_MS) {
       throw new AppHttpError(
         429,
-        "连接测试请求过于频繁，请稍候再试。",
+        "点得太快了，请稍后再试。",
         "rate_limited"
       );
     }
@@ -485,61 +669,135 @@ export async function POST(request: Request) {
     acquired = true;
 
     const status = getAiStatus();
-    const rawDsKey = process.env.DEEPSEEK_API_KEY?.trim() || "";
-    const hasDsKey = Boolean(rawDsKey && rawDsKey !== PLACEHOLDER_DEEPSEEK_KEY);
-    const rawVisionKey = process.env.VISION_API_KEY?.trim() || "";
-    const customVisionKey =
-      rawVisionKey && rawVisionKey !== PLACEHOLDER_DEEPSEEK_KEY
-        ? rawVisionKey
+    const rawSavedDsKey = process.env.DEEPSEEK_API_KEY?.trim() || "";
+    const savedDsKey =
+      rawSavedDsKey && rawSavedDsKey !== PLACEHOLDER_DEEPSEEK_KEY
+        ? rawSavedDsKey
         : "";
+    const rawSavedVisionKey = process.env.VISION_API_KEY?.trim() || "";
+    const savedVisionKey =
+      rawSavedVisionKey && rawSavedVisionKey !== PLACEHOLDER_DEEPSEEK_KEY
+        ? rawSavedVisionKey
+        : "";
+
+    const dsOverride = overrides?.deepseek;
+    const visionOverride = overrides?.vision;
+
+    const dsOverrideBase = dsOverride?.baseUrl?.trim() || "";
+    const dsOverrideKeyRaw = dsOverride?.apiKey?.trim() || "";
+    const dsOverrideKey =
+      dsOverrideKeyRaw && dsOverrideKeyRaw !== PLACEHOLDER_DEEPSEEK_KEY
+        ? dsOverrideKeyRaw
+        : "";
+    const effectiveDsBase = dsOverrideBase || status.deepseekBaseUrl;
+    const effectiveDsModel = dsOverride?.model?.trim() || status.chatModel;
+    const dsOriginChanged =
+      Boolean(dsOverrideBase) &&
+      !isSameOriginUrl(effectiveDsBase, status.deepseekBaseUrl);
+
+    const effectiveDsKey = dsOverrideKey
+      ? dsOverrideKey
+      : dsOriginChanged
+        ? ""
+        : savedDsKey;
 
     const result: EnvConnectionTestResponse = {};
 
     if (target === "deepseek" || target === "all") {
-      if (!hasDsKey) {
+      if (!effectiveDsKey) {
         result.deepseek = {
           configured: false,
           ok: false,
-          baseUrl: status.deepseekBaseUrl,
-          model: status.chatModel,
+          baseUrl: effectiveDsBase,
+          model: effectiveDsModel,
           errorCode: "not_configured",
-          message: "未配置有效的 DEEPSEEK_API_KEY。",
+          message: dsOriginChanged
+            ? "更换服务地址后请填写对应的 AI 钥匙"
+            : "还没填写 AI 钥匙",
         };
       } else {
         result.deepseek = await probeOpenAiCompatibleEndpoint({
-          baseUrl: status.deepseekBaseUrl,
-          apiKey: rawDsKey,
-          model: status.chatModel,
+          baseUrl: effectiveDsBase,
+          apiKey: effectiveDsKey,
+          model: effectiveDsModel,
+          verifyQuota,
         });
       }
     }
 
     if (target === "vision" || target === "all") {
-      const sameOrigin = isSameOriginUrl(
-        status.visionBaseUrl,
-        status.deepseekBaseUrl
-      );
-      const reusedDeepseek = !customVisionKey && sameOrigin && hasDsKey;
-      const visionApiKey = customVisionKey || (reusedDeepseek ? rawDsKey : "");
+      const visionOverrideBase = visionOverride?.baseUrl?.trim() || "";
+      const visionOverrideKeyRaw = visionOverride?.apiKey?.trim() || "";
+      const visionOverrideKey =
+        visionOverrideKeyRaw && visionOverrideKeyRaw !== PLACEHOLDER_DEEPSEEK_KEY
+          ? visionOverrideKeyRaw
+          : "";
+      const hasSavedVisionBase = Boolean(process.env.VISION_BASE_URL?.trim());
+      const effectiveVisionBase =
+        visionOverrideBase ||
+        (dsOverrideBase && !hasSavedVisionBase
+          ? effectiveDsBase
+          : status.visionBaseUrl);
+      const effectiveVisionModel =
+        visionOverride?.model?.trim() || status.visionModel;
 
-      if (!visionApiKey) {
+      const visionOriginChanged = !isSameOriginUrl(
+        effectiveVisionBase,
+        status.visionBaseUrl
+      );
+      const sameOriginWithEffectiveDs = isSameOriginUrl(
+        effectiveVisionBase,
+        effectiveDsBase
+      );
+
+      let reusedDeepseek = false;
+      let effectiveVisionKey = "";
+      if (visionOverrideKey) {
+        effectiveVisionKey = visionOverrideKey;
+      } else if (!visionOriginChanged && savedVisionKey) {
+        effectiveVisionKey = savedVisionKey;
+      } else if (sameOriginWithEffectiveDs && effectiveDsKey) {
+        effectiveVisionKey = effectiveDsKey;
+        reusedDeepseek = true;
+      }
+
+      if (!effectiveVisionKey) {
         result.vision = {
           configured: false,
           ok: false,
-          baseUrl: status.visionBaseUrl,
-          model: status.visionModel,
+          baseUrl: effectiveVisionBase,
+          model: effectiveVisionModel,
           reusedDeepseek: false,
           errorCode: "not_configured",
           message:
-            !sameOrigin && hasDsKey
-              ? "VISION_BASE_URL 与 DEEPSEEK_BASE_URL 不同源，已禁止复用 DEEPSEEK_API_KEY，请单独配置 VISION_API_KEY。"
-              : "未配置视觉模型所需的 API Key。",
+            visionOriginChanged || (!sameOriginWithEffectiveDs && Boolean(effectiveDsKey))
+              ? "更换服务地址后请填写对应的 AI 钥匙"
+              : "还没填写看图服务所需的 AI 钥匙",
+        };
+      } else if (
+        reusedDeepseek &&
+        result.deepseek &&
+        !result.deepseek.ok &&
+        (result.deepseek.errorCode === "auth_failed" ||
+          result.deepseek.errorCode === "insufficient_balance" ||
+          result.deepseek.errorCode === "rate_limited")
+      ) {
+        result.vision = {
+          ...result.deepseek,
+          baseUrl: effectiveVisionBase,
+          model: effectiveVisionModel,
+          reusedDeepseek: true,
         };
       } else {
+        const skipQuotaProbe = Boolean(
+          verifyQuota && reusedDeepseek && result.deepseek?.ok
+        );
         result.vision = await probeOpenAiCompatibleEndpoint({
-          baseUrl: status.visionBaseUrl,
-          apiKey: visionApiKey,
-          model: status.visionModel,
+          baseUrl: effectiveVisionBase,
+          apiKey: effectiveVisionKey,
+          model: effectiveVisionModel,
+          verifyQuota,
+          skipQuotaProbe,
           reusedDeepseek,
         });
       }

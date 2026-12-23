@@ -19,6 +19,7 @@ import {
   sha256Hex,
   type BackupDatabaseTables,
 } from "./schema";
+import { encryptBackupBytes, validateBackupPasswordForEncrypt } from "./crypto";
 import { createBackupZip } from "./zip";
 
 export interface BuildBackupArchiveOptions {
@@ -26,6 +27,7 @@ export interface BuildBackupArchiveOptions {
   mediaStore: MediaStoreAdapter;
   sourcePlatform: RuntimePlatform;
   includeMediaAssets?: boolean;
+  password?: string;
   now?: Date;
 }
 
@@ -33,6 +35,7 @@ export interface BuildBackupArchiveResult {
   archiveBytes: Uint8Array;
   manifest: BackupManifest;
   skippedMediaCount: number;
+  encrypted: boolean;
 }
 
 export async function buildBackupArchive(
@@ -40,6 +43,10 @@ export async function buildBackupArchive(
 ): Promise<BuildBackupArchiveResult> {
   const { db, mediaStore, sourcePlatform } = options;
   const includeMediaAssets = options.includeMediaAssets !== false;
+  const hasPassword = Boolean(options.password && options.password.length > 0);
+  const validatedPassword = hasPassword
+    ? validateBackupPasswordForEncrypt(options.password!)
+    : null;
   const exportedAt = (options.now ?? new Date()).toISOString();
 
   // Read all 13 tables in strict FK topological order within a single snapshot transaction
@@ -134,15 +141,20 @@ export async function buildBackupArchive(
   };
 
   const manifestBytes = utf8ToBytes(JSON.stringify(manifest, null, 2));
-  const archiveBytes = createBackupZip({
+  const zipBytes = createBackupZip({
     manifestBytes,
     databaseBytes,
     mediaFiles: mediaFilesToPack,
   });
 
+  const archiveBytes = validatedPassword
+    ? await encryptBackupBytes(zipBytes, validatedPassword)
+    : zipBytes;
+
   return {
     archiveBytes,
     manifest,
     skippedMediaCount,
+    encrypted: Boolean(validatedPassword),
   };
 }

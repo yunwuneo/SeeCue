@@ -1,16 +1,24 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  BookmarkPlus,
+  Check,
+  ChevronDown,
+  ChevronRight,
   History,
+  Image as ImageIcon,
   Info,
+  Loader2,
   MessageSquareText,
   RotateCcw,
   ScanSearch,
   Send,
+  X,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
+import { isAbortError } from "@/lib/ai/client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
@@ -31,6 +39,7 @@ import { CoachResult } from "./workbench/CoachResult";
 import { SandboxResult } from "./workbench/SandboxResult";
 import { PostmortemResult } from "./workbench/PostmortemResult";
 import { HistoryDrawer } from "./workbench/HistoryDrawer";
+import { SimulationLoadingState } from "./workbench/SimulationLoadingState";
 import {
   FEEDBACK_PREFIX_BY_MODE,
   formatShortDateTime,
@@ -40,10 +49,13 @@ import {
   MODE_HINT,
   MODE_LABEL,
   POSTMORTEM_FOCUS_CHIPS,
+  REFINEMENT_CHIPS,
+  type ArchiveMemoryState,
   type CoachDraft,
   type LivePath,
   type MobilePane,
   type OriginMeta,
+  type ParsedImageContext,
   type PostmortemDraft,
   type SandboxDraft,
   type WorkbenchScene,
@@ -55,6 +67,7 @@ import type {
   SimulationFeedback,
   SimulationMode,
   SimulationRecord,
+  SimulationRefinementPreset,
 } from "@/types/domain";
 
 interface SimulationWorkbenchProps {
@@ -68,6 +81,8 @@ interface SimulationWorkbenchProps {
   deepseekConfigured?: boolean;
   onRefresh: () => Promise<void>;
   onNavigateTab?: (tab: "profile" | "memory") => void;
+  onOpenProposals?: () => void;
+  onNavigateSelfAnti?: () => void;
 }
 
 const SCENE_ITEMS: Array<TabItem<WorkbenchScene>> = [
@@ -91,6 +106,128 @@ const TEXTAREA_BASE_CLASS =
 const INPUT_BASE_CLASS =
   "h-9 max-md:h-11 w-full rounded-lg border border-line bg-transparent px-3 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/50 focus:outline-none";
 
+function ParsedContextBar({
+  parsed,
+  onToggle,
+  onChangeText,
+  onRemove,
+}: {
+  parsed: ParsedImageContext;
+  onToggle: () => void;
+  onChangeText: (text: string) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="rounded-lg border border-line bg-surface/50 px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs text-fg-secondary transition-colors hover:text-fg focus-visible:outline-none"
+        >
+          {parsed.expanded ? (
+            <ChevronDown className="size-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} aria-hidden="true" />
+          )}
+          <ImageIcon className="size-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} aria-hidden="true" />
+          <span className="truncate">
+            已保留{" "}
+            <span className="tabular-nums">{parsed.imageCount}</span>{" "}
+            张截图识别出的文字
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label="移除识别文字"
+          title="移除识别文字"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded text-fg-subtle transition-colors hover:bg-hover hover:text-fg-secondary focus-visible:outline-none"
+        >
+          <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
+      {parsed.expanded && (
+        <textarea
+          rows={4}
+          maxLength={SIMULATE_LIMITS.inputContext}
+          value={parsed.text}
+          onChange={(e) => onChangeText(e.target.value)}
+          aria-label="截图识别出的对话文字"
+          className="nm-sensitive mt-2 w-full resize-y rounded-md border border-line bg-canvas px-2.5 py-2 text-xs leading-relaxed text-fg focus:border-accent/50 focus:outline-none"
+        />
+      )}
+    </div>
+  );
+}
+
+function combineInputAndParsed(raw: string, parsed?: ParsedImageContext | null): string {
+  const trimmedRaw = raw.trim();
+  const trimmedParsed = parsed?.text.trim() || "";
+  if (!trimmedParsed) return raw;
+  if (!trimmedRaw) return trimmedParsed;
+  return `${trimmedRaw}\n\n${trimmedParsed}`;
+}
+
+function extractScreenshotTranscript(
+  sim: SimulationRecord,
+  contactNickname: string
+): string {
+  const messages = sim.outputJson.sourceMeta?.messages;
+  if (messages && messages.length > 0) {
+    return messages
+      .map((m) => {
+        const who =
+          m.sender === "self"
+            ? "我"
+            : m.sender === "target"
+              ? contactNickname
+              : "系统";
+        const quotePart = m.quotedContent ? ` (引用: "${m.quotedContent}")` : "";
+        return `${who}${quotePart}：${m.content}`;
+      })
+      .join("\n")
+      .trim();
+  }
+  const rawText =
+    sim.mode === "sandbox"
+      ? parseSandboxInputContext(sim.inputContext).chatContext
+      : sim.inputContext;
+  const marker = "[截图解析出的对话]\n";
+  const markerIdx = rawText.indexOf(marker);
+  if (markerIdx >= 0) {
+    return rawText.slice(markerIdx + marker.length).trim();
+  }
+  return rawText.trim();
+}
+
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-9999px";
+    textarea.style.left = "-9999px";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function SimulationWorkbench({
   isVisible = true,
   contact,
@@ -102,6 +239,8 @@ export function SimulationWorkbench({
   deepseekConfigured = false,
   onRefresh,
   onNavigateTab,
+  onOpenProposals,
+  onNavigateSelfAnti,
 }: SimulationWorkbenchProps) {
   const [scene, setScene] = useState<WorkbenchScene>("live");
   const [livePath, setLivePath] = useState<LivePath>("reply");
@@ -113,21 +252,31 @@ export function SimulationWorkbench({
     context: "",
     goal: "",
     images: [],
+    parsedImageContext: null,
   });
   const [sandboxDraft, setSandboxDraft] = useState<SandboxDraft>({
     draft: "",
     background: "",
     worry: "",
     images: [],
+    parsedImageContext: null,
   });
   const [postmortemDraft, setPostmortemDraft] = useState<PostmortemDraft>({
     context: "",
     focus: "",
     images: [],
+    parsedImageContext: null,
+    archiveToMemory: true,
   });
 
   // Simulation execution & derived result state
   const [running, setRunning] = useState(false);
+  const [runningMeta, setRunningMeta] = useState<{
+    mode: SimulationMode;
+    hasImages: boolean;
+    isRefining: boolean;
+  } | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState("");
   const [feedbackError, setFeedbackError] = useState("");
   const [savingFeedback, setSavingFeedback] = useState(false);
@@ -135,17 +284,47 @@ export function SimulationWorkbench({
   const [pendingSim, setPendingSim] = useState<SimulationRecord | null>(null);
   const [originMap, setOriginMap] = useState<Record<string, OriginMeta>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [archiveStates, setArchiveStates] = useState<Record<string, ArchiveMemoryState>>({});
+  const [sourceExpanded, setSourceExpanded] = useState(false);
 
   const sandboxDraftRef = useRef<HTMLTextAreaElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
     };
   }, []);
+
+  // Abort any in-flight request when switching contacts
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [contact.id]);
+
+  // 1-second elapsed timer while running
+  useEffect(() => {
+    if (!running) {
+      setElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
 
   useEffect(() => {
     if (!isVisible) {
@@ -191,6 +370,11 @@ export function SimulationWorkbench({
     return allSims.find((sim) => isModeInScene(sim.mode, scene)) ?? null;
   }, [activeSimId, allSims, scene]);
 
+  // Reset source collapsible when switching active simulation
+  useEffect(() => {
+    setSourceExpanded(false);
+  }, [activeSim?.id]);
+
   const activeOriginSim = useMemo(() => {
     if (!activeSim || activeSim.mode !== "sandbox") return null;
     const meta = originMap[activeSim.id];
@@ -198,14 +382,50 @@ export function SimulationWorkbench({
     return allSims.find((sim) => sim.id === meta.originSimId) ?? null;
   }, [activeSim, originMap, allSims]);
 
+  const activeArchiveState: ArchiveMemoryState = useMemo(() => {
+    if (!activeSim) return { status: "idle" };
+    const local = archiveStates[activeSim.id];
+    if (local) return local;
+    const archivedSessionId = activeSim.outputJson.sourceMeta?.archivedSessionId;
+    if (archivedSessionId) {
+      return {
+        status: "archived",
+        sessionId: archivedSessionId,
+        alreadyArchived: true,
+      };
+    }
+    return { status: "idle" };
+  }, [activeSim, archiveStates]);
+
+  const activeSandboxParsed = useMemo(() => {
+    if (!activeSim || activeSim.mode !== "sandbox") return null;
+    return parseSandboxInputContext(activeSim.inputContext);
+  }, [activeSim]);
+
+  const canArchiveActiveSim = useMemo(() => {
+    if (!activeSim) return false;
+    if (activeSim.mode === "sandbox") {
+      return Boolean(activeSandboxParsed?.chatContext.trim());
+    }
+    return Boolean(activeSim.inputContext.trim());
+  }, [activeSim, activeSandboxParsed]);
+
   const canSubmit = useMemo(() => {
     if (activeMode === "coach") {
-      return Boolean(coachDraft.context.trim() || coachDraft.images.length > 0);
+      return Boolean(
+        coachDraft.context.trim() ||
+          coachDraft.images.length > 0 ||
+          coachDraft.parsedImageContext?.text.trim()
+      );
     }
     if (activeMode === "sandbox") {
       return Boolean(sandboxDraft.draft.trim());
     }
-    return Boolean(postmortemDraft.context.trim() || postmortemDraft.images.length > 0);
+    return Boolean(
+      postmortemDraft.context.trim() ||
+        postmortemDraft.images.length > 0 ||
+        postmortemDraft.parsedImageContext?.text.trim()
+    );
   }, [activeMode, coachDraft, sandboxDraft.draft, postmortemDraft]);
 
   const submitLabel = running
@@ -237,6 +457,14 @@ export function SimulationWorkbench({
     setError("");
   };
 
+  const handleCancelRunning = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setRunning(false);
+    setRunningMeta(null);
+    setElapsedSec(0);
+  }, []);
+
   const handlePasteImages = async (
     e: React.ClipboardEvent,
     targetMode: SimulationMode
@@ -256,56 +484,52 @@ export function SimulationWorkbench({
     }
   };
 
-  const handleRun = async () => {
-    if (running || !canSubmit) return;
+  const executeSimulationRequest = async (opts: {
+    mode: SimulationMode;
+    hasImages: boolean;
+    imageCount: number;
+    isRefining: boolean;
+    payload: Record<string, unknown>;
+    sandboxOrigin?: OriginMeta | null;
+  }) => {
+    if (running) return;
+    if (!deepseekConfigured) {
+      openQuickKeyModal({
+        reason:
+          opts.mode === "sandbox"
+            ? "填好 AI 钥匙后即可帮你发前排雷（草稿已保留）。"
+            : opts.mode === "postmortem"
+              ? "填好 AI 钥匙后即可复盘这段聊天（内容已保留）。"
+              : "填好 AI 钥匙后即可继续生成回复（内容已保留）。",
+      });
+      return;
+    }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setRunning(true);
+    setRunningMeta({
+      mode: opts.mode,
+      hasImages: opts.hasImages,
+      isRefining: opts.isRefining,
+    });
     setError("");
     setFeedbackError("");
-
-    const modeAtSubmit = activeMode;
-    const sandboxOriginAtSubmit =
-      modeAtSubmit === "sandbox" && sandboxDraft.originSimId
-        ? {
-            originSimId: sandboxDraft.originSimId,
-            originLabel: sandboxDraft.originLabel,
-          }
-        : null;
-
-    const payload =
-      modeAtSubmit === "coach"
-        ? {
-            contactId: contact.id,
-            mode: "coach" as const,
-            inputContext: coachDraft.context,
-            userGoal: coachDraft.goal.trim() || undefined,
-            imageDataUrls: coachDraft.images.length > 0 ? coachDraft.images : undefined,
-          }
-        : modeAtSubmit === "sandbox"
-          ? {
-              contactId: contact.id,
-              mode: "sandbox" as const,
-              draftMessage: sandboxDraft.draft.trim(),
-              inputContext: sandboxDraft.background.trim(),
-              userGoal: sandboxDraft.worry.trim() || undefined,
-              imageDataUrls:
-                sandboxDraft.images.length > 0 ? sandboxDraft.images : undefined,
-            }
-          : {
-              contactId: contact.id,
-              mode: "postmortem" as const,
-              inputContext: postmortemDraft.context,
-              userGoal: postmortemDraft.focus.trim() || undefined,
-              imageDataUrls:
-                postmortemDraft.images.length > 0 ? postmortemDraft.images : undefined,
-            };
+    setMobilePane("result");
 
     try {
       const res = await apiFetch("/api/simulate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(opts.payload),
+        signal: controller.signal,
       });
       const data = await res.json().catch(() => ({}));
+      if (controller.signal.aborted || res.status === 499) {
+        return;
+      }
       if (!res.ok) {
         throw new Error(data?.error || "推演失败");
       }
@@ -321,25 +545,248 @@ export function SimulationWorkbench({
       }
       setMobilePane("result");
 
-      if (modeAtSubmit === "coach") {
-        setCoachDraft((prev) => ({ ...prev, images: [] }));
-      } else if (modeAtSubmit === "sandbox") {
-        setSandboxDraft((prev) => ({ ...prev, images: [] }));
-        if (sandboxOriginAtSubmit) {
-          setOriginMap((prev) => ({
+      // Hydrate archive state if postmortem auto-archived
+      if (data.archiveResult) {
+        if (data.archiveResult.ok) {
+          setArchiveStates((prev) => ({
             ...prev,
-            [created.id]: sandboxOriginAtSubmit,
+            [created.id]: {
+              status: "archived",
+              sessionId: data.archiveResult.sessionId,
+              alreadyArchived: data.archiveResult.alreadyArchived,
+              messagesCount: data.archiveResult.messagesCount,
+              factsCount: data.archiveResult.factsCount,
+              lessonsCount: data.archiveResult.lessonsCount,
+              proposalsCount: data.archiveResult.proposalsCount,
+              extractionError: data.archiveResult.extractionError,
+            },
+          }));
+        } else {
+          setArchiveStates((prev) => ({
+            ...prev,
+            [created.id]: {
+              status: "error",
+              message: data.archiveResult.error || "自动归档失败",
+            },
           }));
         }
-      } else {
-        setPostmortemDraft((prev) => ({ ...prev, images: [] }));
+      }
+
+      // Release large base64 images & retain parsed text context (screenshot transcript only)
+      if (!opts.isRefining) {
+        const transcriptOnly = opts.hasImages
+          ? extractScreenshotTranscript(created, contact.nickname)
+          : "";
+        if (opts.mode === "coach") {
+          setCoachDraft((prev) => ({
+            ...prev,
+            images: [],
+            ...(opts.hasImages && transcriptOnly
+              ? {
+                  parsedImageContext: {
+                    text: clampString(transcriptOnly, SIMULATE_LIMITS.inputContext),
+                    imageCount: opts.imageCount,
+                    expanded: false,
+                  },
+                }
+              : {}),
+          }));
+        } else if (opts.mode === "sandbox") {
+          setSandboxDraft((prev) => ({
+            ...prev,
+            images: [],
+            ...(opts.hasImages && transcriptOnly
+              ? {
+                  parsedImageContext: {
+                    text: clampString(transcriptOnly, SIMULATE_LIMITS.inputContext),
+                    imageCount: opts.imageCount,
+                    expanded: false,
+                  },
+                }
+              : {}),
+          }));
+          if (opts.sandboxOrigin) {
+            setOriginMap((prev) => ({
+              ...prev,
+              [created.id]: opts.sandboxOrigin!,
+            }));
+          }
+        } else {
+          setPostmortemDraft((prev) => ({
+            ...prev,
+            images: [],
+            ...(opts.hasImages && transcriptOnly
+              ? {
+                  parsedImageContext: {
+                    text: clampString(transcriptOnly, SIMULATE_LIMITS.inputContext),
+                    imageCount: opts.imageCount,
+                    expanded: false,
+                  },
+                }
+              : {}),
+          }));
+        }
       }
 
       await onRefresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "推演失败");
+      if (controller.signal.aborted || isAbortError(e)) {
+        return;
+      }
+      if (mountedRef.current) {
+        setError(e instanceof Error ? e.message : "推演失败");
+      }
     } finally {
-      setRunning(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (mountedRef.current) {
+        setRunning(false);
+        setRunningMeta(null);
+      }
+    }
+  };
+
+  const handleRun = async () => {
+    if (running || !canSubmit) return;
+    const modeAtSubmit = activeMode;
+    const sandboxOriginAtSubmit =
+      modeAtSubmit === "sandbox" && sandboxDraft.originSimId
+        ? {
+            originSimId: sandboxDraft.originSimId,
+            originLabel: sandboxDraft.originLabel,
+          }
+        : null;
+
+    if (modeAtSubmit === "coach") {
+      const hasImages = coachDraft.images.length > 0;
+      const inputContext = hasImages
+        ? coachDraft.context
+        : combineInputAndParsed(coachDraft.context, coachDraft.parsedImageContext);
+      await executeSimulationRequest({
+        mode: "coach",
+        hasImages,
+        imageCount: coachDraft.images.length,
+        isRefining: false,
+        payload: {
+          contactId: contact.id,
+          mode: "coach",
+          inputContext,
+          userGoal: coachDraft.goal.trim() || undefined,
+          imageDataUrls: hasImages ? coachDraft.images : undefined,
+        },
+      });
+      return;
+    }
+
+    if (modeAtSubmit === "sandbox") {
+      const hasImages = sandboxDraft.images.length > 0;
+      const inputContext = hasImages
+        ? sandboxDraft.background.trim()
+        : combineInputAndParsed(sandboxDraft.background, sandboxDraft.parsedImageContext).trim();
+      await executeSimulationRequest({
+        mode: "sandbox",
+        hasImages,
+        imageCount: sandboxDraft.images.length,
+        isRefining: false,
+        sandboxOrigin: sandboxOriginAtSubmit,
+        payload: {
+          contactId: contact.id,
+          mode: "sandbox",
+          draftMessage: sandboxDraft.draft.trim(),
+          inputContext,
+          userGoal: sandboxDraft.worry.trim() || undefined,
+          imageDataUrls: hasImages ? sandboxDraft.images : undefined,
+        },
+      });
+      return;
+    }
+
+    const hasImages = postmortemDraft.images.length > 0;
+    const inputContext = hasImages
+      ? postmortemDraft.context
+      : combineInputAndParsed(postmortemDraft.context, postmortemDraft.parsedImageContext);
+    await executeSimulationRequest({
+      mode: "postmortem",
+      hasImages,
+      imageCount: postmortemDraft.images.length,
+      isRefining: false,
+      payload: {
+        contactId: contact.id,
+        mode: "postmortem",
+        inputContext,
+        userGoal: postmortemDraft.focus.trim() || undefined,
+        imageDataUrls: hasImages ? postmortemDraft.images : undefined,
+        archiveToMemory: postmortemDraft.archiveToMemory,
+      },
+    });
+  };
+
+  const handleRefine = async (
+    sim: SimulationRecord,
+    preset: SimulationRefinementPreset
+  ) => {
+    if (running || sim.mode === "postmortem") return;
+    await executeSimulationRequest({
+      mode: sim.mode,
+      hasImages: false,
+      imageCount: 0,
+      isRefining: true,
+      payload: {
+        contactId: contact.id,
+        mode: sim.mode,
+        inputContext: "",
+        baseSimulationId: sim.id,
+        refinementPreset: preset,
+      },
+    });
+  };
+
+  const handleArchiveSimulation = async (sim: SimulationRecord) => {
+    const current = archiveStates[sim.id];
+    if (current?.status === "archiving") return;
+    setArchiveStates((prev) => ({ ...prev, [sim.id]: { status: "archiving" } }));
+    try {
+      const res = await apiFetch(`/api/contacts/${contact.id}/archive-simulation`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          simulationId: sim.id,
+          runExtraction: true,
+          includePostmortemLessons: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "存入记忆失败");
+      }
+      setArchiveStates((prev) => ({
+        ...prev,
+        [sim.id]: {
+          status: "archived",
+          sessionId: data.session?.id || "",
+          alreadyArchived: Boolean(data.alreadyArchived),
+          messagesCount: data.messagesCount ?? 0,
+          factsCount: data.extraction?.facts?.length ?? 0,
+          lessonsCount:
+            (data.extraction?.lessons?.length ?? 0) +
+            (typeof data.postmortemLessonsAdded === "number" ? data.postmortemLessonsAdded : 0),
+          proposalsCount: data.extraction?.proposals?.length ?? 0,
+          extractionError: data.extractionError ?? null,
+        },
+      }));
+      if (data.simulation) {
+        setPendingSim((prev) => (prev && prev.id === sim.id ? data.simulation : prev));
+      }
+      await onRefresh();
+    } catch (e) {
+      setArchiveStates((prev) => ({
+        ...prev,
+        [sim.id]: {
+          status: "error",
+          message: e instanceof Error ? e.message : "存入记忆失败",
+        },
+      }));
     }
   };
 
@@ -351,8 +798,8 @@ export function SimulationWorkbench({
   };
 
   const handleCopyMessages = async (key: string, messages: string[]) => {
-    try {
-      await navigator.clipboard.writeText(messages.join("\n"));
+    const ok = await copyTextWithFallback(messages.join("\n"));
+    if (ok) {
       setCopiedKey(key);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -360,8 +807,8 @@ export function SimulationWorkbench({
       copyTimerRef.current = window.setTimeout(() => {
         setCopiedKey(null);
         copyTimerRef.current = null;
-      }, 1800);
-    } catch {
+      }, 1600);
+    } else {
       setFeedbackError("复制失败，请手动复制");
     }
   };
@@ -373,6 +820,7 @@ export function SimulationWorkbench({
       background: clampString(activeSim.inputContext, SIMULATE_LIMITS.inputContext),
       worry: clampString(activeSim.userGoal ?? "", SIMULATE_LIMITS.userGoal),
       images: [],
+      parsedImageContext: null,
       originSimId: activeSim.id,
       originLabel: option.riskLabel,
     });
@@ -397,6 +845,7 @@ export function SimulationWorkbench({
         ? clampString(activeSim.userGoal ?? "", SIMULATE_LIMITS.userGoal)
         : prev.worry,
       images: [],
+      parsedImageContext: null,
       originSimId: undefined,
       originLabel: undefined,
     }));
@@ -414,6 +863,7 @@ export function SimulationWorkbench({
         context: clampString(sim.inputContext, SIMULATE_LIMITS.inputContext),
         goal: clampString(sim.userGoal ?? "", SIMULATE_LIMITS.userGoal),
         images: [],
+        parsedImageContext: null,
       });
       setScene("live");
       setLivePath("reply");
@@ -428,6 +878,7 @@ export function SimulationWorkbench({
         background: clampString(parsed.chatContext, SIMULATE_LIMITS.inputContext),
         worry: clampString(sim.userGoal ?? "", SIMULATE_LIMITS.userGoal),
         images: [],
+        parsedImageContext: null,
         originSimId: undefined,
         originLabel: undefined,
       });
@@ -438,11 +889,13 @@ export function SimulationWorkbench({
       return;
     }
 
-    setPostmortemDraft({
+    setPostmortemDraft((prev) => ({
+      ...prev,
       context: clampString(sim.inputContext, SIMULATE_LIMITS.inputContext),
       focus: clampString(sim.userGoal ?? "", SIMULATE_LIMITS.userGoal),
       images: [],
-    });
+      parsedImageContext: null,
+    }));
     setScene("review");
     setMobilePane("input");
   };
@@ -489,6 +942,20 @@ export function SimulationWorkbench({
   const refsSummary = activeSim?.retrievedRefs
     ? `参考了 ${activeSim.retrievedRefs.traitIds.length} 条印象、${activeSim.retrievedRefs.lessonIds.length} 条经验、${activeSim.retrievedRefs.factIds.length} 件记住的事、${activeSim.retrievedRefs.sampleIds.length} 条我的原话`
     : null;
+
+  const sourcePreviewText = useMemo(() => {
+    if (!activeSim) return "";
+    if (activeSim.mode === "sandbox" && activeSandboxParsed) {
+      return activeSandboxParsed.draftMessage.replace(/\s+/g, " ").trim();
+    }
+    return activeSim.inputContext.replace(/\s+/g, " ").trim();
+  }, [activeSim, activeSandboxParsed]);
+
+  const showQuickTuneBar = Boolean(
+    activeSim &&
+      (activeSim.userFeedback === "ooc" ||
+        (activeSim.mode === "coach" && activeSim.userFeedback === "too_cringey"))
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
@@ -572,8 +1039,39 @@ export function SimulationWorkbench({
                     onPaste={(e) => void handlePasteImages(e, "coach")}
                     onKeyDown={handleKeyDownSubmit}
                     placeholder="粘贴最近几轮聊天，也可以直接粘贴截图"
-                    className={TEXTAREA_BASE_CLASS}
+                    className={cn("nm-sensitive", TEXTAREA_BASE_CLASS)}
                   />
+                  {coachDraft.parsedImageContext && (
+                    <ParsedContextBar
+                      parsed={coachDraft.parsedImageContext}
+                      onToggle={() =>
+                        setCoachDraft((prev) =>
+                          prev.parsedImageContext
+                            ? {
+                                ...prev,
+                                parsedImageContext: {
+                                  ...prev.parsedImageContext,
+                                  expanded: !prev.parsedImageContext.expanded,
+                                },
+                              }
+                            : prev
+                        )
+                      }
+                      onChangeText={(text) =>
+                        setCoachDraft((prev) =>
+                          prev.parsedImageContext
+                            ? {
+                                ...prev,
+                                parsedImageContext: { ...prev.parsedImageContext, text },
+                              }
+                            : prev
+                        )
+                      }
+                      onRemove={() =>
+                        setCoachDraft((prev) => ({ ...prev, parsedImageContext: null }))
+                      }
+                    />
+                  )}
                   <ImageDropStrip
                     variant="compact"
                     images={coachDraft.images}
@@ -633,7 +1131,7 @@ export function SimulationWorkbench({
                       }
                       onKeyDown={handleKeyDownSubmit}
                       placeholder="把草稿贴这里，多条消息分行写"
-                      className="w-full resize-none border-0 bg-transparent text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:outline-none"
+                      className="nm-sensitive w-full resize-none border-0 bg-transparent text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:outline-none"
                     />
                   </div>
                 </div>
@@ -657,8 +1155,39 @@ export function SimulationWorkbench({
                     onPaste={(e) => void handlePasteImages(e, "sandbox")}
                     onKeyDown={handleKeyDownSubmit}
                     placeholder="贴上前面几句，判断会更准"
-                    className={TEXTAREA_BASE_CLASS}
+                    className={cn("nm-sensitive", TEXTAREA_BASE_CLASS)}
                   />
+                  {sandboxDraft.parsedImageContext && (
+                    <ParsedContextBar
+                      parsed={sandboxDraft.parsedImageContext}
+                      onToggle={() =>
+                        setSandboxDraft((prev) =>
+                          prev.parsedImageContext
+                            ? {
+                                ...prev,
+                                parsedImageContext: {
+                                  ...prev.parsedImageContext,
+                                  expanded: !prev.parsedImageContext.expanded,
+                                },
+                              }
+                            : prev
+                        )
+                      }
+                      onChangeText={(text) =>
+                        setSandboxDraft((prev) =>
+                          prev.parsedImageContext
+                            ? {
+                                ...prev,
+                                parsedImageContext: { ...prev.parsedImageContext, text },
+                              }
+                            : prev
+                        )
+                      }
+                      onRemove={() =>
+                        setSandboxDraft((prev) => ({ ...prev, parsedImageContext: null }))
+                      }
+                    />
+                  )}
                   <ImageDropStrip
                     variant="compact"
                     images={sandboxDraft.images}
@@ -711,8 +1240,39 @@ export function SimulationWorkbench({
                     onPaste={(e) => void handlePasteImages(e, "postmortem")}
                     onKeyDown={handleKeyDownSubmit}
                     placeholder="粘贴一段聊崩、冷场或聊得很顺的完整对话，支持贴截图"
-                    className={TEXTAREA_BASE_CLASS}
+                    className={cn("nm-sensitive", TEXTAREA_BASE_CLASS)}
                   />
+                  {postmortemDraft.parsedImageContext && (
+                    <ParsedContextBar
+                      parsed={postmortemDraft.parsedImageContext}
+                      onToggle={() =>
+                        setPostmortemDraft((prev) =>
+                          prev.parsedImageContext
+                            ? {
+                                ...prev,
+                                parsedImageContext: {
+                                  ...prev.parsedImageContext,
+                                  expanded: !prev.parsedImageContext.expanded,
+                                },
+                              }
+                            : prev
+                        )
+                      }
+                      onChangeText={(text) =>
+                        setPostmortemDraft((prev) =>
+                          prev.parsedImageContext
+                            ? {
+                                ...prev,
+                                parsedImageContext: { ...prev.parsedImageContext, text },
+                              }
+                            : prev
+                        )
+                      }
+                      onRemove={() =>
+                        setPostmortemDraft((prev) => ({ ...prev, parsedImageContext: null }))
+                      }
+                    />
+                  )}
                   <ImageDropStrip
                     variant="compact"
                     images={postmortemDraft.images}
@@ -767,6 +1327,21 @@ export function SimulationWorkbench({
                     className={INPUT_BASE_CLASS}
                   />
                 </div>
+
+                <label className="flex cursor-pointer items-center gap-2 border-t border-line pt-3 text-xs text-fg-secondary">
+                  <input
+                    type="checkbox"
+                    checked={postmortemDraft.archiveToMemory}
+                    onChange={(e) =>
+                      setPostmortemDraft((prev) => ({
+                        ...prev,
+                        archiveToMemory: e.target.checked,
+                      }))
+                    }
+                    className="size-3.5 rounded border-line accent-accent"
+                  />
+                  <span>复盘同时归档记忆，并提取对方印象变化</span>
+                </label>
               </>
             )}
           </div>
@@ -843,7 +1418,15 @@ export function SimulationWorkbench({
             mobilePane === "result" ? "flex" : "hidden"
           )}
         >
-          {activeSim ? (
+          {running && runningMeta ? (
+            <SimulationLoadingState
+              mode={runningMeta.mode}
+              hasImages={runningMeta.hasImages}
+              elapsedSec={elapsedSec}
+              isRefining={runningMeta.isRefining}
+              onCancel={handleCancelRunning}
+            />
+          ) : activeSim ? (
             <>
               {/* Result Header */}
               <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-5">
@@ -857,11 +1440,16 @@ export function SimulationWorkbench({
                   <span className="shrink-0 tabular-nums text-fg-subtle">
                     {formatShortDateTime(activeSim.createdAt)}
                   </span>
+                  {activeSim.outputJson.refinement && (
+                    <span className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[11px] text-fg-muted">
+                      已微调
+                    </span>
+                  )}
                   {activeOriginSim && (
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-6 truncate px-2 text-xs text-fg-muted"
+                      className="h-6 min-w-0 shrink truncate px-2 text-xs text-fg-muted"
                       onClick={() => {
                         setActiveSimId(activeOriginSim.id);
                         setScene("live");
@@ -903,8 +1491,60 @@ export function SimulationWorkbench({
               </div>
 
               {/* Result Scroll Area */}
-              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-                <div className="max-w-[760px] space-y-8">
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+                <div className="max-w-[760px] space-y-6">
+                  {/* Top collapsible 本轮原话 bar */}
+                  {sourcePreviewText && (
+                    <div className="border-b border-line pb-3">
+                      <button
+                        type="button"
+                        onClick={() => setSourceExpanded((v) => !v)}
+                        className="flex w-full items-center gap-1.5 text-left text-xs text-fg-subtle transition-colors hover:text-fg-secondary focus-visible:outline-none"
+                      >
+                        {sourceExpanded ? (
+                          <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <ChevronRight className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        )}
+                        <span className="shrink-0 font-medium text-fg-muted">
+                          本轮原话
+                        </span>
+                        {!sourceExpanded && (
+                          <span className="nm-sensitive truncate text-fg-subtle">
+                            {sourcePreviewText}
+                          </span>
+                        )}
+                      </button>
+
+                      {sourceExpanded && (
+                        <div className="nm-sensitive mt-2 space-y-2 pl-5 text-xs leading-relaxed text-fg-secondary">
+                          {activeSim.mode === "sandbox" && activeSandboxParsed ? (
+                            <>
+                              <div>
+                                <span className="text-fg-subtle">草稿：</span>
+                                <span className="whitespace-pre-wrap">
+                                  {activeSandboxParsed.draftMessage}
+                                </span>
+                              </div>
+                              {activeSandboxParsed.chatContext.trim() && (
+                                <div>
+                                  <span className="text-fg-subtle">聊天背景：</span>
+                                  <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md border border-line bg-surface/50 px-2.5 py-2 font-sans text-xs text-fg-secondary">
+                                    {activeSandboxParsed.chatContext}
+                                  </pre>
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md border border-line bg-surface/50 px-2.5 py-2 font-sans text-xs text-fg-secondary">
+                              {activeSim.inputContext}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {activeSim.outputJson.mode === "coach" && (
                     <CoachResult
                       output={activeSim.outputJson}
@@ -932,8 +1572,161 @@ export function SimulationWorkbench({
                       onRefresh={onRefresh}
                     />
                   )}
+
+                  {/* Refinement Chip Bar (coach only) */}
+                  {activeSim.mode === "coach" && (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
+                      <span className="text-xs text-fg-subtle">微调一下</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {REFINEMENT_CHIPS.map((chip) => (
+                          <button
+                            key={chip.preset}
+                            type="button"
+                            disabled={running}
+                            onClick={() => void handleRefine(activeSim, chip.preset)}
+                            className="inline-flex h-7 items-center rounded-md border border-line px-2.5 text-xs text-fg-secondary transition-colors hover:border-line-strong hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* One-click Archive to Memory Bar */}
+                  <div className="border-t border-line pt-4">
+                    {activeArchiveState.status === "archived" ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-fg-secondary">
+                          <Check
+                            className="size-3.5 shrink-0 text-success-fg"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          <span>已存入记忆</span>
+                          {!activeArchiveState.alreadyArchived && (
+                            <span className="text-fg-subtle">
+                              记住{" "}
+                              <span className="tabular-nums text-fg-secondary">
+                                {activeArchiveState.factsCount ?? 0}
+                              </span>{" "}
+                              件事 ·{" "}
+                              <span className="tabular-nums text-fg-secondary">
+                                {activeArchiveState.lessonsCount ?? 0}
+                              </span>{" "}
+                              条经验 ·{" "}
+                              <span className="tabular-nums text-fg-secondary">
+                                {activeArchiveState.proposalsCount ?? 0}
+                              </span>{" "}
+                              条待确认印象
+                            </span>
+                          )}
+                          {activeArchiveState.extractionError && (
+                            <span className="text-warning-fg">
+                              （对话已存，自动提取失败）
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {onNavigateTab && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => onNavigateTab("memory")}
+                            >
+                              查看记忆
+                            </Button>
+                          )}
+                          {(activeArchiveState.proposalsCount ?? 0) > 0 &&
+                            (onOpenProposals || onNavigateTab) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                if (onOpenProposals) {
+                                  onOpenProposals();
+                                } else {
+                                  onNavigateTab?.("profile");
+                                }
+                              }}
+                            >
+                              确认印象
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ) : activeArchiveState.status === "archiving" ? (
+                      <div className="inline-flex items-center gap-2 text-xs text-fg-muted">
+                        <Loader2
+                          className="size-3.5 shrink-0 motion-safe:animate-spin"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span>正在存入记忆并提取印象…</span>
+                      </div>
+                    ) : activeArchiveState.status === "error" ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="min-w-0 flex-1 break-words text-danger-fg">
+                          {activeArchiveState.message}
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void handleArchiveSimulation(activeSim)}
+                        >
+                          重试
+                        </Button>
+                      </div>
+                    ) : canArchiveActiveSim ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={BookmarkPlus}
+                          disabled={running}
+                          onClick={() => void handleArchiveSimulation(activeSim)}
+                        >
+                          顺手存入记忆并更新印象
+                        </Button>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-fg-subtle">
+                        这次草稿排雷没有附带聊天背景，不会把未发草稿存进记忆
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
+
+              {/* OOC / Too Cringey Quick Adjustment Strip */}
+              {showQuickTuneBar && (
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface/60 px-5 py-2 text-xs">
+                  <span className="text-fg-secondary">马上调得更像你</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeSim.mode !== "postmortem" && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={running}
+                        onClick={() =>
+                          void handleRefine(activeSim, "restrained_rewrite")
+                        }
+                      >
+                        用更克制语气重写
+                      </Button>
+                    )}
+                    {onNavigateSelfAnti && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={onNavigateSelfAnti}
+                      >
+                        去补充我的雷区
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Feedback Strip */}
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5 max-md:pb-[max(0.625rem,env(safe-area-inset-bottom))]">

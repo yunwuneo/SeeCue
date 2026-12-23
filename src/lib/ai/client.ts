@@ -19,6 +19,38 @@ export class AiConfigError extends Error {
   }
 }
 
+export function isAbortError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === "string") {
+    return err.startsWith("ABORTED:");
+  }
+  if (err instanceof Error) {
+    if (err.name === "AbortError" || err.name === "APIUserAbortError") {
+      return true;
+    }
+    if (
+      err.message.startsWith("ABORTED:") ||
+      err.message === "Request was aborted."
+    ) {
+      return true;
+    }
+  }
+  if (typeof err === "object") {
+    const maybe = err as { name?: unknown; message?: unknown };
+    if (maybe.name === "AbortError" || maybe.name === "APIUserAbortError") {
+      return true;
+    }
+    if (typeof maybe.message === "string" && maybe.message.startsWith("ABORTED:")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function createAbortError(): DOMException {
+  return new DOMException("Aborted", "AbortError");
+}
+
 export function getAiStatus(): AiRuntimeStatus {
   return getRuntimeConfigProvider().getAiStatus();
 }
@@ -87,7 +119,11 @@ export async function generateStructuredJson<S extends z.ZodTypeAny>(params: {
   schemaHint: string;
   useReasoner?: boolean;
   temperature?: number;
+  signal?: AbortSignal;
 }): Promise<z.output<S>> {
+  if (params.signal?.aborted) {
+    throw createAbortError();
+  }
   const client = createDeepSeekClient();
   const status = getAiStatus();
   const model = params.useReasoner ? status.reasonerModel : status.chatModel;
@@ -99,9 +135,14 @@ export async function generateStructuredJson<S extends z.ZodTypeAny>(params: {
 输出 JSON 必须完全符合以下结构约束：
 ${params.schemaHint}`;
 
+  const requestOptions = params.signal ? { signal: params.signal } : undefined;
+
   const runCompletion = async (
     messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[]
   ): Promise<string> => {
+    if (params.signal?.aborted) {
+      throw createAbortError();
+    }
     const request: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
       model,
       messages,
@@ -112,7 +153,7 @@ ${params.schemaHint}`;
             response_format: { type: "json_object" as const },
           }),
     };
-    const resp = await client.chat.completions.create(request);
+    const resp = await client.chat.completions.create(request, requestOptions);
     return resp.choices[0]?.message?.content || "";
   };
 
@@ -126,6 +167,12 @@ ${params.schemaHint}`;
     const parsed = JSON.parse(extractJsonText(firstRaw));
     return params.schema.parse(parsed);
   } catch (firstErr) {
+    if (params.signal?.aborted) {
+      throw createAbortError();
+    }
+    if (isAbortError(firstErr)) {
+      throw firstErr;
+    }
     // One-shot automatic repair for malformed JSON or schema mismatch
     const repairMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
       ...baseMessages,
@@ -150,7 +197,11 @@ export async function generateVisionStructuredJson<S extends z.ZodTypeAny>(param
   userPrompt: string;
   imageDataUrls: string[];
   schemaHint: string;
+  signal?: AbortSignal;
 }): Promise<z.output<S>> {
+  if (params.signal?.aborted) {
+    throw createAbortError();
+  }
   const { client, model } = createVisionClient();
   const fullSystem = `${params.systemPrompt}
 
@@ -173,32 +224,46 @@ ${params.schemaHint}`;
     { role: "user", content: contentParts },
   ];
 
-  const resp = await client.chat.completions.create({
-    model,
-    temperature: 0.2,
-    messages: baseMessages,
-  });
+  const requestOptions = params.signal ? { signal: params.signal } : undefined;
+
+  const resp = await client.chat.completions.create(
+    {
+      model,
+      temperature: 0.2,
+      messages: baseMessages,
+    },
+    requestOptions
+  );
 
   const raw = resp.choices[0]?.message?.content || "";
   try {
     const parsed = JSON.parse(extractJsonText(raw));
     return params.schema.parse(parsed);
   } catch (firstErr) {
-    const repairResp = await client.chat.completions.create({
-      model,
-      temperature: 0.1,
-      messages: [
-        ...baseMessages,
-        { role: "assistant", content: raw },
-        {
-          role: "user",
-          content: `上面的输出未能通过 JSON Schema 校验，错误如下：
+    if (params.signal?.aborted) {
+      throw createAbortError();
+    }
+    if (isAbortError(firstErr)) {
+      throw firstErr;
+    }
+    const repairResp = await client.chat.completions.create(
+      {
+        model,
+        temperature: 0.1,
+        messages: [
+          ...baseMessages,
+          { role: "assistant", content: raw },
+          {
+            role: "user",
+            content: `上面的输出未能通过 JSON Schema 校验，错误如下：
 ${firstErr instanceof Error ? firstErr.message : String(firstErr)}
 
 请严格修复字段名和类型，仅输出合法的 JSON 对象，不要包含其他文字。`,
-        },
-      ],
-    });
+          },
+        ],
+      },
+      requestOptions
+    );
     const repairedRaw = repairResp.choices[0]?.message?.content || "";
     const repairedParsed = JSON.parse(extractJsonText(repairedRaw));
     return params.schema.parse(repairedParsed);

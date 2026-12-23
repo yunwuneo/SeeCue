@@ -5,7 +5,7 @@ import { ArrowLeftRight, Trash2, Upload, X } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
-import { OPEN_SETTINGS_EVENT } from "@/lib/settings-nav";
+import { OPEN_SETTINGS_EVENT, openQuickKeyModal } from "@/lib/settings-nav";
 import { ImageDropStrip } from "./ImageDropStrip";
 import {
   ActionMenu,
@@ -167,6 +167,12 @@ export function ContactMemoryView({
 
   const handleParse = async () => {
     if (!rawText.trim() && images.length === 0) return;
+    if (!deepseekConfigured) {
+      openQuickKeyModal({
+        reason: "填好 AI 钥匙后即可自动解析聊天记录（内容已保留）。",
+      });
+      return;
+    }
     setParsing(true);
     setError("");
     try {
@@ -217,6 +223,13 @@ export function ContactMemoryView({
 
   const handleCommit = async () => {
     if (draftMessages.length === 0) return;
+    if (runExtraction && !deepseekConfigured) {
+      openQuickKeyModal({
+        reason:
+          "填好 AI 钥匙后即可自动提取记忆，或先取消勾选「自动提取记忆」直接归档。",
+      });
+      return;
+    }
     setCommitting(true);
     setError("");
     try {
@@ -391,7 +404,7 @@ export function ContactMemoryView({
                       }`}
                       aria-hidden="true"
                     />
-                    <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
+                    <span className="nm-sensitive min-w-0 flex-1 truncate text-[13px] text-fg">
                       {l.actionableRule}
                     </span>
                     <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-muted">
@@ -435,7 +448,7 @@ export function ContactMemoryView({
                     <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-muted">
                       {FACT_CATEGORY_LABELS[f.category] || f.category}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
+                    <span className="nm-sensitive min-w-0 flex-1 truncate text-[13px] text-fg">
                       {f.factText}
                     </span>
                     <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
@@ -473,7 +486,7 @@ export function ContactMemoryView({
                   onClick={() => setSelectedSessionId(s.id)}
                   className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hover-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 md:px-5"
                 >
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
+                  <span className="nm-sensitive min-w-0 flex-1 truncate text-[13px] text-fg">
                     {s.title || "未命名对话"}
                   </span>
                   <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
@@ -541,21 +554,21 @@ export function ContactMemoryView({
 
             <div className="space-y-1.5">
               <div className="text-[11px] text-fg-subtle">可执行规则</div>
-              <p className="text-sm leading-relaxed text-fg">
+              <p className="nm-sensitive text-sm leading-relaxed text-fg">
                 {selectedLesson.actionableRule}
               </p>
             </div>
 
             <div className="space-y-1.5 border-t border-line pt-4">
               <div className="text-[11px] text-fg-subtle">触发行为</div>
-              <p className="text-[13px] leading-relaxed text-fg-secondary">
+              <p className="nm-sensitive text-[13px] leading-relaxed text-fg-secondary">
                 {selectedLesson.triggerAction}
               </p>
             </div>
 
             <div className="space-y-1.5 border-t border-line pt-4">
               <div className="text-[11px] text-fg-subtle">对方反应</div>
-              <p className="text-[13px] leading-relaxed text-fg-secondary">
+              <p className="nm-sensitive text-[13px] leading-relaxed text-fg-secondary">
                 {selectedLesson.targetReaction}
               </p>
             </div>
@@ -597,7 +610,7 @@ export function ContactMemoryView({
                 {formatShortDate(selectedFact.createdAt)}
               </span>
             </div>
-            <p className="text-sm leading-relaxed text-fg">
+            <p className="nm-sensitive text-sm leading-relaxed text-fg">
               {selectedFact.factText}
             </p>
           </div>
@@ -633,7 +646,7 @@ export function ContactMemoryView({
             {selectedSession.summary ? (
               <div className="space-y-1.5 border-t border-line pt-4">
                 <div className="text-[11px] text-fg-subtle">对话摘要</div>
-                <p className="text-[13px] leading-relaxed text-fg-secondary">
+                <p className="nm-sensitive text-[13px] leading-relaxed text-fg-secondary">
                   {selectedSession.summary}
                 </p>
               </div>
@@ -646,7 +659,7 @@ export function ContactMemoryView({
             {selectedSession.moodArc && (
               <div className="space-y-1.5 border-t border-line pt-4">
                 <div className="text-[11px] text-fg-subtle">情绪走势</div>
-                <p className="text-[13px] leading-relaxed text-accent-fg">
+                <p className="nm-sensitive text-[13px] leading-relaxed text-accent-fg">
                   {selectedSession.moodArc}
                 </p>
               </div>
@@ -706,7 +719,7 @@ export function ContactMemoryView({
                 }
               }}
               placeholder={`粘贴刚聊完的记录，或直接 Ctrl/⌘ + V 粘贴聊天截图：\n${contact.nickname}: 今天加班到九点，好想吃寿喜锅\n我: 辛苦了\n${contact.nickname}: 周六下午有空可以早点去`}
-              className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+              className="nm-sensitive w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
             <ImageDropStrip
               variant="compact"
@@ -761,7 +774,7 @@ export function ContactMemoryView({
                     type="button"
                     onClick={() => handleToggleOneSpeaker(idx)}
                     title="点击切换说话人"
-                    className={`max-w-[82%] rounded-lg px-3 py-2 text-left text-xs leading-relaxed transition-colors ${
+                    className={`nm-sensitive max-w-[82%] rounded-lg px-3 py-2 text-left text-xs leading-relaxed transition-colors ${
                       m.sender === "self"
                         ? "border border-accent/25 bg-accent/[0.08] text-fg"
                         : m.sender === "target"
