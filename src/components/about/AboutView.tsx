@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   ArchiveRestore,
+  AudioLines,
   BookOpen,
   ChevronLeft,
   FileText,
@@ -17,6 +18,7 @@ import {
   Trash2,
   type LucideIcon,
 } from "lucide-react";
+import { BrandMark } from "@/components/BrandMark";
 import { Button, IconButton, SegmentedControl, type TabItem } from "@/components/ui";
 import {
   ABOUT_INFO,
@@ -36,14 +38,15 @@ export interface AboutViewProps {
 }
 
 const ABOUT_TABS: Array<TabItem<AboutTabKey>> = [
-  { value: "about", label: "关于 NewMeet" },
+  { value: "about", label: "关于 SeeCue" },
   { value: "privacy", label: "隐私政策" },
 ];
 
 const FEATURE_ICONS: LucideIcon[] = [
-  HardDrive,
+  AudioLines,
   Sparkles,
   MessagesSquare,
+  HardDrive,
   SunMoon,
 ];
 
@@ -89,7 +92,7 @@ export function AboutView({
           />
         </div>
         <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
-          v{APP_VERSION}
+          SeeCue v{APP_VERSION}
         </span>
       </header>
 
@@ -97,14 +100,17 @@ export function AboutView({
         <div className="mx-auto w-full max-w-2xl px-5 py-7 md:px-8 md:py-9">
           {tab === "about" ? (
             <div className="space-y-8">
-              <section className="space-y-2.5">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="text-xl font-medium text-fg">
-                    {ABOUT_INFO.name}
-                  </h1>
-                  <span className="rounded border border-line-strong bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-fg-muted">
-                    v{ABOUT_INFO.version}
-                  </span>
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <BrandMark variant="badge" size={44} className="shrink-0" />
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h1 className="text-xl font-medium text-fg">
+                      {ABOUT_INFO.name}
+                    </h1>
+                    <span className="rounded-md border border-line-strong bg-surface-2 px-2 py-0.5 text-[11px] font-medium tabular-nums text-fg-muted">
+                      SeeCue v{APP_VERSION}
+                    </span>
+                  </div>
                 </div>
                 <p className="text-sm text-fg-secondary">{ABOUT_INFO.subtitle}</p>
                 <p className="text-[13px] leading-relaxed text-fg-muted">

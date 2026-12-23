@@ -47,7 +47,7 @@ export function getPlainBackupError(
       ? "导出没成功，稍后再试"
       : operation === "import"
         ? "导入没成功，当前数据未受影响"
-        : "这个文件不是 NewMeet 数据包";
+        : "这个文件不是 SeeCue 数据包（支持 .seecue / .newmeet / .zip）";
 
   switch (code) {
     case "newer_version":
@@ -59,7 +59,7 @@ export function getPlainBackupError(
     case "zip_slip":
     case "invalid_database":
     case "fk_violation":
-      return "这个文件不是 NewMeet 数据包";
+      return "这个文件不是 SeeCue 数据包（支持 .seecue / .newmeet / .zip）";
     case "checksum_mismatch":
     case "invalid_media":
     case "zip_bomb":
@@ -77,7 +77,7 @@ export function getPlainBackupError(
         return "文件已损坏，无法读取";
       }
       if (fallbackMessage && /manifest|zip|格式/i.test(fallbackMessage)) {
-        return "这个文件不是 NewMeet 数据包";
+        return "这个文件不是 SeeCue 数据包（支持 .seecue / .newmeet / .zip）";
       }
       return defaultMessage;
   }

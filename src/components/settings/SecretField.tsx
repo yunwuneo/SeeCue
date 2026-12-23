@@ -278,7 +278,7 @@ export function SecretField({
                 disabled={disabled}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder={plainCopy ? "输入新钥匙，留空保留原值" : "输入新 Key，留空则保留原值"}
+                placeholder={plainCopy ? "输入新钥匙，留空保留原值" : "输入新 AI 钥匙，留空保留原值"}
                 className="w-full rounded-md border border-accent/50 bg-surface-2 px-3 py-2 pr-9 font-mono text-sm max-md:text-base text-fg placeholder:text-fg-subtle transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
               />
               <button
@@ -331,7 +331,7 @@ export function SecretField({
       {isPlaceholderInput && (
         <div className="flex items-center gap-1.5 text-[11px] text-warning-fg">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} />
-          <span>{plainCopy ? "这是示例占位值，请填入真实钥匙" : "这是示例占位值，请填入真实 Key"}</span>
+          <span>{plainCopy ? "这是示例占位值，请填入真实钥匙" : "这是示例占位值，请填入真实 AI 钥匙"}</span>
         </div>
       )}
 
@@ -343,10 +343,10 @@ export function SecretField({
             {isStateC
               ? plainCopy
                 ? "已修改服务地址，请重新填写 AI 钥匙，或点击取消后清除。"
-                : "已修改 Base URL，请在此输入新 API Key，或点击取消后选择清除。"
+                : "已修改服务地址（Base URL），请在此填写新的 AI 钥匙（API Key），或点取消后清除。"
               : plainCopy
                 ? "服务地址已变更。为保护你的钥匙安全，请点「修改」重新填写或点「清除」后再保存。"
-                : "检测到对应 Base URL 的域名或端口已变更。为防止密钥泄露到其他服务器，请点击「修改」重新输入或「清除」该 Key 后再保存。"}
+                : "服务地址（Base URL）已变更。为防止钥匙发到其他服务器，请点「修改」重新填写 AI 钥匙或点「清除」后再保存。"}
           </span>
         </div>
       )}

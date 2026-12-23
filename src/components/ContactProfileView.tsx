@@ -55,7 +55,7 @@ type ProfileStatusTab = "verified" | "hypothesis" | "contradicted";
 type HypothesisFilter = "all" | "persona" | "preference";
 
 const STATUS_LABELS: Record<ProfileStatusTab, string> = {
-  verified: "已确认",
+  verified: "已实锤",
   hypothesis: "待验证",
   contradicted: "已推翻",
 };
@@ -67,18 +67,18 @@ const CONFIDENCE_LABELS: Record<ContactTraitRecord["confidence"], string> = {
 };
 
 const SOURCE_TYPE_LABELS: Record<ContactTraitRecord["sourceType"], string> = {
-  cold_start_social: "社媒",
-  real_chat: "真实聊天",
-  user_manual: "手动",
+  cold_start_social: "主页猜想",
+  real_chat: "聊出来的",
+  user_manual: "我记的",
 };
 
 const PROPOSAL_ACTION_LABELS: Record<
   ProfileChangeProposalRecord["action"],
   string
 > = {
-  override: "推翻旧印象",
-  verify: "印证",
-  contradict: "否定",
+  override: "跟以前不一样",
+  verify: "又对上了",
+  contradict: "好像不准",
   add: "新发现",
 };
 
@@ -754,7 +754,7 @@ export function ContactProfileView({
             items={[
               {
                 value: "verified",
-                label: "已确认",
+                label: "已实锤",
                 count: verifiedTraits.length,
               },
               {
@@ -796,7 +796,7 @@ export function ContactProfileView({
                 aria-hidden="true"
               />
               <span className="tabular-nums">
-                {proposals.length} 处变化待确认
+                {proposals.length} 条新印象变化
               </span>
             </Button>
           )}
@@ -812,14 +812,14 @@ export function ContactProfileView({
             variant={collectorJobStatus === "waiting_for_user" ? "ghost" : "primary"}
             onClick={() => setIntakeDrawerOpen(true)}
           >
-            <span>补充资料</span>
+            <span>读 TA 主页</span>
             {collectorJobStatus && (
               <span
                 className="relative flex size-1.5 shrink-0"
                 aria-label={
                   collectorJobStatus === "waiting_for_user"
                     ? "等待你操作"
-                    : "采集中"
+                    : "读取中"
                 }
               >
                 {collectorJobStatus === "waiting_for_user" && (
@@ -849,7 +849,7 @@ export function ContactProfileView({
             aria-hidden="true"
           />
           <span className="tabular-nums">
-            刚生成 {highlightTraitIds.size} 条待验证印象
+            刚读出 {highlightTraitIds.size} 条待验证的猜想
           </span>
         </div>
       )}
@@ -857,31 +857,48 @@ export function ContactProfileView({
       {/* Main Scrollable Trait List */}
       <div className="min-h-0 flex-1 overflow-y-auto max-md:pb-safe">
         {displayedTraits.length === 0 ? (
-          <div className="px-5 py-14 text-center text-xs text-fg-subtle">
-            {activeStatus === "verified"
-              ? "还没有已确认的印象"
-              : activeStatus === "hypothesis"
-                ? hypothesisTraits.length === 0
-                  ? "还没有待验证的印象"
-                  : "当前筛选下没有待验证的印象"
-                : "还没有已推翻的印象"}
+          <div className="px-5 py-14 text-center text-xs leading-relaxed text-fg-subtle">
+            {traits.length === 0
+              ? "还没记过 TA 的习惯。可以直接读 TA 主页，或手动记几条小事"
+              : activeStatus === "verified"
+                ? "还没有已实锤的印象"
+                : activeStatus === "hypothesis"
+                  ? hypothesisTraits.length === 0
+                    ? "还没有待验证的猜想"
+                    : "当前筛选下没有待验证的猜想"
+                  : "还没有已推翻的印象"}
           </div>
         ) : (
-          <div className="divide-y divide-line">
+          <div
+            className={
+              activeStatus === "hypothesis"
+                ? "space-y-1.5 px-4 py-3 md:px-5"
+                : "divide-y divide-line"
+            }
+          >
             {displayedTraits.map((t) => {
               const highlighted = highlightTraitIds.has(t.id);
               const categoryLabel =
                 TRAIT_CATEGORIES.find((c) => c.value === t.category)?.label ||
                 t.category;
               const parsedRef = parseEvidenceRef(t.evidenceRef);
+              const isHypothesis = t.status === "hypothesis";
 
               return (
                 <div
                   key={t.id}
-                  className={`group flex items-center gap-2 px-4 py-1.5 transition-colors md:px-5 ${
-                    highlighted
-                      ? "bg-accent/[0.06]"
-                      : "hover:bg-hover-subtle"
+                  className={`group flex items-center gap-2 py-1.5 transition-colors ${
+                    isHypothesis
+                      ? `rounded-lg border border-dashed border-line-strong px-3 ${
+                          highlighted
+                            ? "border-accent/45 bg-accent/[0.06]"
+                            : "bg-surface/40 hover:bg-hover-subtle"
+                        }`
+                      : `px-4 md:px-5 ${
+                          highlighted
+                            ? "bg-accent/[0.06]"
+                            : "hover:bg-hover-subtle"
+                        }`
                   }`}
                 >
                   <button
@@ -925,7 +942,7 @@ export function ContactProfileView({
                       <>
                         <IconButton
                           icon={Check}
-                          label="确认属实"
+                          label="标为实锤"
                           size="sm"
                           onClick={() =>
                             handleTraitStatus(t.id, "verified", "medium")
@@ -981,7 +998,7 @@ export function ContactProfileView({
                         items={[
                           {
                             key: "verify",
-                            label: "重新确认",
+                            label: "重新实锤",
                             icon: Check,
                             onSelect: () =>
                               handleTraitStatus(t.id, "verified", "medium"),
@@ -1044,7 +1061,7 @@ export function ContactProfileView({
                       handleTraitStatus(selectedTrait.id, "verified", "medium")
                     }
                   >
-                    确认属实
+                    标为实锤
                   </Button>
                 </>
               )}
@@ -1069,7 +1086,7 @@ export function ContactProfileView({
                     handleTraitStatus(selectedTrait.id, "verified", "medium")
                   }
                 >
-                  重新确认
+                  重新实锤
                 </Button>
               )}
             </>
@@ -1109,7 +1126,7 @@ export function ContactProfileView({
               )}
               {selectedTrait.supersedesTraitId && (
                 <span className="rounded bg-accent/[0.12] px-1.5 py-0.5 text-[10px] font-medium text-accent-fg">
-                  已覆盖旧印象
+                  已更新旧印象
                 </span>
               )}
             </div>
@@ -1141,7 +1158,7 @@ export function ContactProfileView({
                       size="sm"
                       onClick={() => handleViewSnapshot(linkedSnapshot)}
                     >
-                      查看采集记录
+                      查看整理记录
                     </Button>
                   )}
                 </div>
@@ -1193,7 +1210,7 @@ export function ContactProfileView({
         width="xl"
         mobile="fullscreen"
         keepMounted
-        title="补充对方资料"
+        title="读 TA 主页或记几条"
         headerActions={
           showBrowserPill ? (
             <BrowserStatusPill
@@ -1229,7 +1246,7 @@ export function ContactProfileView({
               size="sm"
               value={coldStartMode}
               onChange={handleModeChange}
-              ariaLabel="补充资料方式"
+              ariaLabel="添加方式"
               items={[
                 {
                   value: "link",
@@ -1253,6 +1270,7 @@ export function ContactProfileView({
             className={coldStartMode === "link" ? "block space-y-5" : "hidden"}
           >
             <SocialCollectorPanel
+              isVisible={isVisible && intakeDrawerOpen}
               owner={{ type: "contact", contact }}
               snapshots={socialSnapshots}
               browser={browser}
@@ -1313,10 +1331,19 @@ export function ContactProfileView({
                 value={coldText}
                 onChange={(e) => setColdText(e.target.value)}
                 onPaste={async (e) => {
-                  const pasted = await extractImagesFromClipboard(e);
-                  if (pasted.length > 0) {
+                  const hasImage = Array.from(e.clipboardData?.items ?? []).some(
+                    (item) => item.type.startsWith("image/")
+                  );
+                  if (hasImage) {
                     e.preventDefault();
-                    setColdImages((prev) => [...prev, ...pasted].slice(0, 6));
+                  }
+                  try {
+                    const pasted = await extractImagesFromClipboard(e);
+                    if (pasted.length > 0) {
+                      setColdImages((prev) => [...prev, ...pasted].slice(0, 6));
+                    }
+                  } catch {
+                    // ignore clipboard image read/compression errors
                   }
                 }}
                 placeholder="粘贴朋友圈文案、主页简介，或直接 Ctrl/⌘ + V 贴截图"
@@ -1362,11 +1389,11 @@ export function ContactProfileView({
         onClose={() => setProposalsDrawerOpen(false)}
         width="md"
         mobile="sheet"
-        title="待确认的变化"
+        title="新印象变化"
       >
         {proposals.length === 0 ? (
           <div className="py-12 text-center text-xs text-fg-subtle">
-            暂无待确认的变化
+            暂时没有新印象变化
           </div>
         ) : (
           <div className="-mx-4 -my-4 divide-y divide-line">
@@ -1504,7 +1531,7 @@ export function ContactProfileView({
               onChange={(e) =>
                 setManualTrait({ ...manualTrait, traitValue: e.target.value })
               }
-              placeholder="写下你确认过的具体特征"
+              placeholder="写下你了解到的 TA 的小习惯"
               className="w-full rounded-md border border-line bg-canvas px-2.5 py-2 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>

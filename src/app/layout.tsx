@@ -3,8 +3,8 @@ import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "NewMeet · 聊天参谋与关系笔记",
-  description: "本地私密的聊天参谋、对方印象笔记与沟通复盘工具。",
+  title: "SeeCue · 读懂 TA，顺口回",
+  description: "本地私密的聊天读心与耳返提词工具——看懂潜台词，按你自己的口吻自然回应。",
 };
 
 export const viewport: Viewport = {

@@ -62,7 +62,7 @@ export function SegmentedControl<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex items-center rounded-md border border-line bg-surface-2 p-0.5",
+        "inline-flex items-center rounded-[10px] border border-line bg-surface-2 p-0.5",
         size === "sm" ? "h-7" : "h-8",
         disabled && "opacity-50",
         className
@@ -85,10 +85,10 @@ export function SegmentedControl<T extends string>({
             onClick={() => onChange(item.value)}
             onKeyDown={(e) => handleKeyDown(e, idx)}
             className={cn(
-              "inline-flex h-full items-center gap-1.5 rounded-[5px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:cursor-not-allowed",
+              "inline-flex h-full items-center gap-1.5 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:cursor-not-allowed",
               size === "sm" ? "px-2 text-xs" : "px-2.5 text-[13px]",
               selected
-                ? "border border-line-strong bg-canvas font-medium text-fg dark:border-line dark:bg-hover-strong"
+                ? "border border-line-strong bg-elevated font-medium text-fg dark:border-line dark:bg-hover-strong"
                 : "border border-transparent text-fg-muted hover:text-fg"
             )}
           >

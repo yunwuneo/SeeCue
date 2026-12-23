@@ -112,7 +112,7 @@ export function SocialSnapshotHistory({
       >
         <span className="inline-flex items-center gap-2 font-medium tabular-nums">
           <History className="h-3.5 w-3.5 text-fg-subtle" strokeWidth={1.75} />
-          历史采集记录（{snapshots.length}）
+          历史整理记录（{snapshots.length}）
         </span>
         {panelOpen ? (
           <ChevronDown className="h-3.5 w-3.5 text-fg-subtle" strokeWidth={1.75} />
@@ -179,7 +179,7 @@ export function SocialSnapshotHistory({
                     {deepDiveItems.length > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
                         <ScanEye className="h-2.5 w-2.5 text-accent-fg" strokeWidth={1.75} />
-                        深挖 {deepDiveItems.length}
+                        读懂配图 {deepDiveItems.length}
                         {degradedCount > 0 && (
                           <span className="text-warning-fg">
                             · {degradedCount} 仅封面
@@ -202,7 +202,7 @@ export function SocialSnapshotHistory({
                         }`}
                       >
                         {selfFusion.status === "merged"
-                          ? `已合入 ${selfFusion.mergedCount ?? 0} 项`
+                          ? `已合并 ${selfFusion.mergedCount ?? 0} 项`
                           : selfFusion.status === "dismissed"
                             ? "已忽略"
                             : "待审阅"}
@@ -215,7 +215,7 @@ export function SocialSnapshotHistory({
                             : "border-line-strong bg-hover-subtle text-fg-muted"
                         }`}
                       >
-                        {isBuilt ? "已整理" : "仅采集"}
+                        {isBuilt ? "已整理" : "仅读取"}
                       </span>
                     )}
                   </button>
@@ -246,7 +246,7 @@ export function SocialSnapshotHistory({
                       className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2 py-1 text-[11px] text-fg-secondary transition-colors hover:border-accent/45 hover:text-fg"
                     >
                       <Eye className="h-3 w-3" strokeWidth={1.75} />
-                      查看采集内容
+                      查看整理内容
                     </button>
                     <button
                       type="button"
@@ -262,7 +262,7 @@ export function SocialSnapshotHistory({
                       {isRebuilding
                         ? "生成中…"
                         : isSelf
-                          ? "重新生成融合建议"
+                          ? "重新生成风格合并建议"
                           : "重新生成"}
                     </button>
                     <button
@@ -288,7 +288,7 @@ export function SocialSnapshotHistory({
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-1.5 text-[11px] font-medium tabular-nums text-accent-fg">
                           <ScanEye className="h-3.5 w-3.5 text-accent-fg" strokeWidth={1.75} />
-                          视觉深挖作品（{deepDiveItems.length}）
+                          配图整理（{deepDiveItems.length}）
                         </div>
                         <div className="flex gap-2.5 overflow-x-auto pb-1">
                           {deepDiveItems.map((entry) => {
@@ -321,9 +321,9 @@ export function SocialSnapshotHistory({
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent/30 bg-accent/[0.06] px-3 py-2 text-[11px]">
                         <div className="min-w-0 flex-1 space-y-0.5 text-fg-secondary">
                           <div className="font-medium tabular-nums text-accent-fg">
-                            融合建议共 {selfFusion.suggestions.length} 项
+                            风格合并建议共 {selfFusion.suggestions.length} 项
                             {selfFusion.status === "merged"
-                              ? ` · 已合入 ${selfFusion.mergedCount ?? 0} 项`
+                              ? ` · 已合并 ${selfFusion.mergedCount ?? 0} 项`
                               : selfFusion.status === "dismissed"
                                 ? " · 已忽略"
                                 : " · 待审阅"}
@@ -340,7 +340,7 @@ export function SocialSnapshotHistory({
                             onClick={() => onOpenSelfFusion(snap)}
                             className="shrink-0 rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 font-medium text-accent-fg transition-colors hover:bg-accent/25"
                           >
-                            查看融合建议
+                            查看风格合并建议
                           </button>
                         )}
                       </div>

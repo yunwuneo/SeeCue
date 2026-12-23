@@ -37,7 +37,7 @@ function formatExportFilename(): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
-  return `newmeet-backup-${y}-${m}-${d}.newmeet`;
+  return `seecue-backup-${y}-${m}-${d}.seecue`;
 }
 
 function triggerBrowserDownload(blob: Blob, filename: string): void {
@@ -231,7 +231,7 @@ export function BackupMigrationSection({
           <div className="min-w-0 space-y-1">
             <div className="text-[13px] font-medium text-fg">导出数据包</div>
             <p className="text-xs text-fg-muted">
-              换设备或留底时使用
+              导出为 SeeCue 数据包（.seecue，兼容导入旧版 .newmeet）· 换设备或留底时使用
               {lastBackupExportAt && (
                 <span className="ml-2 tabular-nums text-fg-subtle">
                   上次导出：{formatDateLabel(lastBackupExportAt)}
@@ -261,7 +261,9 @@ export function BackupMigrationSection({
         <div className="flex flex-wrap items-center justify-between gap-3 py-4">
           <div className="min-w-0 space-y-1">
             <div className="text-[13px] font-medium text-fg">导入数据包</div>
-            <p className="text-xs text-fg-muted">从另一台设备搬过来</p>
+            <p className="text-xs text-fg-muted">
+              支持 SeeCue 数据包（.seecue，兼容导入旧版 .newmeet）
+            </p>
             {inspectError && (
               <p className="inline-flex items-center gap-1.5 text-xs text-danger-fg">
                 <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -290,7 +292,7 @@ export function BackupMigrationSection({
       <input
         ref={fileInputRef}
         type="file"
-        accept={isAndroidRuntime ? "*/*" : ".newmeet,.zip"}
+        accept={isAndroidRuntime ? "*/*" : ".seecue,.newmeet,.zip"}
         className="sr-only"
         onChange={(e) => void handleFileChange(e)}
       />

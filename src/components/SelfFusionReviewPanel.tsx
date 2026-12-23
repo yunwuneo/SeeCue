@@ -90,7 +90,7 @@ function computeMergedScalar(current: string, suggested: string): string {
 function getGroupTitle(field: SelfSocialFusionSuggestionItem["field"]): string {
   if (field.startsWith("lifeProfile.")) return "公开形象";
   if (field.startsWith("corePersona.")) return "性格底色";
-  return "雷区";
+  return "绝对不说的话";
 }
 
 function getGroupOrder(title: string): number {
@@ -320,12 +320,12 @@ export function SelfFusionReviewPanel({
           <div className="flex flex-wrap items-center gap-2">
             <PlatformBadge platform={snapshot.platform} />
             <span className="text-[11px] tabular-nums text-fg-subtle">
-              采集于 {formatRelativeTime(snapshot.updatedAt || snapshot.createdAt)}
+              整理于 {formatRelativeTime(snapshot.updatedAt || snapshot.createdAt)}
             </span>
             {deepDiveCount > 0 && (
               <span className="inline-flex items-center gap-1 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[10px] tabular-nums text-fg-secondary">
                 <ScanEye className="size-3 text-fg-muted" strokeWidth={1.75} aria-hidden="true" />
-                含 {deepDiveCount} 条视觉深挖
+                含 {deepDiveCount} 条已读懂作品配图
               </span>
             )}
           </div>
@@ -354,7 +354,7 @@ export function SelfFusionReviewPanel({
               size="sm"
               icon={Check}
               disabled={applying || recommendedCount === 0}
-              title="仅采纳非冲突、非雷区且非待验证的推荐项"
+              title="仅采纳无冲突、非「绝对不说的话」且非待验证的推荐项"
               onClick={() => onApply(buildSelections(true))}
             >
               采纳推荐
@@ -374,7 +374,7 @@ export function SelfFusionReviewPanel({
         <UnderlineTabs<ChangeFilter>
           value={filter}
           onChange={setFilter}
-          ariaLabel="筛选融合建议"
+          ariaLabel="筛选合并建议"
           size="sm"
           items={[
             { value: "all", label: "全部", count: draft.suggestions.length },
@@ -389,7 +389,7 @@ export function SelfFusionReviewPanel({
       <div className="flex-1 py-4">
         {draft.suggestions.length === 0 ? (
           <div className="py-10 text-center text-xs text-fg-muted">
-            你的社媒表达与现有档案一致，暂无需要补充的新项。
+            你的主页风格和现在的一致，暂无需要合并的新项。
           </div>
         ) : grouped.length === 0 ? (
           <div className="py-10 text-center text-xs text-fg-subtle">
@@ -459,7 +459,7 @@ export function SelfFusionReviewPanel({
                                   strokeWidth={1.75}
                                   aria-hidden="true"
                                 />
-                                视觉深挖
+                                读懂作品配图
                               </span>
                             )}
                           </div>
@@ -468,7 +468,7 @@ export function SelfFusionReviewPanel({
                             {!isArray && hasExisting && (
                               <div
                                 role="group"
-                                aria-label={`${item.label} 合入方式`}
+                                aria-label={`${item.label} 合并方式`}
                                 className="inline-flex overflow-hidden rounded-md border border-line bg-surface-2 text-[11px]"
                               >
                                 <button
@@ -616,7 +616,7 @@ export function SelfFusionReviewPanel({
                               })}
                               {suggestedNewChips.length === 0 && (
                                 <span className="text-[11px] text-fg-subtle">
-                                  建议项均已存在于当前档案中
+                                  这些内容已经在你的风格里了
                                 </span>
                               )}
                             </div>
@@ -709,7 +709,7 @@ export function SelfFusionReviewPanel({
             {selectedCount}
           </span>{" "}
           / <span className="tabular-nums">{draft.suggestions.length}</span> 项 ·
-          合入后记得点「保存」
+          合并后记得点「保存」
         </span>
         <Button
           variant="primary"
@@ -719,7 +719,7 @@ export function SelfFusionReviewPanel({
           disabled={applying || selectedCount === 0}
           onClick={() => onApply(buildSelections(false))}
         >
-          {applying ? "合入中…" : "合入所选"}
+          {applying ? "合并中…" : "合并到我的风格"}
         </Button>
       </div>
     </div>

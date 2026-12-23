@@ -265,7 +265,7 @@ export function SelfSocialPresenceCard({
         </div>
         {lastMergedDateLabel && (
           <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
-            最近融合 {lastMergedDateLabel}
+            最近合并 {lastMergedDateLabel}
           </span>
         )}
       </div>
@@ -279,7 +279,7 @@ export function SelfSocialPresenceCard({
               : "border-b border-line"
           )}
         >
-          <span>还没有公开形象信息，可从「导入素材」采集社媒生成，或手动填写。</span>
+          <span>还没有公开形象信息，可从「导入素材」读取主页生成，或手动填写。</span>
           <Button variant="subtle" size="sm" onClick={() => setManualOpen(true)}>
             手动填写
           </Button>

@@ -75,7 +75,7 @@ pub fn configure_builder(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
                 "main",
                 WebviewUrl::App("index.html".into()),
             )
-            .title("NewMeet")
+            .title("SeeCue")
             .on_navigation(move |url| {
                 let allowed = is_allowed_mobile_navigation(url);
                 if !allowed && (url.scheme() == "http" || url.scheme() == "https") {

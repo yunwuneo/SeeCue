@@ -67,13 +67,13 @@ function areSettingsEqual(
 }
 
 function formatSummarySubtitle(s: SocialMediaAnalysisSettings): string {
-  if (!s.enabled) return "已关闭作品画面深挖（仅整理文字与主页资料）";
-  if (s.maxItemsPerSnapshot <= 0) return "上限为 0 · 等效关闭画面深挖";
+  if (!s.enabled) return "已关闭读懂作品配图（仅看文字与主页资料）";
+  if (s.maxItemsPerSnapshot <= 0) return "每次最多看 0 条作品 · 等效关闭";
   const videoPart = s.enableVideoFrameCapture
     ? `视频最多 ${s.maxFramesPerVideo} 帧`
     : "视频仅抓封面";
-  return `最多 ${s.maxItemsPerSnapshot} 条作品 · 图文最多 ${s.maxImagesPerItem} 张 · ${videoPart}${
-    s.useAiSelection ? " · 智能挑选" : " · 按热度顺序"
+  return `每次最多看 ${s.maxItemsPerSnapshot} 条作品 · 图文最多 ${s.maxImagesPerItem} 张 · ${videoPart}${
+    s.useAiSelection ? " · 自动挑选" : " · 按热度顺序"
   }`;
 }
 
@@ -381,7 +381,7 @@ export function SocialDeepDiveSection({
       return {
         maxAssets: 0,
         maxVisionCalls: 0,
-        timeRange: "0 秒（跳过视觉深挖）",
+        timeRange: "0 秒（不看配图）",
       };
     }
     const perItemCap = settings.enableVideoFrameCapture
@@ -430,7 +430,7 @@ export function SocialDeepDiveSection({
         variant={variant}
         sectionRef={sectionRef}
         icon={<ScanEye className="h-4 w-4 text-accent-fg" strokeWidth={1.75} />}
-        title="主页内容深挖"
+        title="读懂作品配图"
         subtitle={
           loading && !snapshot
             ? "读取本地偏好…"
@@ -519,8 +519,8 @@ export function SocialDeepDiveSection({
                 onChange={(next) =>
                   commitImmediate((prev) => ({ ...prev, enabled: next }))
                 }
-                label="开启作品画面深挖"
-                description="读取主页后自动挑少量有代表性的作品，保存配图和视频画面供看图分析。"
+                label="自动读懂作品配图"
+                description="读 TA 主页时自动挑几条有代表性的作品，看懂里面的配图和视频画面。"
               />
             </div>
 
@@ -536,10 +536,10 @@ export function SocialDeepDiveSection({
                     htmlFor="social-deepdive-max-items"
                     className="text-xs font-medium text-fg"
                   >
-                    单次深挖作品上限
+                    每次最多看几条作品
                   </label>
                   <div className="mt-0.5 text-[11px] text-fg-muted">
-                    每次最多挑多少条作品抓取画面（0–10）
+                    每次最多挑多少条作品看配图（0–10）
                   </div>
                 </div>
                 <NumberStepper
@@ -547,7 +547,7 @@ export function SocialDeepDiveSection({
                   value={settings.maxItemsPerSnapshot}
                   min={0}
                   max={10}
-                  ariaLabel="单次深挖作品上限"
+                  ariaLabel="每次最多看几条作品"
                   unit="条"
                   onChange={(next) =>
                     commitDebounced((prev) => ({
@@ -605,7 +605,7 @@ export function SocialDeepDiveSection({
 
               {settings.enabled && settings.maxItemsPerSnapshot === 0 && (
                 <p className="text-[11px] text-warning-fg/90">
-                  上限为 0，相当于关闭深挖
+                  设为 0 条，相当于关闭看图
                 </p>
               )}
               {settings.enabled && settings.maxItemsPerSnapshot >= 8 && (
@@ -727,7 +727,7 @@ export function SocialDeepDiveSection({
                       useAiSelection: next,
                     }))
                   }
-                  label="智能挑选更值得看的作品"
+                  label="自动挑很能反映 TA 的作品"
                   description="开启后会自动挑信息量高、文案较短的作品；关闭则按置顶与热度顺序挑选。"
                 />
               </div>
@@ -757,7 +757,7 @@ export function SocialDeepDiveSection({
                     {estimate.timeRange}
                   </div>
                   <div className="mt-0.5 text-[10px] text-fg-subtle">
-                    采集阶段耗时，整理印象时另算
+                    读主页阶段耗时，整理印象时另算
                   </div>
                 </div>
               </div>
@@ -819,7 +819,7 @@ export function SocialDeepDiveSection({
           }}
           className="fixed bottom-5 right-5 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-lg border border-line-strong bg-surface-2 px-4 py-2.5 text-xs text-fg motion-safe:animate-fade-up"
         >
-          <span>已将社媒视觉深挖偏好恢复为默认值</span>
+          <span>已将读懂作品配图设置恢复为默认值</span>
           <button
             type="button"
             onClick={handleUndoReset}

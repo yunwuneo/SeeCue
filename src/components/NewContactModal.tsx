@@ -32,7 +32,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
     e.preventDefault();
     const trimmed = nickname.trim();
     if (!trimmed) {
-      setError("请填写昵称或代号");
+      setError("还没填昵称或备注哦");
       inputRef.current?.focus();
       return;
     }
@@ -50,13 +50,13 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
       });
       const data = await res.json();
       if (!res.ok || !data.contact) {
-        setError(data.error || "创建失败，请重试");
+        setError(data.error || "添加没成功，再试一次");
         return;
       }
       await onCreated(data.contact as ContactRecord);
       onClose();
     } catch {
-      setError("网络异常，请重试");
+      setError("连不上服务，再试一次");
     } finally {
       setSubmitting(false);
     }
@@ -67,7 +67,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
       open={open}
       onClose={onClose}
       onBeforeClose={() => !submitting}
-      title="新建联系人"
+      title="添加一位常聊的人"
       size="sm"
       initialFocusRef={inputRef}
       footer={
@@ -81,7 +81,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
             variant="primary"
             loading={submitting}
           >
-            创建
+            添加
           </Button>
         </>
       }
@@ -89,7 +89,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
       <form id="new-contact-form" onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-1.5">
           <label htmlFor="new-contact-nickname" className="block text-xs text-fg-muted">
-            昵称或代号
+            怎么称呼 TA
           </label>
           <input
             ref={inputRef}
@@ -99,14 +99,14 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
               setNickname(e.target.value);
               if (error) setError("");
             }}
-            placeholder="例如：林夕"
+            placeholder="昵称或备注，比如：林夕"
             className="h-9 max-md:h-11 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
           />
         </div>
 
         <div className="space-y-1.5">
           <label htmlFor="new-contact-stage" className="block text-xs text-fg-muted">
-            关系阶段
+            你们现在的关系
           </label>
           <select
             id="new-contact-stage"
@@ -124,7 +124,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
 
         <div className="space-y-1.5">
           <label htmlFor="new-contact-goal" className="block text-xs text-fg-muted">
-            当前目标（可选）
+            近期想聊成什么样（选填）
           </label>
           <input
             id="new-contact-goal"

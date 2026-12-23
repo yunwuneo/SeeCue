@@ -124,7 +124,7 @@ function SocialDirtyMarker() {
   return (
     <span className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-accent-fg">
       <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
-      来自社媒 · 未保存
+      读自我的主页 · 未保存
     </span>
   );
 }
@@ -415,7 +415,7 @@ export function SelfProfileView({
         });
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "加载自我档案失败");
+      setError(e instanceof Error ? e.message : "加载我的说话风格失败");
     } finally {
       setLoading(false);
     }
@@ -527,14 +527,14 @@ export function SelfProfileView({
       if (!res.ok) {
         return {
           ok: false,
-          error: data.error || "关闭内建浏览器失败，请稍后重试",
+          error: data.error || "关闭内置浏览窗口失败，请稍后重试",
         };
       }
       if (data.browser) setBrowser(data.browser);
       if (!data.closed && data.browser?.windowOpen) {
         return {
           ok: false,
-          error: "内建浏览器窗口未能关闭，请手动关闭后再试",
+          error: "内置浏览窗口未能关闭，请手动关闭后再试",
         };
       }
       setActiveGlobalJob(null);
@@ -543,7 +543,7 @@ export function SelfProfileView({
     } catch (e) {
       return {
         ok: false,
-        error: e instanceof Error ? e.message : "网络错误，关闭内建浏览器失败",
+        error: e instanceof Error ? e.message : "网络错误，关闭内置浏览窗口失败",
       };
     } finally {
       setClosingBrowser(false);
@@ -732,7 +732,7 @@ export function SelfProfileView({
           whyItWorks: "",
         });
         setAddSampleOpen(false);
-        flashSavedTip("已添加至我的原话");
+        flashSavedTip("已添加至我的原话示例");
       }
       return true;
     } catch (e) {
@@ -1029,7 +1029,7 @@ export function SelfProfileView({
       setPendingMergedSnapshot(null);
     }
 
-    flashSavedTip("已撤销本次合入");
+    flashSavedTip("已撤销本次合并");
 
     const restoredSnap = wasDeferredOnly
       ? null
@@ -1130,7 +1130,7 @@ export function SelfProfileView({
           strokeWidth={1.75}
           aria-hidden="true"
         />
-        <span>加载我的风格…</span>
+        <span>加载我的说话风格…</span>
       </div>
     );
   }
@@ -1146,7 +1146,7 @@ export function SelfProfileView({
       <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4 md:px-6">
         <div className="flex min-w-0 items-baseline gap-2.5">
           <h1 className="shrink-0 text-base font-medium text-fg">
-            我的风格
+            我的说话风格
           </h1>
           <span className="hidden truncate text-xs text-fg-subtle sm:inline">
             AI 照着这里说话
@@ -1178,8 +1178,8 @@ export function SelfProfileView({
               <span
                 aria-label={
                   collectorJobStatus === "waiting_for_user"
-                    ? "采集任务等待你操作"
-                    : "正在后台采集中"
+                    ? "读取主页等待你操作"
+                    : "正在后台读取主页"
                 }
                 className={cn(
                   "size-1.5 shrink-0 rounded-full",
@@ -1235,11 +1235,11 @@ export function SelfProfileView({
               aria-hidden="true"
             />
             <span className="truncate">
-              社媒采集有{" "}
+              读到{" "}
               <span className="tabular-nums text-fg-secondary">
                 {activeFusion.draft.suggestions.length}
               </span>{" "}
-              项可合入
+              项可合并到我的风格
             </span>
           </div>
           <Button variant="ghost" size="sm" onClick={openFusionDrawer}>
@@ -1256,11 +1256,11 @@ export function SelfProfileView({
               aria-hidden="true"
             />
             <span className="truncate">
-              已合入{" "}
+              已合并到我的风格（
               <span className="tabular-nums text-fg-secondary">
                 {collapsedFusionBar.mergedCount}
               </span>{" "}
-              项，记得保存
+              项），记得点保存
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -1309,13 +1309,13 @@ export function SelfProfileView({
         <UnderlineTabs<ProfileTab>
           value={activeTab}
           onChange={setActiveTab}
-          ariaLabel="我的风格分区"
+          ariaLabel="我的说话风格分区"
           size="sm"
           items={[
             { value: "style", label: "说话方式", dot: getTabDot("style") },
-            { value: "anti", label: "雷区", dot: getTabDot("anti") },
+            { value: "anti", label: "绝对不说的话", dot: getTabDot("anti") },
             { value: "presence", label: "公开形象", dot: getTabDot("presence") },
-            { value: "samples", label: "我的原话", count: samples.length },
+            { value: "samples", label: "我的原话示例", count: samples.length },
           ]}
         />
       </nav>
@@ -1621,7 +1621,7 @@ export function SelfProfileView({
                     htmlFor="self-input-antiPatterns"
                     className="text-sm font-medium text-fg"
                   >
-                    绝对雷区
+                    绝对不说的话
                   </label>
                   <p className="mt-0.5 text-xs text-fg-subtle">
                     每行一条，AI 绝不会这样说
@@ -1675,7 +1675,7 @@ export function SelfProfileView({
             <section>
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div className="flex items-baseline gap-2">
-                  <h2 className="text-sm font-medium text-fg">我的原话</h2>
+                  <h2 className="text-sm font-medium text-fg">我的原话示例</h2>
                   <span className="text-xs tabular-nums text-fg-subtle">
                     {samples.length}
                   </span>
@@ -1693,7 +1693,7 @@ export function SelfProfileView({
               {samples.length === 0 ? (
                 <div className="border-t border-line py-12 text-center">
                   <p className="text-xs text-fg-subtle">
-                    还没有我的原话。录入几条你满意的回复，AI 会更像你说话。
+                    还没有原话示例。录入几条你满意的回复，AI 会更像你说话。
                   </p>
                   <Button
                     variant="subtle"
@@ -1702,7 +1702,7 @@ export function SelfProfileView({
                     onClick={() => setAddSampleOpen(true)}
                     className="mt-3"
                   >
-                    添加我的原话
+                    添加我的原话示例
                   </Button>
                 </div>
               ) : (
@@ -1740,7 +1740,7 @@ export function SelfProfileView({
                         onKeyDown={(e) => e.stopPropagation()}
                       >
                         <ActionMenu
-                          label="我的原话操作"
+                          label="我的原话示例操作"
                           items={[
                             {
                               key: "delete",
@@ -1828,7 +1828,7 @@ export function SelfProfileView({
           {intakeMode === "chat" && (
             <div className="space-y-4 motion-safe:animate-fade-up">
               <p className="text-xs text-fg-subtle">
-                粘贴几段历史聊天（建议标出「我：」），自动提炼说话方式与可收入「我的原话」的句子。
+                从聊天里学我的语气：粘贴几段历史聊天（建议标出「我：」），自动学你的说话方式并挑出可收入「我的原话示例」的句子。
               </p>
               <textarea
                 value={rawChats}
@@ -1881,7 +1881,7 @@ export function SelfProfileView({
                             }
                           }}
                         >
-                          收入我的原话
+                          收入原话示例
                         </Button>
                       </div>
                     ))}
@@ -1894,6 +1894,7 @@ export function SelfProfileView({
           {/* Social Collector Panel (kept mounted via hidden so active jobs keep polling) */}
           <div className={intakeMode === "social" ? "space-y-5" : "hidden"}>
             <SocialCollectorPanel
+              isVisible={isVisible && intakeOpen}
               owner={{
                 type: "self",
                 profileId: profile.id,
@@ -1939,14 +1940,14 @@ export function SelfProfileView({
         </div>
       </Drawer>
 
-      {/* 「社媒形象融合」 Drawer */}
+      {/* 「合并到我的风格」 Drawer */}
       <Drawer
         open={fusionDrawerOpen && Boolean(activeFusion)}
         onClose={() => {
           setFusionDrawerOpen(false);
-          flashSavedTip("已暂存待合入，稍后可点顶部提示继续查看");
+          flashSavedTip("已先放着，稍后可点顶部提示继续合并到我的风格");
         }}
-        title="社媒形象融合"
+        title="合并到我的风格"
         width="xl"
         mobile="fullscreen"
       >
@@ -1959,17 +1960,17 @@ export function SelfProfileView({
             onDismiss={handleDismissFusion}
             onClose={() => {
               setFusionDrawerOpen(false);
-              flashSavedTip("已暂存待合入，稍后可点顶部提示继续查看");
+              flashSavedTip("已先放着，稍后可点顶部提示继续合并到我的风格");
             }}
           />
         )}
       </Drawer>
 
-      {/* 我的原话详情 Drawer */}
+      {/* 我的原话示例详情 Drawer */}
       <Drawer
         open={Boolean(selectedSample)}
         onClose={() => setSelectedSample(null)}
-        title="我的原话详情"
+        title="我的原话示例"
         width="md"
         mobile="sheet"
         footer={
@@ -2032,11 +2033,11 @@ export function SelfProfileView({
         )}
       </Drawer>
 
-      {/* 「添加我的原话」 Modal */}
+      {/* 「添加我的原话示例」 Modal */}
       <Modal
         open={addSampleOpen}
         onClose={() => setAddSampleOpen(false)}
-        title="添加我的原话"
+        title="添加我的原话示例"
         size="md"
         footer={
           <>

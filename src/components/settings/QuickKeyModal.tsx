@@ -133,7 +133,7 @@ export function QuickKeyModal({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-xs">
             <label htmlFor="quick-ai-key" className="font-medium text-fg-secondary">
-              DeepSeek（推荐）
+              AI 钥匙 · DeepSeek（推荐）
             </label>
             <a
               href={DEEPSEEK_KEY_URL}
@@ -161,7 +161,7 @@ export function QuickKeyModal({
               disabled={submitting}
               autoComplete="off"
               spellCheck={false}
-              placeholder="粘贴 sk- 开头的 AI 钥匙"
+              placeholder="粘贴 sk- 开头的 AI 钥匙（API Key）"
               className="h-10 w-full rounded-md border border-line bg-surface-2 px-3 pr-10 font-mono text-sm max-md:text-base text-fg placeholder:font-sans placeholder:text-fg-subtle transition-colors focus:border-accent/60 focus:outline-none disabled:opacity-55"
             />
             <button
@@ -179,7 +179,7 @@ export function QuickKeyModal({
             </button>
           </div>
           <p className="text-[11px] text-fg-subtle">
-            钥匙只保存在这台设备上，不会上传到任何第三方服务器。
+            钥匙只保存在这台设备上，SeeCue 不会经手或上传到其他服务器。
           </p>
         </div>
 

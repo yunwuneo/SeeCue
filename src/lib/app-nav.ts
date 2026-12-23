@@ -1,13 +1,16 @@
 import type { SettingsSectionId } from "./settings-nav";
 
-export type AppView = "home" | "self" | "contact" | "guide" | "about" | "settings";
+export type AppView = "home" | "cue" | "self" | "contact" | "guide" | "about" | "settings";
 export type ContactTabKey = "workbench" | "profile" | "memory";
+export type RelationDrawerTab = "profile" | "memory" | "history";
 export type AboutTabKey = "about" | "privacy";
 
 export interface NavigateDetail {
   view: AppView;
   contactId?: string;
   contactTab?: ContactTabKey;
+  openRelationDrawer?: boolean;
+  relationTab?: RelationDrawerTab;
   settingsSection?: SettingsSectionId;
   guideSection?: string;
   aboutTab?: AboutTabKey;

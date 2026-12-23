@@ -154,7 +154,7 @@ export function extractAndValidateBackupZip(
   ) {
     throw new BackupError(
       400,
-      "文件不是有效的 .newmeet / ZIP 备份包",
+      "文件不是有效的 SeeCue 数据包（支持 .seecue / .newmeet / .zip）",
       "invalid_archive"
     );
   }

@@ -88,7 +88,7 @@ export function createNodeEnvConfigProvider(): RuntimeConfigProvider {
       if (target === "deepseek") {
         if (!status.deepseekConfigured) {
           throw new RuntimeConfigError(
-            "未配置 DEEPSEEK_API_KEY。请在左侧『环境与模型设置』中填入你的 DeepSeek API Key，保存后即可立即生效。",
+            "还没连上 AI，请先前往「设置 → AI 连接」填入你的 AI 钥匙，保存后即可使用。",
             400
           );
         }
@@ -113,7 +113,7 @@ export function createNodeEnvConfigProvider(): RuntimeConfigProvider {
       if (!apiKey) {
         if (!visionSameOrigin) {
           throw new RuntimeConfigError(
-            "检测到 VISION_BASE_URL 与 DEEPSEEK_BASE_URL 不同源，为防止密钥泄露，已禁止回退使用 DEEPSEEK_API_KEY。请在左侧『环境与模型设置』中填写 VISION_API_KEY。",
+            "看图服务和主 AI 服务地址不一致，为保护你的钥匙安全，请先前往「设置 → AI 连接」单独填写看图服务的钥匙，或改贴文字。",
             400
           );
         }
@@ -122,7 +122,7 @@ export function createNodeEnvConfigProvider(): RuntimeConfigProvider {
 
       if (!apiKey) {
         throw new RuntimeConfigError(
-          "未配置 DEEPSEEK_API_KEY。请在左侧『环境与模型设置』中填入你的 DeepSeek API Key，保存后即可立即生效（也支持填写 VISION_API_KEY 单独覆盖）。",
+          "还不能直接读截图，请先前往「设置 → AI 连接」开启看图服务，或改贴文字。",
           400
         );
       }

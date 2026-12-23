@@ -1,10 +1,10 @@
 export const RELATIONSHIP_STAGES = [
-  { value: "initial", label: "初识破冰", desc: "刚加好友/刚认识，还在建立初步好感与安全感" },
-  { value: "warming", label: "稳定互动", desc: "能自然接话，开始共享日常与兴趣话题" },
-  { value: "flirting", label: "暧昧拉扯", desc: "有来有回的情绪张力，适合适度试探与推进邀约" },
-  { value: "cooling", label: "降温/卡壳", desc: "回复变慢、话题变浅或有轻微冷战/误会" },
-  { value: "dating", label: "确认关系", desc: "恋爱/亲密关系期，关注深度沟通与情绪价值" },
-  { value: "work", label: "职场/合作", desc: "边界清晰、注重分寸感与专业得体" },
+  { value: "initial", label: "刚认识", desc: "刚加好友/刚认识，还在建立初步好感与安全感" },
+  { value: "warming", label: "聊得还行", desc: "能自然接话，开始共享日常与兴趣话题" },
+  { value: "flirting", label: "有点暧昧", desc: "有来有回的情绪张力，适合适度试探与推进邀约" },
+  { value: "cooling", label: "有点冷场", desc: "回复变慢、话题变浅或有轻微冷战/误会" },
+  { value: "dating", label: "在一起了", desc: "恋爱/亲密关系期，关注深度沟通与情绪价值" },
+  { value: "work", label: "工作往来", desc: "边界清晰、注重分寸感与专业得体" },
   { value: "friend", label: "普通朋友", desc: "轻松松弛、不过度越界的日常社交" },
 ] as const;
 
@@ -859,4 +859,33 @@ export interface BackupImportResult {
   missingMediaCount: number;
   safetyBackupPath?: string;
   warnings?: string[];
+}
+
+// ==========================================
+// Quick Cue (Instant Ear-Piece Mode)
+// ==========================================
+
+export interface QuickCueResultData {
+  mode: "coach" | "sandbox";
+  stageSnapshot: RelationshipStage;
+  userGoal: string | null;
+  resolvedInputContext: string;
+  parsedTranscript: string | null;
+  outputJson: CoachSimulationOutput | SandboxSimulationOutput;
+  meta: {
+    usedVision: boolean;
+    selfStyleApplied: boolean;
+    latencyMs: number;
+    generatedAt: number;
+  };
+}
+
+export interface QuickCueResponse {
+  quickCue: QuickCueResultData;
+}
+
+export interface SaveQuickCueResponse {
+  contact: ContactRecord;
+  simulation: SimulationRecord;
+  createdContact: boolean;
 }

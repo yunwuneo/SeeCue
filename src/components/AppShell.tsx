@@ -1,53 +1,40 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BookOpen,
   CheckCircle2,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Compass,
-  LayoutGrid,
   Loader2,
   Monitor,
   Moon,
   Plus,
-  Search,
-  Settings2,
-  Shield,
   Sun,
-  Trash2,
-  UserCircle2,
-  Users,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { apiFetch, getClientRuntimePlatform } from "@/lib/api-client";
 import {
-  RELATIONSHIP_STAGES,
   type AppSettingsSnapshot,
   type ContactBundle,
   type ContactRecord,
   type RelationshipStage,
   type RuntimePlatform,
+  type SaveQuickCueResponse,
+  type SimulationRecord,
   type SocialMediaAnalysisSettings,
-  type WorkspaceOverview,
 } from "@/types/domain";
 import {
   NAVIGATE_EVENT,
   START_TOUR_EVENT,
   type AboutTabKey,
   type AppView,
-  type ContactTabKey,
   type NavigateDetail,
+  type RelationDrawerTab,
 } from "@/lib/app-nav";
 import {
   APP_SETTINGS_UPDATED_EVENT,
   normalizeSettingsSectionId,
   OPEN_QUICK_KEY_EVENT,
   OPEN_SETTINGS_EVENT,
-  openQuickKeyModal,
   type OpenSettingsEventDetail,
   type SettingsSectionId,
 } from "@/lib/settings-nav";
@@ -56,26 +43,20 @@ import { shouldAutoStartOnboarding } from "@/lib/onboarding";
 import { type ThemeMode } from "@/lib/theme";
 import { useTheme } from "@/lib/use-theme";
 import type { GuideActionLink } from "@/content/user-guide";
-import {
-  ActionMenu,
-  Button,
-  ConfirmModal,
-  IconButton,
-  UnderlineTabs,
-  type TabItem,
-} from "./ui";
-import { hasOpenOverlay } from "./ui/overlay-stack";
+import { Button, ConfirmModal } from "./ui";
+import { getOverlayStackSize, hasOpenOverlay } from "./ui/overlay-stack";
 import { NewContactModal } from "./NewContactModal";
 import { SelfProfileView } from "./SelfProfileView";
-import { SimulationWorkbench } from "./SimulationWorkbench";
-import { ContactProfileView } from "./ContactProfileView";
-import { ContactMemoryView } from "./ContactMemoryView";
 import { EnvSettingsView } from "./settings/EnvSettingsView";
 import { QuickKeyModal } from "./settings/QuickKeyModal";
-import { HomeOverviewView } from "./home/HomeOverviewView";
 import { GuideView } from "./guide/GuideView";
 import { AboutView } from "./about/AboutView";
 import { OnboardingTour } from "./onboarding/OnboardingTour";
+import { CueStage } from "./cue/CueStage";
+import { RelationDrawer } from "./relation/RelationDrawer";
+import { DesktopSidebar } from "./shell/DesktopSidebar";
+import { MobileBottomNav } from "./shell/MobileBottomNav";
+import { MobileContactsList } from "./shell/MobileContactsList";
 
 declare global {
   interface Window {
@@ -104,9 +85,9 @@ const NEXT_THEME_MODE: Record<ThemeMode, ThemeMode> = {
 };
 
 const THEME_LABEL_MAP: Record<ThemeMode, string> = {
-  system: "主题：跟随系统（点击切换为浅色）",
-  light: "主题：浅色（点击切换为深色）",
-  dark: "主题：深色（点击切换为跟随系统）",
+  system: "主题：跟随系统（点击切浅色）",
+  light: "主题：浅色（点击切深色）",
+  dark: "主题：深色（点击跟随系统）",
 };
 
 const THEME_ICON_MAP: Record<ThemeMode, LucideIcon> = {
@@ -115,262 +96,16 @@ const THEME_ICON_MAP: Record<ThemeMode, LucideIcon> = {
   dark: Moon,
 };
 
-interface SidebarContentProps {
-  health: HealthInfo | null;
-  contacts: ContactRecord[];
-  activeView: AppView;
-  selectedContactId: string | null;
-  themeIcon: LucideIcon;
-  themeLabel: string;
-  onCycleTheme: () => void;
-  onNavigate: (detail: NavigateDetail) => void;
-  onOpenNewContact: () => void;
-  onReplayTour: () => void;
-  onOpenQuickKey: () => void;
+function normalizeView(view: AppView): AppView {
+  return view === "home" ? "cue" : view;
 }
 
-function SidebarContent({
-  health,
-  contacts,
-  activeView,
-  selectedContactId,
-  themeIcon,
-  themeLabel,
-  onCycleTheme,
-  onNavigate,
-  onOpenNewContact,
-  onReplayTour,
-  onOpenQuickKey,
-}: SidebarContentProps) {
-  const aiStatus = health?.ai;
-  const statusLabel = !aiStatus
-    ? ""
-    : !aiStatus.deepseekConfigured
-      ? "还没填写 AI 钥匙"
-      : !aiStatus.visionConfigured
-        ? "看图未就绪"
-        : "AI 已连接";
-  const statusDotClass = !aiStatus
-    ? "bg-fg-subtle"
-    : !aiStatus.deepseekConfigured || !aiStatus.visionConfigured
-      ? "bg-warning-fg"
-      : "bg-success-fg";
-
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
-        <button
-          type="button"
-          onClick={() => onNavigate({ view: "home" })}
-          className="rounded-md text-sm font-semibold tracking-tight text-fg transition-colors hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
-        >
-          NewMeet
-        </button>
-        <div className="flex items-center gap-0.5">
-          <IconButton
-            icon={themeIcon}
-            label={themeLabel}
-            size="sm"
-            data-tour="sidebar-theme"
-            onClick={onCycleTheme}
-          />
-          <IconButton
-            icon={Settings2}
-            label={
-              aiStatus && !aiStatus.deepseekConfigured
-                ? "设置（还没填写 AI 钥匙）"
-                : "设置"
-            }
-            size="sm"
-            data-tour="sidebar-settings"
-            active={activeView === "settings"}
-            dot={aiStatus && !aiStatus.deepseekConfigured ? "amber" : null}
-            aria-current={activeView === "settings" ? "page" : undefined}
-            onClick={() => onNavigate({ view: "settings" })}
-          />
-        </div>
-      </div>
-
-      {/* Primary Navigation */}
-      <nav
-        aria-label="主导航"
-        className="shrink-0 space-y-0.5 border-b border-line px-2 py-2"
-      >
-        <button
-          type="button"
-          data-tour="nav-home"
-          onClick={() => onNavigate({ view: "home" })}
-          aria-current={activeView === "home" ? "page" : undefined}
-          className={cn(
-            "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
-            activeView === "home"
-              ? "bg-hover font-medium text-fg"
-              : "text-fg-muted hover:bg-hover-subtle hover:text-fg-secondary"
-          )}
-        >
-          <LayoutGrid className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span className="truncate">概览</span>
-        </button>
-
-        <button
-          type="button"
-          data-tour="nav-self"
-          onClick={() => onNavigate({ view: "self" })}
-          aria-current={activeView === "self" ? "page" : undefined}
-          className={cn(
-            "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
-            activeView === "self"
-              ? "bg-hover font-medium text-fg"
-              : "text-fg-muted hover:bg-hover-subtle hover:text-fg-secondary"
-          )}
-        >
-          <UserCircle2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span className="truncate">我的风格</span>
-        </button>
-      </nav>
-
-      {/* Contacts Section */}
-      <div className="flex min-h-0 flex-1 flex-col pt-2.5">
-        <div className="flex shrink-0 items-center justify-between px-4 pb-1.5">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-medium text-fg-subtle">联系人</span>
-            <span className="text-[11px] tabular-nums text-fg-subtle">
-              {contacts.length}
-            </span>
-          </div>
-          <IconButton
-            icon={Plus}
-            label="新建联系人"
-            size="sm"
-            data-tour="nav-new-contact"
-            onClick={onOpenNewContact}
-          />
-        </div>
-
-        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-1">
-          {contacts.length === 0 ? (
-            <p className="px-2.5 py-6 text-center text-xs text-fg-subtle">
-              暂无联系人
-            </p>
-          ) : (
-            contacts.map((c) => {
-              const selected = activeView === "contact" && selectedContactId === c.id;
-              const stageLabel =
-                RELATIONSHIP_STAGES.find((s) => s.value === c.relationshipStage)?.label ||
-                c.relationshipStage;
-              const pendingCount = c.pendingProposalsCount || 0;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => onNavigate({ view: "contact", contactId: c.id })}
-                  aria-current={selected ? "page" : undefined}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
-                    selected
-                      ? "bg-hover text-fg"
-                      : "text-fg-muted hover:bg-hover-subtle hover:text-fg-secondary"
-                  )}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] font-medium leading-tight">
-                      {c.nickname}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] text-fg-subtle">
-                      {stageLabel}
-                    </div>
-                  </div>
-                  {pendingCount > 0 && (
-                    <span
-                      className="inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-warning-fg"
-                      title="有待确认的印象变化"
-                    >
-                      <span
-                        className="size-1.5 rounded-full bg-warning-fg"
-                        aria-hidden="true"
-                      />
-                      {pendingCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })
-          )}
-        </div>
-      </div>
-
-      {/* Bottom Compact Utility Bar */}
-      <div className="shrink-0 space-y-1 border-t border-line px-2.5 py-2">
-        <button
-          type="button"
-          data-tour="sidebar-ai-status"
-          onClick={() => {
-            if (aiStatus && !aiStatus.deepseekConfigured) {
-              onOpenQuickKey();
-            } else {
-              onNavigate({ view: "settings", settingsSection: "ai" });
-            }
-          }}
-          className="flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
-        >
-          <span
-            className={cn("size-1.5 shrink-0 rounded-full", statusDotClass)}
-            aria-hidden="true"
-          />
-          <span className="truncate">{statusLabel || "检查连接状态"}</span>
-        </button>
-
-        <div
-          data-tour="nav-guide"
-          className="flex h-7 items-center justify-between gap-1"
-        >
-          <div className="flex min-w-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => onNavigate({ view: "guide" })}
-              aria-current={activeView === "guide" ? "page" : undefined}
-              className={cn(
-                "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
-                activeView === "guide"
-                  ? "bg-hover font-medium text-fg"
-                  : "text-fg-muted hover:bg-hover hover:text-fg-secondary"
-              )}
-            >
-              <BookOpen className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span className="whitespace-nowrap">使用文档</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate({ view: "about" })}
-              title="关于与隐私"
-              aria-label="关于与隐私"
-              aria-current={activeView === "about" ? "page" : undefined}
-              className={cn(
-                "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
-                activeView === "about"
-                  ? "bg-hover font-medium text-fg"
-                  : "text-fg-muted hover:bg-hover hover:text-fg-secondary"
-              )}
-            >
-              <Shield className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span className="whitespace-nowrap">关于</span>
-            </button>
-          </div>
-          <IconButton
-            icon={Compass}
-            label="新手引导"
-            size="sm"
-            onClick={onReplayTour}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
+const VIEW_HISTORY_LIMIT = 20;
 
 export function AppShell() {
   const { mode: themeMode, mounted: themeMounted, setTheme } = useTheme();
   const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [healthLoaded, setHealthLoaded] = useState(false);
   const [deepDivePolicy, setDeepDivePolicy] =
     useState<SocialMediaAnalysisSettings | null>(null);
   const [debugMode, setDebugMode] = useState(false);
@@ -380,11 +115,8 @@ export function AppShell() {
   );
 
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
-  const [contactSearch, setContactSearch] = useState("");
-  const [activeView, setActiveView] = useState<AppView>("home");
-  const [returnView, setReturnView] = useState<Exclude<AppView, "settings">>("home");
-  const previousViewRef = useRef<Exclude<AppView, "settings">>("home");
-  const subpageReturnViewRef = useRef<AppView>("home");
+  const [activeView, setActiveView] = useState<AppView>("cue");
+  const viewHistoryRef = useRef<AppView[]>([]);
   const [settingsFocus, setSettingsFocus] = useState<SettingsSectionId | null>(null);
   const [settingsMobileInDetail, setSettingsMobileInDetail] = useState(false);
   const [settingsMobilePopSignal, setSettingsMobilePopSignal] = useState(0);
@@ -401,7 +133,16 @@ export function AppShell() {
   const mobileContactsListOpenRef = useRef(mobileContactsListOpen);
   mobileContactsListOpenRef.current = mobileContactsListOpen;
 
-  const [contactTab, setContactTab] = useState<ContactTabKey>("workbench");
+  // Relation drawer state
+  const [relationDrawerOpen, setRelationDrawerOpen] = useState(false);
+  const relationDrawerOpenRef = useRef(relationDrawerOpen);
+  relationDrawerOpenRef.current = relationDrawerOpen;
+  const [relationDrawerTab, setRelationDrawerTab] = useState<RelationDrawerTab>("profile");
+  const [drawerActiveSimId, setDrawerActiveSimId] = useState<string | null>(null);
+  const [drawerSelectedSimId, setDrawerSelectedSimId] = useState<string | null>(null);
+  const [drawerSelectedSimSignal, setDrawerSelectedSimSignal] = useState(0);
+  const [pendingSavedSim, setPendingSavedSim] = useState<SimulationRecord | null>(null);
+
   const [bundle, setBundle] = useState<ContactBundle | null>(null);
   const [loadingBundle, setLoadingBundle] = useState(false);
   const [bundleError, setBundleError] = useState<string | null>(null);
@@ -409,12 +150,7 @@ export function AppShell() {
   const [openProposalsSignal, setOpenProposalsSignal] = useState(0);
   const pendingOpenProposalsRef = useRef<string | null>(null);
 
-  // Overview, Guide, About & Tour states
-  const [overview, setOverview] = useState<WorkspaceOverview | null>(null);
-  const [overviewLoading, setOverviewLoading] = useState(true);
-  const [overviewInitialized, setOverviewInitialized] = useState(false);
-  const [overviewError, setOverviewError] = useState<string | null>(null);
-  const overviewReqSeqRef = useRef(0);
+  // Guide, About & Tour states
   const [guideSectionId, setGuideSectionId] = useState<string | null>(null);
   const [aboutTab, setAboutTab] = useState<AboutTabKey>("about");
   const [tourOpen, setTourOpen] = useState(false);
@@ -495,33 +231,6 @@ export function AppShell() {
     return list;
   }, []);
 
-  const fetchOverview = useCallback(async () => {
-    const seq = ++overviewReqSeqRef.current;
-    setOverviewLoading(true);
-    setOverviewError(null);
-    try {
-      const res = await apiFetch("/api/overview", { cache: "no-store" });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        throw new Error(data?.error || "概览数据加载失败");
-      }
-      const data: WorkspaceOverview = await res.json();
-      if (overviewReqSeqRef.current !== seq) return;
-      setOverview(data);
-      setOverviewError(null);
-    } catch (err) {
-      if (overviewReqSeqRef.current !== seq) return;
-      setOverviewError(
-        err instanceof Error && err.message ? err.message : "概览数据加载失败"
-      );
-    } finally {
-      if (overviewReqSeqRef.current === seq) {
-        setOverviewLoading(false);
-        setOverviewInitialized(true);
-      }
-    }
-  }, []);
-
   const fetchBundle = useCallback(async (contactId: string) => {
     const seq = ++bundleReqSeqRef.current;
     setLoadingBundle(true);
@@ -548,6 +257,9 @@ export function AppShell() {
       ) {
         return;
       }
+      setPendingSavedSim((prev) =>
+        prev && prev.contactId === contactId ? null : prev
+      );
       setBundleError(
         err instanceof Error && err.message ? err.message : "联系人数据加载失败"
       );
@@ -586,6 +298,8 @@ export function AppShell() {
       }
     } catch {
       // ignore transient health poll errors
+    } finally {
+      setHealthLoaded(true);
     }
   }, [applyAppSettingsSnapshot]);
 
@@ -619,47 +333,78 @@ export function AppShell() {
     action();
   }, []);
 
-  const openSettingsView = useCallback((section?: SettingsSectionId) => {
-    if (activeViewRef.current !== "settings") {
-      previousViewRef.current = activeViewRef.current;
-      setReturnView(activeViewRef.current);
+  const pushViewHistory = useCallback((view: AppView) => {
+    const normalized = normalizeView(view);
+    const stack = viewHistoryRef.current;
+    if (stack[stack.length - 1] === normalized) return;
+    stack.push(normalized);
+    if (stack.length > VIEW_HISTORY_LIMIT) {
+      stack.splice(0, stack.length - VIEW_HISTORY_LIMIT);
     }
-    pendingOpenProposalsRef.current = null;
-    if (section) {
-      setSettingsFocus(normalizeSettingsSectionId(section));
-      setSettingsMobileInDetail(true);
-    } else {
-      setSettingsFocus(null);
-      setSettingsMobileInDetail(false);
-    }
-    setActiveView("settings");
   }, []);
 
+  const popViewHistory = useCallback((): AppView => {
+    const current = normalizeView(activeViewRef.current);
+    const stack = viewHistoryRef.current;
+    while (stack.length > 0 && stack[stack.length - 1] === current) {
+      stack.pop();
+    }
+    return stack.pop() ?? "cue";
+  }, []);
+
+  const openSettingsView = useCallback(
+    (section?: SettingsSectionId, isBack = false) => {
+      if (!isBack && activeViewRef.current !== "settings") {
+        pushViewHistory(activeViewRef.current);
+      }
+      setRelationDrawerOpen(false);
+      pendingOpenProposalsRef.current = null;
+      if (section) {
+        setSettingsFocus(normalizeSettingsSectionId(section));
+        setSettingsMobileInDetail(true);
+      } else {
+        setSettingsFocus(null);
+        setSettingsMobileInDetail(false);
+      }
+      setActiveView("settings");
+    },
+    [pushViewHistory]
+  );
+
   const navigateTo = useCallback(
-    (detail: NavigateDetail, options?: { fromEvent?: boolean }) => {
+    (rawDetail: NavigateDetail, options?: { fromEvent?: boolean; isBack?: boolean }) => {
+      const normalizedView = normalizeView(rawDetail.view);
+      const detail: NavigateDetail = { ...rawDetail, view: normalizedView };
+
       if (detail.view === "settings") {
-        openSettingsView(detail.settingsSection);
+        openSettingsView(detail.settingsSection, options?.isBack);
         return;
       }
 
       runWithSettingsGuard(() => {
-        const prevView = activeViewRef.current;
+        const prevView = normalizeView(activeViewRef.current);
         const prevContactId = selectedContactIdRef.current;
 
-        if (detail.view === "home") {
+        if (!options?.isBack && prevView !== detail.view) {
+          pushViewHistory(prevView);
+        }
+
+        if (detail.view === "cue") {
+          setRelationDrawerOpen(false);
           pendingOpenProposalsRef.current = null;
-          setActiveView("home");
+          setActiveView("cue");
         } else if (detail.view === "self") {
+          setRelationDrawerOpen(false);
           pendingOpenProposalsRef.current = null;
           setActiveView("self");
         } else if (detail.view === "guide") {
+          setRelationDrawerOpen(false);
           pendingOpenProposalsRef.current = null;
-          subpageReturnViewRef.current = prevView;
           setGuideSectionId(detail.guideSection ?? null);
           setActiveView("guide");
         } else if (detail.view === "about") {
+          setRelationDrawerOpen(false);
           pendingOpenProposalsRef.current = null;
-          subpageReturnViewRef.current = prevView;
           setAboutTab(detail.aboutTab ?? "about");
           setActiveView("about");
         } else if (detail.view === "contact") {
@@ -670,14 +415,30 @@ export function AppShell() {
             ) {
               pendingOpenProposalsRef.current = null;
             }
+            if (detail.contactId !== prevContactId) {
+              setRelationDrawerOpen(false);
+            }
             setSelectedContactId(detail.contactId);
             setMobileContactsListOpen(false);
           } else {
+            setRelationDrawerOpen(false);
             setMobileContactsListOpen(true);
           }
-          if (detail.contactTab) {
-            setContactTab(detail.contactTab);
+
+          if (detail.openRelationDrawer) {
+            setRelationDrawerTab(detail.relationTab ?? "profile");
+            setRelationDrawerOpen(true);
+          } else if (detail.contactTab === "profile") {
+            setRelationDrawerTab("profile");
+            setRelationDrawerOpen(true);
+          } else if (detail.contactTab === "memory") {
+            setRelationDrawerTab("memory");
+            setRelationDrawerOpen(true);
+          } else if (detail.relationTab) {
+            setRelationDrawerTab(detail.relationTab);
+            setRelationDrawerOpen(true);
           }
+
           setActiveView("contact");
         }
 
@@ -691,24 +452,24 @@ export function AppShell() {
         }
       });
     },
-    [openSettingsView, runWithSettingsGuard, emitNavigateEvent]
+    [openSettingsView, runWithSettingsGuard, emitNavigateEvent, pushViewHistory]
   );
 
-  const handleBackFromSettings = useCallback(() => {
-    navigateTo({ view: returnView || "home" });
-  }, [navigateTo, returnView]);
-
-  const handleBackFromSubpage = useCallback(() => {
-    navigateTo({ view: subpageReturnViewRef.current || "home" });
-  }, [navigateTo]);
+  const handleBackFromHistory = useCallback(() => {
+    runWithSettingsGuard(() => {
+      const target = popViewHistory();
+      navigateTo({ view: target }, { isBack: true });
+    });
+  }, [runWithSettingsGuard, popViewHistory, navigateTo]);
 
   const handleReplayTour = useCallback(() => {
     runWithSettingsGuard(() => {
       autoTourCheckedRef.current = true;
+      setRelationDrawerOpen(false);
       pendingOpenProposalsRef.current = null;
-      if (activeViewRef.current !== "home") {
-        setActiveView("home");
-        emitNavigateEvent({ view: "home" });
+      if (activeViewRef.current !== "cue") {
+        setActiveView("cue");
+        emitNavigateEvent({ view: "cue" });
       }
       setTourOpen(true);
     });
@@ -729,22 +490,15 @@ export function AppShell() {
   const handleBackupChanged = useCallback(async () => {
     await refreshHealth();
     await fetchContacts();
-    await fetchOverview();
     if (selectedContactIdRef.current) {
       await fetchBundle(selectedContactIdRef.current);
     }
-  }, [refreshHealth, fetchContacts, fetchOverview, fetchBundle]);
+  }, [refreshHealth, fetchContacts, fetchBundle]);
 
   useEffect(() => {
     void refreshHealth();
     void fetchContacts();
   }, [refreshHealth, fetchContacts]);
-
-  useEffect(() => {
-    if (activeView === "home") {
-      void fetchOverview();
-    }
-  }, [activeView, fetchOverview]);
 
   useEffect(() => {
     if (activeView === "contact" && selectedContactId) {
@@ -756,6 +510,47 @@ export function AppShell() {
       setBundleError(null);
     }
   }, [activeView, selectedContactId, fetchBundle]);
+
+  // Clear pendingSavedSim when switching to another contact
+  useEffect(() => {
+    setPendingSavedSim((prev) =>
+      prev && prev.contactId !== selectedContactId ? null : prev
+    );
+  }, [selectedContactId]);
+
+  // Clear pendingSavedSim once refreshed bundle contains it
+  useEffect(() => {
+    if (
+      pendingSavedSim &&
+      bundle &&
+      bundle.contact.id === pendingSavedSim.contactId &&
+      bundle.simulations.some((s) => s.id === pendingSavedSim.id)
+    ) {
+      setPendingSavedSim(null);
+    }
+  }, [pendingSavedSim, bundle]);
+
+  // Global keyboard shortcut: Ctrl/Cmd + ] toggles RelationDrawer in contact mode
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if ((e.ctrlKey || e.metaKey) && e.key === "]") {
+        if (activeViewRef.current !== "contact" || !selectedContactIdRef.current) {
+          return;
+        }
+        if (
+          hasOpenOverlay() &&
+          (!relationDrawerOpenRef.current || getOverlayStackSize() > 1)
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setRelationDrawerOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   // Global navigation, settings & quick-key event listeners
   useEffect(() => {
@@ -794,7 +589,7 @@ export function AppShell() {
     };
   }, [openSettingsView, refreshAppSettings, navigateTo, handleReplayTour]);
 
-  // Global Android hardware-back handler hook
+  // Global Android hardware-back handler hook (precise LIFO stack)
   useEffect(() => {
     window.__newMeetHandleBack = () => {
       if (hasOpenOverlay()) {
@@ -803,25 +598,28 @@ export function AppShell() {
         );
         return true;
       }
+      const isMobileViewport =
+        typeof window !== "undefined" &&
+        window.matchMedia("(max-width: 767px)").matches;
       const view = activeViewRef.current;
       if (view === "settings") {
-        if (settingsMobileInDetailRef.current) {
+        if (isMobileViewport && settingsMobileInDetailRef.current) {
           setSettingsMobilePopSignal((n) => n + 1);
           return true;
         }
-        runWithSettingsGuard(() => setActiveView("home"));
+        handleBackFromHistory();
         return true;
       }
-      if (view === "contact" && !mobileContactsListOpenRef.current) {
+      if (isMobileViewport && view === "contact" && !mobileContactsListOpenRef.current) {
         setMobileContactsListOpen(true);
         return true;
       }
       if (view === "guide" || view === "about") {
-        navigateTo({ view: subpageReturnViewRef.current || "home" });
+        handleBackFromHistory();
         return true;
       }
-      if (view !== "home") {
-        navigateTo({ view: "home" });
+      if (view !== "cue" && view !== "home") {
+        handleBackFromHistory();
         return true;
       }
       return false;
@@ -829,15 +627,14 @@ export function AppShell() {
     return () => {
       delete window.__newMeetHandleBack;
     };
-  }, [navigateTo, runWithSettingsGuard]);
+  }, [handleBackFromHistory]);
 
-  // Auto-start onboarding tour once on first visit when home is ready
+  // Auto-start onboarding tour once on first visit when CueStage is ready
   useEffect(() => {
     if (
       autoTourCheckedRef.current ||
-      !overviewInitialized ||
-      overviewLoading ||
-      activeView !== "home" ||
+      !healthLoaded ||
+      activeView !== "cue" ||
       settingsDirtyRef.current
     ) {
       return;
@@ -849,7 +646,7 @@ export function AppShell() {
     const timer = window.setTimeout(() => {
       if (autoTourCheckedRef.current) return;
       if (
-        activeViewRef.current !== "home" ||
+        activeViewRef.current !== "cue" ||
         hasOpenOverlay() ||
         settingsDirtyRef.current ||
         !shouldAutoStartOnboarding()
@@ -858,9 +655,9 @@ export function AppShell() {
       }
       autoTourCheckedRef.current = true;
       setTourOpen(true);
-    }, 350);
+    }, 450);
     return () => window.clearTimeout(timer);
-  }, [overviewInitialized, overviewLoading, activeView]);
+  }, [healthLoaded, activeView]);
 
   const handleRefreshActive = useCallback(async () => {
     const targetId = selectedContactIdRef.current;
@@ -876,10 +673,33 @@ export function AppShell() {
       navigateTo({
         view: "contact",
         contactId: contact.id,
-        contactTab: "profile",
+        openRelationDrawer: true,
+        relationTab: "profile",
       });
     },
     [fetchContacts, navigateTo]
+  );
+
+  const handleQuickCueSaved = useCallback(
+    async (res: SaveQuickCueResponse) => {
+      setPendingSavedSim(res.simulation);
+      setSelectedContactId(res.contact.id);
+      setMobileContactsListOpen(false);
+      setRelationDrawerOpen(false);
+      setActiveView("contact");
+      emitNavigateEvent({ view: "contact", contactId: res.contact.id });
+      showGlobalToast(
+        res.createdContact
+          ? `已新建「${res.contact.nickname}」并存好这次提词`
+          : `已归入「${res.contact.nickname}」名下`
+      );
+      try {
+        await fetchContacts();
+      } catch {
+        // ignore transient contacts refresh errors
+      }
+    },
+    [emitNavigateEvent, showGlobalToast, fetchContacts]
   );
 
   const activeBundle =
@@ -892,13 +712,14 @@ export function AppShell() {
     if (!targetId) return;
     if (
       activeView === "contact" &&
-      contactTab === "profile" &&
+      relationDrawerOpen &&
+      relationDrawerTab === "profile" &&
       activeBundle?.contact.id === targetId
     ) {
       pendingOpenProposalsRef.current = null;
       setOpenProposalsSignal((n) => n + 1);
     }
-  }, [activeView, contactTab, activeBundle?.contact.id]);
+  }, [activeView, relationDrawerOpen, relationDrawerTab, activeBundle?.contact.id]);
 
   const handleUpdateStage = async (stage: RelationshipStage) => {
     if (!activeBundle) return;
@@ -916,6 +737,8 @@ export function AppShell() {
     const res = await apiFetch(`/api/contacts/${id}`, { method: "DELETE" });
     if (!res.ok) return;
     setDeleteTarget(null);
+    setRelationDrawerOpen(false);
+    setPendingSavedSim((prev) => (prev && prev.contactId === id ? null : prev));
     if (selectedContactIdRef.current === id) {
       setSelectedContactId(null);
       setBundle(null);
@@ -924,12 +747,20 @@ export function AppShell() {
     }
     const remaining = await fetchContacts();
     if (remaining.length === 0 && activeViewRef.current === "contact") {
-      navigateTo({ view: "home" });
+      navigateTo({ view: "cue" });
     }
   };
 
+  const handleOpenRelationDrawer = useCallback((tab?: RelationDrawerTab) => {
+    if (tab) {
+      setRelationDrawerTab(tab);
+    }
+    setRelationDrawerOpen(true);
+  }, []);
+
   const handleOpenProposals = useCallback(() => {
-    setContactTab("profile");
+    setRelationDrawerTab("profile");
+    setRelationDrawerOpen(true);
     setOpenProposalsSignal((n) => n + 1);
   }, []);
 
@@ -950,55 +781,17 @@ export function AppShell() {
 
   const visionConfigured = Boolean(health?.ai?.visionConfigured);
   const deepseekConfigured = Boolean(health?.ai?.deepseekConfigured);
+  const needsKey = healthLoaded && !deepseekConfigured;
   const hasAnyPendingProposals = contacts.some(
     (c) => (c.pendingProposalsCount || 0) > 0
   );
 
-  const filteredContacts = useMemo(() => {
-    const q = contactSearch.trim().toLowerCase();
-    if (!q) return contacts;
-    return contacts.filter((c) => c.nickname.toLowerCase().includes(q));
-  }, [contacts, contactSearch]);
-
   const themeIcon = themeMounted ? THEME_ICON_MAP[themeMode] : Monitor;
   const themeLabel = themeMounted ? THEME_LABEL_MAP[themeMode] : "切换主题";
 
-  const tabItems: Array<TabItem<ContactTabKey>> = activeBundle
-    ? [
-        { value: "workbench", label: "参谋台" },
-        {
-          value: "profile",
-          label: "对方画像",
-          dot: activeBundle.proposals.length > 0 ? "amber" : undefined,
-          count:
-            activeBundle.proposals.length > 0
-              ? activeBundle.proposals.length
-              : undefined,
-        },
-        {
-          value: "memory",
-          label: "记忆",
-          count: activeBundle.facts.length + activeBundle.lessons.length,
-        },
-      ]
-    : [];
-
-  const sidebarProps: SidebarContentProps = {
-    health,
-    contacts,
-    activeView,
-    selectedContactId,
-    themeIcon,
-    themeLabel,
-    onCycleTheme: handleCycleTheme,
-    onNavigate: navigateTo,
-    onOpenNewContact: () => setNewContactOpen(true),
-    onReplayTour: handleReplayTour,
-    onOpenQuickKey: openQuickKeyModal,
-  };
-
   // Bottom nav visible ONLY on root mobile screens & when keyboard is closed
   const isMobileRootScreen =
+    activeView === "cue" ||
     activeView === "home" ||
     activeView === "self" ||
     (activeView === "contact" && mobileContactsListOpen) ||
@@ -1007,12 +800,22 @@ export function AppShell() {
 
   return (
     <div className="flex h-screen supports-[height:100dvh]:h-dvh w-screen flex-col overflow-hidden bg-canvas text-fg md:flex-row">
-      {/* Desktop Sidebar */}
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
-        <SidebarContent {...sidebarProps} />
-      </aside>
+      {/* Desktop Minimalist Left Sidebar */}
+      <DesktopSidebar
+        contacts={contacts}
+        activeView={activeView}
+        selectedContactId={selectedContactId}
+        deepseekConfigured={deepseekConfigured}
+        healthLoaded={healthLoaded}
+        themeIcon={themeIcon}
+        themeLabel={themeLabel}
+        onCycleTheme={handleCycleTheme}
+        onNavigate={navigateTo}
+        onOpenNewContact={() => setNewContactOpen(true)}
+        onReplayTour={handleReplayTour}
+      />
 
-      {/* Main Workspace */}
+      {/* Main Single-Screen Workspace */}
       <main
         className={cn(
           "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-safe px-safe md:pt-0 md:px-0",
@@ -1022,38 +825,32 @@ export function AppShell() {
             "max-md:pb-safe"
         )}
       >
-        {activeView === "home" && (
-          <HomeOverviewView
-            overview={overview}
-            loading={overviewLoading}
-            error={overviewError}
-            onRefresh={() => void fetchOverview()}
-            onOpenQuickKey={() => setQuickKeyOpen(true)}
-            onCreateContact={() => setNewContactOpen(true)}
-            onOpenContact={(contactId, tab, options) => {
-              if (options?.openProposals) {
-                pendingOpenProposalsRef.current = contactId;
-              }
-              navigateTo({
-                view: "contact",
-                contactId,
-                contactTab: tab ?? "workbench",
-              });
-            }}
+        {/* Keep-alive: Quick Cue Flash Stage */}
+        <div
+          className={
+            activeView === "cue" || activeView === "home"
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+              : "hidden"
+          }
+        >
+          <CueStage
+            key="quick-cue"
+            contact={null}
+            contacts={contacts}
+            visionConfigured={visionConfigured}
+            deepseekConfigured={deepseekConfigured}
+            onSelectContact={(id) =>
+              navigateTo({ view: "contact", contactId: id })
+            }
             onOpenSelf={() => navigateTo({ view: "self" })}
-            onOpenGuide={(sectionId) =>
-              navigateTo({ view: "guide", guideSection: sectionId })
-            }
-            onOpenSettings={(section) =>
-              navigateTo({ view: "settings", settingsSection: section })
-            }
+            onQuickCueSaved={handleQuickCueSaved}
           />
-        )}
+        </div>
 
         {activeView === "guide" && (
           <GuideView
             initialSectionId={guideSectionId}
-            onBack={handleBackFromSubpage}
+            onBack={handleBackFromHistory}
             onReplayTour={handleReplayTour}
             onNavigateAction={handleGuideAction}
           />
@@ -1062,7 +859,7 @@ export function AppShell() {
         {activeView === "about" && (
           <AboutView
             initialTab={aboutTab}
-            onBack={handleBackFromSubpage}
+            onBack={handleBackFromHistory}
             onOpenGuide={() => navigateTo({ view: "guide" })}
             onReplayTour={handleReplayTour}
             onOpenSettings={(section) =>
@@ -1078,7 +875,7 @@ export function AppShell() {
               onFocusHandled={handleSettingsFocusHandled}
               onSaved={refreshHealth}
               onDirtyChange={handleSettingsDirtyChange}
-              onBack={returnView ? handleBackFromSettings : undefined}
+              onBack={handleBackFromHistory}
               runtimePlatform={runtimePlatform}
               debugMode={debugMode}
               lastBackupExportAt={lastBackupExportAt}
@@ -1093,7 +890,7 @@ export function AppShell() {
           </div>
         )}
 
-        {/* Keep-alive: Self */}
+        {/* Keep-alive: Self Style */}
         <div
           className={
             activeView === "self"
@@ -1108,12 +905,17 @@ export function AppShell() {
             debugMode={debugMode}
             runtimePlatform={runtimePlatform}
             onSelectContact={(id) =>
-              navigateTo({ view: "contact", contactId: id, contactTab: "profile" })
+              navigateTo({
+                view: "contact",
+                contactId: id,
+                openRelationDrawer: true,
+                relationTab: "profile",
+              })
             }
           />
         </div>
 
-        {/* Keep-alive: Contact (Mobile List + Detail / Desktop Detail) */}
+        {/* Keep-alive: Contact Mode (Mobile List + CueStage Detail) */}
         <div
           className={
             activeView === "contact"
@@ -1121,103 +923,17 @@ export function AppShell() {
               : "hidden"
           }
         >
-          {/* Mobile Full-Screen Contact List */}
           {mobileContactsListOpen && (
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:hidden">
-              <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-4">
-                <div className="flex items-baseline gap-1.5">
-                  <h1 className="text-base font-medium text-fg">联系人</h1>
-                  <span className="text-xs tabular-nums text-fg-subtle">
-                    {contacts.length}
-                  </span>
-                </div>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon={Plus}
-                  data-tour="nav-new-contact"
-                  onClick={() => setNewContactOpen(true)}
-                >
-                  新建
-                </Button>
-              </header>
-
-              {contacts.length >= 4 && (
-                <div className="shrink-0 border-b border-line px-4 py-2">
-                  <div className="relative">
-                    <Search
-                      className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                    <input
-                      type="search"
-                      value={contactSearch}
-                      onChange={(e) => setContactSearch(e.target.value)}
-                      placeholder="搜索联系人"
-                      className="h-9 w-full rounded-md border border-line bg-surface pl-8 pr-3 text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                {filteredContacts.length === 0 ? (
-                  <div className="px-6 py-16 text-center text-xs text-fg-subtle">
-                    {contacts.length === 0 ? "还没有联系人" : "没有找到匹配的联系人"}
-                  </div>
-                ) : (
-                  <div className="divide-y divide-line border-b border-line">
-                    {filteredContacts.map((c) => {
-                      const stageLabel =
-                        RELATIONSHIP_STAGES.find(
-                          (s) => s.value === c.relationshipStage
-                        )?.label || c.relationshipStage;
-                      const pendingCount = c.pendingProposalsCount || 0;
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedContactId(c.id);
-                            setMobileContactsListOpen(false);
-                          }}
-                          className="flex h-14 w-full items-center justify-between gap-3 px-4 text-left transition-colors hover:bg-hover-subtle active:bg-hover"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-medium text-fg">
-                              {c.nickname}
-                            </div>
-                            <div className="truncate text-xs text-fg-subtle">
-                              {stageLabel}
-                            </div>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-2">
-                            {pendingCount > 0 && (
-                              <span className="inline-flex items-center gap-1 text-xs tabular-nums text-warning-fg">
-                                <span
-                                  className="size-1.5 rounded-full bg-warning-fg"
-                                  aria-hidden="true"
-                                />
-                                {pendingCount}
-                              </span>
-                            )}
-                            <ChevronRight
-                              className="size-4 text-fg-subtle"
-                              strokeWidth={1.75}
-                              aria-hidden="true"
-                            />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
+            <MobileContactsList
+              contacts={contacts}
+              onSelectContact={(id) => {
+                setSelectedContactId(id);
+                setMobileContactsListOpen(false);
+              }}
+              onOpenNewContact={() => setNewContactOpen(true)}
+            />
           )}
 
-          {/* Contact Detail View */}
           <div
             className={cn(
               "min-h-0 flex-1 flex-col overflow-hidden",
@@ -1227,7 +943,7 @@ export function AppShell() {
             {!selectedContactId ? (
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
                 <h1 className="text-base font-medium text-fg-secondary">
-                  还没有联系人
+                  还没给常聊的人建档
                 </h1>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <Button
@@ -1237,17 +953,9 @@ export function AppShell() {
                   >
                     新建联系人
                   </Button>
-                  <Button
-                    variant="ghost"
-                    onClick={() => navigateTo({ view: "self" })}
-                  >
-                    我的风格
+                  <Button variant="ghost" onClick={() => navigateTo({ view: "cue" })}>
+                    先用闪回提词
                   </Button>
-                  {health && !deepseekConfigured && (
-                    <Button variant="ghost" onClick={() => setQuickKeyOpen(true)}>
-                      填写 AI 钥匙
-                    </Button>
-                  )}
                 </div>
               </div>
             ) : !activeBundle && !bundleError ? (
@@ -1257,197 +965,56 @@ export function AppShell() {
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <span>加载中</span>
+                <span>加载中…</span>
               </div>
             ) : !activeBundle && bundleError && selectedContactId ? (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 md:hidden">
-                  <IconButton
-                    icon={ChevronLeft}
-                    label="返回联系人列表"
-                    size="sm"
-                    className="-ml-1.5"
-                    onClick={() => setMobileContactsListOpen(true)}
-                  />
-                  <span className="truncate text-sm font-medium text-fg">联系人</span>
-                </header>
-                <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-                  <p className="text-sm text-fg-secondary">联系人数据加载失败</p>
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+                <p className="text-sm text-fg-secondary">联系人资料没加载出来</p>
+                <div className="flex items-center gap-2">
                   <Button
                     variant="subtle"
                     size="sm"
                     onClick={() => void fetchBundle(selectedContactId)}
                   >
-                    重试
+                    再试一次
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="md:hidden"
+                    onClick={() => setMobileContactsListOpen(true)}
+                  >
+                    返回列表
                   </Button>
                 </div>
               </div>
             ) : activeBundle ? (
-              <>
-                {/* Single-Row Contact Header */}
-                <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-4 md:px-5">
-                  <div className="flex min-w-0 items-center gap-1.5 md:gap-2">
-                    <IconButton
-                      icon={ChevronLeft}
-                      label="返回联系人列表"
-                      size="sm"
-                      className="-ml-1.5 md:hidden"
-                      onClick={() => setMobileContactsListOpen(true)}
-                    />
-                    <h1 className="truncate text-base font-medium text-fg">
-                      {activeBundle.contact.nickname}
-                    </h1>
-                    <div className="relative inline-flex shrink-0 items-center">
-                      <select
-                        aria-label="关系阶段"
-                        value={activeBundle.contact.relationshipStage}
-                        onChange={(e) =>
-                          void handleUpdateStage(e.target.value as RelationshipStage)
-                        }
-                        className="h-7 cursor-pointer appearance-none rounded-md border border-transparent bg-transparent pl-2 pr-6 text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
-                      >
-                        {RELATIONSHIP_STAGES.map((s) => (
-                          <option
-                            key={s.value}
-                            value={s.value}
-                            className="bg-surface text-fg"
-                          >
-                            {s.label}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        className="pointer-events-none absolute right-1.5 size-3.5 text-fg-subtle"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                    </div>
-                    {activeBundle.contact.currentGoal && (
-                      <span className="hidden max-w-[200px] truncate text-xs text-fg-subtle xl:inline">
-                        · 目标：{activeBundle.contact.currentGoal}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-3">
-                    <UnderlineTabs
-                      ariaLabel="联系人工作区"
-                      value={contactTab}
-                      onChange={setContactTab}
-                      items={tabItems}
-                      className="hidden sm:flex"
-                    />
-                    <ActionMenu
-                      label="联系人操作"
-                      items={[
-                        {
-                          key: "switch",
-                          label: "切换联系人",
-                          icon: Users,
-                          className: "md:hidden",
-                          onSelect: () => setMobileContactsListOpen(true),
-                        },
-                        {
-                          key: "delete",
-                          label: "删除联系人",
-                          icon: Trash2,
-                          tone: "danger",
-                          separatorBefore: true,
-                          onSelect: () => setDeleteTarget(activeBundle.contact),
-                        },
-                      ]}
-                    />
-                  </div>
-                </header>
-
-                {/* Mobile 3 Equal-Width Contact Tabs */}
-                <div className="shrink-0 border-b border-line px-2 sm:hidden">
-                  <UnderlineTabs
-                    ariaLabel="联系人工作区"
-                    value={contactTab}
-                    onChange={setContactTab}
-                    items={tabItems}
-                    size="sm"
-                    className="w-full justify-around gap-0 [&>button]:flex-1 [&>button]:justify-center"
-                  />
-                </div>
-
-                {/* Active Tab Container */}
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                  <div
-                    key={`workbench-${activeBundle.contact.id}`}
-                    className={
-                      contactTab === "workbench"
-                        ? "flex min-h-0 flex-1 flex-col overflow-hidden"
-                        : "hidden"
-                    }
-                  >
-                    <SimulationWorkbench
-                      isVisible={activeView === "contact" && contactTab === "workbench"}
-                      contact={activeBundle.contact}
-                      simulations={activeBundle.simulations}
-                      lessons={activeBundle.lessons}
-                      traitsCount={
-                        activeBundle.traits.filter(
-                          (t) => t.status === "verified" || t.status === "hypothesis"
-                        ).length
-                      }
-                      factsCount={activeBundle.facts.filter((f) => f.isActive).length}
-                      visionConfigured={visionConfigured}
-                      deepseekConfigured={deepseekConfigured}
-                      onRefresh={handleRefreshActive}
-                      onNavigateTab={setContactTab}
-                    />
-                  </div>
-                  <div
-                    key={`profile-${activeBundle.contact.id}`}
-                    className={
-                      contactTab === "profile"
-                        ? "flex min-h-0 flex-1 flex-col overflow-hidden"
-                        : "hidden"
-                    }
-                  >
-                    <ContactProfileView
-                      isVisible={activeView === "contact" && contactTab === "profile"}
-                      contact={activeBundle.contact}
-                      traits={activeBundle.traits}
-                      proposals={activeBundle.proposals}
-                      socialSnapshots={activeBundle.socialSnapshots || []}
-                      deepDivePolicy={deepDivePolicy}
-                      visionConfigured={visionConfigured}
-                      deepseekConfigured={deepseekConfigured}
-                      debugMode={debugMode}
-                      runtimePlatform={runtimePlatform}
-                      onRefresh={handleRefreshActive}
-                      onSelectContact={(id) =>
-                        navigateTo({ view: "contact", contactId: id })
-                      }
-                      onSelectSelf={() => navigateTo({ view: "self" })}
-                      openProposalsSignal={openProposalsSignal}
-                    />
-                  </div>
-                  <div
-                    key={`memory-${activeBundle.contact.id}`}
-                    className={
-                      contactTab === "memory"
-                        ? "flex min-h-0 flex-1 flex-col overflow-hidden"
-                        : "hidden"
-                    }
-                  >
-                    <ContactMemoryView
-                      isVisible={activeView === "contact" && contactTab === "memory"}
-                      contact={activeBundle.contact}
-                      sessions={activeBundle.sessions}
-                      facts={activeBundle.facts}
-                      lessons={activeBundle.lessons}
-                      visionConfigured={visionConfigured}
-                      deepseekConfigured={deepseekConfigured}
-                      onRefresh={handleRefreshActive}
-                      onOpenProposals={handleOpenProposals}
-                    />
-                  </div>
-                </div>
-              </>
+              <CueStage
+                key={`contact-${activeBundle.contact.id}`}
+                contact={activeBundle.contact}
+                contacts={contacts}
+                simulations={activeBundle.simulations}
+                lessons={activeBundle.lessons}
+                traitsCount={
+                  activeBundle.traits.filter(
+                    (t) => t.status === "verified" || t.status === "hypothesis"
+                  ).length
+                }
+                factsCount={activeBundle.facts.filter((f) => f.isActive).length}
+                proposalsCount={activeBundle.proposals.length}
+                visionConfigured={visionConfigured}
+                deepseekConfigured={deepseekConfigured}
+                onRefresh={handleRefreshActive}
+                onOpenRelationDrawer={handleOpenRelationDrawer}
+                onOpenSelf={() => navigateTo({ view: "self" })}
+                onBackToContacts={() => setMobileContactsListOpen(true)}
+                onUpdateStage={handleUpdateStage}
+                onDeleteContact={() => setDeleteTarget(activeBundle.contact)}
+                pendingSavedSim={pendingSavedSim}
+                selectedSimIdFromDrawer={drawerSelectedSimId}
+                selectedSimSignal={drawerSelectedSimSignal}
+                onActiveSimChange={setDrawerActiveSimId}
+              />
             ) : null}
           </div>
         </div>
@@ -1455,100 +1022,49 @@ export function AppShell() {
 
       {/* Mobile Fixed 4-Item Bottom Navigation Bar */}
       {showMobileBottomNav && (
-        <nav
-          aria-label="底部导航"
-          className="flex shrink-0 items-center border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
-        >
-          <div className="grid h-14 w-full grid-cols-4">
-            <button
-              type="button"
-              data-tour="nav-home"
-              onClick={() => navigateTo({ view: "home" })}
-              aria-current={activeView === "home" ? "page" : undefined}
-              className={cn(
-                "flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors",
-                activeView === "home"
-                  ? "font-medium text-accent-fg"
-                  : "text-fg-muted"
-              )}
-            >
-              <LayoutGrid className="size-5" strokeWidth={1.75} aria-hidden="true" />
-              <span>概览</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                runWithSettingsGuard(() => {
-                  setMobileContactsListOpen(true);
-                  setActiveView("contact");
-                })
-              }
-              aria-current={activeView === "contact" ? "page" : undefined}
-              className={cn(
-                "relative flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors",
-                activeView === "contact"
-                  ? "font-medium text-accent-fg"
-                  : "text-fg-muted"
-              )}
-            >
-              <span className="relative">
-                <Users className="size-5" strokeWidth={1.75} aria-hidden="true" />
-                {hasAnyPendingProposals && (
-                  <span
-                    className="absolute -right-1 -top-0.5 size-1.5 rounded-full bg-warning-fg"
-                    aria-hidden="true"
-                  />
-                )}
-              </span>
-              <span>联系人</span>
-            </button>
-
-            <button
-              type="button"
-              data-tour="nav-self"
-              onClick={() => navigateTo({ view: "self" })}
-              aria-current={activeView === "self" ? "page" : undefined}
-              className={cn(
-                "flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors",
-                activeView === "self"
-                  ? "font-medium text-accent-fg"
-                  : "text-fg-muted"
-              )}
-            >
-              <UserCircle2 className="size-5" strokeWidth={1.75} aria-hidden="true" />
-              <span>我</span>
-            </button>
-
-            <button
-              type="button"
-              data-tour="sidebar-settings"
-              onClick={() => {
-                setSettingsMobileInDetail(false);
-                navigateTo({ view: "settings" });
-              }}
-              aria-current={activeView === "settings" ? "page" : undefined}
-              className={cn(
-                "relative flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors",
-                activeView === "settings"
-                  ? "font-medium text-accent-fg"
-                  : "text-fg-muted"
-              )}
-            >
-              <span className="relative">
-                <Settings2 className="size-5" strokeWidth={1.75} aria-hidden="true" />
-                {health && !deepseekConfigured && (
-                  <span
-                    className="absolute -right-1 -top-0.5 size-1.5 rounded-full bg-warning-fg"
-                    aria-hidden="true"
-                  />
-                )}
-              </span>
-              <span>设置</span>
-            </button>
-          </div>
-        </nav>
+        <MobileBottomNav
+          activeView={activeView}
+          hasAnyPendingProposals={hasAnyPendingProposals}
+          needsKey={needsKey}
+          onSelectCue={() => navigateTo({ view: "cue" })}
+          onSelectContacts={() => navigateTo({ view: "contact" })}
+          onSelectSelf={() => navigateTo({ view: "self" })}
+          onSelectSettings={() => {
+            setSettingsMobileInDetail(false);
+            navigateTo({ view: "settings" });
+          }}
+        />
       )}
+
+      {/* Relation Drawer (Profile / Memory / History) */}
+      <RelationDrawer
+        open={relationDrawerOpen && activeView === "contact" && Boolean(activeBundle)}
+        onClose={() => setRelationDrawerOpen(false)}
+        activeTab={relationDrawerTab}
+        onTabChange={setRelationDrawerTab}
+        bundle={activeBundle}
+        activeSimId={drawerActiveSimId}
+        onSelectSim={(sim) => {
+          setDrawerSelectedSimId(sim.id);
+          setDrawerSelectedSimSignal((n) => n + 1);
+        }}
+        deepDivePolicy={deepDivePolicy}
+        visionConfigured={visionConfigured}
+        deepseekConfigured={deepseekConfigured}
+        debugMode={debugMode}
+        runtimePlatform={runtimePlatform}
+        onRefresh={handleRefreshActive}
+        onSelectContact={(id) => {
+          setRelationDrawerOpen(false);
+          navigateTo({ view: "contact", contactId: id });
+        }}
+        onSelectSelf={() => {
+          setRelationDrawerOpen(false);
+          navigateTo({ view: "self" });
+        }}
+        openProposalsSignal={openProposalsSignal}
+        onOpenProposals={handleOpenProposals}
+      />
 
       {/* Global Toast */}
       {globalToast && (
@@ -1556,13 +1072,17 @@ export function AppShell() {
           role="status"
           aria-live="polite"
           className={cn(
-            "fixed left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 rounded-md border border-line-strong bg-surface px-3.5 py-2 text-xs text-fg md:bottom-5 md:left-auto md:right-5 md:translate-x-0",
+            "fixed left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 rounded-xl border border-line-strong bg-elevated px-3.5 py-2 text-xs text-fg shadow-[0_6px_24px_rgb(28_22_18/0.08)] md:bottom-5 md:left-auto md:right-5 md:translate-x-0",
             showMobileBottomNav
               ? "bottom-[calc(env(safe-area-inset-bottom)+4.5rem)]"
               : "bottom-[calc(env(safe-area-inset-bottom)+1rem)]"
           )}
         >
-          <CheckCircle2 className="size-3.5 shrink-0 text-success-fg" strokeWidth={1.75} aria-hidden="true" />
+          <CheckCircle2
+            className="size-3.5 shrink-0 text-success-fg"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
           <span>{globalToast}</span>
           <button
             type="button"
@@ -1581,9 +1101,6 @@ export function AppShell() {
         onClose={() => setQuickKeyOpen(false)}
         onConnected={async (msg) => {
           await refreshHealth();
-          if (activeViewRef.current === "home") {
-            await fetchOverview();
-          }
           showGlobalToast(msg);
         }}
       />
@@ -1600,7 +1117,7 @@ export function AppShell() {
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDeleteContact}
         title={deleteTarget ? `删除「${deleteTarget.nickname}」？` : "删除联系人"}
-        description="对方印象、聊天记录和参谋记录会一起删除，无法恢复。"
+        description="关于 TA 的印象、记忆和提词记录会一起删掉，无法恢复。"
         confirmLabel="删除"
         tone="danger"
       />
@@ -1618,8 +1135,8 @@ export function AppShell() {
           setLeaveConfirmOpen(false);
           action?.();
         }}
-        title="有未保存的设置"
-        description="离开后当前未保存的修改会丢失，确定离开？"
+        title="还有没保存的设置"
+        description="现在离开的话，刚改的内容不会保存，确定离开吗？"
         confirmLabel="放弃并离开"
         tone="danger"
       />

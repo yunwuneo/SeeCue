@@ -217,7 +217,7 @@ export function ActionMenu({
               top: position?.top ?? -9999,
               left: position?.left ?? -9999,
             }}
-            className="fixed z-[55] min-w-40 rounded-md border border-line-strong bg-surface py-1 ring-1 ring-line"
+            className="fixed z-[60] min-w-40 rounded-xl border border-line-strong bg-elevated py-1 shadow-[0_6px_24px_rgb(28_22_18/0.08)]"
           >
             {items.map((item, idx) => {
               const Icon = item.icon;

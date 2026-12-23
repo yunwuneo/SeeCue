@@ -19,6 +19,7 @@ import type {
   CachedSocialItemVisualInsight,
   ChatMessageRecord,
   ChatSessionRecord,
+  CoachSimulationOutput,
   ConfidenceLevel,
   ContactRecord,
   ContactTraitRecord,
@@ -35,6 +36,7 @@ import type {
   ProposalPayload,
   RelationshipStage,
   RuntimeInfo,
+  SandboxSimulationOutput,
   SelfLifeProfile,
   SelfProfileRecord,
   SimulationFeedback,
@@ -1745,6 +1747,118 @@ export async function updateSimulationFeedback(
   await db.run(`UPDATE simulations SET ${sets.join(", ")} WHERE id = ?`, params);
 }
 
+export interface SaveQuickCueInput {
+  target:
+    | { kind: "existing"; contactId: string }
+    | {
+        kind: "new";
+        nickname: string;
+        relationshipStage: RelationshipStage;
+        currentGoal?: string;
+      };
+  mode: "coach" | "sandbox";
+  stageSnapshot?: RelationshipStage | null;
+  userGoal?: string | null;
+  inputContext: string;
+  outputJson: CoachSimulationOutput | SandboxSimulationOutput;
+  userFeedback?: SimulationFeedback | null;
+}
+
+export async function saveQuickCueToContact(input: SaveQuickCueInput): Promise<{
+  contact: ContactRecord;
+  simulation: SimulationRecord;
+  createdContact: boolean;
+}> {
+  const db = getDbAdapter();
+  const createdAt = Date.now();
+  const simId = newId("sim");
+
+  return db.transaction(async (tx) => {
+    let contactId: string;
+    let createdContact: boolean;
+
+    if (input.target.kind === "existing") {
+      const existingRow = await tx.get<{ id: string }>(
+        "SELECT id FROM contacts WHERE id = ?",
+        [input.target.contactId]
+      );
+      if (!existingRow) {
+        throw new Error("contact_not_found");
+      }
+      contactId = String(existingRow.id);
+      createdContact = false;
+      await tx.run("UPDATE contacts SET updated_at = ? WHERE id = ?", [
+        createdAt,
+        contactId,
+      ]);
+    } else {
+      contactId = newId("cnt");
+      createdContact = true;
+      await tx.run(
+        `INSERT INTO contacts (id, nickname, relationship_stage, current_goal, summary_note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, NULL, ?, ?)`,
+        [
+          contactId,
+          input.target.nickname.trim(),
+          input.target.relationshipStage || "initial",
+          input.target.currentGoal?.trim() || null,
+          createdAt,
+          createdAt,
+        ]
+      );
+    }
+
+    const contactRow = await tx.get<Record<string, unknown>>(
+      `SELECT c.*,
+         (SELECT COUNT(*) FROM profile_change_proposals p WHERE p.contact_id = c.id AND p.status = 'pending') AS pending_proposals_count,
+         (SELECT COUNT(*) FROM chat_sessions s WHERE s.contact_id = c.id) AS sessions_count,
+         (SELECT COUNT(*) FROM contact_traits t WHERE t.contact_id = c.id AND t.status IN ('hypothesis', 'verified')) AS traits_count
+       FROM contacts c
+       WHERE c.id = ?`,
+      [contactId]
+    );
+    const contact = mapContact(contactRow!);
+
+    const stageSnapshot = input.stageSnapshot || contact.relationshipStage;
+    const normalizedGoal = input.userGoal?.trim() || null;
+    const normalizedFeedback = input.userFeedback ?? null;
+
+    await tx.run(
+      `INSERT INTO simulations
+       (id, contact_id, mode, stage_snapshot, user_goal, input_context, retrieved_refs, output_json, user_feedback, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+      [
+        simId,
+        contactId,
+        input.mode,
+        stageSnapshot,
+        normalizedGoal,
+        input.inputContext,
+        JSON.stringify(input.outputJson),
+        normalizedFeedback,
+        createdAt,
+      ]
+    );
+
+    const simulation: SimulationRecord = {
+      id: simId,
+      contactId,
+      mode: input.mode,
+      stageSnapshot,
+      userGoal: normalizedGoal,
+      inputContext: input.inputContext,
+      retrievedRefs: null,
+      outputJson: input.outputJson,
+      selectedOptionIdx: null,
+      userFeedback: normalizedFeedback,
+      feedbackNote: null,
+      createdAt,
+    };
+
+    return { contact, simulation, createdContact };
+  });
+}
+
 // ==========================================
 // 9. Social Snapshots & Snapshot Trait Cleanup
 // ==========================================
@@ -2549,13 +2663,6 @@ function safeJsonParseObject(raw: unknown): Record<string, unknown> | null {
   }
 }
 
-function extractTraitKeyFromPayload(raw: unknown): string | null {
-  const obj = safeJsonParseObject(raw);
-  if (!obj || typeof obj.traitKey !== "string") return null;
-  const trimmed = obj.traitKey.trim();
-  return trimmed || null;
-}
-
 function stringArraysEqual(actual: unknown, expected: readonly string[]): boolean {
   if (!Array.isArray(actual) || actual.length !== expected.length) return false;
   return expected.every(
@@ -2575,48 +2682,70 @@ function hasSelfLifeProfileContent(lifeProfile: SelfLifeProfile): boolean {
   );
 }
 
-function isSelfProfileSeedDeviated(row: Record<string, unknown>): boolean {
-  if (String(row.name ?? "").trim() !== DEFAULT_SELF_PROFILE_SEED.name) {
-    return true;
-  }
-
-  const surface = safeJsonParseObject(row.surface_style);
+function isSelfStyleSeedDeviated(profile: SelfProfileRecord): boolean {
+  const surface = profile.surfaceStyle;
   const defaultSurface = DEFAULT_SELF_PROFILE_SEED.surfaceStyle;
   if (
     !surface ||
-    String(surface.sentenceLength ?? "").trim() !== defaultSurface.sentenceLength ||
-    String(surface.punctuationHabit ?? "").trim() !== defaultSurface.punctuationHabit ||
-    String(surface.emojiHabit ?? "").trim() !== defaultSurface.emojiHabit ||
-    String(surface.chunkingHabit ?? "").trim() !== defaultSurface.chunkingHabit ||
+    surface.sentenceLength.trim() !== defaultSurface.sentenceLength ||
+    surface.punctuationHabit.trim() !== defaultSurface.punctuationHabit ||
+    surface.emojiHabit.trim() !== defaultSurface.emojiHabit ||
+    surface.chunkingHabit.trim() !== defaultSurface.chunkingHabit ||
     !stringArraysEqual(surface.catchphrases, defaultSurface.catchphrases)
   ) {
     return true;
   }
 
-  const core = safeJsonParseObject(row.core_persona);
+  const core = profile.corePersona;
   const defaultCore = DEFAULT_SELF_PROFILE_SEED.corePersona;
   if (
     !core ||
-    String(core.humorStyle ?? "").trim() !== defaultCore.humorStyle ||
-    String(core.expressionBoundary ?? "").trim() !== defaultCore.expressionBoundary ||
-    String(core.socialVibe ?? "").trim() !== defaultCore.socialVibe
+    core.humorStyle.trim() !== defaultCore.humorStyle ||
+    core.expressionBoundary.trim() !== defaultCore.expressionBoundary ||
+    core.socialVibe.trim() !== defaultCore.socialVibe
   ) {
     return true;
   }
 
-  let antiPatterns: unknown = null;
-  if (typeof row.anti_patterns === "string" && row.anti_patterns.trim()) {
-    try {
-      antiPatterns = JSON.parse(row.anti_patterns);
-    } catch {
-      return true;
-    }
-  }
-  if (!stringArraysEqual(antiPatterns, DEFAULT_SELF_PROFILE_SEED.antiPatterns)) {
+  if (!stringArraysEqual(profile.antiPatterns, DEFAULT_SELF_PROFILE_SEED.antiPatterns)) {
     return true;
   }
 
   return false;
+}
+
+function isSelfProfileSeedDeviated(profile: SelfProfileRecord): boolean {
+  if (profile.name.trim() !== DEFAULT_SELF_PROFILE_SEED.name) {
+    return true;
+  }
+  return isSelfStyleSeedDeviated(profile);
+}
+
+export function isSelfStyleCustomized(
+  profile: SelfProfileRecord,
+  samplesCount: number
+): boolean {
+  return Boolean(samplesCount > 0 || isSelfStyleSeedDeviated(profile));
+}
+
+export function isSelfProfileCustomized(
+  profile: SelfProfileRecord,
+  samplesCount: number,
+  selfSnapshotsCount = 0
+): boolean {
+  return Boolean(
+    samplesCount > 0 ||
+      selfSnapshotsCount > 0 ||
+      hasSelfLifeProfileContent(profile.lifeProfile) ||
+      isSelfProfileSeedDeviated(profile)
+  );
+}
+
+function extractTraitKeyFromPayload(raw: unknown): string | null {
+  const obj = safeJsonParseObject(raw);
+  if (!obj || typeof obj.traitKey !== "string") return null;
+  const trimmed = obj.traitKey.trim();
+  return trimmed || null;
 }
 
 function extractSimulationPreview(
@@ -2683,12 +2812,25 @@ export async function getWorkspaceOverview(
   const selfStyleSampleCount = Number(statsRow?.self_style_sample_count ?? 0);
   const selfSocialSnapshotCount = Number(statsRow?.self_social_snapshot_count ?? 0);
 
-  const selfProfileCustomized = Boolean(
-    selfStyleSampleCount > 0 ||
-      selfSocialSnapshotCount > 0 ||
-      hasSelfLifeProfileContent(selfLifeProfile) ||
-      (selfRow && isSelfProfileSeedDeviated(selfRow))
-  );
+  let selfProfileCustomized = false;
+  if (selfRow) {
+    try {
+      const parsedSelf = mapSelfProfile(selfRow);
+      selfProfileCustomized = isSelfProfileCustomized(
+        parsedSelf,
+        selfStyleSampleCount,
+        selfSocialSnapshotCount
+      );
+    } catch {
+      selfProfileCustomized = true;
+    }
+  } else {
+    selfProfileCustomized = Boolean(
+      selfStyleSampleCount > 0 ||
+        selfSocialSnapshotCount > 0 ||
+        hasSelfLifeProfileContent(selfLifeProfile)
+    );
+  }
 
   const pendingProposalRows = await db.all<Record<string, unknown>>(
     `SELECT
