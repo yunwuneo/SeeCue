@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "check:knowledge": "node scripts/check-knowledge.mjs",
     "desktop:fetch-node": "node scripts/desktop/fetch-node-runtime.mjs",
     "desktop:prepare": "node scripts/desktop/prepare-standalone.mjs",
     "desktop:dev": "tauri dev --config src-tauri/tauri.desktop.conf.json",

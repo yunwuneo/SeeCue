@@ -1,7 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRight, BookmarkPlus, Check, Copy, Trash2 } from "lucide-react";
+import {
+  ArrowRight,
+  BookmarkPlus,
+  Check,
+  ChevronRight,
+  Copy,
+  Trash2,
+} from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { normalizeLessonRuleFingerprint } from "@/lib/simulation-utils";
@@ -28,6 +35,10 @@ const IMPACT_META = {
   missed_opportunity: { label: "错过机会", dotClass: "bg-warning-fg" },
 } as const;
 
+function cleanLines(items?: string[]): string[] {
+  return (items ?? []).map((item) => item.trim()).filter(Boolean);
+}
+
 export function PostmortemResult({
   contactId,
   output,
@@ -39,6 +50,19 @@ export function PostmortemResult({
   const [savingKeys, setSavingKeys] = useState<Record<string, boolean>>({});
   const [savingAll, setSavingAll] = useState(false);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+
+  const emotionAnchor = output.emotionAnchor?.trim() || "";
+  const observationWindow = output.observationWindow?.trim() || "";
+  const nextStepAdvice = output.nextStepAdvice?.trim() || "";
+  const observedFacts = cleanLines(output.evidenceSummary?.observedFacts);
+  const inferences = cleanLines(output.evidenceSummary?.inferences);
+  const unknowns = cleanLines(output.evidenceSummary?.unknowns);
+  const hasEvidenceSummary =
+    observedFacts.length > 0 || inferences.length > 0 || unknowns.length > 0;
+  const hasTurningPoints = output.turningPoints.length > 0;
+  const hasNextStep = Boolean(
+    emotionAnchor || nextStepAdvice || observationWindow
+  );
 
   const suggestedLessons = useMemo(() => deriveSuggestedLessons(output), [output]);
 
@@ -158,18 +182,93 @@ export function PostmortemResult({
     }
   };
 
+  const hasLessons = lessonRows.length > 0;
+
   return (
     <div className="space-y-8">
       {/* 1. 发生了什么 & 为什么 */}
-      <section className="space-y-2 border-b border-line pb-6">
+      <section
+        className={cn(
+          "space-y-2",
+          (hasTurningPoints || hasLessons || hasNextStep) &&
+            "border-b border-line pb-6"
+        )}
+      >
         <h3 className="text-xs font-medium text-fg-subtle">发生了什么</h3>
         <p className="text-sm leading-relaxed text-fg">{output.overallVerdict}</p>
         <p className="text-[13px] leading-relaxed text-fg-muted">{output.moodTrajectory}</p>
+        {hasEvidenceSummary && (
+          <details className="group pt-1.5 text-xs text-fg-subtle">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded py-0.5 transition-colors hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 max-md:min-h-9 [&::-webkit-details-marker]:hidden">
+              <ChevronRight
+                className="size-3.5 shrink-0 motion-safe:transition-transform group-open:rotate-90"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span>事实与待确认</span>
+            </summary>
+            <div className="mt-2 space-y-2.5 pl-4 text-xs leading-relaxed text-fg-muted">
+              {observedFacts.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-fg-subtle">已知事实</div>
+                  <ul className="space-y-1">
+                    {observedFacts.map((fact, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span
+                          aria-hidden="true"
+                          className="mt-[7px] size-1 shrink-0 rounded-full bg-fg-subtle"
+                        />
+                        <span>{fact}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {inferences.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-fg-subtle">合理推测</div>
+                  <ul className="space-y-1">
+                    {inferences.map((item, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span
+                          aria-hidden="true"
+                          className="mt-[7px] size-1 shrink-0 rounded-full bg-fg-subtle"
+                        />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {unknowns.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-fg-subtle">仍待确认</div>
+                  <ul className="space-y-1">
+                    {unknowns.map((item, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span
+                          aria-hidden="true"
+                          className="mt-[7px] size-1 shrink-0 rounded-full bg-warning-fg"
+                        />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </details>
+        )}
       </section>
 
       {/* 2. 关键拐点 */}
-      {output.turningPoints.length > 0 && (
-        <section className="space-y-4 border-b border-line pb-6">
+      {hasTurningPoints && (
+        <section
+          className={cn(
+            "space-y-4",
+            (hasLessons || hasNextStep) && "border-b border-line pb-6"
+          )}
+        >
           <h3 className="text-xs font-medium text-fg-subtle">关键拐点</h3>
           <div className="relative ml-1.5 space-y-5 border-l border-line pl-5">
             {output.turningPoints.map((tp, idx) => {
@@ -232,8 +331,13 @@ export function PostmortemResult({
       )}
 
       {/* 3. 可以存下来的经验 */}
-      {lessonRows.length > 0 && (
-        <section className="space-y-3 border-b border-line pb-6">
+      {hasLessons && (
+        <section
+          className={cn(
+            "space-y-3",
+            hasNextStep && "border-b border-line pb-6"
+          )}
+        >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-medium text-fg-subtle">可以存下来的经验</h3>
             {unsavedRows.length > 0 && (
@@ -335,10 +439,32 @@ export function PostmortemResult({
       )}
 
       {/* 4. 下一步 */}
-      <section className="space-y-2">
-        <h3 className="text-xs font-medium text-fg-subtle">下一步</h3>
-        <p className="text-[13px] leading-relaxed text-fg-secondary">{output.nextStepAdvice}</p>
-      </section>
+      {hasNextStep && (
+        <section className="space-y-3">
+          <h3 className="text-xs font-medium text-fg-subtle">下一步</h3>
+          {emotionAnchor && (
+            <div className="space-y-1 border-l-2 border-accent/60 py-0.5 pl-3">
+              <div className="text-xs font-medium text-fg-secondary">先稳一下</div>
+              <p className="text-[13px] leading-relaxed text-fg-secondary">
+                {emotionAnchor}
+              </p>
+            </div>
+          )}
+          {nextStepAdvice && (
+            <p className="text-[13px] leading-relaxed text-fg-secondary">
+              {nextStepAdvice}
+            </p>
+          )}
+          {observationWindow && (
+            <div className="space-y-1 border-l-2 border-warning-fg/60 py-0.5 pl-3">
+              <div className="text-xs font-medium text-warning-fg">接下来看什么</div>
+              <p className="text-[13px] leading-relaxed text-fg-secondary">
+                {observationWindow}
+              </p>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

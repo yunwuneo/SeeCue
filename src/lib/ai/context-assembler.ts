@@ -17,6 +17,7 @@ import {
   type RelationshipStage,
   type SelfLifeProfile,
   type SelfProfileRecord,
+  type SimulationKnowledgeRefs,
   type StyleSampleRecord,
 } from "@/types/domain";
 
@@ -38,6 +39,9 @@ export interface AssembledContext {
     lessonIds: string[];
     sampleIds: string[];
     traitIds: string[];
+    knowledgeIds?: string[];
+    knowledgeLabels?: string[];
+    knowledgeRefs?: SimulationKnowledgeRefs;
   };
 }
 

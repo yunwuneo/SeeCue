@@ -11,6 +11,19 @@ export interface StorageLocationItem {
   description: string;
 }
 
+export interface UsageBoundaryNotice {
+  title: string;
+  points: string[];
+}
+
+export interface OpenSourceCreditItem {
+  name: string;
+  license: string;
+  copyright: string;
+  summary: string;
+  licenseText: string;
+}
+
 export interface AboutInfo {
   name: string;
   subtitle: string;
@@ -18,6 +31,8 @@ export interface AboutInfo {
   description: string;
   features: AboutFeatureItem[];
   storageLocations: StorageLocationItem[];
+  usageBoundary: UsageBoundaryNotice;
+  openSourceCredits: OpenSourceCreditItem[];
 }
 
 export interface PrivacyPolicySection {
@@ -53,7 +68,7 @@ export const ABOUT_INFO: AboutInfo = {
     {
       title: "安静整理，三种实战场景",
       description:
-        "支持「帮我想怎么回」「测测草稿怕踩雷」「对话复盘」三种用法，可直接粘贴文字或截图；社媒主页默认在后台安静整理，仅在需要登录或验证时轻轻提醒你。",
+        "支持「帮我想怎么回」「测测草稿」「对话复盘」三种用法，内置关系与沟通知识参考，按当前聊天情境自动匹配；社媒主页默认在后台安静整理，仅在需要登录或验证时轻轻提醒你。",
     },
     {
       title: "浅色 / 深色双主题",
@@ -85,6 +100,43 @@ export const ABOUT_INFO: AboutInfo = {
       label: "钥匙与偏好设置",
       description:
         "只保存在当前设备本地，界面内仅显示打码摘要；导出 .newmeet 数据包时绝不会包含 AI 钥匙。",
+    },
+  ],
+  usageBoundary: {
+    title: "使用边界提醒",
+    points: [
+      "NewMeet 生成的所有解读、回复与复盘仅作个人日常沟通参考，不构成专业心理咨询、医疗诊断或法律意见，也不对现实关系结果做保证。",
+      "如遇到人身安全威胁、家暴、跟踪骚扰、经济纠纷，或出现严重情绪崩溃与自伤念头，请停止依赖工具，第一时间拨打 110 / 120，并通过当地政府、妇联或司法行政机关官方渠道核实求助方式与专业机构。",
+    ],
+  },
+  openSourceCredits: [
+    {
+      name: "goutoujunshi",
+      license: "MIT License",
+      copyright: "Copyright (c) 2026 powerycy",
+      summary:
+        "NewMeet 内置的关系沟通与情绪理解知识参考部分整理改编自开源项目 goutoujunshi，遵循 MIT 开源许可使用。",
+      licenseText: `MIT License
+
+Copyright (c) 2026 powerycy
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`,
     },
   ],
 };
@@ -122,6 +174,7 @@ export const PRIVACY_POLICY: PrivacyPolicy = {
         "主动点击社媒主页整理时：程序默认在后台安静访问你填写的抖音、小红书或微博链接；只有遇到登录墙、扫码或安全验证时，才会轻轻提醒你点开电脑浏览器窗口或手机应用内网页亲自操作。程序不会绕过验证，也不会收集或上传你的账号密码。",
         "开启社媒深挖抓取图片或视频时：仅从对应平台允许的地址下载你选中的公开作品配图或视频，并在本地完成压缩与画面截取。",
         "手动点击「测试连接」或「测试看图连接」时：仅向你已保存的服务地址发送最小检测请求，用于确认钥匙和服务可用。",
+        "内置关系与沟通参考、安全边界提醒均随应用保存在本机并在本地按情境匹配，不会额外联网下载，也不会单独上传你的聊天记录。",
       ],
     },
     {
