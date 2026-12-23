@@ -5,8 +5,9 @@ mod url_resolver;
 use models::{
     ClearSessionRequest, CollectorStatusResponse, FetchMediaImageRequest, FetchMediaImageResponse,
     GetCookiesRequest, GetCookiesResponse, JobIdRequest, OkResponse, OpenVisibleRequest,
-    ResolveUrlRequest, ResolveUrlResponse, SaveBackupFileRequest, SaveBackupFileResponse,
-    StartSessionRequest,
+    PickBackupFileRequest, PickBackupFileResponse, ResolveUrlRequest, ResolveUrlResponse,
+    SaveBackupFileRequest, SaveBackupFileResponse, SaveBackupFromPathRequest,
+    SetPrivacyScreenRequest, StartSessionRequest,
 };
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
@@ -253,6 +254,78 @@ async fn save_backup_file<R: Runtime>(
     }
 }
 
+#[tauri::command]
+async fn save_backup_from_path<R: Runtime>(
+    app: AppHandle<R>,
+    request: SaveBackupFromPathRequest,
+) -> Result<SaveBackupFileResponse, String> {
+    #[cfg(target_os = "android")]
+    {
+        let handle = app.state::<SocialCollectorState<R>>().handle.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            handle
+                .run_mobile_plugin::<SaveBackupFileResponse>("saveBackupFromPath", request)
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|_| "save_backup_from_path task failed".to_string())?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, request);
+        Err("save_backup_from_path is only available on Android".to_string())
+    }
+}
+
+#[tauri::command]
+async fn pick_backup_file<R: Runtime>(
+    app: AppHandle<R>,
+    request: PickBackupFileRequest,
+) -> Result<PickBackupFileResponse, String> {
+    #[cfg(target_os = "android")]
+    {
+        let handle = app.state::<SocialCollectorState<R>>().handle.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            handle
+                .run_mobile_plugin::<PickBackupFileResponse>("pickBackupFile", request)
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|_| "pick_backup_file task failed".to_string())?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, request);
+        Err("pick_backup_file is only available on Android".to_string())
+    }
+}
+
+#[tauri::command]
+async fn set_privacy_screen<R: Runtime>(
+    app: AppHandle<R>,
+    request: SetPrivacyScreenRequest,
+) -> Result<OkResponse, String> {
+    #[cfg(target_os = "android")]
+    {
+        let handle = app.state::<SocialCollectorState<R>>().handle.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            handle
+                .run_mobile_plugin::<OkResponse>("setPrivacyScreen", request)
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|_| "set_privacy_screen task failed".to_string())?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, request);
+        Ok(OkResponse {
+            ok: true,
+            message: None,
+        })
+    }
+}
+
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("social-collector")
         .setup(|app, api| {
@@ -281,6 +354,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             stop_session,
             clear_session,
             save_backup_file,
+            save_backup_from_path,
+            pick_backup_file,
+            set_privacy_screen,
         ])
         .build()
 }

@@ -338,7 +338,7 @@ export function MediaLightbox({
               src={resolveMediaAssetUrl(current.assetId)}
               alt={current.itemTitle || `画面 ${index + 1}`}
               onError={() => setImgFailed(true)}
-              className="max-h-[62vh] w-auto max-w-full rounded-lg object-contain"
+              className="nm-sensitive-media max-h-[62vh] w-auto max-w-full rounded-lg object-contain"
             />
           )}
 
@@ -456,7 +456,7 @@ export function MediaThumbStrip({
                       return next;
                     })
                   }
-                  className="h-full w-full object-cover transition group-hover/thumb:scale-105"
+                  className="nm-sensitive-media h-full w-full object-cover transition group-hover/thumb:scale-105"
                 />
               )}
 

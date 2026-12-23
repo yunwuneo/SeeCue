@@ -2,6 +2,7 @@ import "@/app/globals.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "@/components/AppShell";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { bootstrapMobileRuntime } from "@/runtime/mobile/bootstrap";
 
 declare global {
@@ -62,7 +63,9 @@ async function startApp() {
     await bootstrapMobileRuntime();
     root.render(
       <StrictMode>
-        <AppShell />
+        <ErrorBoundary scope="app">
+          <AppShell />
+        </ErrorBoundary>
       </StrictMode>
     );
   } catch (err) {

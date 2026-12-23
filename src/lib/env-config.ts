@@ -534,24 +534,25 @@ export function validateBaseUrl(
   key: "DEEPSEEK_BASE_URL" | "VISION_BASE_URL",
   rawValue: string
 ): string {
+  const label = key === "VISION_BASE_URL" ? "看图服务地址" : "服务地址";
   const trimmed = rawValue.trim();
   if (!trimmed) return "";
 
   if (trimmed.length > 512) {
-    throw new AppHttpError(400, `${key} 长度不能超过 512 个字符。`, "invalid_base_url");
+    throw new AppHttpError(400, `${label} 长度不能超过 512 个字符。`, "invalid_base_url");
   }
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new AppHttpError(400, `${key} 不是合法的 URL。`, "invalid_base_url");
+    throw new AppHttpError(400, `${label} 格式不正确，请检查是否完整。`, "invalid_base_url");
   }
 
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new AppHttpError(
       400,
-      `${key} 仅支持 https:// 或受限本地/内网 http:// 地址。`,
+      `${label} 仅支持 https:// 或本地 http:// 地址。`,
       "invalid_base_url"
     );
   }
@@ -559,7 +560,7 @@ export function validateBaseUrl(
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new AppHttpError(
       400,
-      `${key} 不允许包含用户名、密码、查询参数或 hash 片段。`,
+      `${label} 不能包含账号密码或多余参数。`,
       "invalid_base_url"
     );
   }
@@ -568,7 +569,7 @@ export function validateBaseUrl(
   if (isBlockedMetadataHostname(hostname)) {
     throw new AppHttpError(
       400,
-      `${key} 指向了被禁止的元数据、链路本地或未指定地址。`,
+      `${label} 不可用，请换成安全的 HTTPS 地址。`,
       "blocked_host"
     );
   }
@@ -576,7 +577,7 @@ export function validateBaseUrl(
   if (parsed.protocol === "http:" && !isAllowedHttpPlaintextHost(hostname)) {
     throw new AppHttpError(
       400,
-      `${key} 对公网地址禁止使用明文 http://，请改用 https://（仅本机、RFC1918 局域网及 *.local 允许 http://）。`,
+      `${label} 必须使用加密的 https:// 连接（本地或局域网地址除外）。`,
       "insecure_http_base_url"
     );
   }
@@ -1359,12 +1360,12 @@ function buildSettingsSnapshot(options: {
 
   if (secrets.DEEPSEEK_API_KEY.isPlaceholder) {
     warnings.push(
-      "DEEPSEEK_API_KEY 当前仍是示例占位值 sk-your-deepseek-api-key，请替换为真实 API Key。"
+      "AI 钥匙当前仍是示例文字，请替换为你的真实钥匙。"
     );
   }
   if (secrets.VISION_API_KEY.isPlaceholder) {
     warnings.push(
-      "VISION_API_KEY 当前仍是示例占位值 sk-your-deepseek-api-key，请替换为真实 API Key。"
+      "看图钥匙当前仍是示例文字，请替换为你的真实钥匙。"
     );
   }
 
@@ -1373,7 +1374,7 @@ function buildSettingsSnapshot(options: {
     !isSameOriginUrl(aiStatus.visionBaseUrl, aiStatus.deepseekBaseUrl)
   ) {
     warnings.push(
-      "VISION_BASE_URL 与 DEEPSEEK_BASE_URL 不同源且未配置 VISION_API_KEY，出于安全考虑已禁止回退使用 DEEPSEEK_API_KEY。"
+      "看图服务和主服务地址不同，请为看图服务单独填写 AI 钥匙。"
     );
   }
 
@@ -1569,14 +1570,14 @@ export async function updateEnvSettings(
         if (!val) {
           throw new AppHttpError(
             400,
-            `${key} 不能为空；如需清空请使用 clear 操作。`,
+            `${key === "VISION_API_KEY" ? "看图钥匙" : "AI 钥匙"}不能为空。`,
             "invalid_secret"
           );
         }
         if (SECRET_FORBIDDEN_RE.test(val)) {
           throw new AppHttpError(
             400,
-            `${key} 不能包含空白字符或控制字符。`,
+            `${key === "VISION_API_KEY" ? "看图钥匙" : "AI 钥匙"}不能包含空格或换行。`,
             "invalid_secret"
           );
         }
@@ -1584,7 +1585,7 @@ export async function updateEnvSettings(
         if (val === PLACEHOLDER_DEEPSEEK_KEY) {
           throw new AppHttpError(
             400,
-            `不能将示例占位符 sk-your-deepseek-api-key 保存为 ${key}。`,
+            "请填写你自己的真实 AI 钥匙，不能保存示例文字。",
             "invalid_secret"
           );
         }
@@ -1611,9 +1612,10 @@ export async function updateEnvSettings(
           key === "VISION_MODEL"
         ) {
           if (trimmed && !MODEL_NAME_RE.test(trimmed)) {
+            const label = key.includes("VISION") ? "看图模型名称" : "模型名称";
             throw new AppHttpError(
               400,
-              `${key} 模型名称格式不合法（仅允许字母数字开头及 . _ : / @ -，最长 128 位）。`,
+              `${label} 格式不正确，请只使用字母、数字和常用符号（. _ : / @ -）。`,
               "invalid_model_name"
             );
           }
@@ -1689,7 +1691,7 @@ export async function updateEnvSettings(
       if (!dsSecretPatch || dsSecretPatch.mode === "keep") {
         throw new AppHttpError(
           400,
-          "修改 DEEPSEEK_BASE_URL 的域名/端口时，为防止密钥被发送到非预期服务器，请同时重新输入或清除 DEEPSEEK_API_KEY。",
+          "更换服务地址后，请重新填写或清空对应的 AI 钥匙。",
           "api_key_required_on_base_url_change"
         );
       }
@@ -1708,7 +1710,7 @@ export async function updateEnvSettings(
       if (!visionSecretPatch || visionSecretPatch.mode === "keep") {
         throw new AppHttpError(
           400,
-          "修改 VISION_BASE_URL 的域名/端口时，为防止密钥被发送到非预期服务器，请同时重新输入或清除 VISION_API_KEY。",
+          "更换看图服务地址后，请重新填写或清空对应的看图钥匙。",
           "api_key_required_on_base_url_change"
         );
       }

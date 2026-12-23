@@ -112,6 +112,7 @@ export async function POST(request: Request) {
         snapshot,
         includedSections: includedSectionSet,
         excludedItemIds,
+        signal: request.signal,
       });
 
     const fusionDraft = await distillSelfProfileFromSocial({
@@ -120,6 +121,7 @@ export async function POST(request: Request) {
       filteredSections,
       visualInsights,
       visualAnalysisStats,
+      signal: request.signal,
     });
 
     const includedSections = ALL_SOCIAL_SECTION_KEYS.filter((key) => {

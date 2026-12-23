@@ -1,7 +1,7 @@
 import "@/db/node-bootstrap";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { AiConfigError } from "@/lib/ai/client";
+import { AiConfigError, isAbortError } from "@/lib/ai/client";
 
 export class AppHttpError extends Error {
   statusCode: number;
@@ -23,6 +23,9 @@ export class AppHttpError extends Error {
 }
 
 export function handleApiError(err: unknown) {
+  if (isAbortError(err)) {
+    return NextResponse.json({ error: "请求已取消" }, { status: 499 });
+  }
   if (err instanceof AppHttpError) {
     return NextResponse.json(
       {

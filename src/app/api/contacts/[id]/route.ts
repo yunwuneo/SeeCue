@@ -13,6 +13,7 @@ import {
   updateContact,
 } from "@/db/repositories";
 import { handleApiError } from "@/lib/http";
+import { cancelContactSocialJobs } from "@/lib/social/browser-manager";
 
 export const dynamic = "force-dynamic";
 
@@ -74,8 +75,9 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params;
-    await deleteContact(id);
-    return NextResponse.json({ ok: true });
+    cancelContactSocialJobs(id);
+    const result = await deleteContact(id);
+    return NextResponse.json({ ok: true, ...result });
   } catch (err) {
     return handleApiError(err);
   }

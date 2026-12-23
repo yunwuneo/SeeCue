@@ -251,7 +251,7 @@ impl ConfigStore {
             && !is_same_origin(&prev_ds_base, &next_ds_base)
         {
             return Err(
-                "VALIDATION_ERROR:api_key_required_on_base_url_change:修改 DEEPSEEK_BASE_URL 的协议或域名时，为防止密钥泄露，请重新输入或清空 DEEPSEEK_API_KEY。"
+                "VALIDATION_ERROR:api_key_required_on_base_url_change:更换服务地址后，请重新填写或清空对应的 AI 钥匙。"
                     .to_string(),
             );
         }
@@ -262,7 +262,7 @@ impl ConfigStore {
             && !is_same_origin(&prev_vision_base, &next_vision_base)
         {
             return Err(
-                "VALIDATION_ERROR:api_key_required_on_base_url_change:修改 VISION_BASE_URL 的协议或域名时，为防止密钥泄露，请重新输入或清空 VISION_API_KEY。"
+                "VALIDATION_ERROR:api_key_required_on_base_url_change:更换看图服务地址后，请重新填写或清空对应的看图钥匙。"
                     .to_string(),
             );
         }
@@ -270,6 +270,14 @@ impl ConfigStore {
         write_config_atomic(&self.config_path, &next)?;
         *guard = next.clone();
         Ok(build_public_response(&next, true))
+    }
+
+    pub fn reset(&self) -> Result<PublicConfigResponse, String> {
+        let mut guard = self.inner.write().unwrap_or_else(|p| p.into_inner());
+        let empty = MobileSecretConfig::default();
+        write_config_atomic(&self.config_path, &empty)?;
+        *guard = empty.clone();
+        Ok(build_public_response(&empty, true))
     }
 }
 
@@ -426,36 +434,47 @@ fn build_public_response(
 }
 
 fn validate_secret_value(key: &str, raw: &str) -> Result<String, String> {
+    let label = if key == "VISION_API_KEY" {
+        "看图钥匙"
+    } else {
+        "AI 钥匙"
+    };
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(format!("VALIDATION_ERROR:invalid_secret:{key} 不能为空。"));
+        return Err(format!("VALIDATION_ERROR:invalid_secret:{label} 不能为空。"));
     }
     if trimmed.len() > 512 {
         return Err(format!(
-            "VALIDATION_ERROR:invalid_secret:{key} 长度不能超过 512 个字符。"
+            "VALIDATION_ERROR:invalid_secret:{label} 长度不能超过 512 个字符。"
         ));
     }
     if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(format!(
-            "VALIDATION_ERROR:invalid_secret:{key} 不能包含空格或控制字符。"
+            "VALIDATION_ERROR:invalid_secret:{label} 不能包含空格或换行。"
         ));
     }
     if is_placeholder_key(trimmed) {
-        return Err(format!(
-            "VALIDATION_ERROR:invalid_secret:不能将示例占位符保存为 {key}，请填写有效的 API Key。"
-        ));
+        return Err(
+            "VALIDATION_ERROR:invalid_secret:请填写你自己的真实 AI 钥匙，不能保存示例文字。"
+                .to_string(),
+        );
     }
     Ok(trimmed.to_string())
 }
 
 fn validate_model_name(key: &str, raw: &str) -> Result<String, String> {
+    let label = if key.contains("VISION") {
+        "看图模型名称"
+    } else {
+        "模型名称"
+    };
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(String::new());
     }
     if trimmed.len() > 128 {
         return Err(format!(
-            "VALIDATION_ERROR:invalid_model_name:{key} 长度不能超过 128 个字符。"
+            "VALIDATION_ERROR:invalid_model_name:{label} 长度不能超过 128 个字符。"
         ));
     }
     let valid = trimmed.bytes().enumerate().all(|(i, b)| {
@@ -468,7 +487,7 @@ fn validate_model_name(key: &str, raw: &str) -> Result<String, String> {
     });
     if !valid {
         return Err(format!(
-            "VALIDATION_ERROR:invalid_model_name:{key} 包含非法字符。"
+            "VALIDATION_ERROR:invalid_model_name:{label} 包含非法字符。"
         ));
     }
     Ok(trimmed.to_string())
@@ -587,18 +606,23 @@ pub fn is_allowed_http_loopback_host(raw_host: &str) -> bool {
 }
 
 pub fn validate_base_url(key: &str, raw: &str) -> Result<String, String> {
+    let label = if key.contains("VISION") {
+        "看图服务地址"
+    } else {
+        "服务地址"
+    };
     let trimmed = raw.trim();
     if trimmed.len() > 512 {
         return Err(format!(
-            "VALIDATION_ERROR:invalid_base_url:{key} 长度不能超过 512 个字符。"
+            "VALIDATION_ERROR:invalid_base_url:{label} 长度不能超过 512 个字符。"
         ));
     }
     let parsed = Url::parse(trimmed)
-        .map_err(|_| format!("VALIDATION_ERROR:invalid_base_url:{key} 不是合法的 URL。"))?;
+        .map_err(|_| format!("VALIDATION_ERROR:invalid_base_url:{label} 格式不正确，请检查是否完整。"))?;
     let scheme = parsed.scheme();
     if scheme != "https" && scheme != "http" {
         return Err(format!(
-            "VALIDATION_ERROR:invalid_base_url:{key} 仅支持 https:// 或本地回环 http:// 地址。"
+            "VALIDATION_ERROR:invalid_base_url:{label} 仅支持 https:// 或本地 http:// 地址。"
         ));
     }
     if !parsed.username().is_empty()
@@ -607,20 +631,20 @@ pub fn validate_base_url(key: &str, raw: &str) -> Result<String, String> {
         || parsed.fragment().is_some()
     {
         return Err(format!(
-            "VALIDATION_ERROR:invalid_base_url:{key} 不允许包含用户名、密码、查询参数或 hash 片段。"
+            "VALIDATION_ERROR:invalid_base_url:{label} 不能包含账号密码或多余参数。"
         ));
     }
     let host = parsed
         .host_str()
-        .ok_or_else(|| format!("VALIDATION_ERROR:invalid_base_url:{key} 缺少有效主机名。"))?;
+        .ok_or_else(|| format!("VALIDATION_ERROR:invalid_base_url:{label} 缺少有效地址。"))?;
     if is_blocked_metadata_hostname(host) {
         return Err(format!(
-            "VALIDATION_ERROR:blocked_host:{key} 指向了被禁止的元数据、链路本地或未指定地址。"
+            "VALIDATION_ERROR:blocked_host:{label} 不可用，请换成安全的 HTTPS 地址。"
         ));
     }
     if scheme == "http" && !is_allowed_http_loopback_host(host) {
         return Err(format!(
-            "VALIDATION_ERROR:insecure_http_base_url:{key} 禁止向非本机地址使用明文 http://，请改用 https://。"
+            "VALIDATION_ERROR:insecure_http_base_url:{label} 必须使用加密的 https:// 连接。"
         ));
     }
     Ok(trimmed.trim_end_matches('/').to_string())
@@ -696,4 +720,11 @@ pub async fn mobile_config_get_ai_status(
     state: State<'_, MobileState>,
 ) -> Result<AiRuntimeStatus, String> {
     Ok(state.config.get_ai_status())
+}
+
+#[tauri::command]
+pub async fn mobile_config_reset(
+    state: State<'_, MobileState>,
+) -> Result<PublicConfigResponse, String> {
+    state.config.reset()
 }

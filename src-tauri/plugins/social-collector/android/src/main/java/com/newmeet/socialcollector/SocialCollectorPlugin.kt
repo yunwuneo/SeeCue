@@ -2,19 +2,24 @@ package com.newmeet.socialcollector
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -42,6 +47,9 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.Locale
 import java.util.UUID
 
@@ -82,6 +90,24 @@ class SaveBackupFileArgs {
     var mimeType: String? = null
 }
 
+@InvokeArg
+class SaveBackupFromPathArgs {
+    lateinit var sourcePath: String
+    lateinit var filename: String
+    var mimeType: String? = null
+}
+
+@InvokeArg
+class PickBackupFileArgs {
+    lateinit var destPath: String
+    var maxBytes: Long = 500L * 1024L * 1024L
+}
+
+@InvokeArg
+class SetPrivacyScreenArgs {
+    var enabled: Boolean = true
+}
+
 private data class ActiveSession(
     val jobId: String,
     val platform: String,
@@ -108,7 +134,14 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
     private val pendingBackupLock = Any()
     @Volatile
     private var pendingBackupBytes: ByteArray? = null
+    @Volatile
+    private var pendingSourceBackupFile: File? = null
+    @Volatile
+    private var pendingImportDestFile: File? = null
+    @Volatile
+    private var pendingImportMaxBytes: Long = 500L * 1024L * 1024L
 
+    private var lifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
     private var backCallback: OnBackPressedCallback? = null
 
     companion object {
@@ -154,14 +187,22 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
     override fun load(webView: WebView) {
         super.load(webView)
         tauriWebView = webView
-        mainHandler.post { installBackHandler() }
+        mainHandler.post {
+            applySavedPrivacyScreen()
+            installBackHandler()
+            registerLifecycleCallbacks()
+        }
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
         mainHandler.removeCallbacksAndMessages(null)
         synchronized(pendingBackupLock) {
             pendingBackupBytes = null
+            pendingSourceBackupFile?.let { runCatching { it.delete() } }
+            pendingSourceBackupFile = null
+            pendingImportDestFile = null
         }
+        unregisterLifecycleCallbacks()
         val teardown = Runnable {
             backCallback?.remove()
             backCallback = null
@@ -174,6 +215,55 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
             activity.runOnUiThread(teardown)
         }
         super.onDestroy(activity)
+    }
+
+    private fun applySavedPrivacyScreen() {
+        val prefs = activity.getSharedPreferences("newmeet_privacy", Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean("flag_secure", true)
+        applyFlagSecure(enabled)
+    }
+
+    private fun applyFlagSecure(enabled: Boolean) {
+        val win = activity.window ?: return
+        if (enabled) {
+            win.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            win.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    private fun registerLifecycleCallbacks() {
+        if (lifecycleCallbacks != null) return
+        val app = activity.application ?: return
+        val cb = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(act: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityStarted(act: Activity) {}
+            override fun onActivityResumed(act: Activity) {
+                if (act === activity) {
+                    val payload = JSObject()
+                    payload.put("state", "foreground")
+                    trigger("appLifecycle", payload)
+                }
+            }
+            override fun onActivityPaused(act: Activity) {}
+            override fun onActivityStopped(act: Activity) {
+                if (act === activity) {
+                    val payload = JSObject()
+                    payload.put("state", "background")
+                    trigger("appLifecycle", payload)
+                }
+            }
+            override fun onActivitySaveInstanceState(act: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(act: Activity) {}
+        }
+        app.registerActivityLifecycleCallbacks(cb)
+        lifecycleCallbacks = cb
+    }
+
+    private fun unregisterLifecycleCallbacks() {
+        val cb = lifecycleCallbacks ?: return
+        lifecycleCallbacks = null
+        runCatching { activity.application?.unregisterActivityLifecycleCallbacks(cb) }
     }
 
     private fun installBackHandler() {
@@ -453,7 +543,7 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
         }
 
         synchronized(pendingBackupLock) {
-            if (pendingBackupBytes != null) {
+            if (pendingBackupBytes != null || pendingSourceBackupFile != null) {
                 invoke.reject("Another backup save dialog is already open")
                 return
             }
@@ -510,6 +600,255 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.resolve(res)
         } catch (ex: Exception) {
             invoke.reject("Failed to write backup file: ${ex.message}")
+        }
+    }
+
+    private fun resolveAllowedTempFile(rawPath: String, subdir: String): File? {
+        if (rawPath.isBlank() || rawPath.contains('\u0000')) return null
+        return try {
+            val target = File(rawPath).canonicalFile
+            val allowedRoots = listOfNotNull(
+                activity.filesDir?.canonicalFile,
+                activity.dataDir?.canonicalFile
+            )
+            val underAppData = allowedRoots.any { root ->
+                target.path.startsWith(root.path + File.separator)
+            }
+            if (!underAppData) return null
+            val parent = target.parentFile ?: return null
+            val grandParent = parent.parentFile ?: return null
+            if (parent.name != subdir || grandParent.name != "tmp") return null
+            target
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @Command
+    fun saveBackupFromPath(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(SaveBackupFromPathArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid saveBackupFromPath args: ${ex.message}")
+            return
+        }
+
+        val sourceFile = resolveAllowedTempFile(args.sourcePath, "backup-export")
+        if (sourceFile == null || !sourceFile.isFile) {
+            invoke.reject("Invalid or missing backup export temp file")
+            return
+        }
+
+        val safeFilename = args.filename
+            .replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f\\x7f]"), "_")
+            .trim()
+            .ifEmpty { "newmeet-backup.newmeet" }
+
+        synchronized(pendingBackupLock) {
+            if (pendingSourceBackupFile != null || pendingBackupBytes != null) {
+                invoke.reject("Another backup save dialog is already open")
+                return
+            }
+            pendingSourceBackupFile = sourceFile
+        }
+
+        try {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = args.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+                putExtra(Intent.EXTRA_TITLE, safeFilename)
+            }
+            startActivityForResult(invoke, intent, "onSaveBackupFromPathResult")
+        } catch (ex: Exception) {
+            synchronized(pendingBackupLock) {
+                pendingSourceBackupFile?.let { runCatching { it.delete() } }
+                pendingSourceBackupFile = null
+            }
+            invoke.reject("Failed to open save dialog: ${ex.message}")
+        }
+    }
+
+    @ActivityCallback
+    private fun onSaveBackupFromPathResult(invoke: Invoke, result: ActivityResult) {
+        val sourceFile = synchronized(pendingBackupLock) {
+            val f = pendingSourceBackupFile
+            pendingSourceBackupFile = null
+            f
+        }
+
+        if (result.resultCode == Activity.RESULT_CANCELED) {
+            sourceFile?.let { runCatching { it.delete() } }
+            val res = JSObject()
+            res.put("saved", false)
+            res.put("cancelled", true)
+            invoke.resolve(res)
+            return
+        }
+
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null || sourceFile == null) {
+            sourceFile?.let { runCatching { it.delete() } }
+            invoke.reject("Backup save failed or was interrupted")
+            return
+        }
+
+        Thread {
+            try {
+                val out = activity.contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("Cannot open output stream for selected file")
+                val buffer = ByteArray(64 * 1024)
+                out.use { output ->
+                    FileInputStream(sourceFile).use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                        }
+                        output.flush()
+                    }
+                }
+                val res = JSObject()
+                res.put("saved", true)
+                res.put("cancelled", false)
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                invoke.reject("Failed to write backup file: ${ex.message}")
+            } finally {
+                runCatching { sourceFile.delete() }
+            }
+        }.start()
+    }
+
+    @Command
+    fun pickBackupFile(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(PickBackupFileArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid pickBackupFile args: ${ex.message}")
+            return
+        }
+
+        val destFile = resolveAllowedTempFile(args.destPath, "backup-import")
+        if (destFile == null) {
+            invoke.reject("Invalid backup import destination path")
+            return
+        }
+        val maxBytes = args.maxBytes.coerceIn(1L, 500L * 1024L * 1024L)
+
+        synchronized(pendingBackupLock) {
+            if (pendingImportDestFile != null) {
+                invoke.reject("Another backup picker dialog is already open")
+                return
+            }
+            pendingImportDestFile = destFile
+            pendingImportMaxBytes = maxBytes
+        }
+
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(invoke, intent, "onPickBackupFileResult")
+        } catch (ex: Exception) {
+            synchronized(pendingBackupLock) {
+                pendingImportDestFile = null
+            }
+            invoke.reject("Failed to open file picker: ${ex.message}")
+        }
+    }
+
+    @ActivityCallback
+    private fun onPickBackupFileResult(invoke: Invoke, result: ActivityResult) {
+        val (destFile, maxBytes) = synchronized(pendingBackupLock) {
+            val pair = pendingImportDestFile to pendingImportMaxBytes
+            pendingImportDestFile = null
+            pair
+        }
+
+        if (result.resultCode == Activity.RESULT_CANCELED) {
+            val res = JSObject()
+            res.put("picked", false)
+            res.put("cancelled", true)
+            res.put("byteSize", 0)
+            invoke.resolve(res)
+            return
+        }
+
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null || destFile == null) {
+            invoke.reject("File pick failed or was interrupted")
+            return
+        }
+
+        Thread {
+            var totalBytes = 0L
+            var displayName: String? = null
+            try {
+                destFile.parentFile?.mkdirs()
+                runCatching {
+                    activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) displayName = c.getString(idx)
+                        }
+                    }
+                }
+                val input = activity.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Cannot open selected backup file")
+                val buffer = ByteArray(64 * 1024)
+                input.use { src ->
+                    FileOutputStream(destFile).use { dst ->
+                        while (true) {
+                            val read = src.read(buffer)
+                            if (read <= 0) break
+                            totalBytes += read
+                            if (totalBytes > maxBytes) {
+                                throw IllegalStateException("TOO_LARGE")
+                            }
+                            dst.write(buffer, 0, read)
+                        }
+                        dst.flush()
+                    }
+                }
+                val res = JSObject()
+                res.put("picked", true)
+                res.put("cancelled", false)
+                res.put("byteSize", totalBytes)
+                if (displayName != null) {
+                    res.put("displayName", displayName)
+                }
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                runCatching { destFile.delete() }
+                if (ex.message == "TOO_LARGE") {
+                    invoke.reject("BACKUP_ERROR:413:too_large:备份文件过大（最大支持 500 MB）")
+                } else {
+                    invoke.reject("Failed to read selected backup file: ${ex.message}")
+                }
+            }
+        }.start()
+    }
+
+    @Command
+    fun setPrivacyScreen(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(SetPrivacyScreenArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid setPrivacyScreen args: ${ex.message}")
+            return
+        }
+        mainHandler.post {
+            try {
+                val prefs = activity.getSharedPreferences("newmeet_privacy", Context.MODE_PRIVATE)
+                prefs.edit().putBoolean("flag_secure", args.enabled).apply()
+                applyFlagSecure(args.enabled)
+                val res = JSObject()
+                res.put("ok", true)
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                invoke.reject(ex.message ?: "setPrivacyScreen failed")
+            }
         }
     }
 

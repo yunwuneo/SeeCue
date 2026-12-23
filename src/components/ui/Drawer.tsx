@@ -20,6 +20,7 @@ export interface DrawerProps {
   headerActions?: React.ReactNode;
   footer?: React.ReactNode;
   keepMounted?: boolean;
+  scrollRef?: React.RefObject<HTMLDivElement | null>;
   onBeforeClose?: () => boolean;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
   children: React.ReactNode;
@@ -58,6 +59,7 @@ export function Drawer({
   headerActions,
   footer,
   keepMounted = false,
+  scrollRef,
   onBeforeClose,
   initialFocusRef,
   children,
@@ -282,6 +284,7 @@ export function Drawer({
           </div>
         </div>
         <div
+          ref={scrollRef}
           className={cn(
             "min-h-0 flex-1 overflow-y-auto px-4 py-4",
             isSheetMobile && !footer && "pb-safe"

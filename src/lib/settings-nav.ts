@@ -39,6 +39,10 @@ export interface OpenSettingsEventDetail {
   section: SettingsSectionId | null;
 }
 
+export interface OpenQuickKeyEventDetail {
+  reason?: string;
+}
+
 export function openSettings(section?: AnySettingsSectionId): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
@@ -48,7 +52,11 @@ export function openSettings(section?: AnySettingsSectionId): void {
   );
 }
 
-export function openQuickKeyModal(): void {
+export function openQuickKeyModal(options?: OpenQuickKeyEventDetail): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(OPEN_QUICK_KEY_EVENT));
+  window.dispatchEvent(
+    new CustomEvent<OpenQuickKeyEventDetail>(OPEN_QUICK_KEY_EVENT, {
+      detail: { reason: options?.reason },
+    })
+  );
 }

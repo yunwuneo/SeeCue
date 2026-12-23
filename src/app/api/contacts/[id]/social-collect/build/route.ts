@@ -175,6 +175,7 @@ export async function POST(
         snapshot,
         includedSections: new Set(includedSectionKeys),
         excludedItemIds: excludedSet,
+        signal: request.signal,
       });
 
     const extracted = await extractColdStartProfile({
@@ -183,6 +184,7 @@ export async function POST(
       visualInsights,
       supplementaryNote,
       existingTraitKeys,
+      signal: request.signal,
     });
 
     const selectedTraits = extracted.traits.slice(0, 8);

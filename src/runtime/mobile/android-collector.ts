@@ -1090,6 +1090,50 @@ class AndroidSocialCollector {
     return { browser: this.getBrowserStatus(), url: targetUrl };
   }
 
+  async cancelContactJobs(contactId: string): Promise<boolean> {
+    let cancelledAny = false;
+    for (const ctx of this.jobs.values()) {
+      if (
+        ctx.state.ownerType === "contact" &&
+        (ctx.state.ownerId === contactId || ctx.state.contactId === contactId) &&
+        ACTIVE_STATUSES.has(ctx.state.status)
+      ) {
+        ctx.cancelled = true;
+        ctx.state.status = "cancelled";
+        ctx.state.windowVisible = false;
+        ctx.state.errorCode = "contact_deleted";
+        ctx.state.errorMessage = "联系人已删除，采集任务已停止";
+        ctx.state.finishedAt = Date.now();
+        ctx.state.updatedAt = Date.now();
+        appendLog(ctx.state, "warn", "联系人已删除，采集任务已停止");
+        if (ctx.waitResolve) {
+          const resolve = ctx.waitResolve;
+          ctx.waitResolve = null;
+          resolve();
+        }
+        await this.stopPluginSession(ctx.state.jobId);
+        cancelledAny = true;
+      }
+    }
+    return cancelledAny;
+  }
+
+  clearAllJobs(): void {
+    for (const ctx of this.jobs.values()) {
+      ctx.cancelled = true;
+      if (ctx.waitResolve) {
+        const resolve = ctx.waitResolve;
+        ctx.waitResolve = null;
+        resolve();
+      }
+    }
+    this.jobs.clear();
+    this.activeJobId = null;
+    this.cachedBrowserStatus.browserRunning = false;
+    this.cachedBrowserStatus.windowVisible = false;
+    this.cachedBrowserStatus.windowOpen = false;
+  }
+
   private async stopPluginSession(jobId: string): Promise<void> {
     try {
       await invoke("plugin:social-collector|stop_session", {

@@ -15,6 +15,9 @@ Default permissions for the NewMeet social-collector plugin
 - `allow-stop-session`
 - `allow-clear-session`
 - `allow-save-backup-file`
+- `allow-save-backup-from-path`
+- `allow-pick-backup-file`
+- `allow-set-privacy-screen`
 
 ## Permission Table
 
@@ -184,6 +187,32 @@ Denies the open_visible command without any pre-configured scope.
 <tr>
 <td>
 
+`social-collector:allow-pick-backup-file`
+
+</td>
+<td>
+
+Enables the pick_backup_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:deny-pick-backup-file`
+
+</td>
+<td>
+
+Denies the pick_backup_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `social-collector:allow-resolve-url`
 
 </td>
@@ -229,6 +258,58 @@ Enables the save_backup_file command without any pre-configured scope.
 <td>
 
 Denies the save_backup_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:allow-save-backup-from-path`
+
+</td>
+<td>
+
+Enables the save_backup_from_path command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:deny-save-backup-from-path`
+
+</td>
+<td>
+
+Denies the save_backup_from_path command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:allow-set-privacy-screen`
+
+</td>
+<td>
+
+Enables the set_privacy_screen command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:deny-set-privacy-screen`
+
+</td>
+<td>
+
+Denies the set_privacy_screen command without any pre-configured scope.
 
 </td>
 </tr>

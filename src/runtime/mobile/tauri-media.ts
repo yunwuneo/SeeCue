@@ -45,6 +45,10 @@ export class TauriMediaStoreAdapter implements MediaStoreAdapter {
     await invoke("mobile_media_delete", { filePath });
   }
 
+  async clearAllFiles(): Promise<{ deletedFiles: number }> {
+    return invoke<{ deletedFiles: number }>("mobile_media_clear_all");
+  }
+
   getUploadDirLabel(): string {
     return "app_data/uploads";
   }

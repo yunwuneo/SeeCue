@@ -114,12 +114,39 @@ export async function updateMobileConfig(
   return res;
 }
 
+export interface MobileAiTestTargetOverride {
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+}
+
+export interface MobileAiTestOptions {
+  verifyQuota?: boolean;
+  overrides?: {
+    deepseek?: MobileAiTestTargetOverride;
+    vision?: MobileAiTestTargetOverride;
+  };
+}
+
 export async function testMobileAiConnection(
-  target: "deepseek" | "vision" | "all"
+  target: "deepseek" | "vision" | "all",
+  options?: MobileAiTestOptions
 ): Promise<EnvConnectionTestResponse> {
   return invoke<EnvConnectionTestResponse>("mobile_ai_test_connection", {
-    request: { target },
+    request: {
+      target,
+      ...(options?.verifyQuota !== undefined
+        ? { verifyQuota: options.verifyQuota }
+        : {}),
+      ...(options?.overrides ? { overrides: options.overrides } : {}),
+    },
   });
+}
+
+export async function resetMobileConfig(): Promise<RustPublicConfigResponse> {
+  const res = await invoke<RustPublicConfigResponse>("mobile_config_reset");
+  cachedAiStatus = res.aiStatus;
+  return res;
 }
 
 function createProxyFetch(
@@ -171,21 +198,79 @@ function createProxyFetch(
       if (clonedText) bodyStr = clonedText;
     }
 
-    if (init?.signal?.aborted) {
-      throw new DOMException("The operation was aborted.", "AbortError");
+    const signal =
+      init?.signal ?? (input instanceof Request ? input.signal : undefined);
+
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
     }
 
-    const proxyRes = await invoke<RustAiProxyResponse>("mobile_ai_proxy_request", {
-      request: {
-        target,
-        path,
-        method,
-        body: bodyStr,
-      },
+    const requestId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `req-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+    const proxyRes = await new Promise<RustAiProxyResponse>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+        }
+      };
+      const onAbort = signal
+        ? () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            void invoke("mobile_ai_proxy_cancel", { requestId }).catch(() => {});
+            reject(new DOMException("Aborted", "AbortError"));
+          }
+        : null;
+
+      if (signal && onAbort) {
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      invoke<RustAiProxyResponse>("mobile_ai_proxy_request", {
+        request: {
+          target,
+          path,
+          method,
+          body: bodyStr,
+          requestId,
+        },
+      }).then(
+        (res) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(res);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          const msg =
+            typeof err === "string"
+              ? err
+              : err instanceof Error
+                ? err.message
+                : String(err);
+          if (msg.startsWith("ABORTED:")) {
+            reject(new DOMException("Aborted", "AbortError"));
+          } else {
+            reject(err);
+          }
+        }
+      );
     });
 
-    if (init?.signal?.aborted) {
-      throw new DOMException("The operation was aborted.", "AbortError");
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
     }
 
     return new Response(proxyRes.body, {
@@ -208,7 +293,7 @@ export function createMobileRuntimeConfigProvider(): RuntimeConfigProvider {
       if (target === "deepseek") {
         if (!status.deepseekConfigured) {
           throw new RuntimeConfigError(
-            "未配置 DEEPSEEK_API_KEY。请在『环境与模型设置』中填入你的 DeepSeek API Key，保存后即可立即生效。",
+            "还没填写 AI 钥匙，填好后即可继续使用。",
             400
           );
         }
@@ -223,7 +308,7 @@ export function createMobileRuntimeConfigProvider(): RuntimeConfigProvider {
 
       if (!status.visionConfigured) {
         throw new RuntimeConfigError(
-          "未配置视觉模型所需的 API Key。请在『环境与模型设置』中填写 DEEPSEEK_API_KEY 或单独配置 VISION_API_KEY。",
+          "还没填写看图服务所需的 AI 钥匙，填好后即可识别截图。",
           400
         );
       }

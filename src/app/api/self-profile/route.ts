@@ -22,6 +22,7 @@ const SelfLifeProfileSchema = z.object({
     .object({
       lastMergedAt: z.number().finite().optional(),
       mergedSnapshotIds: z.array(z.string().max(80)).max(50).optional(),
+      templateConfirmedAt: z.number().finite().optional(),
     })
     .optional(),
 });

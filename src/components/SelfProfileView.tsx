@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ImagePlus,
   Link2,
   Loader2,
   MessageSquare,
@@ -13,11 +17,15 @@ import {
   X,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
-import { NAVIGATE_EVENT } from "@/lib/app-nav";
+import { isAbortError } from "@/lib/ai/client";
+import { NAVIGATE_EVENT, type SelfTabKey } from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
+import { DEFAULT_SELF_PROFILE_SEED } from "@/db/schema-sql";
+import { extractImagesFromClipboard, fileToDataUrl } from "@/lib/image-paste";
 import {
   APP_SETTINGS_UPDATED_EVENT,
   OPEN_SETTINGS_EVENT,
+  openQuickKeyModal,
 } from "@/lib/settings-nav";
 import type {
   AppSettingsSnapshot,
@@ -32,6 +40,8 @@ import type {
   SocialSnapshotRecord,
   StyleSampleRecord,
 } from "@/types/domain";
+import { ImageDropStrip } from "./ImageDropStrip";
+import { SELF_PROFILE_PRESETS, type SelfProfilePreset } from "./self-profile-presets";
 import {
   SelfFusionReviewPanel,
   type AppliedFusionSelection,
@@ -59,7 +69,7 @@ const RUNNING_JOB_STATUSES = new Set([
 ]);
 
 type IntakeMode = "chat" | "social";
-type ProfileTab = "style" | "anti" | "presence" | "samples";
+type ProfileTab = SelfTabKey;
 type FieldOrigin = "social" | "manual" | "distill";
 
 const STYLE_KEYS = [
@@ -129,12 +139,66 @@ function SocialDirtyMarker() {
   );
 }
 
+function hasLifeProfileContent(lp?: Partial<SelfLifeProfile> | null): boolean {
+  if (!lp) return false;
+  return Boolean(
+    (Array.isArray(lp.interests) && lp.interests.length > 0) ||
+      (Array.isArray(lp.valueHighlights) && lp.valueHighlights.length > 0) ||
+      lp.lifestyle?.trim() ||
+      lp.appearanceAndStyle?.trim() ||
+      lp.publicExpressionStyle?.trim() ||
+      lp.publicImpression?.trim() ||
+      lp.selfBioSummary?.trim()
+  );
+}
+
+function stringArraysMatch(a: readonly string[] | undefined, b: readonly string[]): boolean {
+  const normA = (a ?? []).map((s) => s.trim()).filter(Boolean);
+  const normB = b.map((s) => s.trim()).filter(Boolean);
+  if (normA.length !== normB.length) return false;
+  return normA.every((item, idx) => item === normB[idx]);
+}
+
+function isSeedSelfProfile(profile: SelfProfileRecord): boolean {
+  const ds = DEFAULT_SELF_PROFILE_SEED.surfaceStyle;
+  const dc = DEFAULT_SELF_PROFILE_SEED.corePersona;
+  const s = profile.surfaceStyle;
+  const c = profile.corePersona;
+  return (
+    s.sentenceLength.trim() === ds.sentenceLength &&
+    s.punctuationHabit.trim() === ds.punctuationHabit &&
+    s.emojiHabit.trim() === ds.emojiHabit &&
+    s.chunkingHabit.trim() === ds.chunkingHabit &&
+    stringArraysMatch(s.catchphrases, ds.catchphrases) &&
+    c.humorStyle.trim() === dc.humorStyle &&
+    c.expressionBoundary.trim() === dc.expressionBoundary &&
+    c.socialVibe.trim() === dc.socialVibe &&
+    stringArraysMatch(profile.antiPatterns, DEFAULT_SELF_PROFILE_SEED.antiPatterns)
+  );
+}
+
+function computeIsDefaultTemplate(
+  profile: SelfProfileRecord,
+  sampleList: StyleSampleRecord[],
+  snapList: SocialSnapshotRecord[]
+): boolean {
+  return Boolean(
+    sampleList.length === 0 &&
+      snapList.length === 0 &&
+      !hasLifeProfileContent(profile.lifeProfile) &&
+      !profile.lifeProfile?.sourceSummary?.templateConfirmedAt &&
+      isSeedSelfProfile(profile)
+  );
+}
+
 interface SelfProfileViewProps {
   deepDivePolicy?: SocialMediaAnalysisSettings | null;
   visionConfigured?: boolean;
+  deepseekConfigured?: boolean;
   debugMode?: boolean;
   runtimePlatform?: RuntimePlatform;
   isVisible?: boolean;
+  requestedTab?: { tab: SelfTabKey; nonce: number } | null;
   onSelectContact?: (contactId: string) => void;
 }
 
@@ -151,9 +215,11 @@ interface UndoFusionState {
 export function SelfProfileView({
   deepDivePolicy: propDeepDivePolicy,
   visionConfigured: propVisionConfigured,
+  deepseekConfigured,
   debugMode: propDebugMode,
   runtimePlatform,
   isVisible = true,
+  requestedTab = null,
   onSelectContact,
 }: SelfProfileViewProps) {
   const [profile, setProfile] = useState<SelfProfileRecord | null>(null);
@@ -169,6 +235,12 @@ export function SelfProfileView({
   // Active tab & overlays
   const [activeTab, setActiveTab] = useState<ProfileTab>("style");
   const [intakeOpen, setIntakeOpen] = useState(false);
+
+  useEffect(() => {
+    if (requestedTab?.tab) {
+      setActiveTab(requestedTab.tab);
+    }
+  }, [requestedTab?.nonce, requestedTab?.tab]);
   const [fusionDrawerOpen, setFusionDrawerOpen] = useState(false);
   const [addSampleOpen, setAddSampleOpen] = useState(false);
   const [addingSample, setAddingSample] = useState(false);
@@ -229,7 +301,24 @@ export function SelfProfileView({
 
   // Distill helper state
   const [rawChats, setRawChats] = useState("");
+  const [distillImages, setDistillImages] = useState<string[]>([]);
   const [distilling, setDistilling] = useState(false);
+  const [distillError, setDistillError] = useState("");
+  const [distillSuccess, setDistillSuccess] = useState<{
+    source: "text" | "screenshot" | "mixed";
+    selfMessageCount?: number;
+    totalMessageCount?: number;
+    parsedTranscript?: string;
+  } | null>(null);
+  const [showParsedTranscript, setShowParsedTranscript] = useState(false);
+  const [bannerDragOver, setBannerDragOver] = useState(false);
+  const [confirmingTemplate, setConfirmingTemplate] = useState(false);
+  const [savedIsDefaultTemplate, setSavedIsDefaultTemplate] = useState(false);
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [savingFromDrawer, setSavingFromDrawer] = useState(false);
+  const intakeScrollRef = useRef<HTMLDivElement | null>(null);
+  const bannerFileInputRef = useRef<HTMLInputElement | null>(null);
+  const distillAbortRef = useRef<AbortController | null>(null);
   const [suggestedSamples, setSuggestedSamples] = useState<
     Array<{
       scenarioTag: string;
@@ -317,6 +406,8 @@ export function SelfProfileView({
       if (savedTipTimerRef.current !== null) {
         window.clearTimeout(savedTipTimerRef.current);
       }
+      distillAbortRef.current?.abort();
+      distillAbortRef.current = null;
     };
   }, []);
 
@@ -394,9 +485,14 @@ export function SelfProfileView({
       const snaps: SocialSnapshotRecord[] = Array.isArray(data.socialSnapshots)
         ? data.socialSnapshots
         : [];
+      const loadedSamples: StyleSampleRecord[] = data.samples || [];
       setProfile(loadedProfile);
-      setSamples(data.samples || []);
+      setSamples(loadedSamples);
       setSocialSnapshots(snaps);
+      setSavedIsDefaultTemplate(
+        computeIsDefaultTemplate(loadedProfile, loadedSamples, snaps)
+      );
+      setSelectedPresetId(null);
       setCatchphrasesInput(
         (loadedProfile.surfaceStyle.catchphrases || []).join("，")
       );
@@ -592,26 +688,33 @@ export function SelfProfileView({
     return null;
   };
 
-  const handleSaveProfile = async () => {
-    if (!profile) return;
+  const handleSaveProfile = async (options?: {
+    overrideProfile?: SelfProfileRecord;
+    overrideCatchphrases?: string;
+    overrideAntiPatterns?: string;
+    closeDrawerOnSuccess?: boolean;
+    toastText?: string;
+  }): Promise<boolean> => {
+    const targetProfile = options?.overrideProfile ?? profile;
+    if (!targetProfile) return false;
     setSaving(true);
     setError("");
     setSavedTip("");
     try {
-      const catchphrases = catchphrasesInput
+      const catchphrases = (options?.overrideCatchphrases ?? catchphrasesInput)
         .split(/[,，、\n]/)
         .map((s) => s.trim())
         .filter(Boolean);
-      const antiPatterns = antiPatternsInput
+      const antiPatterns = (options?.overrideAntiPatterns ?? antiPatternsInput)
         .split("\n")
         .map((s) => s.trim())
         .filter(Boolean);
 
-      const lp = ensureLifeProfile(profile.lifeProfile);
+      const lp = ensureLifeProfile(targetProfile.lifeProfile);
       const payload = {
-        ...profile,
+        ...targetProfile,
         surfaceStyle: {
-          ...profile.surfaceStyle,
+          ...targetProfile.surfaceStyle,
           catchphrases,
         },
         antiPatterns,
@@ -640,9 +743,20 @@ export function SelfProfileView({
         lifeProfile: ensureLifeProfile(data.profile?.lifeProfile),
       };
       setProfile(savedProfile);
+      setCatchphrasesInput(
+        (savedProfile.surfaceStyle.catchphrases || []).join("，")
+      );
+      setAntiPatternsInput((savedProfile.antiPatterns || []).join("\n"));
+      const nextSnaps: SocialSnapshotRecord[] = Array.isArray(data.socialSnapshots)
+        ? data.socialSnapshots
+        : socialSnapshots;
       if (Array.isArray(data.socialSnapshots)) {
-        setSocialSnapshots(data.socialSnapshots);
+        setSocialSnapshots(nextSnaps);
       }
+      setSavedIsDefaultTemplate(
+        computeIsDefaultTemplate(savedProfile, samples, nextSnaps)
+      );
+      setSelectedPresetId(null);
       setDirtyFields(new Set());
       setFieldOrigin({});
       setUndoFusionState(null);
@@ -658,26 +772,122 @@ export function SelfProfileView({
         );
       }
 
-      flashSavedTip("已保存");
+      if (options?.closeDrawerOnSuccess) {
+        setIntakeOpen(false);
+        setDistillSuccess(null);
+      }
+      flashSavedTip(options?.toastText ?? "已保存");
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败");
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const handleConfirmDefaultTemplate = async () => {
+    if (!profile || confirmingTemplate) return;
+    setConfirmingTemplate(true);
+    try {
+      const lp = ensureLifeProfile(profile.lifeProfile);
+      const nextProfile: SelfProfileRecord = {
+        ...profile,
+        lifeProfile: {
+          ...lp,
+          sourceSummary: {
+            ...(lp.sourceSummary ?? {}),
+            templateConfirmedAt: Date.now(),
+          },
+        },
+      };
+      await handleSaveProfile({
+        overrideProfile: nextProfile,
+        toastText: "已沿用当前风格",
+      });
+    } finally {
+      setConfirmingTemplate(false);
+    }
+  };
+
+  const handleApplyPreset = (preset: SelfProfilePreset) => {
+    if (!profile) return;
+    setSelectedPresetId(preset.id);
+    setProfile({
+      ...profile,
+      surfaceStyle: { ...preset.surfaceStyle, catchphrases: [...preset.surfaceStyle.catchphrases] },
+      corePersona: { ...preset.corePersona },
+      antiPatterns: [...preset.antiPatterns],
+    });
+    setCatchphrasesInput(preset.surfaceStyle.catchphrases.join("，"));
+    setAntiPatternsInput(preset.antiPatterns.join("\n"));
+    const nextDirty = new Set(dirtyFields);
+    const nextOrigin = { ...fieldOrigin };
+    for (const k of [...STYLE_KEYS, "antiPatterns"]) {
+      nextDirty.add(k);
+      nextOrigin[k] = "manual";
+    }
+    setDirtyFields(nextDirty);
+    setFieldOrigin(nextOrigin);
+    setUndoFusionState(null);
+    flashSavedTip(`已填入「${preset.label}」风格，确认后点右上角「保存」`, 0);
+  };
+
+  const handleBannerImagesPicked = async (files: File[]) => {
+    const imgFiles = files.filter((f) => f.type.startsWith("image/")).slice(0, 6);
+    if (imgFiles.length === 0) return;
+    const urls = await Promise.all(imgFiles.map(fileToDataUrl));
+    setDistillImages((prev) => [...prev, ...urls].slice(0, 6));
+    setDistillSuccess(null);
+    setDistillError("");
+    handleIntakeModeChange("chat");
+    setIntakeOpen(true);
+  };
+
+  const handleCancelDistill = useCallback(() => {
+    distillAbortRef.current?.abort();
+    distillAbortRef.current = null;
+  }, []);
+
   const handleDistill = async () => {
-    if (!rawChats.trim() || !profile) return;
+    const hasEnoughText = rawChats.trim().length >= 20;
+    const hasImages = distillImages.length > 0;
+    if ((!hasEnoughText && !hasImages) || !profile || distilling) return;
+    if (deepseekConfigured === false) {
+      openQuickKeyModal({
+        reason: "填好 AI 钥匙后即可分析你的聊天风格（素材已保留）。",
+      });
+      return;
+    }
+    distillAbortRef.current?.abort();
+    const controller = new AbortController();
+    distillAbortRef.current = controller;
+
     setDistilling(true);
     setError("");
+    setDistillError("");
+    setDistillSuccess(null);
+    setShowParsedTranscript(false);
     try {
       const res = await apiFetch("/api/self-profile/distill", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rawChatText: rawChats }),
+        body: JSON.stringify({
+          ...(rawChats.trim() ? { rawChatText: rawChats.trim() } : {}),
+          ...(distillImages.length > 0 ? { imageDataUrls: distillImages } : {}),
+        }),
+        signal: controller.signal,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "分析失败");
+      const data = await res.json().catch(() => ({}));
+      if (controller.signal.aborted || res.status === 499) {
+        return;
+      }
+      if (!res.ok) {
+        const msg = data.error || "分析失败，稍后再试";
+        setDistillError(msg);
+        intakeScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
 
       const d = data.distilled;
       setProfile({
@@ -698,11 +908,51 @@ export function SelfProfileView({
       setDirtyFields(nextDirty);
       setFieldOrigin(nextOrigin);
       setUndoFusionState(null);
-      flashSavedTip("已填充到草稿，确认后点击「保存」", 0);
+      setDistillSuccess({
+        source: data.source || (hasImages ? "screenshot" : "text"),
+        selfMessageCount:
+          typeof data.selfMessageCount === "number"
+            ? data.selfMessageCount
+            : undefined,
+        totalMessageCount:
+          typeof data.totalMessageCount === "number"
+            ? data.totalMessageCount
+            : undefined,
+        parsedTranscript:
+          typeof data.parsedTranscript === "string"
+            ? data.parsedTranscript
+            : undefined,
+      });
+      intakeScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "分析失败");
+      if (controller.signal.aborted || isAbortError(e)) {
+        return;
+      }
+      const msg = e instanceof Error ? e.message : "分析失败，稍后再试";
+      setDistillError(msg);
+      intakeScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
-      setDistilling(false);
+      if (distillAbortRef.current === controller) {
+        distillAbortRef.current = null;
+      }
+      if (mountedRef.current) {
+        setDistilling(false);
+      }
+    }
+  };
+
+  const handleDirectSaveFromDrawer = async () => {
+    setSavingFromDrawer(true);
+    try {
+      const ok = await handleSaveProfile({
+        closeDrawerOnSuccess: true,
+        toastText: "已保存你的说话风格",
+      });
+      if (!ok) {
+        setDistillError("保存失败，稍后再试");
+      }
+    } finally {
+      setSavingFromDrawer(false);
     }
   };
 
@@ -724,6 +974,7 @@ export function SelfProfileView({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "新增失败");
       setSamples((prev) => [data.sample, ...prev]);
+      setSavedIsDefaultTemplate(false);
       if (fromModal) {
         setNewSample({
           scenarioTag: "调侃",
@@ -1140,6 +1391,10 @@ export function SelfProfileView({
     .map((s) => s.trim())
     .filter(Boolean).length;
 
+  const showTemplateBanner =
+    savedIsDefaultTemplate && samples.length === 0 && socialSnapshots.length === 0;
+  const canStartDistill = rawChats.trim().length >= 20 || distillImages.length > 0;
+
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
       {/* Fixed Header */}
@@ -1196,7 +1451,7 @@ export function SelfProfileView({
             icon={Save}
             loading={saving}
             disabled={dirtyFields.size === 0 && !saving}
-            onClick={handleSaveProfile}
+            onClick={() => void handleSaveProfile()}
           >
             保存
           </Button>
@@ -1322,7 +1577,128 @@ export function SelfProfileView({
 
       {/* Main Scrollable Content */}
       <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-6">
-        <div className="max-w-3xl">
+        <div className="max-w-3xl space-y-6">
+          {showTemplateBanner && (
+            <section
+              aria-label="快速换成你的风格"
+              className="rounded-lg border border-warning-border bg-warning-bg/50 px-4 py-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-warning-fg"
+                    aria-hidden="true"
+                  />
+                  <h2 className="text-xs font-medium text-fg">
+                    当前是示例风格，还没换成你的
+                  </h2>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  loading={confirmingTemplate}
+                  onClick={() => void handleConfirmDefaultTemplate()}
+                >
+                  就这样，沿用这套
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {/* Path 1: Drop / Paste 2-4 chat screenshots */}
+                <div
+                  tabIndex={0}
+                  role="button"
+                  onClick={() => bannerFileInputRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      bannerFileInputRef.current?.click();
+                    }
+                  }}
+                  onPaste={async (e) => {
+                    const pasted = await extractImagesFromClipboard(e);
+                    if (pasted.length === 0) return;
+                    e.preventDefault();
+                    setDistillImages((prev) => [...prev, ...pasted].slice(0, 6));
+                    setDistillSuccess(null);
+                    setDistillError("");
+                    handleIntakeModeChange("chat");
+                    setIntakeOpen(true);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setBannerDragOver(true);
+                  }}
+                  onDragLeave={() => setBannerDragOver(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setBannerDragOver(false);
+                    const files = Array.from(e.dataTransfer.files || []);
+                    void handleBannerImagesPicked(files);
+                  }}
+                  className={cn(
+                    "flex cursor-pointer flex-col items-start justify-center gap-1.5 rounded-md border border-dashed bg-canvas/80 px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+                    bannerDragOver
+                      ? "border-accent bg-accent/[0.06]"
+                      : "border-line-strong hover:border-accent/50 hover:bg-canvas"
+                  )}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-fg">
+                    <ImagePlus
+                      className="size-3.5 shrink-0 text-accent-fg"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span>拖放或贴 2–4 张自己的聊天截图</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-fg-muted">
+                    点击选择、拖入图片或 Ctrl/⌘ + V 粘贴，仅识别你发出的右侧气泡。
+                  </p>
+                  <input
+                    ref={bannerFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="sr-only"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files || []);
+                      void handleBannerImagesPicked(files);
+                      e.target.value = "";
+                    }}
+                  />
+                </div>
+
+                {/* Path 2: 2x2 Personality Presets */}
+                <div className="grid grid-cols-2 gap-2">
+                  {SELF_PROFILE_PRESETS.map((preset) => {
+                    const selected = selectedPresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => handleApplyPreset(preset)}
+                        className={cn(
+                          "flex flex-col items-start rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+                          selected
+                            ? "border-accent/60 bg-accent/10"
+                            : "border-line bg-canvas/80 hover:border-line-strong hover:bg-canvas"
+                        )}
+                      >
+                        <span className="text-xs font-medium text-fg">
+                          {preset.label}
+                        </span>
+                        <span className="text-[11px] text-fg-subtle">
+                          {preset.tagline}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+
           {activeTab === "style" && (
             <div className="space-y-8">
               {/* Group 1: 说话习惯 */}
@@ -1726,11 +2102,11 @@ export function SelfProfileView({
                           <span className="shrink-0 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] text-fg-secondary">
                             {s.scenarioTag}
                           </span>
-                          <span className="truncate text-xs text-fg-muted">
+                          <span className="nm-sensitive truncate text-xs text-fg-muted">
                             对方：{s.contextPrompt}
                           </span>
                         </div>
-                        <div className="truncate text-[13px] text-fg">
+                        <div className="nm-sensitive truncate text-[13px] text-fg">
                           我：{s.myActualReply}
                         </div>
                       </div>
@@ -1769,6 +2145,7 @@ export function SelfProfileView({
         width="xl"
         mobile="fullscreen"
         keepMounted
+        scrollRef={intakeScrollRef}
         headerActions={
           intakeMode === "social" && showBrowserPill ? (
             <BrowserStatusPill
@@ -1786,20 +2163,48 @@ export function SelfProfileView({
         }
         footer={
           intakeMode === "chat" ? (
-            <>
-              <Button variant="ghost" size="sm" onClick={() => setIntakeOpen(false)}>
-                关闭
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                loading={distilling}
-                disabled={distilling || rawChats.trim().length < 20}
-                onClick={handleDistill}
-              >
-                {distilling ? "分析中…" : "开始分析"}
-              </Button>
-            </>
+            distillSuccess ? (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={savingFromDrawer}
+                  onClick={() => setIntakeOpen(false)}
+                >
+                  查看并微调
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={Save}
+                  loading={savingFromDrawer}
+                  onClick={() => void handleDirectSaveFromDrawer()}
+                >
+                  直接保存风格
+                </Button>
+              </>
+            ) : (
+              <>
+                {distilling ? (
+                  <Button variant="ghost" size="sm" onClick={handleCancelDistill}>
+                    取消
+                  </Button>
+                ) : (
+                  <Button variant="ghost" size="sm" onClick={() => setIntakeOpen(false)}>
+                    关闭
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={distilling}
+                  disabled={distilling || !canStartDistill}
+                  onClick={() => void handleDistill()}
+                >
+                  {distilling ? "分析中…" : "开始分析"}
+                </Button>
+              </>
+            )
           ) : undefined
         }
       >
@@ -1827,15 +2232,134 @@ export function SelfProfileView({
           {/* Chat Distillation Panel */}
           {intakeMode === "chat" && (
             <div className="space-y-4 motion-safe:animate-fade-up">
+              {distillSuccess && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="space-y-2 rounded-md border border-success-border bg-success-bg px-3 py-2.5 text-xs text-success-fg"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <CheckCircle2
+                        className="mt-0.5 size-3.5 shrink-0"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <div className="space-y-0.5">
+                        <div className="font-medium">
+                          {distillSuccess.source === "screenshot"
+                            ? "已从聊天截图提炼出你的风格"
+                            : distillSuccess.source === "mixed"
+                              ? "已结合截图与文本提炼出你的风格"
+                              : "已从聊天记录提炼出你的风格"}
+                        </div>
+                        {typeof distillSuccess.selfMessageCount === "number" && (
+                          <div className="text-[11px] opacity-90">
+                            识别到{" "}
+                            <span className="tabular-nums">
+                              {distillSuccess.selfMessageCount}
+                            </span>{" "}
+                            条你的回复（共{" "}
+                            <span className="tabular-nums">
+                              {distillSuccess.totalMessageCount ??
+                                distillSuccess.selfMessageCount}
+                            </span>{" "}
+                            条消息），截图不会保存到本地相册或数据库。
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDistillSuccess(null)}
+                      aria-label="收起结果提示"
+                      className="shrink-0 opacity-80 hover:opacity-100"
+                    >
+                      <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  {distillSuccess.parsedTranscript && (
+                    <div className="border-t border-success-border/60 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowParsedTranscript((v) => !v)}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium hover:underline"
+                      >
+                        <span>
+                          {showParsedTranscript ? "收起识别对话" : "查看识别到的对话"}
+                        </span>
+                        {showParsedTranscript ? (
+                          <ChevronUp className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                        )}
+                      </button>
+                      {showParsedTranscript && (
+                        <pre className="nm-sensitive mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded border border-line bg-canvas/90 p-2 font-sans text-[11px] leading-relaxed text-fg-secondary">
+                          {distillSuccess.parsedTranscript}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {distillError && (
+                <div
+                  role="alert"
+                  className="flex items-start justify-between gap-2 rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-fg"
+                >
+                  <span className="break-words [overflow-wrap:anywhere]">
+                    {distillError}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDistillError("")}
+                    aria-label="关闭错误提示"
+                    className="shrink-0 opacity-80 hover:opacity-100"
+                  >
+                    <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
               <p className="text-xs text-fg-subtle">
-                粘贴几段历史聊天（建议标出「我：」），自动提炼说话方式与可收入「我的原话」的句子。
+                上传 2–4 张聊天截图，或粘贴历史聊天（建议标出「我：」）。仅分析你发出的消息，提炼结果不会保留截图原图。
               </p>
+
+              <ImageDropStrip
+                images={distillImages}
+                onChange={(next) => {
+                  setDistillImages(next);
+                  setDistillSuccess(null);
+                  setDistillError("");
+                }}
+                visionConfigured={effectiveVisionConfigured}
+                deepseekConfigured={Boolean(deepseekConfigured)}
+                maxImages={6}
+                hintText="支持在下方直接 Ctrl/⌘ + V 粘贴聊天截图，仅识别右侧你发出的气泡"
+              />
+
               <textarea
                 value={rawChats}
-                onChange={(e) => setRawChats(e.target.value)}
-                rows={8}
-                placeholder={`示例：\n朋友：周末干嘛去\n我：大概率在家当咸鱼\n我：除非有人请喝冰美式\n朋友：你可真好打发\n我：那叫情绪价值门槛低`}
-                className="w-full rounded-md border border-line bg-surface-2/60 px-3 py-2 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+                onChange={(e) => {
+                  setRawChats(e.target.value);
+                  if (distillSuccess) setDistillSuccess(null);
+                  if (distillError) setDistillError("");
+                }}
+                onPaste={async (e) => {
+                  const pasted = await extractImagesFromClipboard(e);
+                  if (pasted.length > 0) {
+                    e.preventDefault();
+                    setDistillImages((prev) => [...prev, ...pasted].slice(0, 6));
+                    setDistillSuccess(null);
+                    setDistillError("");
+                  }
+                }}
+                rows={7}
+                placeholder={`可选：直接粘贴文本，示例：\n朋友：周末干嘛去\n我：大概率在家当咸鱼\n我：除非有人请喝冰美式\n朋友：你可真好打发\n我：那叫情绪价值门槛低`}
+                className="nm-sensitive w-full rounded-md border border-line bg-surface-2/60 px-3 py-2 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
 
               {suggestedSamples.length > 0 && (
@@ -1858,10 +2382,10 @@ export function SelfProfileView({
                           <span className="inline-block rounded border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] text-fg-secondary">
                             {s.scenarioTag}
                           </span>
-                          <div className="text-fg-muted">
+                          <div className="nm-sensitive text-fg-muted">
                             对方：{s.contextPrompt}
                           </div>
-                          <div className="text-fg">我：{s.myActualReply}</div>
+                          <div className="nm-sensitive text-fg">我：{s.myActualReply}</div>
                           {s.whyItWorks && (
                             <div className="text-[11px] text-fg-subtle">
                               要点：{s.whyItWorks}
@@ -1906,6 +2430,7 @@ export function SelfProfileView({
               busyOtherContact={busyOtherContact}
               deepDivePolicy={effectivePolicy}
               visionConfigured={effectiveVisionConfigured}
+              deepseekConfigured={deepseekConfigured}
               debugMode={Boolean(propDebugMode)}
               runtimePlatform={runtimePlatform}
               onStatusSync={handleStatusSync}
@@ -2008,14 +2533,14 @@ export function SelfProfileView({
               <div className="mb-1 text-[11px] text-fg-subtle">
                 对方说 / 当时背景
               </div>
-              <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-fg-secondary">
+              <p className="nm-sensitive whitespace-pre-wrap text-[13px] leading-relaxed text-fg-secondary">
                 {selectedSample.contextPrompt}
               </p>
             </div>
 
             <div className="border-b border-line pb-3">
               <div className="mb-1 text-[11px] text-fg-subtle">我的真实回复</div>
-              <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-fg">
+              <p className="nm-sensitive whitespace-pre-wrap text-[13px] leading-relaxed text-fg">
                 {selectedSample.myActualReply}
               </p>
             </div>
@@ -2102,7 +2627,7 @@ export function SelfProfileView({
                 setNewSample({ ...newSample, contextPrompt: e.target.value })
               }
               placeholder="例如：对方说「你看起来挺高冷的」"
-              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+              className="nm-sensitive w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
 
@@ -2121,7 +2646,7 @@ export function SelfProfileView({
                 setNewSample({ ...newSample, myActualReply: e.target.value })
               }
               placeholder="例如：主要是怕一开口就暴露抽象本质"
-              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+              className="nm-sensitive w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
 

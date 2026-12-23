@@ -2222,3 +2222,56 @@ export async function closeSocialBrowser(): Promise<{
   const closed = await closingTask;
   return { closed, browser: detectSocialBrowser() };
 }
+
+export function cancelContactSocialJobs(contactId: string): boolean {
+  const state = getCollectorState();
+  let cancelledAny = false;
+  for (const job of Object.values(state.jobs)) {
+    if (
+      job.state.ownerType === "contact" &&
+      (job.state.ownerId === contactId || job.state.contactId === contactId) &&
+      RUNNING_STATUSES.has(job.state.status)
+    ) {
+      job.cancelRequested = true;
+      job.abortController.abort("contact_deleted");
+      job.deepDiveAbortController?.abort("contact_deleted");
+      wakeWaiter(job, "cancel");
+      try {
+        job.detachListeners?.();
+      } catch {
+        // Ignore detach errors
+      }
+      job.state.status = "cancelled";
+      job.state.waitReason = undefined;
+      job.state.waitMessage = undefined;
+      job.state.waitUrl = undefined;
+      job.state.errorCode = "contact_deleted";
+      job.state.errorMessage = "联系人已删除，采集任务已停止";
+      job.state.finishedAt = Date.now();
+      job.state.updatedAt = Date.now();
+      appendJobLog(job, "warn", "联系人已删除，采集任务已停止");
+      cancelledAny = true;
+    }
+  }
+  return cancelledAny;
+}
+
+export function clearAllSocialJobs(): void {
+  const state = getCollectorState();
+  for (const job of Object.values(state.jobs)) {
+    if (RUNNING_STATUSES.has(job.state.status)) {
+      job.cancelRequested = true;
+      job.abortController.abort("workspace_reset");
+      job.deepDiveAbortController?.abort("workspace_reset");
+      wakeWaiter(job, "cancel");
+      try {
+        job.detachListeners?.();
+      } catch {
+        // Ignore detach errors
+      }
+    }
+  }
+  state.jobs = {};
+  state.jobOrder = [];
+  state.activeJobId = null;
+}

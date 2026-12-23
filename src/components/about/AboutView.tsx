@@ -188,7 +188,9 @@ export function AboutView({
               >
                 <div className="flex items-center gap-2 text-info-fg">
                   <ShieldCheck className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <h1 className="text-[13px] font-medium">3 句话省流版</h1>
+                  <h1 className="text-[13px] font-medium">
+                    {PRIVACY_POLICY.tldr.length} 句话省流版
+                  </h1>
                 </div>
                 <ol className="mt-2.5 space-y-1.5">
                   {PRIVACY_POLICY.tldr.map((line, idx) => (

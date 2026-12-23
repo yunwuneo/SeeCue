@@ -86,7 +86,10 @@ export type BackupErrorCode =
   | "invalid_database"
   | "fk_violation"
   | "too_large"
-  | "busy";
+  | "busy"
+  | "password_required"
+  | "invalid_password"
+  | "unsupported_encryption";
 
 export class BackupError extends Error {
   statusCode: number;

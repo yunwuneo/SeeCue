@@ -167,6 +167,10 @@ export const SandboxOutputSchema = z.object({
   saferRewrite: z.array(z.string()).optional(),
 });
 
+export const SandboxRewriteOnlySchema = z.object({
+  saferRewrite: z.array(z.string()).min(1),
+});
+
 export const PostmortemSuggestedLessonSchema = z.object({
   polarity: z.enum(["positive", "negative"]),
   scenarioTag: z.string().trim().min(1),

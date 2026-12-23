@@ -5,7 +5,7 @@ import { Check, Plus, Trash2, Undo2, X } from "lucide-react";
 import { apiFetch, resolveMediaAssetUrl } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
-import { OPEN_SETTINGS_EVENT } from "@/lib/settings-nav";
+import { OPEN_SETTINGS_EVENT, openQuickKeyModal } from "@/lib/settings-nav";
 import { ImageDropStrip } from "./ImageDropStrip";
 import {
   ColdStartResultPanel,
@@ -588,6 +588,12 @@ export function ContactProfileView({
 
   const handleColdStart = async () => {
     if (!coldText.trim() && coldImages.length === 0) return;
+    if (!deepseekConfigured) {
+      openQuickKeyModal({
+        reason: "填好 AI 钥匙后即可分析对方资料（内容已保留）。",
+      });
+      return;
+    }
     setColdRunning(true);
     setError("");
     try {
@@ -901,7 +907,7 @@ export function ContactProfileView({
                       {t.traitKey}
                     </span>
                     <span
-                      className={`min-w-0 flex-1 truncate text-[13px] ${
+                      className={`nm-sensitive min-w-0 flex-1 truncate text-[13px] ${
                         t.status === "contradicted"
                           ? "text-fg-subtle line-through"
                           : "text-fg-muted"
@@ -1117,7 +1123,7 @@ export function ContactProfileView({
             <div className="space-y-1.5">
               <div className="text-[11px] text-fg-subtle">描述</div>
               <p
-                className={`text-sm leading-relaxed ${
+                className={`nm-sensitive text-sm leading-relaxed ${
                   selectedTrait.status === "contradicted"
                     ? "text-fg-subtle line-through"
                     : "text-fg"
@@ -1147,13 +1153,13 @@ export function ContactProfileView({
                 </div>
 
                 {selectedEvidenceDetail?.snippet && (
-                  <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-fg-secondary">
+                  <p className="nm-sensitive rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-fg-secondary">
                     {selectedEvidenceDetail.snippet}
                   </p>
                 )}
 
                 {!selectedEvidenceIsJson && selectedTrait.evidenceRef && (
-                  <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-fg-secondary">
+                  <p className="nm-sensitive rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-fg-secondary">
                     {selectedTrait.evidenceRef}
                   </p>
                 )}
@@ -1170,7 +1176,7 @@ export function ContactProfileView({
                           <img
                             src={resolveMediaAssetUrl(assetId)}
                             alt="关联证据"
-                            className="h-full w-full object-cover"
+                            className="nm-sensitive-media h-full w-full object-cover"
                           />
                         </div>
                       ))}
@@ -1261,6 +1267,7 @@ export function ContactProfileView({
               busyOtherContact={busyOtherContact}
               deepDivePolicy={deepDivePolicy}
               visionConfigured={visionConfigured}
+              deepseekConfigured={deepseekConfigured}
               debugMode={debugMode}
               runtimePlatform={runtimePlatform}
               onStatusSync={handleStatusSync}
@@ -1320,7 +1327,7 @@ export function ContactProfileView({
                   }
                 }}
                 placeholder="粘贴朋友圈文案、主页简介，或直接 Ctrl/⌘ + V 贴截图"
-                className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+                className="nm-sensitive w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
 
               <ImageDropStrip
@@ -1380,20 +1387,20 @@ export function ContactProfileView({
                     <span className="rounded bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg">
                       {actionLabel}
                     </span>
-                    <span className="text-[13px] font-medium text-fg">
+                    <span className="nm-sensitive text-[13px] font-medium text-fg">
                       {p.proposedPayload.traitKey}
                     </span>
                   </div>
                   {targetTrait && (
-                    <div className="text-fg-subtle line-through">
+                    <div className="nm-sensitive text-fg-subtle line-through">
                       {targetTrait.traitValue}
                     </div>
                   )}
-                  <div className="text-[13px] leading-relaxed text-fg">
+                  <div className="nm-sensitive text-[13px] leading-relaxed text-fg">
                     {p.proposedPayload.traitValue}
                   </div>
                   {p.reasoning && (
-                    <p className="line-clamp-2 text-xs leading-relaxed text-fg-muted">
+                    <p className="nm-sensitive line-clamp-2 text-xs leading-relaxed text-fg-muted">
                       {p.reasoning}
                     </p>
                   )}
@@ -1505,7 +1512,7 @@ export function ContactProfileView({
                 setManualTrait({ ...manualTrait, traitValue: e.target.value })
               }
               placeholder="写下你确认过的具体特征"
-              className="w-full rounded-md border border-line bg-canvas px-2.5 py-2 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+              className="nm-sensitive w-full rounded-md border border-line bg-canvas px-2.5 py-2 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
         </div>

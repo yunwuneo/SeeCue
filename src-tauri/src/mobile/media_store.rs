@@ -20,6 +20,12 @@ pub struct StorageStats {
     pub used_bytes: u64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearAllMediaResult {
+    pub deleted_files: usize,
+}
+
 pub struct MediaStore {
     app_data_dir: PathBuf,
     uploads_dir: PathBuf,
@@ -161,6 +167,19 @@ impl MediaStore {
         Ok(())
     }
 
+    pub fn clear_all(&self) -> ClearAllMediaResult {
+        let mut deleted_files: usize = 0;
+        let targets = [
+            self.uploads_dir.clone(),
+            self.app_data_dir.join("backups"),
+            self.app_data_dir.join("tmp"),
+        ];
+        for dir in targets {
+            deleted_files = deleted_files.saturating_add(clear_dir_contents(&dir));
+        }
+        ClearAllMediaResult { deleted_files }
+    }
+
     pub fn storage_stats(&self) -> StorageStats {
         let mut used: u64 = 0;
 
@@ -273,6 +292,33 @@ pub async fn mobile_media_delete(
     file_path: String,
 ) -> Result<(), String> {
     state.media.delete(&file_path)
+}
+
+fn clear_dir_contents(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut deleted: usize = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_dir() {
+                deleted = deleted.saturating_add(clear_dir_contents(&path));
+                let _ = std::fs::remove_dir(&path);
+            } else if std::fs::remove_file(&path).is_ok() {
+                deleted = deleted.saturating_add(1);
+            }
+        }
+    }
+    deleted
+}
+
+#[tauri::command]
+pub async fn mobile_media_clear_all(
+    state: State<'_, MobileState>,
+) -> Result<ClearAllMediaResult, String> {
+    let _guard = state.try_acquire_maintenance_lock()?;
+    Ok(state.media.clear_all())
 }
 
 #[tauri::command]

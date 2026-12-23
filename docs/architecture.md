@@ -91,7 +91,7 @@
 - **接口契约**：
   - `GET /api/settings/env`：读取 12 项白名单配置状态（密钥仅返回脱敏摘要与来源，绝不回显明文），附带 `aiStatus`、`browserStatus`、`resolvedPaths`、重启提示及 `Cache-Control: no-store, max-age=0`。
   - `PUT /api/settings/env`：严格按 Zod `.strict()` 白名单校验后，以进程内串行互斥锁 + 临时文件 `wx`/`fsync`/Windows 指数退避 `rename` 原子写入 `.env.local`，仅在落盘成功后热更新 `process.env`。
-  - `POST /api/settings/env/test`：仅测试当前已保存配置（不接受请求体自定义 URL/Key），先执行 DNS 解析校验拦截云元数据/链路本地/未指定/多播地址，再以 `redirect: "manual"`、8s 超时、零重试优先探测 `GET /models`（零 Token），在 `404`/`405`/`501` 时降级 `POST /chat/completions`（`max_tokens: 4`）；内置并发锁与 1.5s 防刷冷却（`429`）。
+  - `POST /api/settings/env/test`：支持测试已保存配置，亦支持传入 `overrides`（先验证后保存）与 `verifyQuota`（余额探针）；先执行 DNS 解析校验拦截云元数据/链路本地/未指定/多播地址，再以 `redirect: "manual"`、8s 超时、零重试探测 `GET /models` 与必要时 `POST /chat/completions`（`max_tokens: 4`）；内置并发锁与 1.5s 防刷冷却（`429`）。
 - **无损读写与兼容性**：
   - 兼容 `@next/env@15.5.31` 语法，保留 BOM、换行符、注释、非白名单变量及多行引号值；使用 `$` → `\$` 转义及单引号/反引号序列化，规避 Windows 路径 `\r`/`\n` 误转义与变量展开问题。
   - 清空字段时若 `.env` / `.env.development` / `.env.production` 中存在同名非空定义，则在 `.env.local` 写入显式 `KEY=` 遮蔽之，防止旧值复活。
@@ -137,9 +137,13 @@
 
 ### 6.6 设置中心四分区重组（`src/lib/settings-nav.ts`）
 
-- 设置分区枚举统一收敛为 `SettingsSectionId = "ai" | "collector" | "data" | "advanced"`（对应界面：`AI 服务配置` / `社媒采集与浏览器`［手机端为 `社媒采集与网页`］/ `数据备份与迁移` / `高级 / 调试`）。
+- 设置分区枚举统一收敛为 `SettingsSectionId = "ai" | "collector" | "data" | "advanced"`（对应界面：`AI 服务配置` / `社媒采集与浏览器`［手机端为 `社媒采集与网页`］/ `数据与安全` / `高级 / 调试`）。
 - 通过 `normalizeSettingsSectionId` 向后兼容历史分区 ID（`deepseek` / `vision` → `ai`；`browser` / `social` → `collector`；`storage` → `advanced`）。
 - `ui_preferences` 中新增 `debugMode`（默认 `false`）控制采集运行记录与调试窗口入口可见性。
+- **隐私锁、防窥与一键重置（`data` 分区）**：
+  - `GET/PUT /api/settings/lock` 与 `POST /api/settings/lock/verify`：基于 `src/lib/privacy-lock.ts` 管理 `app_settings["privacy_lock"]`（4–6 位数字 PIN，PBKDF2-SHA256 `200_000` 次迭代加盐哈希，连续失败 5/6/7+ 次触发 30s/60s/300s 指数退避锁定），支持 `immediate` / `60s` / `300s` / `never` 切后台自动锁屏策略；桌面/Web 配合 `Alt + P` 全局防窥模糊，Android 配合插件 `set_privacy_screen`（`FLAG_SECURE`）。
+  - `POST /api/settings/reset`：要求 `confirmPhrase: "DELETE_ALL_DATA"`，经 `withDataMaintenanceLock` 串行停止采集与可选清理社媒会话目录、重置数据库并重建默认 `self_profiles`（含 `VACUUM` 与 WAL checkpoint）、清空媒体目录与恢复前备份目录，并可选清除 AI 钥匙（`clearApiKeys` 受 `NEWMEET_WEB_ENV_EDIT` 约束）。
+  - `DELETE /api/contacts/[id]`（`deleteContact`）：在事务内收集归属及补充引用的孤儿 `media_assets`，提交后同步删除磁盘文件。
 
 ## 7. 跨端客户端架构（Tauri v2 统一工程）
 
@@ -163,7 +167,8 @@
   - `sqlite_actor.rs` + `schema_sql.rs`：基于 `rusqlite`（`bundled` + FTS5）的串行 actor，提供 `mobile_db_{get,all,run,exec,batch,tx_begin,tx_commit,tx_rollback,pre_restore_backup}` 命令。
   - `media_store.rs`：管理应用私有媒体文件（`mobile_media_{save,read_base64,delete}`、`mobile_storage_stats`），并注册自定义协议 `nmmedia://` 安全回显图片。
   - `config_store.rs`：在应用私有目录持久化 AI 密钥、Base URL 与模型配置，向前端仅返回脱敏摘要。
-  - `ai_proxy.rs`：基于 `reqwest`（`rustls-tls`）提供 `mobile_ai_proxy_request` 与 `mobile_ai_test_connection`，避免 WebView CORS 与凭证外泄。
+  - `ai_proxy.rs`：基于 `reqwest`（`rustls-tls`）提供 `mobile_ai_proxy_request`、`mobile_ai_proxy_cancel`（取消在途请求）与 `mobile_ai_test_connection`，避免 WebView CORS 与凭证外泄。
+  - `backup_engine.rs`：提供基于临时文件的流式 `.newmeet` 备份引擎命令 `mobile_backup_{export_to_temp,prepare_import_temp,inspect_file,import_file,cleanup_temp}`，并支持 `NME1` 加密/解密与 Kotlin 插件 `save_backup_from_path` / `pick_backup_file` 文件选择器协同。
 - **前端本地路由**（`src/runtime/mobile/`）：
   - `local-router.ts` 在进程内完整承接 `/api/*` 契约，直接复用 `src/db/repositories.ts`、`src/lib/ai/workflows.ts` 与 `src/lib/backup/{exporter,importer}.ts`。
   - 配套适配：`tauri-sqlite.ts`、`tauri-media.ts`、`tauri-ai-fetch.ts`、`android-collector.ts`（含非移动环境的 `android-collector-stub.ts`）。
@@ -197,7 +202,8 @@
 
 - **纯 JS 核心（零 `node:*` 依赖，两端共用）**：`src/lib/backup/{schema,zip,exporter,importer}.ts`。
 - **Node.js 服务端封装**：`src/lib/backup/node-service.ts`（进程内互斥锁 `runWithBackupLock`、错误映射、请求体大小校验与 `VACUUM INTO` 恢复前备份）。
-- **REST API**：`GET /api/backup/export`（支持 `?includeMedia=0|1`）、`POST /api/backup/inspect`（预检并返回摘要与计数）、`POST /api/backup/import`（原子事务恢复）。Android 端由 `src/runtime/mobile/local-router.ts` 实现同名契约。
+- **REST API**：`GET/POST /api/backup/export`（`GET` 支持 `?includeMedia=0|1`；`POST` 支持 `{ includeMedia, password }` 并可选封装为 `NME1` 加密包）、`POST /api/backup/inspect`（预检并返回摘要与计数）、`POST /api/backup/import`（原子事务恢复）。Android 端由 `src/runtime/mobile/local-router.ts`、`src/runtime/mobile/backup-bridge.ts` 与 Rust `backup_engine.rs` 实现同名契约及流式文件落盘。
+- **`NME1` 加密封装（`src/lib/backup/crypto.ts` 与 Rust `backup_engine.rs`）**：40 字节文件头（magic `NME1` + version/kdfId/cipherId/flags + uint32 BE iterations 默认 `310_000` + 16B salt + 12B IV），整段文件头作为 AAD，经 PBKDF2-HMAC-SHA256 派生密钥并使用 AES-256-GCM（128-bit tag）加密保护。
 
 ### 10.2 包结构与隐私边界
 
@@ -210,3 +216,11 @@
 - **ZIP 防护**：限制总归档体积（`500 MB`）、解压总大小（`1 GB`）、条目数上限（`5000`）、压缩比阈值（`100:1`，超过 `1024 B` 检查）、manifest（`2 MB`）、database（`100 MB`）与单媒体文件（`50 MB`）；拦截路径穿越（zip-slip）、未知条目、重复条目及篡改校验和。
 - **内容与版本校验**：媒体文件同时核验允许扩展名（`jpg/jpeg/png/webp/gif`）与二进制魔数；`schemaVersion` 高于当前客户端时返回 `409 newer_version` 阻止降级损坏。
 - **原子恢复与 `VACUUM INTO`**：恢复前在 `data/backups/` 自动执行 `VACUUM INTO 'pre-restore-<timestamp>.db'`（Android 对应 `mobile_db_pre_restore_backup`）并保留最近 `3` 份；随后在单事务内按逆序清空、正序插入并重建/校验外键一致性，失败自动回滚。
+
+## 11. 本轮新增核心能力与健壮性契约
+
+- **一键参谋归档（`POST /api/contacts/[id]/archive-simulation`）**：校验联系人与参谋记录归属后调用 `archiveSimulationToMemory`，复用已解析消息并可选执行记忆抽取与复盘经验沉淀（`postmortem` 模式默认同步归档）。
+- **自我风格图片两阶段蒸馏（`POST /api/self-profile/distill`）**：支持 `imageDataUrls`（最多 6 张）与文本混合输入；Stage 1 在内存态调用 `parseChatToMessages` 识别聊天截图（**不落盘** `media_assets`），Stage 2 仅抽取右侧 `我：` 消息调用 `distillSelfProfileFromChats` 蒸馏表达习惯。
+- **全链路 `AbortSignal` 取消**：推演（`/api/simulate`）、自我蒸馏（`/api/self-profile/distill`）、参谋归档（`/api/contacts/[id]/archive-simulation`）及底层 `src/lib/ai/client.ts` / `workflows.ts` 均透传 `request.signal`；Android 端 `src/runtime/mobile/tauri-ai-fetch.ts` 监听 `signal.abort` 并调用 `mobile_ai_proxy_cancel` 终止在途 `reqwest` 请求。
+- **两级 `ErrorBoundary` 与错误诊断**：`src/app/page.tsx` 与 `src/mobile-entry.tsx` 挂载 `scope="app"` 全局兜底，`src/components/AppShell.tsx` 挂载 `scope="view"` 视图级兜底（支持 `resetKey` 自动恢复，3s 内连续崩溃 3 次触发 `loopDetected` 降级整页重载），并配合 `src/components/ErrorFallbackView.tsx` 与 `src/lib/error-diagnostics.ts` 输出脱敏诊断信息（另配 `src/app/error.tsx` 与 `src/app/global-error.tsx`）。
+- **零门槛上手预设与演示**：新增 `src/components/home/InteractiveDemoPanel.tsx`（Day 0 免钥匙效果演示）、`src/components/settings/provider-presets.ts`（兼容服务商预设与充值入口解析）及 `src/components/self-profile-presets.ts`（4 套性格底色预设）。

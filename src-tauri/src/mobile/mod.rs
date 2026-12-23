@@ -1,12 +1,24 @@
 pub mod ai_proxy;
+pub mod backup_engine;
 pub mod config_store;
 pub mod media_store;
 pub mod schema_sql;
 pub mod sqlite_actor;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
+
+pub struct MaintenanceLockGuard<'a> {
+    lock: &'a AtomicBool,
+}
+
+impl Drop for MaintenanceLockGuard<'_> {
+    fn drop(&mut self) {
+        self.lock.store(false, Ordering::Release);
+    }
+}
 
 pub struct MobileState {
     #[allow(dead_code)]
@@ -15,6 +27,21 @@ pub struct MobileState {
     pub media: media_store::MediaStore,
     pub config: config_store::ConfigStore,
     pub ai_proxy: ai_proxy::AiProxyState,
+    pub maintenance_lock: AtomicBool,
+}
+
+impl MobileState {
+    pub fn try_acquire_maintenance_lock(&self) -> Result<MaintenanceLockGuard<'_>, String> {
+        self.maintenance_lock
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| MaintenanceLockGuard {
+                lock: &self.maintenance_lock,
+            })
+            .map_err(|_| {
+                "BACKUP_ERROR:409:backup_busy:正在执行备份导出、恢复或数据清空任务，请稍候再试。"
+                    .to_string()
+            })
+    }
 }
 
 fn is_allowed_mobile_navigation(url: &Url) -> bool {
@@ -52,6 +79,7 @@ pub fn configure_builder(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data_dir)?;
+            backup_engine::cleanup_stale_backup_temps(&app_data_dir);
 
             let sqlite = sqlite_actor::SqliteActor::open(app_data_dir.clone())
                 .map_err(|e| format!("Failed to initialize mobile SQLite engine: {e}"))?;
@@ -67,6 +95,7 @@ pub fn configure_builder(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
                 media,
                 config,
                 ai_proxy,
+                maintenance_lock: AtomicBool::new(false),
             });
 
             let nav_handle = app.handle().clone();
@@ -100,11 +129,19 @@ pub fn configure_builder(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
             media_store::mobile_media_save,
             media_store::mobile_media_read_base64,
             media_store::mobile_media_delete,
+            media_store::mobile_media_clear_all,
             media_store::mobile_storage_stats,
             config_store::mobile_config_get_public,
             config_store::mobile_config_update,
             config_store::mobile_config_get_ai_status,
+            config_store::mobile_config_reset,
+            backup_engine::mobile_backup_export_to_temp,
+            backup_engine::mobile_backup_prepare_import_temp,
+            backup_engine::mobile_backup_inspect_file,
+            backup_engine::mobile_backup_import_file,
+            backup_engine::mobile_backup_cleanup_temp,
             ai_proxy::mobile_ai_proxy_request,
+            ai_proxy::mobile_ai_proxy_cancel,
             ai_proxy::mobile_ai_test_connection,
         ])
 }

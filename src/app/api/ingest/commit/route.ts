@@ -4,6 +4,7 @@ import {
   createChatSessionWithMessages,
   getContactById,
 } from "@/db/repositories";
+import { isAbortError } from "@/lib/ai/client";
 import { extractMemoryFromSession } from "@/lib/ai/workflows";
 import { handleApiError } from "@/lib/http";
 
@@ -51,8 +52,12 @@ export async function POST(request: Request) {
           contactNickname: contact.nickname,
           sessionId: session.id,
           messages,
+          signal: request.signal,
         });
       } catch (err) {
+        if (request.signal.aborted || isAbortError(err)) {
+          throw err;
+        }
         extractionError =
           err instanceof Error ? err.message : "自动记忆抽取失败（对话本身已安全保存）";
       }

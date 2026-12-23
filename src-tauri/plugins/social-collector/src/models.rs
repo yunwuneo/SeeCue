@@ -120,3 +120,36 @@ pub struct SaveBackupFileResponse {
     pub saved: bool,
     pub cancelled: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveBackupFromPathRequest {
+    pub source_path: String,
+    pub filename: String,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickBackupFileRequest {
+    pub dest_path: String,
+    pub max_bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickBackupFileResponse {
+    pub picked: bool,
+    pub cancelled: bool,
+    #[serde(default)]
+    pub byte_size: u64,
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetPrivacyScreenRequest {
+    pub enabled: bool,
+}

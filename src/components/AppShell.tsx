@@ -8,6 +8,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  Eye,
+  EyeOff,
   LayoutGrid,
   Loader2,
   Monitor,
@@ -41,6 +43,7 @@ import {
   type AppView,
   type ContactTabKey,
   type NavigateDetail,
+  type SelfTabKey,
 } from "@/lib/app-nav";
 import {
   APP_SETTINGS_UPDATED_EVENT,
@@ -48,6 +51,7 @@ import {
   OPEN_QUICK_KEY_EVENT,
   OPEN_SETTINGS_EVENT,
   openQuickKeyModal,
+  type OpenQuickKeyEventDetail,
   type OpenSettingsEventDetail,
   type SettingsSectionId,
 } from "@/lib/settings-nav";
@@ -55,6 +59,18 @@ import { cn } from "@/lib/cn";
 import { shouldAutoStartOnboarding } from "@/lib/onboarding";
 import { type ThemeMode } from "@/lib/theme";
 import { useTheme } from "@/lib/use-theme";
+import {
+  applyPrivacyBlurAttribute,
+  autoLockPolicyToMs,
+  isSystemPickerGraceActive,
+  readCachedLockEnabled,
+  readCachedPrivacyBlur,
+  syncAndroidPrivacyScreen,
+  writeCachedLockEnabled,
+  writeCachedPrivacyBlur,
+  type PrivacyLockPublicState,
+} from "@/lib/privacy-lock";
+import { isMobileLocalRuntime } from "@/lib/api-client";
 import type { GuideActionLink } from "@/content/user-guide";
 import {
   ActionMenu,
@@ -76,6 +92,8 @@ import { HomeOverviewView } from "./home/HomeOverviewView";
 import { GuideView } from "./guide/GuideView";
 import { AboutView } from "./about/AboutView";
 import { OnboardingTour } from "./onboarding/OnboardingTour";
+import { AppLockOverlay } from "./security/AppLockOverlay";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 declare global {
   interface Window {
@@ -122,6 +140,8 @@ interface SidebarContentProps {
   selectedContactId: string | null;
   themeIcon: LucideIcon;
   themeLabel: string;
+  privacyBlur: boolean;
+  onTogglePrivacyBlur: () => void;
   onCycleTheme: () => void;
   onNavigate: (detail: NavigateDetail) => void;
   onOpenNewContact: () => void;
@@ -136,6 +156,8 @@ function SidebarContent({
   selectedContactId,
   themeIcon,
   themeLabel,
+  privacyBlur,
+  onTogglePrivacyBlur,
   onCycleTheme,
   onNavigate,
   onOpenNewContact,
@@ -167,6 +189,14 @@ function SidebarContent({
           NewMeet
         </button>
         <div className="flex items-center gap-0.5">
+          <IconButton
+            icon={privacyBlur ? EyeOff : Eye}
+            label={privacyBlur ? "关闭防窥模糊（Alt+P）" : "开启防窥模糊（Alt+P）"}
+            size="sm"
+            active={privacyBlur}
+            aria-pressed={privacyBlur}
+            onClick={onTogglePrivacyBlur}
+          />
           <IconButton
             icon={themeIcon}
             label={themeLabel}
@@ -273,7 +303,7 @@ function SidebarContent({
                   )}
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] font-medium leading-tight">
+                    <div className="nm-sensitive truncate text-[13px] font-medium leading-tight">
                       {c.nickname}
                     </div>
                     <div className="mt-0.5 truncate text-[11px] text-fg-subtle">
@@ -402,6 +432,11 @@ export function AppShell() {
   mobileContactsListOpenRef.current = mobileContactsListOpen;
 
   const [contactTab, setContactTab] = useState<ContactTabKey>("workbench");
+  const [selfTabRequest, setSelfTabRequest] = useState<{
+    tab: SelfTabKey;
+    nonce: number;
+  } | null>(null);
+  const selfTabNonceRef = useRef(0);
   const [bundle, setBundle] = useState<ContactBundle | null>(null);
   const [loadingBundle, setLoadingBundle] = useState(false);
   const [bundleError, setBundleError] = useState<string | null>(null);
@@ -422,11 +457,25 @@ export function AppShell() {
 
   // QuickKeyModal & global toast
   const [quickKeyOpen, setQuickKeyOpen] = useState(false);
+  const [quickKeyReason, setQuickKeyReason] = useState<string | undefined>(
+    undefined
+  );
   const [globalToast, setGlobalToast] = useState<string | null>(null);
   const globalToastTimerRef = useRef<number | null>(null);
 
   // Soft keyboard detection for mobile bottom nav hiding
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  // Privacy blur & App Lock state
+  const [privacyBlur, setPrivacyBlur] = useState(false);
+  const [lockState, setLockState] = useState<PrivacyLockPublicState | null>(null);
+  const [lockReady, setLockReady] = useState(false);
+  const [appLocked, setAppLocked] = useState<boolean>(false);
+  const appLockedRef = useRef<boolean>(false);
+  appLockedRef.current = appLocked;
+  const lockStateRef = useRef<PrivacyLockPublicState | null>(null);
+  lockStateRef.current = lockState;
+  const hiddenAtRef = useRef<number | null>(null);
 
   // Guard against re-entering our own NAVIGATE_EVENT listener
   const dispatchingNavEventRef = useRef(false);
@@ -651,6 +700,13 @@ export function AppShell() {
           setActiveView("home");
         } else if (detail.view === "self") {
           pendingOpenProposalsRef.current = null;
+          if (detail.selfTab) {
+            selfTabNonceRef.current += 1;
+            setSelfTabRequest({
+              tab: detail.selfTab,
+              nonce: selfTabNonceRef.current,
+            });
+          }
           setActiveView("self");
         } else if (detail.view === "guide") {
           pendingOpenProposalsRef.current = null;
@@ -726,6 +782,156 @@ export function AppShell() {
     setTheme(NEXT_THEME_MODE[themeMode]);
   }, [setTheme, themeMode]);
 
+  const handleTogglePrivacyBlur = useCallback((next?: boolean) => {
+    setPrivacyBlur((prev) => {
+      const value = typeof next === "boolean" ? next : !prev;
+      writeCachedPrivacyBlur(value);
+      applyPrivacyBlurAttribute(value);
+      return value;
+    });
+  }, []);
+
+  const handleLockStateChange = useCallback((next: PrivacyLockPublicState) => {
+    setLockState(next);
+    lockStateRef.current = next;
+    writeCachedLockEnabled(next.enabled);
+    if (!next.enabled) {
+      setAppLocked(false);
+    }
+    if (isMobileLocalRuntime()) {
+      void syncAndroidPrivacyScreen(next.privacyScreenEnabled);
+    }
+  }, []);
+
+  const handleLockNow = useCallback(() => {
+    if (lockStateRef.current?.enabled) {
+      setAppLocked(true);
+    }
+  }, []);
+
+  // Initialize privacy blur & lock state on mount
+  useEffect(() => {
+    const cachedBlur = readCachedPrivacyBlur();
+    setPrivacyBlur(cachedBlur);
+    applyPrivacyBlurAttribute(cachedBlur);
+    if (readCachedLockEnabled()) {
+      setAppLocked(true);
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch("/api/settings/lock", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as PrivacyLockPublicState;
+        if (cancelled) return;
+        setLockState(data);
+        lockStateRef.current = data;
+        writeCachedLockEnabled(data.enabled);
+        setAppLocked(Boolean(data.enabled));
+        if (isMobileLocalRuntime()) {
+          void syncAndroidPrivacyScreen(data.privacyScreenEnabled);
+        }
+      } catch {
+        // Ignore transient fetch errors; keep anti-flash conservative
+      } finally {
+        if (!cancelled) {
+          setLockReady(true);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Global Alt + P shortcut to toggle privacy blur mode
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat || appLockedRef.current) return;
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.code === "KeyP" || e.key.toLowerCase() === "p")
+      ) {
+        e.preventDefault();
+        handleTogglePrivacyBlur();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleTogglePrivacyBlur]);
+
+  // Auto-lock on visibilitychange and Android appLifecycle events
+  useEffect(() => {
+    const markBackground = () => {
+      if (isSystemPickerGraceActive()) return;
+      if (hiddenAtRef.current === null) {
+        hiddenAtRef.current = Date.now();
+      }
+    };
+
+    const markForeground = () => {
+      const hiddenAt = hiddenAtRef.current;
+      hiddenAtRef.current = null;
+      if (isSystemPickerGraceActive()) return;
+      const cfg = lockStateRef.current;
+      if (!cfg?.enabled || hiddenAt === null) return;
+      const threshold = autoLockPolicyToMs(cfg.autoLockPolicy);
+      if (threshold === null) return;
+      if (Date.now() - hiddenAt >= threshold) {
+        setAppLocked(true);
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        markBackground();
+      } else {
+        markForeground();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+
+    let disposed = false;
+    let unlistenAndroid: (() => void) | null = null;
+    if (isMobileLocalRuntime()) {
+      void import("@tauri-apps/api/core")
+        .then(({ addPluginListener }) =>
+          addPluginListener<{ state?: string }>(
+            "social-collector",
+            "appLifecycle",
+            (ev) => {
+              if (ev?.state === "background") {
+                markBackground();
+              } else if (ev?.state === "foreground") {
+                markForeground();
+              }
+            }
+          )
+        )
+        .then((handle) => {
+          if (disposed) {
+            void handle.unregister().catch(() => {});
+            return;
+          }
+          unlistenAndroid = () => {
+            void handle.unregister().catch(() => {});
+          };
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      unlistenAndroid?.();
+    };
+  }, []);
+
   const handleBackupChanged = useCallback(async () => {
     await refreshHealth();
     await fetchContacts();
@@ -734,6 +940,43 @@ export function AppShell() {
       await fetchBundle(selectedContactIdRef.current);
     }
   }, [refreshHealth, fetchContacts, fetchOverview, fetchBundle]);
+
+  const handleWorkspaceReset = useCallback(async () => {
+    setPrivacyBlur(false);
+    applyPrivacyBlurAttribute(false);
+    setLockState((prev) =>
+      prev
+        ? { ...prev, enabled: false, hasPin: false, failedAttempts: 0, lockoutUntil: 0 }
+        : prev
+    );
+    writeCachedLockEnabled(false);
+    setAppLocked(false);
+    setContacts([]);
+    setSelectedContactId(null);
+    setBundle(null);
+    setBundleError(null);
+    setMobileContactsListOpen(true);
+    settingsDirtyRef.current = false;
+    setActiveView("home");
+    await refreshHealth();
+    await fetchContacts();
+    await fetchOverview();
+    try {
+      const lockRes = await apiFetch("/api/settings/lock", { cache: "no-store" });
+      if (lockRes.ok) {
+        const nextLock = (await lockRes.json()) as PrivacyLockPublicState;
+        setLockState(nextLock);
+        lockStateRef.current = nextLock;
+        writeCachedLockEnabled(nextLock.enabled);
+        setAppLocked(Boolean(nextLock.enabled));
+        if (isMobileLocalRuntime()) {
+          void syncAndroidPrivacyScreen(nextLock.privacyScreenEnabled);
+        }
+      }
+    } catch {
+      // Ignore transient error; local lock state was already reset conservatively
+    }
+  }, [refreshHealth, fetchContacts, fetchOverview]);
 
   useEffect(() => {
     void refreshHealth();
@@ -764,7 +1007,9 @@ export function AppShell() {
       const section = custom.detail?.section ?? undefined;
       openSettingsView(section);
     };
-    const handleOpenQuickKey = () => {
+    const handleOpenQuickKey = (event: Event) => {
+      const custom = event as CustomEvent<OpenQuickKeyEventDetail | undefined>;
+      setQuickKeyReason(custom.detail?.reason);
       setQuickKeyOpen(true);
     };
     const handleAppSettings = () => {
@@ -797,6 +1042,14 @@ export function AppShell() {
   // Global Android hardware-back handler hook
   useEffect(() => {
     window.__newMeetHandleBack = () => {
+      if (appLockedRef.current) {
+        if (hasOpenOverlay()) {
+          document.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+          );
+        }
+        return true;
+      }
       if (hasOpenOverlay()) {
         document.dispatchEvent(
           new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
@@ -990,6 +1243,8 @@ export function AppShell() {
     selectedContactId,
     themeIcon,
     themeLabel,
+    privacyBlur,
+    onTogglePrivacyBlur: () => handleTogglePrivacyBlur(),
     onCycleTheme: handleCycleTheme,
     onNavigate: navigateTo,
     onOpenNewContact: () => setNewContactOpen(true),
@@ -1022,12 +1277,34 @@ export function AppShell() {
             "max-md:pb-safe"
         )}
       >
+        <ErrorBoundary
+          scope="view"
+          resetKey={`${activeView}:${selectedContactId ?? ""}`}
+          onGoHome={() => navigateTo({ view: "home" })}
+        >
+        {privacyBlur && !appLocked && (
+          <div className="flex shrink-0 items-center justify-between border-b border-line bg-surface/90 px-4 py-1.5 text-xs">
+            <span className="inline-flex items-center gap-1.5 text-fg-secondary">
+              <EyeOff className="size-3.5 shrink-0 text-fg-muted" strokeWidth={1.75} aria-hidden="true" />
+              <span>防窥模糊已开启</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => handleTogglePrivacyBlur(false)}
+              className="rounded px-2 py-0.5 text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+            >
+              关闭
+            </button>
+          </div>
+        )}
         {activeView === "home" && (
           <HomeOverviewView
             overview={overview}
             loading={overviewLoading}
             error={overviewError}
             onRefresh={() => void fetchOverview()}
+            privacyBlur={privacyBlur}
+            onTogglePrivacyBlur={() => handleTogglePrivacyBlur()}
             onOpenQuickKey={() => setQuickKeyOpen(true)}
             onCreateContact={() => setNewContactOpen(true)}
             onOpenContact={(contactId, tab, options) => {
@@ -1084,6 +1361,12 @@ export function AppShell() {
               lastBackupExportAt={lastBackupExportAt}
               onAppSettingsChanged={applyAppSettingsSnapshot}
               onBackupChanged={handleBackupChanged}
+              onWorkspaceReset={handleWorkspaceReset}
+              privacyBlur={privacyBlur}
+              onTogglePrivacyBlur={handleTogglePrivacyBlur}
+              lockState={lockState}
+              onLockStateChange={handleLockStateChange}
+              onLockNow={handleLockNow}
               onOpenGuide={() => navigateTo({ view: "guide" })}
               onOpenAbout={() => navigateTo({ view: "about" })}
               onReplayTour={handleReplayTour}
@@ -1103,8 +1386,10 @@ export function AppShell() {
         >
           <SelfProfileView
             isVisible={activeView === "self"}
+            requestedTab={selfTabRequest}
             deepDivePolicy={deepDivePolicy}
             visionConfigured={visionConfigured}
+            deepseekConfigured={deepseekConfigured}
             debugMode={debugMode}
             runtimePlatform={runtimePlatform}
             onSelectContact={(id) =>
@@ -1131,15 +1416,25 @@ export function AppShell() {
                     {contacts.length}
                   </span>
                 </div>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon={Plus}
-                  data-tour="nav-new-contact"
-                  onClick={() => setNewContactOpen(true)}
-                >
-                  新建
-                </Button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <IconButton
+                    icon={privacyBlur ? EyeOff : Eye}
+                    label={privacyBlur ? "关闭防窥模糊" : "开启防窥模糊"}
+                    size="sm"
+                    active={privacyBlur}
+                    aria-pressed={privacyBlur}
+                    onClick={() => handleTogglePrivacyBlur()}
+                  />
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={Plus}
+                    data-tour="nav-new-contact"
+                    onClick={() => setNewContactOpen(true)}
+                  >
+                    新建
+                  </Button>
+                </div>
               </header>
 
               {contacts.length >= 4 && (
@@ -1185,7 +1480,7 @@ export function AppShell() {
                           className="flex h-14 w-full items-center justify-between gap-3 px-4 text-left transition-colors hover:bg-hover-subtle active:bg-hover"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-medium text-fg">
+                            <div className="nm-sensitive truncate text-sm font-medium text-fg">
                               {c.nickname}
                             </div>
                             <div className="truncate text-xs text-fg-subtle">
@@ -1294,7 +1589,7 @@ export function AppShell() {
                       className="-ml-1.5 md:hidden"
                       onClick={() => setMobileContactsListOpen(true)}
                     />
-                    <h1 className="truncate text-base font-medium text-fg">
+                    <h1 className="nm-sensitive truncate text-base font-medium text-fg">
                       {activeBundle.contact.nickname}
                     </h1>
                     <div className="relative inline-flex shrink-0 items-center">
@@ -1323,13 +1618,22 @@ export function AppShell() {
                       />
                     </div>
                     {activeBundle.contact.currentGoal && (
-                      <span className="hidden max-w-[200px] truncate text-xs text-fg-subtle xl:inline">
+                      <span className="nm-sensitive hidden max-w-[200px] truncate text-xs text-fg-subtle xl:inline">
                         · 目标：{activeBundle.contact.currentGoal}
                       </span>
                     )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-3">
+                  <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+                    <IconButton
+                      icon={privacyBlur ? EyeOff : Eye}
+                      label={privacyBlur ? "关闭防窥模糊" : "开启防窥模糊"}
+                      size="sm"
+                      active={privacyBlur}
+                      aria-pressed={privacyBlur}
+                      className="md:hidden"
+                      onClick={() => handleTogglePrivacyBlur()}
+                    />
                     <UnderlineTabs
                       ariaLabel="联系人工作区"
                       value={contactTab}
@@ -1397,6 +1701,10 @@ export function AppShell() {
                       deepseekConfigured={deepseekConfigured}
                       onRefresh={handleRefreshActive}
                       onNavigateTab={setContactTab}
+                      onOpenProposals={handleOpenProposals}
+                      onNavigateSelfAnti={() =>
+                        navigateTo({ view: "self", selfTab: "anti" })
+                      }
                     />
                   </div>
                   <div
@@ -1451,6 +1759,7 @@ export function AppShell() {
             ) : null}
           </div>
         </div>
+        </ErrorBoundary>
       </main>
 
       {/* Mobile Fixed 4-Item Bottom Navigation Bar */}
@@ -1578,7 +1887,11 @@ export function AppShell() {
       {/* Quick AI Key Modal */}
       <QuickKeyModal
         open={quickKeyOpen}
-        onClose={() => setQuickKeyOpen(false)}
+        reason={quickKeyReason}
+        onClose={() => {
+          setQuickKeyOpen(false);
+          setQuickKeyReason(undefined);
+        }}
         onConnected={async (msg) => {
           await refreshHealth();
           if (activeViewRef.current === "home") {
@@ -1625,6 +1938,22 @@ export function AppShell() {
       />
 
       <OnboardingTour open={tourOpen} onClose={() => setTourOpen(false)} />
+
+      {/* Anti-flash curtain on cold start while verifying lock config */}
+      {!lockReady && appLocked && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-[99] bg-canvas"
+        />
+      )}
+
+      {/* Full-screen PIN App Lock Overlay */}
+      <AppLockOverlay
+        open={lockReady && appLocked}
+        initialLockoutUntil={lockState?.lockoutUntil ?? 0}
+        onUnlocked={() => setAppLocked(false)}
+        onWorkspaceReset={() => void handleWorkspaceReset()}
+      />
     </div>
   );
 }

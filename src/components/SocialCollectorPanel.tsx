@@ -156,6 +156,7 @@ interface SocialCollectorPanelProps {
   busyOtherContact: SocialBusyJobSummary | null;
   deepDivePolicy?: SocialMediaAnalysisSettings | null;
   visionConfigured?: boolean;
+  deepseekConfigured?: boolean;
   debugMode?: boolean;
   runtimePlatform?: RuntimePlatform;
   onStatusSync: (payload: {
@@ -505,6 +506,7 @@ export function SocialCollectorPanel({
   busyOtherContact,
   deepDivePolicy = null,
   visionConfigured = false,
+  deepseekConfigured,
   debugMode = false,
   runtimePlatform: propRuntimePlatform,
   onStatusSync,
@@ -792,6 +794,14 @@ export function SocialCollectorPanel({
         replace: boolean;
       }
     ) => {
+      if (deepseekConfigured === false) {
+        openQuickKeyModal({
+          reason: isSelf
+            ? "填好 AI 钥匙后即可生成风格融合建议。"
+            : "填好 AI 钥匙后即可生成对方画像。",
+        });
+        return;
+      }
       buildAbortRef.current?.abort();
       const controller = new AbortController();
       buildAbortRef.current = controller;
@@ -917,7 +927,7 @@ export function SocialCollectorPanel({
         }
       }
     },
-    [ownerKey, ownerId, isSelf, onRefreshBundle, onBuildSuccess, onSelfFusionReady, onRebuildingChange]
+    [ownerKey, ownerId, isSelf, onRefreshBundle, onBuildSuccess, onSelfFusionReady, onRebuildingChange, deepseekConfigured]
   );
 
   // Restore job state on mount / owner switch

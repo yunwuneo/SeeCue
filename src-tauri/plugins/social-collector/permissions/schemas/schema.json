@@ -367,6 +367,18 @@
           "markdownDescription": "Denies the open_visible command without any pre-configured scope."
         },
         {
+          "description": "Enables the pick_backup_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pick-backup-file",
+          "markdownDescription": "Enables the pick_backup_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pick_backup_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pick-backup-file",
+          "markdownDescription": "Denies the pick_backup_file command without any pre-configured scope."
+        },
+        {
           "description": "Enables the resolve_url command without any pre-configured scope.",
           "type": "string",
           "const": "allow-resolve-url",
@@ -389,6 +401,30 @@
           "type": "string",
           "const": "deny-save-backup-file",
           "markdownDescription": "Denies the save_backup_file command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_backup_from_path command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-backup-from-path",
+          "markdownDescription": "Enables the save_backup_from_path command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_backup_from_path command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-backup-from-path",
+          "markdownDescription": "Denies the save_backup_from_path command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_privacy_screen command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-privacy-screen",
+          "markdownDescription": "Enables the set_privacy_screen command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_privacy_screen command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-privacy-screen",
+          "markdownDescription": "Denies the set_privacy_screen command without any pre-configured scope."
         },
         {
           "description": "Enables the start_session command without any pre-configured scope.",
@@ -427,10 +463,10 @@
           "markdownDescription": "Denies the trigger_capture command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the NewMeet social-collector plugin\n#### This default permission set includes:\n\n- `allow-resolve-url`\n- `allow-fetch-media-image`\n- `allow-get-status`\n- `allow-start-session`\n- `allow-open-visible`\n- `allow-hide-visible`\n- `allow-trigger-capture`\n- `allow-get-cookies`\n- `allow-stop-session`\n- `allow-clear-session`\n- `allow-save-backup-file`",
+          "description": "Default permissions for the NewMeet social-collector plugin\n#### This default permission set includes:\n\n- `allow-resolve-url`\n- `allow-fetch-media-image`\n- `allow-get-status`\n- `allow-start-session`\n- `allow-open-visible`\n- `allow-hide-visible`\n- `allow-trigger-capture`\n- `allow-get-cookies`\n- `allow-stop-session`\n- `allow-clear-session`\n- `allow-save-backup-file`\n- `allow-save-backup-from-path`\n- `allow-pick-backup-file`\n- `allow-set-privacy-screen`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the NewMeet social-collector plugin\n#### This default permission set includes:\n\n- `allow-resolve-url`\n- `allow-fetch-media-image`\n- `allow-get-status`\n- `allow-start-session`\n- `allow-open-visible`\n- `allow-hide-visible`\n- `allow-trigger-capture`\n- `allow-get-cookies`\n- `allow-stop-session`\n- `allow-clear-session`\n- `allow-save-backup-file`"
+          "markdownDescription": "Default permissions for the NewMeet social-collector plugin\n#### This default permission set includes:\n\n- `allow-resolve-url`\n- `allow-fetch-media-image`\n- `allow-get-status`\n- `allow-start-session`\n- `allow-open-visible`\n- `allow-hide-visible`\n- `allow-trigger-capture`\n- `allow-get-cookies`\n- `allow-stop-session`\n- `allow-clear-session`\n- `allow-save-backup-file`\n- `allow-save-backup-from-path`\n- `allow-pick-backup-file`\n- `allow-set-privacy-screen`"
         }
       ]
     }
