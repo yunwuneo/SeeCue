@@ -100,28 +100,7 @@ export function assertSettingsReadAllowed(request: Request): void {
   }
 }
 
-export function assertSettingsWriteAllowed(
-  request: Request,
-  options?: { checkEditable?: boolean }
-): void {
-  if (options?.checkEditable !== false && !isWebEnvEditEnabled()) {
-    throw new AppHttpError(
-      403,
-      "当前服务已通过 NEWMEET_WEB_ENV_EDIT=false 锁定 Web 端环境配置修改。",
-      "env_edit_disabled"
-    );
-  }
-
-  const contentTypeRaw = request.headers.get("content-type") || "";
-  const mediaType = contentTypeRaw.split(";")[0]?.trim().toLowerCase() || "";
-  if (mediaType !== "application/json") {
-    throw new AppHttpError(
-      415,
-      "仅接受 application/json 请求",
-      "unsupported_media_type"
-    );
-  }
-
+export function assertSameOriginWriteHeaders(request: Request): void {
   const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
   if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
     throw new AppHttpError(
@@ -144,4 +123,62 @@ export function assertSettingsWriteAllowed(
       "forbidden_origin"
     );
   }
+}
+
+export function assertSettingsWriteAllowed(
+  request: Request,
+  options?: { checkEditable?: boolean }
+): void {
+  if (options?.checkEditable !== false && !isWebEnvEditEnabled()) {
+    throw new AppHttpError(
+      403,
+      "当前服务已通过 NEWMEET_WEB_ENV_EDIT=false 锁定 Web 端环境配置修改。",
+      "env_edit_disabled"
+    );
+  }
+
+  const contentTypeRaw = request.headers.get("content-type") || "";
+  const mediaType = contentTypeRaw.split(";")[0]?.trim().toLowerCase() || "";
+  if (mediaType !== "application/json") {
+    throw new AppHttpError(
+      415,
+      "仅接受 application/json 请求",
+      "unsupported_media_type"
+    );
+  }
+
+  assertSameOriginWriteHeaders(request);
+}
+
+export function assertSettingsBinaryWriteAllowed(request: Request): void {
+  const contentTypeRaw = request.headers.get("content-type") || "";
+  const mediaType = contentTypeRaw.split(";")[0]?.trim().toLowerCase() || "";
+  if (
+    mediaType !== "multipart/form-data" &&
+    mediaType !== "application/octet-stream"
+  ) {
+    throw new AppHttpError(
+      415,
+      "仅接受 multipart/form-data 或 application/octet-stream 备份文件上传",
+      "unsupported_media_type"
+    );
+  }
+
+  assertSameOriginWriteHeaders(request);
+}
+
+export function assertSameOriginOptionalJsonWriteAllowed(request: Request): void {
+  const contentTypeRaw = request.headers.get("content-type")?.trim() || "";
+  if (contentTypeRaw) {
+    const mediaType = contentTypeRaw.split(";")[0]?.trim().toLowerCase() || "";
+    if (mediaType !== "application/json") {
+      throw new AppHttpError(
+        415,
+        "仅接受 application/json 请求",
+        "unsupported_media_type"
+      );
+    }
+  }
+
+  assertSameOriginWriteHeaders(request);
 }

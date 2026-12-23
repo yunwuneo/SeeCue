@@ -39,7 +39,7 @@ export async function POST(
     const { id } = await context.params;
     const body = await request.json();
     const parsed = CreateTraitSchema.parse(body);
-    const trait = createContactTrait({
+    const trait = await createContactTrait({
       contactId: id,
       ...parsed,
     });
@@ -53,7 +53,7 @@ export async function PATCH(request: Request) {
   try {
     const body = await request.json();
     const { traitId, ...patch } = PatchTraitSchema.parse(body);
-    const trait = updateContactTrait(traitId, patch);
+    const trait = await updateContactTrait(traitId, patch);
     if (!trait) {
       return NextResponse.json({ error: "画像条目不存在" }, { status: 404 });
     }
@@ -70,7 +70,7 @@ export async function DELETE(request: Request) {
     if (!traitId) {
       return NextResponse.json({ error: "缺少 traitId" }, { status: 400 });
     }
-    deleteContactTrait(traitId);
+    await deleteContactTrait(traitId);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);

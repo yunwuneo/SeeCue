@@ -1,17 +1,16 @@
 import { NextResponse } from "next/server";
+import { getRuntimePlatform } from "@/db";
 import {
   AppSettingsUpdateSchema,
-  DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS,
-  getSocialMediaAnalysisSettings,
+  getAppSettingsSnapshot,
   updateSocialMediaAnalysisSettings,
+  updateUiPreferences,
 } from "@/db/repositories";
-import { getAiStatus } from "@/lib/ai/client";
 import { AppHttpError, handleApiError } from "@/lib/http";
 import {
   assertSettingsReadAllowed,
   assertSettingsWriteAllowed,
 } from "@/lib/settings-guard";
-import type { AppSettingsSnapshot } from "@/types/domain";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,25 +19,13 @@ const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, max-age=0",
 };
 
-function buildSnapshotResponse(
-  socialMediaAnalysis: AppSettingsSnapshot["socialMediaAnalysis"],
-  updatedAt: number | null
-): AppSettingsSnapshot {
-  const aiStatus = getAiStatus();
-  return {
-    socialMediaAnalysis,
-    defaults: DEFAULT_SOCIAL_MEDIA_ANALYSIS_SETTINGS,
-    aiVisionAvailable: aiStatus.visionConfigured,
-    visionModel: aiStatus.visionModel,
-    updatedAt,
-  };
-}
-
 export async function GET(request: Request) {
   try {
     assertSettingsReadAllowed(request);
-    const { settings, updatedAt } = getSocialMediaAnalysisSettings();
-    return NextResponse.json(buildSnapshotResponse(settings, updatedAt), {
+    const snapshot = await getAppSettingsSnapshot({
+      platform: getRuntimePlatform(),
+    });
+    return NextResponse.json(snapshot, {
       headers: NO_STORE_HEADERS,
     });
   } catch (err) {
@@ -60,10 +47,16 @@ export async function PUT(request: Request) {
     }
 
     const parsed = AppSettingsUpdateSchema.parse(body);
-    const { settings, updatedAt } = updateSocialMediaAnalysisSettings(
-      parsed.socialMediaAnalysis
-    );
-    return NextResponse.json(buildSnapshotResponse(settings, updatedAt), {
+    if (parsed.socialMediaAnalysis !== undefined) {
+      await updateSocialMediaAnalysisSettings(parsed.socialMediaAnalysis);
+    }
+    if (parsed.debugMode !== undefined) {
+      await updateUiPreferences({ debugMode: parsed.debugMode });
+    }
+    const snapshot = await getAppSettingsSnapshot({
+      platform: getRuntimePlatform(),
+    });
+    return NextResponse.json(snapshot, {
       headers: NO_STORE_HEADERS,
     });
   } catch (err) {

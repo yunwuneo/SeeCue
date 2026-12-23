@@ -28,21 +28,25 @@ interface SecretFieldProps {
   helperText?: string;
   placeholder?: string;
   originChangedWarning?: boolean;
+  plainCopy?: boolean;
 }
 
 const PROCESS_TITLE =
-  "当前由终端环境变量注入，写入 .env.local 会立即生效，但重启时若终端仍导出该变量将再次覆盖";
+  "当前由外部启动参数提供，保存后会立即生效，但重新打开时若外部仍传入该值将再次覆盖";
 
-function getSourceBadgeText(source: EnvValueSource): string {
+function getSourceBadgeText(source: EnvValueSource, plainCopy = false): string {
+  if (plainCopy) {
+    return "已保存";
+  }
   switch (source) {
     case "env.local":
-      return "已配置 · .env.local";
+      return "已保存";
     case "env":
-      return "已配置 · .env";
+      return "已保存";
     case "process":
-      return "终端环境变量";
+      return "外部配置";
     default:
-      return "已配置";
+      return "已保存";
   }
 }
 
@@ -57,8 +61,9 @@ export function SecretField({
   resetNonce = 0,
   focusNonce = 0,
   helperText,
-  placeholder = "输入 API Key",
+  placeholder = "输入 AI 钥匙",
   originChangedWarning = false,
+  plainCopy = false,
 }: SecretFieldProps) {
   const [editing, setEditing] = useState(false);
   const [revealed, setRevealed] = useState(false);
@@ -168,9 +173,11 @@ export function SecretField({
             />
           )}
           <span>{label}</span>
-          <code className="rounded bg-hover-subtle px-1.5 py-0.5 font-mono text-[10px] font-normal text-fg-subtle">
-            {envKey}
-          </code>
+          {!plainCopy && (
+            <code className="rounded bg-hover-subtle px-1.5 py-0.5 font-mono text-[10px] font-normal text-fg-subtle">
+              {envKey}
+            </code>
+          )}
         </label>
 
         {!state.configured && (
@@ -196,7 +203,7 @@ export function SecretField({
             autoComplete="off"
             spellCheck={false}
             placeholder={placeholder}
-            className="w-full rounded-md border border-line bg-surface-2 px-3 py-2 pr-9 font-mono text-sm text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
+            className="w-full rounded-md border border-line bg-surface-2 px-3 py-2 pr-9 font-mono text-sm max-md:text-base text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
           />
           <button
             type="button"
@@ -224,7 +231,7 @@ export function SecretField({
               }`}
               title={state.source === "process" ? PROCESS_TITLE : undefined}
             >
-              {getSourceBadgeText(state.source)}
+              {getSourceBadgeText(state.source, plainCopy)}
             </span>
           </div>
 
@@ -271,8 +278,8 @@ export function SecretField({
                 disabled={disabled}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="输入新 Key，留空则保留原值"
-                className="w-full rounded-md border border-accent/50 bg-surface-2 px-3 py-2 pr-9 font-mono text-sm text-fg placeholder:text-fg-subtle transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
+                placeholder={plainCopy ? "输入新钥匙，留空保留原值" : "输入新 Key，留空则保留原值"}
+                className="w-full rounded-md border border-accent/50 bg-surface-2 px-3 py-2 pr-9 font-mono text-sm max-md:text-base text-fg placeholder:text-fg-subtle transition-colors focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
               />
               <button
                 type="button"
@@ -324,7 +331,7 @@ export function SecretField({
       {isPlaceholderInput && (
         <div className="flex items-center gap-1.5 text-[11px] text-warning-fg">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} />
-          <span>这是示例占位值，请填入真实 Key</span>
+          <span>{plainCopy ? "这是示例占位值，请填入真实钥匙" : "这是示例占位值，请填入真实 Key"}</span>
         </div>
       )}
 
@@ -334,8 +341,12 @@ export function SecretField({
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} />
           <span className="break-words [overflow-wrap:anywhere]">
             {isStateC
-              ? "已修改 Base URL，请在此输入新 API Key，或点击取消后选择清除。"
-              : "检测到对应 Base URL 的域名或端口已变更。为防止密钥泄露到其他服务器，请点击「修改」重新输入或「清除」该 Key 后再保存。"}
+              ? plainCopy
+                ? "已修改服务地址，请重新填写 AI 钥匙，或点击取消后清除。"
+                : "已修改 Base URL，请在此输入新 API Key，或点击取消后选择清除。"
+              : plainCopy
+                ? "服务地址已变更。为保护你的钥匙安全，请点「修改」重新填写或点「清除」后再保存。"
+                : "检测到对应 Base URL 的域名或端口已变更。为防止密钥泄露到其他服务器，请点击「修改」重新输入或「清除」该 Key 后再保存。"}
           </span>
         </div>
       )}

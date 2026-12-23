@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Plus, Trash2, Undo2, X } from "lucide-react";
+import { apiFetch, resolveMediaAssetUrl } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
 import { OPEN_SETTINGS_EVENT } from "@/lib/settings-nav";
@@ -32,6 +33,7 @@ import {
   type ContactRecord,
   type ContactTraitRecord,
   type ProfileChangeProposalRecord,
+  type RuntimePlatform,
   type SocialBrowserRuntimeStatus,
   type SocialBusyJobSummary,
   type SocialCollectJobState,
@@ -136,6 +138,8 @@ interface ContactProfileViewProps {
   deepDivePolicy?: SocialMediaAnalysisSettings | null;
   visionConfigured: boolean;
   deepseekConfigured?: boolean;
+  debugMode?: boolean;
+  runtimePlatform?: RuntimePlatform;
   isVisible?: boolean;
   onRefresh: () => Promise<void>;
   onSelectContact?: (contactId: string) => void;
@@ -151,6 +155,8 @@ export function ContactProfileView({
   deepDivePolicy = null,
   visionConfigured,
   deepseekConfigured,
+  debugMode = false,
+  runtimePlatform,
   isVisible = true,
   onRefresh,
   onSelectContact,
@@ -376,7 +382,7 @@ export function ContactProfileView({
       }
       setNicknameToast(null);
       try {
-        const res = await fetch(`/api/contacts/${toast.contactId}`, {
+        const res = await apiFetch(`/api/contacts/${toast.contactId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ nickname: toast.previousNickname }),
@@ -432,7 +438,7 @@ export function ContactProfileView({
     setBrowserChecking(true);
     setBrowserStatusError(null);
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/social-collect/status?contactId=${encodeURIComponent(contact.id)}`
       );
       if (!res.ok) {
@@ -464,7 +470,7 @@ export function ContactProfileView({
   }> => {
     setClosingBrowser(true);
     try {
-      const res = await fetch("/api/social-collect/browser/close", {
+      const res = await apiFetch("/api/social-collect/browser/close", {
         method: "POST",
       });
       const data = await res.json().catch(() => ({}));
@@ -576,13 +582,16 @@ export function ContactProfileView({
     (activeGlobalJob && RUNNING_JOB_STATUSES.has(activeGlobalJob.status)) ||
       (busyOtherContact && RUNNING_JOB_STATUSES.has(busyOtherContact.status))
   );
+  const showBrowserPill =
+    runtimePlatform !== "android" &&
+    (debugMode || Boolean(browser && !browser.available) || Boolean(busyOtherContact));
 
   const handleColdStart = async () => {
     if (!coldText.trim() && coldImages.length === 0) return;
     setColdRunning(true);
     setError("");
     try {
-      const res = await fetch(`/api/contacts/${contact.id}/cold-start`, {
+      const res = await apiFetch(`/api/contacts/${contact.id}/cold-start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -620,7 +629,7 @@ export function ContactProfileView({
     decision: "accepted" | "rejected"
   ) => {
     try {
-      await fetch(`/api/contacts/${contact.id}/proposals`, {
+      await apiFetch(`/api/contacts/${contact.id}/proposals`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ proposalId, decision }),
@@ -637,7 +646,7 @@ export function ContactProfileView({
     confidence: "medium" | "high" = "medium"
   ) => {
     try {
-      const res = await fetch(`/api/contacts/${contact.id}/traits`, {
+      const res = await apiFetch(`/api/contacts/${contact.id}/traits`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ traitId, status, confidence }),
@@ -651,7 +660,7 @@ export function ContactProfileView({
 
   const handleDeleteTrait = async (traitId: string) => {
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/contacts/${contact.id}/traits?traitId=${encodeURIComponent(traitId)}`,
         {
           method: "DELETE",
@@ -671,7 +680,7 @@ export function ContactProfileView({
     if (!manualTrait.traitKey.trim() || !manualTrait.traitValue.trim()) return;
     setAddingTrait(true);
     try {
-      const res = await fetch(`/api/contacts/${contact.id}/traits`, {
+      const res = await apiFetch(`/api/contacts/${contact.id}/traits`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -737,7 +746,7 @@ export function ContactProfileView({
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
       {/* Top Toolbar */}
       <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-1.5 md:px-5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 overflow-x-auto">
           <SegmentedControl<ProfileStatusTab>
             value={activeStatus}
             onChange={setActiveStatus}
@@ -800,7 +809,7 @@ export function ContactProfileView({
             添加印象
           </Button>
           <Button
-            variant="primary"
+            variant={collectorJobStatus === "waiting_for_user" ? "ghost" : "primary"}
             onClick={() => setIntakeDrawerOpen(true)}
           >
             <span>补充资料</span>
@@ -814,12 +823,12 @@ export function ContactProfileView({
                 }
               >
                 {collectorJobStatus === "waiting_for_user" && (
-                  <span className="absolute inline-flex h-full w-full rounded-full bg-[#fde68a] opacity-80 motion-safe:animate-ping dark:bg-[#78350f]" />
+                  <span className="absolute inline-flex h-full w-full rounded-full bg-warning-fg opacity-75 motion-safe:animate-ping" />
                 )}
                 <span
                   className={`relative inline-flex size-1.5 rounded-full ${
                     collectorJobStatus === "waiting_for_user"
-                      ? "bg-[#fde68a] ring-1 ring-on-accent/70 dark:bg-[#78350f]"
+                      ? "bg-warning-fg"
                       : "bg-on-accent/80"
                   }`}
                 />
@@ -846,7 +855,7 @@ export function ContactProfileView({
       )}
 
       {/* Main Scrollable Trait List */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto max-md:pb-safe">
         {displayedTraits.length === 0 ? (
           <div className="px-5 py-14 text-center text-xs text-fg-subtle">
             {activeStatus === "verified"
@@ -888,7 +897,7 @@ export function ContactProfileView({
                     <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-[11px] text-fg-muted">
                       {categoryLabel}
                     </span>
-                    <span className="shrink-0 text-[13px] font-medium text-fg">
+                    <span className="max-w-[45%] shrink-0 truncate text-[13px] font-medium text-fg">
                       {t.traitKey}
                     </span>
                     <span
@@ -1001,6 +1010,7 @@ export function ContactProfileView({
         open={Boolean(selectedTrait)}
         onClose={() => setSelectedTraitId(null)}
         width="md"
+        mobile="sheet"
         title={selectedTrait?.traitKey || "印象详情"}
         footer={
           selectedTrait && (
@@ -1158,7 +1168,7 @@ export function ContactProfileView({
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
-                            src={`/api/media-assets/${encodeURIComponent(assetId)}`}
+                            src={resolveMediaAssetUrl(assetId)}
                             alt="关联证据"
                             className="h-full w-full object-cover"
                           />
@@ -1181,21 +1191,24 @@ export function ContactProfileView({
         open={intakeDrawerOpen}
         onClose={() => setIntakeDrawerOpen(false)}
         width="xl"
+        mobile="fullscreen"
         keepMounted
         title="补充对方资料"
         headerActions={
-          <BrowserStatusPill
-            browser={browser}
-            checking={browserChecking}
-            statusError={browserStatusError}
-            busyOtherJob={busyOtherContact}
-            hasActiveJob={hasAnyActiveJob}
-            closingBrowser={closingBrowser}
-            onRefreshBrowser={handleRefreshBrowser}
-            onCloseBrowser={handleCloseBrowser}
-            onSelectContact={onSelectContact ? handleNavigateContact : undefined}
-            onSelectSelf={onSelectSelf ? handleNavigateSelf : undefined}
-          />
+          showBrowserPill ? (
+            <BrowserStatusPill
+              browser={browser}
+              checking={browserChecking}
+              statusError={browserStatusError}
+              busyOtherJob={busyOtherContact}
+              hasActiveJob={hasAnyActiveJob}
+              closingBrowser={closingBrowser}
+              onRefreshBrowser={handleRefreshBrowser}
+              onCloseBrowser={handleCloseBrowser}
+              onSelectContact={onSelectContact ? handleNavigateContact : undefined}
+              onSelectSelf={onSelectSelf ? handleNavigateSelf : undefined}
+            />
+          ) : undefined
         }
         footer={
           coldStartMode === "manual" ? (
@@ -1248,6 +1261,8 @@ export function ContactProfileView({
               busyOtherContact={busyOtherContact}
               deepDivePolicy={deepDivePolicy}
               visionConfigured={visionConfigured}
+              debugMode={debugMode}
+              runtimePlatform={runtimePlatform}
               onStatusSync={handleStatusSync}
               onRefreshBrowser={handleRefreshBrowser}
               onCloseBrowser={handleCloseBrowser}
@@ -1305,7 +1320,7 @@ export function ContactProfileView({
                   }
                 }}
                 placeholder="粘贴朋友圈文案、主页简介，或直接 Ctrl/⌘ + V 贴截图"
-                className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+                className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
 
               <ImageDropStrip
@@ -1346,6 +1361,7 @@ export function ContactProfileView({
         open={proposalsDrawerOpen}
         onClose={() => setProposalsDrawerOpen(false)}
         width="md"
+        mobile="sheet"
         title="待确认的变化"
       >
         {proposals.length === 0 ? (
@@ -1446,7 +1462,7 @@ export function ContactProfileView({
                   category: e.target.value as TraitCategory,
                 })
               }
-              className="h-8 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] text-fg focus:border-accent/60 focus:outline-none"
+              className="h-8 max-md:h-10 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] max-md:text-base text-fg focus:border-accent/60 focus:outline-none"
             >
               {TRAIT_CATEGORIES.map((c) => (
                 <option key={c.value} value={c.value}>
@@ -1470,7 +1486,7 @@ export function ContactProfileView({
                 setManualTrait({ ...manualTrait, traitKey: e.target.value })
               }
               placeholder="例如：作息节奏、饮食偏好"
-              className="h-8 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+              className="h-8 max-md:h-10 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
 
@@ -1489,7 +1505,7 @@ export function ContactProfileView({
                 setManualTrait({ ...manualTrait, traitValue: e.target.value })
               }
               placeholder="写下你确认过的具体特征"
-              className="w-full rounded-md border border-line bg-canvas px-2.5 py-2 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-canvas px-2.5 py-2 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
         </div>
@@ -1499,7 +1515,7 @@ export function ContactProfileView({
       {nicknameToast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-[60] flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-md border border-line-strong bg-surface px-3.5 py-2.5 text-xs text-fg motion-safe:animate-fade-up"
+          className="fixed bottom-[calc(env(safe-area-inset-bottom)+1rem)] right-4 z-[60] flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-md border border-line-strong bg-surface px-3.5 py-2.5 text-xs text-fg motion-safe:animate-fade-up md:bottom-5 md:right-5"
         >
           <span className="min-w-0 break-words">{nicknameToast.message}</span>
           {nicknameToast.previousNickname && (

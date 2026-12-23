@@ -13,6 +13,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { apiFetch } from "@/lib/api-client";
 import { APP_SETTINGS_UPDATED_EVENT } from "@/lib/settings-nav";
 import type {
   AppSettingsSnapshot,
@@ -66,13 +67,13 @@ function areSettingsEqual(
 }
 
 function formatSummarySubtitle(s: SocialMediaAnalysisSettings): string {
-  if (!s.enabled) return "已关闭作品视觉深挖（仅采集文本与主页资料）";
-  if (s.maxItemsPerSnapshot <= 0) return "上限为 0 · 等效关闭视觉深挖";
+  if (!s.enabled) return "已关闭作品画面深挖（仅整理文字与主页资料）";
+  if (s.maxItemsPerSnapshot <= 0) return "上限为 0 · 等效关闭画面深挖";
   const videoPart = s.enableVideoFrameCapture
     ? `视频最多 ${s.maxFramesPerVideo} 帧`
     : "视频仅抓封面";
   return `最多 ${s.maxItemsPerSnapshot} 条作品 · 图文最多 ${s.maxImagesPerItem} 张 · ${videoPart}${
-    s.useAiSelection ? " · AI 智能复排" : " · 规则排序"
+    s.useAiSelection ? " · 智能挑选" : " · 按热度顺序"
   }`;
 }
 
@@ -135,7 +136,7 @@ export function SocialDeepDiveSection({
       const pending = pendingDebounceRef.current;
       if (pending) {
         pendingDebounceRef.current = null;
-        void fetch("/api/settings/app", {
+        void apiFetch("/api/settings/app", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ socialMediaAnalysis: pending.next }),
@@ -168,7 +169,7 @@ export function SocialDeepDiveSection({
         setLoadError(null);
       }
       try {
-        const res = await fetch("/api/settings/app", {
+        const res = await apiFetch("/api/settings/app", {
           cache: "no-store",
           signal,
         });
@@ -243,7 +244,7 @@ export function SocialDeepDiveSection({
         })
         .then(async (): Promise<boolean> => {
           try {
-            const res = await fetch("/api/settings/app", {
+            const res = await apiFetch("/api/settings/app", {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ socialMediaAnalysis: next }),
@@ -336,7 +337,6 @@ export function SocialDeepDiveSection({
 
   const defaults = snapshot?.defaults ?? FALLBACK_DEFAULTS;
   const aiVisionAvailable = Boolean(snapshot?.aiVisionAvailable);
-  const visionModel = snapshot?.visionModel || "未配置";
 
   const canResetSection = useMemo(
     () => Boolean(snapshot && !areSettingsEqual(settings, defaults)),
@@ -417,7 +417,7 @@ export function SocialDeepDiveSection({
       </span>
       {snapshot && !aiVisionAvailable && (
         <span className="rounded-md border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg">
-          视觉模型未就绪
+          看图功能未就绪
         </span>
       )}
     </>
@@ -426,14 +426,14 @@ export function SocialDeepDiveSection({
   return (
     <>
       <SettingsSection
-        id="social"
+        id="collector"
         variant={variant}
         sectionRef={sectionRef}
         icon={<ScanEye className="h-4 w-4 text-accent-fg" strokeWidth={1.75} />}
-        title="社媒采集与多模态深挖"
+        title="主页内容深挖"
         subtitle={
           loading && !snapshot
-            ? "读取本地偏好配置…"
+            ? "读取本地偏好…"
             : formatSummarySubtitle(settings)
         }
         badge={badges}
@@ -464,16 +464,12 @@ export function SocialDeepDiveSection({
             </button>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="divide-y divide-line border-b border-line">
             {/* Storage note bar + live save status */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface-2/60 px-3.5 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 text-[11px]">
               <div className="flex min-w-0 items-center gap-2 text-fg-muted">
-                <Database className="h-3.5 w-3.5 shrink-0 text-accent-fg" strokeWidth={1.75} />
-                <span>
-                  应用偏好 · 保存在本地数据库（不写入{" "}
-                  <code className="font-mono text-fg-secondary">.env.local</code>
-                  ）· 修改即时生效，无需重启
-                </span>
+                <Database className="h-3.5 w-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} />
+                <span>保存在本机，修改后立即生效</span>
               </div>
               <div className="shrink-0">
                 {saveState === "saving" ? (
@@ -509,28 +505,28 @@ export function SocialDeepDiveSection({
             {saveState === "error" && saveError && (
               <div
                 role="alert"
-                className="rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-[11px] text-danger-fg"
+                className="py-2.5 text-[11px] text-danger-fg"
               >
-                {saveError}（已回滚至上次保存的值）
+                {saveError}（已恢复上次保存的值）
               </div>
             )}
 
             {/* 1. Master switch */}
-            <div className="rounded-md border border-line bg-surface-2/40 p-3.5">
+            <div className="py-4">
               <Switch
                 id="social-deepdive-enabled"
                 checked={settings.enabled}
                 onChange={(next) =>
                   commitImmediate((prev) => ({ ...prev, enabled: next }))
                 }
-                label="启用作品选择性视觉深挖"
-                description="采集主页后自动挑选少量最具画像价值或低文案的作品，抓取高清配图/关键帧供视觉模型解读。"
+                label="开启作品画面深挖"
+                description="读取主页后自动挑少量有代表性的作品，保存配图和视频画面供看图分析。"
               />
             </div>
 
-            {/* 2. maxItemsPerSnapshot (only disabled by master switch, never locked when value is 0) */}
+            {/* 2. maxItemsPerSnapshot */}
             <div
-              className={`space-y-2.5 rounded-md border border-line bg-surface-2/40 p-3.5 transition-opacity ${
+              className={`space-y-2.5 py-4 transition-opacity ${
                 !settings.enabled ? "opacity-45" : ""
               }`}
             >
@@ -543,7 +539,7 @@ export function SocialDeepDiveSection({
                     单次深挖作品上限
                   </label>
                   <div className="mt-0.5 text-[11px] text-fg-muted">
-                    每次社媒采集最多挑选多少条作品进行画面抓取与视觉解读（0–10）
+                    每次最多挑多少条作品抓取画面（0–10）
                   </div>
                 </div>
                 <NumberStepper
@@ -615,30 +611,29 @@ export function SocialDeepDiveSection({
               {settings.enabled && settings.maxItemsPerSnapshot >= 8 && (
                 <p className="flex items-center gap-1.5 text-[11px] text-warning-fg/90">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                  深度档位会明显增加采集耗时与视觉模型调用
+                  深度档位会明显增加耗时和看图次数
                 </p>
               )}
             </div>
 
-            {/* 3-5. Linked sub-settings (disabled when master switch off OR maxItems === 0) */}
+            {/* 3-5. Linked sub-settings */}
             <fieldset
               disabled={subFieldsDisabled}
-              className="space-y-3 transition-opacity disabled:opacity-45"
+              className="divide-y divide-line transition-opacity disabled:opacity-45"
             >
-
               {/* 3. maxImagesPerItem */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2/40 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 py-4">
                 <div>
                   <div className="text-xs font-medium text-fg">
-                    单条图文最大分析图数
+                    单条图文最多看几张
                   </div>
                   <div className="mt-0.5 text-[11px] text-fg-muted">
-                    多图笔记/图集每条最多截取前 N 张图片进行分析
+                    多图内容每条最多保存前几张图片
                   </div>
                 </div>
                 <div
                   role="group"
-                  aria-label="单条图文最大分析图数"
+                  aria-label="单条图文最多看几张"
                   className="inline-flex overflow-hidden rounded-md border border-line-strong bg-surface-2"
                 >
                   {[1, 2, 3, 4].map((num) => {
@@ -668,7 +663,7 @@ export function SocialDeepDiveSection({
               </div>
 
               {/* 4. Video frame capture */}
-              <div className="space-y-3 rounded-md border border-line bg-surface-2/40 p-3.5">
+              <div className="space-y-3 py-4">
                 <Switch
                   id="social-deepdive-video"
                   checked={settings.enableVideoFrameCapture}
@@ -679,17 +674,17 @@ export function SocialDeepDiveSection({
                       enableVideoFrameCapture: next,
                     }))
                   }
-                  label="视频作品关键帧截取"
-                  description="开启后在视频播放时抽取多帧画面，避免仅凭封面漏掉穿搭、场景与氛围线索。"
+                  label="视频作品截取画面"
+                  description="开启后抽取多张视频画面，避免只看封面漏掉穿搭与场景线索。"
                 />
                 {settings.enableVideoFrameCapture && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <span className="text-[11px] text-fg-muted">
-                      单条视频最大抽帧数
+                      每条视频最多截几张
                     </span>
                     <div
                       role="group"
-                      aria-label="单条视频最大抽帧数"
+                      aria-label="每条视频最多截几张"
                       className="inline-flex overflow-hidden rounded-md border border-line-strong bg-surface-2"
                     >
                       {[1, 2, 3, 4].map((num) => {
@@ -721,7 +716,7 @@ export function SocialDeepDiveSection({
               </div>
 
               {/* 5. AI rerank */}
-              <div className="rounded-md border border-line bg-surface-2/40 p-3.5">
+              <div className="py-4">
                 <Switch
                   id="social-deepdive-ai-select"
                   checked={settings.useAiSelection}
@@ -732,26 +727,26 @@ export function SocialDeepDiveSection({
                       useAiSelection: next,
                     }))
                   }
-                  label="启用 AI 智能复排精选"
-                  description="开启时由轻量文本模型在候选作品中挑选「高画像价值 / 低文案缺信息」作品；关闭则按置顶、图文/视频类型与热度规则排序。"
+                  label="智能挑选更值得看的作品"
+                  description="开启后会自动挑信息量高、文案较短的作品；关闭则按置顶与热度顺序挑选。"
                 />
               </div>
             </fieldset>
 
-            {/* Bottom estimation bar */}
-            <div className="space-y-2.5 rounded-md border border-accent/25 bg-accent/[0.05] p-3.5 text-xs">
+            {/* Bottom estimation summary */}
+            <div className="space-y-2.5 py-4 text-xs">
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
                   <div className="text-[10px] text-fg-muted">单次画面总数上限</div>
                   <div className="mt-0.5 text-sm font-semibold tabular-nums text-fg">
                     {estimate.maxAssets} 张
                     <span className="ml-1 text-[10px] font-normal text-fg-subtle">
-                      （封顶 24）
+                      （最多 24）
                     </span>
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-fg-muted">视觉模型调用上限</div>
+                  <div className="text-[10px] text-fg-muted">看图调用上限</div>
                   <div className="mt-0.5 text-sm font-semibold tabular-nums text-fg">
                     ≤ {estimate.maxVisionCalls} 次
                   </div>
@@ -762,32 +757,29 @@ export function SocialDeepDiveSection({
                     {estimate.timeRange}
                   </div>
                   <div className="mt-0.5 text-[10px] text-fg-subtle">
-                    采集阶段，视觉解读在建档时另计
+                    采集阶段耗时，整理印象时另算
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 text-[11px]">
                 {aiVisionAvailable ? (
                   <span className="inline-flex items-center gap-1.5 text-success-fg">
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                    当前视觉模型就绪：
-                    <code className="font-mono text-success-fg">
-                      {visionModel}
-                    </code>
+                    看图功能已就绪
                   </span>
                 ) : (
                   <>
                     <span className="inline-flex items-center gap-1.5 text-warning-fg">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} />
-                      视觉模型未就绪：采集时仍会抓取画面留档，但建档阶段将自动退回纯文本分析。
+                      看图功能未就绪：仍会保存画面，整理印象时先按文字分析。
                     </span>
                     <button
                       type="button"
                       onClick={onJumpToVision}
                       className="inline-flex shrink-0 items-center gap-1 rounded-md border border-warning-border bg-warning-bg px-2.5 py-1 font-medium text-warning-fg transition-opacity hover:opacity-85"
                     >
-                      去配置视觉接口
+                      去检查 AI 设置
                       <ArrowUp className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   </>

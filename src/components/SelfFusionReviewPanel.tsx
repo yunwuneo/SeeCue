@@ -642,7 +642,7 @@ export function SelfFusionReviewPanel({
                                       checked: nextVal.trim() !== "",
                                     });
                                   }}
-                                  className="w-full rounded-md border border-accent/50 bg-surface-2 px-2.5 py-1.5 text-xs text-fg focus:outline-none"
+                                  className="w-full rounded-md border border-accent/50 bg-surface-2 px-2.5 py-1.5 text-xs max-md:text-base text-fg focus:outline-none"
                                 />
                               ) : (
                                 <div className="text-xs leading-relaxed text-fg">
@@ -702,7 +702,7 @@ export function SelfFusionReviewPanel({
       </div>
 
       {/* Sticky Bottom Action Bar */}
-      <div className="sticky -bottom-4 -mx-4 mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-4 py-3">
+      <div className="sticky -bottom-4 -mx-4 mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-4 py-3 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <span className="text-xs text-fg-muted">
           已选{" "}
           <span className="font-medium tabular-nums text-fg">

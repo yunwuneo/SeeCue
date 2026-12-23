@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { apiFetch } from "@/lib/api-client";
 import { RELATIONSHIP_STAGES, type ContactRecord, type RelationshipStage } from "@/types/domain";
 import { Button, Modal } from "./ui";
 
@@ -38,7 +39,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
     setSubmitting(true);
     setError("");
     try {
-      const res = await fetch("/api/contacts", {
+      const res = await apiFetch("/api/contacts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -99,7 +100,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
               if (error) setError("");
             }}
             placeholder="例如：林夕"
-            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-fg placeholder:text-fg-subtle focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+            className="h-9 max-md:h-11 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
           />
         </div>
 
@@ -111,7 +112,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
             id="new-contact-stage"
             value={stage}
             onChange={(e) => setStage(e.target.value as RelationshipStage)}
-            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-fg focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+            className="h-9 max-md:h-11 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] max-md:text-base text-fg focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
           >
             {RELATIONSHIP_STAGES.map((s) => (
               <option key={s.value} value={s.value} className="bg-surface text-fg">
@@ -130,7 +131,7 @@ export function NewContactModal({ open, onClose, onCreated }: NewContactModalPro
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
             placeholder="例如：自然破冰、约周末喝咖啡"
-            className="h-9 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] text-fg placeholder:text-fg-subtle focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+            className="h-9 max-md:h-11 w-full rounded-md border border-line bg-surface-2 px-3 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
           />
         </div>
 

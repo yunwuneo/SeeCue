@@ -27,7 +27,7 @@ export async function PATCH(
     const body = await request.json();
     const parsed = PatchSelfSocialSnapshotSchema.parse(body);
 
-    const snapshot = getSelfSocialSnapshotById(snapshotId, "default");
+    const snapshot = await getSelfSocialSnapshotById(snapshotId, "default");
     if (!snapshot || !snapshot.summary?.selfFusion) {
       throw new AppHttpError(
         404,
@@ -54,7 +54,7 @@ export async function PATCH(
       selfFusion: nextFusion,
     };
 
-    const updatedSnapshot = updateSelfSocialSnapshotSummary(
+    const updatedSnapshot = await updateSelfSocialSnapshotSummary(
       snapshot.id,
       nextSummary
     );

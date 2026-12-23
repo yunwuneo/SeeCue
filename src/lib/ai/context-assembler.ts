@@ -41,19 +41,19 @@ export interface AssembledContext {
   };
 }
 
-export function assembleContext(params: {
+export async function assembleContext(params: {
   contactId: string;
   queryText: string;
   stageOverride?: RelationshipStage;
   userGoal?: string;
-}): AssembledContext {
-  const contact = getContactById(params.contactId);
+}): Promise<AssembledContext> {
+  const contact = await getContactById(params.contactId);
   if (!contact) {
     throw new Error(`找不到联系人: ${params.contactId}`);
   }
 
-  const selfProfile = getSelfProfile("default");
-  const allSamples = listStyleSamples(selfProfile.id);
+  const selfProfile = await getSelfProfile("default");
+  const allSamples = await listStyleSamples(selfProfile.id);
 
   // Pick up to 5 samples, prioritizing scenario match against goal/query
   const searchSpace = `${params.userGoal || ""} ${params.queryText}`.toLowerCase();
@@ -66,23 +66,20 @@ export function assembleContext(params: {
   scoredSamples.sort((a, b) => b.score - a.score);
   const styleSamples = scoredSamples.slice(0, 5).map((x) => x.s);
 
-  const allTraits = listContactTraits(contact.id);
+  const allTraits = await listContactTraits(contact.id);
   const verifiedTraits = allTraits.filter((t) => t.status === "verified");
   const hypothesisTraits = allTraits.filter((t) => t.status === "hypothesis");
   const contradictedTraits = allTraits.filter((t) => t.status === "contradicted").slice(0, 5);
 
-  const { negative: negativeLessons, positive: positiveLessons } = getTopLessonsForContext(
-    contact.id,
-    6,
-    6
-  );
+  const { negative: negativeLessons, positive: positiveLessons } =
+    await getTopLessonsForContext(contact.id, 6, 6);
 
-  const relevantFacts = searchRelevantFacts(
+  const relevantFacts = await searchRelevantFacts(
     contact.id,
     `${params.userGoal || ""} ${params.queryText}`,
     8
   );
-  const recentMessages = getRecentMessages(contact.id, 14);
+  const recentMessages = await getRecentMessages(contact.id, 14);
 
   const effectiveStage = params.stageOverride || contact.relationshipStage;
   const stageMeta = RELATIONSHIP_STAGES.find((s) => s.value === effectiveStage);

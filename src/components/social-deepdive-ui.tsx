@@ -15,6 +15,7 @@ import {
   ScanFace,
   X,
 } from "lucide-react";
+import { resolveMediaAssetUrl } from "@/lib/api-client";
 import { openSettings } from "@/lib/settings-nav";
 import { isTopOverlay, popOverlay, pushOverlay } from "./ui/overlay-stack";
 import type {
@@ -77,11 +78,11 @@ export function DeepDivePolicyStrip({
               isOff ? "text-fg-subtle" : "text-accent-fg"
             }`}
           />
-          <span className="truncate" title={summaryText}>{summaryText}</span>
+          <span className="truncate tabular-nums" title={summaryText}>{summaryText}</span>
         </div>
         <button
           type="button"
-          onClick={() => openSettings("social")}
+          onClick={() => openSettings("collector")}
           className="inline-flex shrink-0 items-center gap-0.5 font-medium text-accent-fg transition-opacity hover:opacity-80"
         >
           <span>调整</span>
@@ -102,7 +103,7 @@ export function DeepDivePolicyStrip({
           </span>
           <button
             type="button"
-            onClick={() => openSettings("vision")}
+            onClick={() => openSettings("ai")}
             className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-fg underline-offset-2 transition-opacity hover:underline hover:opacity-85"
           >
             <span>配置视觉模型</span>
@@ -334,7 +335,7 @@ export function MediaLightbox({
           ) : (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img
-              src={`/api/media-assets/${encodeURIComponent(current.assetId)}`}
+              src={resolveMediaAssetUrl(current.assetId)}
               alt={current.itemTitle || `画面 ${index + 1}`}
               onError={() => setImgFailed(true)}
               className="max-h-[62vh] w-auto max-w-full rounded-lg object-contain"
@@ -445,7 +446,7 @@ export function MediaThumbStrip({
               ) : (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
-                  src={`/api/media-assets/${encodeURIComponent(m.assetId)}`}
+                  src={resolveMediaAssetUrl(m.assetId)}
                   alt={m.itemTitle || `缩略图 ${idx + 1}`}
                   loading="lazy"
                   onError={() =>

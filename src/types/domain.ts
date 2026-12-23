@@ -520,6 +520,12 @@ export interface SocialCollectSectionProgress {
   message?: string;
 }
 
+export type RuntimePlatform = "web" | "desktop" | "android" | "ios";
+
+export interface RuntimeInfo {
+  platform: RuntimePlatform;
+}
+
 export interface SocialCollectJobState {
   jobId: string;
   ownerType: SocialCollectOwnerType;
@@ -533,6 +539,10 @@ export interface SocialCollectJobState {
   requestedSections: Record<SocialSectionKey, boolean>;
   status: SocialCollectJobStatus;
   phase: SocialCollectPhase;
+  browserMode: "headless" | "visible";
+  windowVisible: boolean;
+  escalatingToVisible?: boolean;
+  waitUrl?: string;
   waitReason?: SocialCollectWaitReason;
   waitMessage?: string;
   currentUrl?: string;
@@ -572,9 +582,13 @@ export interface SocialBrowserRuntimeStatus {
   available: boolean;
   browserName?: string;
   executablePath?: string;
-  source?: "env" | "chrome" | "edge" | "playwright";
+  webviewVersion?: string | null;
+  source?: "env" | "chrome" | "edge" | "playwright" | "android_webview";
   dataDir: string;
+  browserRunning: boolean;
+  windowVisible: boolean;
   windowOpen: boolean;
+  mode?: "headless" | "visible";
   hint?: string;
 }
 
@@ -613,10 +627,13 @@ export interface SocialMediaAnalysisSettings {
 
 export interface AppSettingsSnapshot {
   socialMediaAnalysis: SocialMediaAnalysisSettings;
+  debugMode: boolean;
+  lastBackupExportAt?: string | null;
   defaults: SocialMediaAnalysisSettings;
   aiVisionAvailable: boolean;
   visionModel: string;
   updatedAt: number | null;
+  runtime?: RuntimeInfo;
 }
 
 // ==========================================
@@ -666,12 +683,14 @@ export interface EnvPlainFieldState {
 }
 
 export interface EnvSettingsResponse {
-  targetFile: ".env.local";
+  targetFile: string;
   targetFileExists: boolean;
   editable: boolean;
   accessContext: {
     isLoopbackHost: boolean;
   };
+  runtime?: RuntimeInfo;
+  dataRootDir?: string;
   secrets: Record<EnvSecretKey, EnvSecretFieldState>;
   values: Record<EnvPlainKey, EnvPlainFieldState>;
   aiStatus: AiRuntimeStatus;
@@ -802,4 +821,42 @@ export interface WorkspaceOverview {
   recentContacts: OverviewContactSummary[];
   recentActivities: OverviewActivityItem[];
   generatedAt: number;
+}
+
+// ==========================================
+// Portable Backup & Restore (Milestone 2)
+// ==========================================
+
+export interface BackupManifest {
+  formatVersion: 1;
+  schemaVersion: number;
+  appVersion: string;
+  sourcePlatform: RuntimePlatform;
+  exportedAt: string;
+  includeMediaAssets: boolean;
+  counts: Record<string, number>;
+  totalMediaBytes: number;
+  mediaCount: number;
+  databaseSha256: string;
+  mediaChecksums: Record<string, string>;
+}
+
+export interface BackupInspectResult {
+  valid: boolean;
+  manifest: BackupManifest;
+  errors?: string[];
+  warnings?: string[];
+  existingCounts?: Record<string, number>;
+}
+
+export interface BackupImportResult {
+  ok: boolean;
+  importedAt: string;
+  mode: "replace";
+  manifest: BackupManifest;
+  counts: Record<string, number>;
+  restoredMediaCount: number;
+  missingMediaCount: number;
+  safetyBackupPath?: string;
+  warnings?: string[];
 }

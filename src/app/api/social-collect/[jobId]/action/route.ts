@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { AppHttpError, handleApiError } from "@/lib/http";
+import { assertSettingsWriteAllowed } from "@/lib/settings-guard";
 import { performJobAction } from "@/lib/social/browser-manager";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const ActionSchema = z.object({
-  action: z.enum(["resume", "capture_current", "cancel", "skip_deep_dive"]),
+  action: z.enum([
+    "open_visible",
+    "resume",
+    "capture_current",
+    "cancel",
+    "skip_deep_dive",
+  ]),
   contactId: z.string().min(1).optional(),
   ownerType: z.enum(["contact", "self"]).optional(),
 });
@@ -17,6 +24,7 @@ export async function POST(
   context: { params: Promise<{ jobId: string }> }
 ) {
   try {
+    assertSettingsWriteAllowed(request, { checkEditable: false });
     const { jobId } = await context.params;
     const body = await request.json();
     const parsed = ActionSchema.parse(body);

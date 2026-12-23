@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { AppHttpError, handleApiError } from "@/lib/http";
+import { assertSettingsWriteAllowed } from "@/lib/settings-guard";
 import { startSocialCollectJob } from "@/lib/social/browser-manager";
 import { parseSocialInput } from "@/lib/social/url-client";
 import type { SocialSectionKey } from "@/types/domain";
@@ -27,6 +28,7 @@ const SelfSocialCollectSchema = z
         }),
       ])
       .optional(),
+    forceVisible: z.boolean().optional(),
   })
   .refine((data) => Boolean(data.url?.trim() || data.inputText?.trim()), {
     message: "请粘贴你的社交媒体主页链接（如抖音、小红书或微博主页）",
@@ -65,6 +67,7 @@ function normalizeSelfSections(
 
 export async function POST(request: Request) {
   try {
+    assertSettingsWriteAllowed(request, { checkEditable: false });
     const body = await request.json();
     const parsed = SelfSocialCollectSchema.parse(body);
     const inputText = (parsed.url ?? parsed.inputText ?? "").trim();
@@ -94,6 +97,7 @@ export async function POST(request: Request) {
       inputText,
       selectedIndex: parsed.selectedIndex,
       sections,
+      forceVisible: parsed.forceVisible,
     });
 
     return NextResponse.json({ job }, { status: 202 });

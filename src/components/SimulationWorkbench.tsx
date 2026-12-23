@@ -10,10 +10,11 @@ import {
   ScanSearch,
   Send,
 } from "lucide-react";
+import { apiFetch } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
-import { OPEN_SETTINGS_EVENT, openSettings } from "@/lib/settings-nav";
+import { OPEN_SETTINGS_EVENT, openQuickKeyModal } from "@/lib/settings-nav";
 import {
   clampString,
   parseSandboxInputContext,
@@ -86,9 +87,9 @@ const MOBILE_PANE_ITEMS: Array<TabItem<MobilePane>> = [
 
 const FIELD_LABEL_CLASS = "flex items-center gap-1.5 text-xs font-medium text-fg-secondary";
 const TEXTAREA_BASE_CLASS =
-  "w-full resize-none rounded-lg border border-line bg-transparent px-3 py-2.5 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/50 focus:outline-none";
+  "w-full resize-none rounded-lg border border-line bg-transparent px-3 py-2.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/50 focus:outline-none";
 const INPUT_BASE_CLASS =
-  "h-9 w-full rounded-lg border border-line bg-transparent px-3 text-[13px] text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/50 focus:outline-none";
+  "h-9 max-md:h-11 w-full rounded-lg border border-line bg-transparent px-3 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/50 focus:outline-none";
 
 export function SimulationWorkbench({
   isVisible = true,
@@ -299,7 +300,7 @@ export function SimulationWorkbench({
             };
 
     try {
-      const res = await fetch("/api/simulate", {
+      const res = await apiFetch("/api/simulate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -464,7 +465,7 @@ export function SimulationWorkbench({
     setSavingFeedback(true);
     setFeedbackError("");
     try {
-      const res = await fetch("/api/simulate", {
+      const res = await apiFetch("/api/simulate", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ simulationId: sim.id, userFeedback: value }),
@@ -632,7 +633,7 @@ export function SimulationWorkbench({
                       }
                       onKeyDown={handleKeyDownSubmit}
                       placeholder="把草稿贴这里，多条消息分行写"
-                      className="w-full resize-none border-0 bg-transparent text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle focus:outline-none"
+                      className="w-full resize-none border-0 bg-transparent text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:outline-none"
                     />
                   </div>
                 </div>
@@ -771,7 +772,7 @@ export function SimulationWorkbench({
           </div>
 
           {/* Fixed Bottom Action Bar */}
-          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 py-3">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line bg-canvas px-4 py-3 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <div className="min-w-0 flex-1">
               {error ? (
                 <div className="flex items-start gap-1.5 text-xs text-danger-fg">
@@ -784,14 +785,14 @@ export function SimulationWorkbench({
                 </div>
               ) : !deepseekConfigured ? (
                 <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
-                  <span className="truncate">AI 还没配置</span>
+                  <span className="truncate">还没填写 AI 钥匙</span>
                   <Button
                     variant="ghost"
                     size="sm"
                     className="h-6 px-2 text-xs text-fg-secondary"
-                    onClick={() => openSettings("deepseek")}
+                    onClick={() => openQuickKeyModal()}
                   >
-                    去设置
+                    去填写
                   </Button>
                 </div>
               ) : !hasContextHistory ? (
@@ -935,7 +936,7 @@ export function SimulationWorkbench({
               </div>
 
               {/* Feedback Strip */}
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5 max-md:pb-[max(0.625rem,env(safe-area-inset-bottom))]">
                 <div className="flex min-w-0 items-center gap-2 text-xs">
                   <span className="shrink-0 text-fg-subtle">
                     {FEEDBACK_PREFIX_BY_MODE[activeSim.mode]}

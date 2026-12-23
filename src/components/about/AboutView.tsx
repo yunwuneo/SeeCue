@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from "react";
 import {
+  ArchiveRestore,
   BookOpen,
+  ChevronLeft,
   FileText,
   Globe,
   HardDrive,
-  Menu,
   MessagesSquare,
   RotateCcw,
   Settings2,
@@ -27,7 +28,8 @@ import type { SettingsSectionId } from "@/lib/settings-nav";
 
 export interface AboutViewProps {
   initialTab?: AboutTabKey;
-  onOpenMobileNav: () => void;
+  onOpenMobileNav?: () => void;
+  onBack?: () => void;
   onOpenGuide: () => void;
   onReplayTour: () => void;
   onOpenSettings: (section?: SettingsSectionId) => void;
@@ -48,6 +50,7 @@ const FEATURE_ICONS: LucideIcon[] = [
 const PRIVACY_SECTION_ICONS: Record<string, LucideIcon> = {
   storage: HardDrive,
   network: Globe,
+  backup: ArchiveRestore,
   secrets: FileText,
   control: Trash2,
 };
@@ -55,6 +58,7 @@ const PRIVACY_SECTION_ICONS: Record<string, LucideIcon> = {
 export function AboutView({
   initialTab = "about",
   onOpenMobileNav,
+  onBack,
   onOpenGuide,
   onReplayTour,
   onOpenSettings,
@@ -70,10 +74,10 @@ export function AboutView({
       <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4 md:px-6">
         <div className="flex min-w-0 items-center gap-2.5">
           <IconButton
-            icon={Menu}
-            label="打开导航菜单"
+            icon={ChevronLeft}
+            label="返回"
             size="sm"
-            onClick={onOpenMobileNav}
+            onClick={onBack ?? onOpenMobileNav}
             className="md:hidden"
           />
           <SegmentedControl<AboutTabKey>
@@ -145,9 +149,9 @@ export function AboutView({
                         <div className="text-[13px] font-medium text-fg">
                           {loc.label}
                         </div>
-                        <code className="block break-all font-mono text-[11px] text-fg-muted">
+                        <div className="text-[11px] text-fg-muted">
                           {loc.path}
-                        </code>
+                        </div>
                       </dt>
                       <dd className="text-xs leading-relaxed text-fg-muted sm:col-span-7">
                         {loc.description}
@@ -170,7 +174,7 @@ export function AboutView({
                 <Button
                   variant="ghost"
                   icon={Settings2}
-                  onClick={() => onOpenSettings("deepseek")}
+                  onClick={() => onOpenSettings("ai")}
                 >
                   检查 AI 配置
                 </Button>

@@ -31,19 +31,19 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
-    const contact = getContactById(id);
+    const contact = await getContactById(id);
     if (!contact) {
       return NextResponse.json({ error: "联系人不存在" }, { status: 404 });
     }
     return NextResponse.json({
       contact,
-      traits: listContactTraits(id),
-      proposals: listProposals(id, "pending"),
-      sessions: listChatSessions(id),
-      facts: listMemoryFacts(id),
-      lessons: listEpisodicLessons(id),
-      simulations: listSimulations(id, 15),
-      socialSnapshots: listSocialSnapshots(id, 5),
+      traits: await listContactTraits(id),
+      proposals: await listProposals(id, "pending"),
+      sessions: await listChatSessions(id),
+      facts: await listMemoryFacts(id),
+      lessons: await listEpisodicLessons(id),
+      simulations: await listSimulations(id, 15),
+      socialSnapshots: await listSocialSnapshots(id, 5),
     });
   } catch (err) {
     return handleApiError(err);
@@ -58,7 +58,7 @@ export async function PATCH(
     const { id } = await context.params;
     const body = await request.json();
     const parsed = UpdateContactSchema.parse(body);
-    const contact = updateContact(id, parsed);
+    const contact = await updateContact(id, parsed);
     if (!contact) {
       return NextResponse.json({ error: "联系人不存在" }, { status: 404 });
     }
@@ -74,7 +74,7 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params;
-    deleteContact(id);
+    await deleteContact(id);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);

@@ -26,19 +26,20 @@ interface EnvTextFieldProps {
   badge?: { text: string; tone: "amber" | "emerald" | "zinc" };
   presets?: EnvFieldPreset[];
   fullWidth?: boolean;
+  hideEnvKey?: boolean;
 }
 
 const PROCESS_TITLE =
-  "当前由终端环境变量注入，写入 .env.local 会立即生效，但重启时若终端仍导出该变量将再次覆盖";
+  "当前由外部启动参数提供，保存后会立即生效，但重新打开时若外部仍传入该值将再次覆盖";
 
 function getSourceLabel(source: EnvValueSource): string {
   switch (source) {
     case "env.local":
-      return ".env.local";
+      return "本机设置";
     case "env":
-      return ".env";
+      return "配置文件";
     case "process":
-      return "终端环境变量";
+      return "外部配置";
     default:
       return "";
   }
@@ -57,6 +58,7 @@ export function EnvTextField({
   badge,
   presets,
   fullWidth = false,
+  hideEnvKey = false,
 }: EnvTextFieldProps) {
   const isDirty = draftValue !== undefined;
   const displayedValue =
@@ -131,9 +133,11 @@ export function EnvTextField({
             />
           )}
           <span>{label}</span>
-          <code className="rounded bg-hover-subtle px-1.5 py-0.5 font-mono text-[10px] font-normal text-fg-subtle">
-            {envKey}
-          </code>
+          {!hideEnvKey && (
+            <code className="rounded bg-hover-subtle px-1.5 py-0.5 font-mono text-[10px] font-normal text-fg-subtle">
+              {envKey}
+            </code>
+          )}
           {badge && (
             <span
               className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${badgeClass}`}
@@ -186,7 +190,7 @@ export function EnvTextField({
           disabled={disabled}
           spellCheck={false}
           placeholder={placeholder ?? state.defaultValue}
-          className={`w-full rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55 ${
+          className={`w-full rounded-md border border-line bg-surface-2 px-3 py-2 text-sm max-md:text-base text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55 ${
             mono ? "font-mono text-xs" : ""
           } ${canResetToDefault ? "pr-9" : ""}`}
         />

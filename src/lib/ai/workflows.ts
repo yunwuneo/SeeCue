@@ -162,7 +162,7 @@ export async function analyzeSnapshotSelectedMedia(params: {
   };
 
   if (maxItemsOverride === undefined) {
-    const mediaSettings = getSocialMediaAnalysisSettings().settings;
+    const mediaSettings = (await getSocialMediaAnalysisSettings()).settings;
     if (!mediaSettings.enabled) {
       return {
         visualInsights: {},
@@ -190,7 +190,7 @@ export async function analyzeSnapshotSelectedMedia(params: {
   const configuredLimit =
     maxItemsOverride !== undefined
       ? maxItemsOverride
-      : getSocialMediaAnalysisSettings().settings.maxItemsPerSnapshot;
+      : (await getSocialMediaAnalysisSettings()).settings.maxItemsPerSnapshot;
 
   if (configuredLimit <= 0) {
     return {
@@ -306,9 +306,11 @@ export async function analyzeSnapshotSelectedMedia(params: {
       const assetIds = current.item.media!.capturedAssetIds;
 
       try {
-        const imageDataUrls = assetIds
-          .map((assetId) => readMediaAssetAsDataUrl(assetId))
-          .filter((url): url is string => Boolean(url));
+        const imageDataUrls = (
+          await Promise.all(
+            assetIds.map((assetId) => readMediaAssetAsDataUrl(assetId))
+          )
+        ).filter((url): url is string => Boolean(url));
 
         if (imageDataUrls.length === 0) {
           failedCount += 1;
@@ -369,7 +371,11 @@ ${escapePromptTagContent(workContextText)}
           ...insightsMap,
           [current.item.id]: cachedEntry,
         };
-        upsertSocialSnapshotVisualInsight(snapshot.id, current.item.id, cachedEntry);
+        await upsertSocialSnapshotVisualInsight(
+          snapshot.id,
+          current.item.id,
+          cachedEntry
+        );
         analyzedCount += 1;
       } catch (err) {
         console.warn(
@@ -875,7 +881,7 @@ export async function extractMemoryFromSession(params: {
   sessionId: string;
   messages: ChatMessageRecord[];
 }) {
-  const existingTraits = listContactTraits(params.contactId).filter(
+  const existingTraits = (await listContactTraits(params.contactId)).filter(
     (t) => t.status === "hypothesis" || t.status === "verified"
   );
 
@@ -949,7 +955,7 @@ ${transcript}`,
       temperature: 0.3,
     });
 
-    updateSessionExtraction(params.sessionId, {
+    await updateSessionExtraction(params.sessionId, {
       title: extracted.title,
       summary: extracted.summary,
       moodArc: extracted.moodArc,
@@ -958,7 +964,7 @@ ${transcript}`,
 
     const savedFacts =
       extracted.facts.length > 0
-        ? createMemoryFacts(
+        ? await createMemoryFacts(
             extracted.facts.map((f) => ({
               contactId: params.contactId,
               category: f.category,
@@ -971,7 +977,7 @@ ${transcript}`,
 
     const savedLessons =
       extracted.lessons.length > 0
-        ? createEpisodicLessons(
+        ? await createEpisodicLessons(
             extracted.lessons.map((l) => ({
               contactId: params.contactId,
               polarity: l.polarity,
@@ -985,26 +991,29 @@ ${transcript}`,
         : [];
 
     const validTraitIds = new Set(existingTraits.map((t) => t.id));
-    const savedProposals = extracted.traitProposals.map((p) => {
+    const savedProposals = [];
+    for (const p of extracted.traitProposals) {
       const safeTargetId =
         p.targetTraitId && validTraitIds.has(p.targetTraitId) ? p.targetTraitId : null;
       const safeAction = !safeTargetId && p.action !== "add" ? "add" : p.action;
-      return createProposal({
-        contactId: params.contactId,
-        sourceSessionId: params.sessionId,
-        action: safeAction,
-        targetTraitId: safeTargetId,
-        proposedPayload: {
-          category: p.category,
-          traitKey: p.traitKey,
-          traitValue: p.traitValue,
-          confidence: p.confidence,
-          status: safeAction === "contradict" ? "contradicted" : "verified",
-          evidenceSnippet: p.evidenceSnippet,
-        },
-        reasoning: p.reasoning,
-      });
-    });
+      savedProposals.push(
+        await createProposal({
+          contactId: params.contactId,
+          sourceSessionId: params.sessionId,
+          action: safeAction,
+          targetTraitId: safeTargetId,
+          proposedPayload: {
+            category: p.category,
+            traitKey: p.traitKey,
+            traitValue: p.traitValue,
+            confidence: p.confidence,
+            status: safeAction === "contradict" ? "contradicted" : "verified",
+            evidenceSnippet: p.evidenceSnippet,
+          },
+          reasoning: p.reasoning,
+        })
+      );
+    }
 
     return {
       summary: extracted.summary,
@@ -1014,7 +1023,7 @@ ${transcript}`,
       proposals: savedProposals,
     };
   } catch (err) {
-    updateSessionExtraction(params.sessionId, { extractionStatus: "failed" });
+    await updateSessionExtraction(params.sessionId, { extractionStatus: "failed" });
     throw err;
   }
 }
@@ -1071,7 +1080,7 @@ export async function runSimulationWorkflow(params: {
       ? [rawDraft, rawContext].filter(Boolean).join("\n")
       : rawContext || params.userGoal || "";
 
-  const baseCtx = assembleContext({
+  const baseCtx = await assembleContext({
     contactId: params.contactId,
     queryText: initialQueryText,
     stageOverride: params.stageOverride,
@@ -1106,7 +1115,7 @@ export async function runSimulationWorkflow(params: {
     params.mode === "sandbox" && rawDraft
       ? [rawDraft, effectiveContext].filter(Boolean).join("\n")
       : effectiveContext || params.userGoal || "";
-  const ctx = assembleContext({
+  const ctx = await assembleContext({
     contactId: params.contactId,
     queryText: finalQueryText,
     stageOverride: params.stageOverride,

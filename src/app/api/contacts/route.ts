@@ -16,7 +16,7 @@ const CreateContactSchema = z.object({
 
 export async function GET() {
   try {
-    const contacts = listContacts();
+    const contacts = await listContacts();
     return NextResponse.json({ contacts });
   } catch (err) {
     return handleApiError(err);
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const parsed = CreateContactSchema.parse(body);
-    const contact = createContact(parsed);
+    const contact = await createContact(parsed);
     return NextResponse.json({ contact }, { status: 201 });
   } catch (err) {
     return handleApiError(err);

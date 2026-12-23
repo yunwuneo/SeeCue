@@ -14,7 +14,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const parsed = CreateSampleSchema.parse(body);
-    const sample = createStyleSample(parsed);
+    const sample = await createStyleSample(parsed);
     return NextResponse.json({ sample }, { status: 201 });
   } catch (err) {
     return handleApiError(err);
@@ -28,7 +28,7 @@ export async function DELETE(request: Request) {
     if (!id) {
       return NextResponse.json({ error: "缺少 id 参数" }, { status: 400 });
     }
-    deleteStyleSample(id);
+    await deleteStyleSample(id);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);

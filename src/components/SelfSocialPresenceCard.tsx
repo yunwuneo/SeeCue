@@ -129,7 +129,7 @@ function ChipEditor({
                 if (draft.trim()) addTokens(draft);
               }}
               placeholder={placeholder}
-              className="w-full rounded-md bg-transparent py-1 text-[13px] text-fg placeholder:text-fg-subtle focus:outline-none"
+              className="w-full rounded-md bg-transparent py-1 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus:outline-none"
             />
             {draft.trim() && (
               <button
@@ -229,7 +229,7 @@ export function SelfSocialPresenceCard({
 
   const inputClass = (key: string) =>
     cn(
-      "w-full rounded-md border px-3 py-1.5 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle transition-colors focus:outline-none",
+      "w-full rounded-md border px-3 py-1.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle transition-colors focus:outline-none",
       isSocialDirty(key)
         ? "border-accent/45 bg-accent/[0.04] focus:border-accent/70"
         : "border-line bg-surface-2/60 focus:border-accent/60"

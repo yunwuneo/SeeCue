@@ -187,7 +187,7 @@ export function SocialSnapshotHistory({
                         )}
                       </span>
                     )}
-                    <span className="text-[11px] text-fg-subtle">
+                    <span className="text-[11px] tabular-nums text-fg-subtle">
                       {formatRelativeTime(snap.updatedAt || snap.createdAt)}
                     </span>
 
@@ -215,7 +215,7 @@ export function SocialSnapshotHistory({
                             : "border-line-strong bg-hover-subtle text-fg-muted"
                         }`}
                       >
-                        {isBuilt ? "已建档" : "仅采集"}
+                        {isBuilt ? "已整理" : "仅采集"}
                       </span>
                     )}
                   </button>
@@ -224,7 +224,7 @@ export function SocialSnapshotHistory({
                     {!isSelf && isBuilt && (
                       <label
                         className="mr-1 inline-flex cursor-pointer items-center gap-1 text-[10px] text-fg-subtle"
-                        title="重新生成时是否替换此快照先前的待验证假设"
+                        title="重新生成时是否替换这次之前生成的待验证印象"
                       >
                         <input
                           type="checkbox"
@@ -235,9 +235,9 @@ export function SocialSnapshotHistory({
                               [snap.id]: e.target.checked,
                             }))
                           }
-                          className="h-3 w-3 rounded border-line-strong bg-surface-2 accent-amber-500"
+                          className="h-3 w-3 rounded border-line-strong bg-surface-2 accent-accent"
                         />
-                        <span>替换旧假设</span>
+                        <span>替换旧印象</span>
                       </label>
                     )}
                     <button

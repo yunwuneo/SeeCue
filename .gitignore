@@ -12,6 +12,13 @@ next-env.d.ts
 # Local private data (SQLite DB + uploaded screenshots)
 data/
 
+# Tauri & Mobile build outputs
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/resources/
+src-tauri/gen/
+dist-mobile/
+
 # Environment variables
 .env
 .env.local

@@ -16,19 +16,25 @@
 
 ## 2. 技术栈
 
-- **全栈框架**：Next.js (App Router) + TypeScript + Tailwind CSS v4
-- **本地私有存储**：Node.js 内置 `node:sqlite`（零原生编译依赖、WAL 模式 + FTS5 全文检索）+ 本地文件目录 `data/uploads/`
-- **内建浏览器采集引擎（本地隔离）**：
-  - 仅依赖 `playwright-core`（已在 `next.config.ts` 中加入 `serverExternalPackages`，不下载托管浏览器二进制）。
-  - 启动时按优先级只读探测本机浏览器：`SOCIAL_BROWSER_EXECUTABLE_PATH` → 系统 Chrome → 系统 Edge → Playwright 缓存 Chromium。
-  - 使用独立持久化登录目录 `SOCIAL_BROWSER_DATA_DIR`（默认 `./data/social-browser`，随 `data/` 一并被 `.gitignore` 忽略），以可见窗口模式（`headless: false`）运行，严禁任何反爬指纹伪造或验证码自动绕过；遇到登录墙、验证码或单条作品页时挂起为 `waiting_for_user`，由用户在窗口手动完成后继续。
+- **全栈与跨端框架**：
+  - Web / 桌面核心：Next.js 15 (App Router) + React 19 + TypeScript + Tailwind CSS v4
+  - 统一客户端壳：Tauri v2 (`src-tauri/`，`com.newmeet.client`)，通过 `tauri.desktop.conf.json` 与 `tauri.mobile.conf.json` 复用同一套仓库同时交付 Windows 桌面端与 Android 移动端
+  - 移动端前端打包：Vite 8 (`vite.mobile.config.ts`) 输出静态 SPA
+- **本地私有存储（异步解耦）**：
+  - Windows / Web：Node.js 内置 `node:sqlite`（零原生编译依赖、WAL 模式 + FTS5 全文检索）+ 本地文件目录 `data/uploads/`
+  - Android：Rust `rusqlite`（`bundled` + FTS5，单线程 actor）+ 应用私有目录媒体文件与 `nmmedia://` 自定义协议
+  - 便携备份：`fflate` 纯 JS ZIP + SHA-256 校验（`.newmeet` 数据包）
+- **内建浏览器采集引擎（桌面端本地隔离 / Android 原生插件）**：
+  - 桌面端仅依赖 `playwright-core`（已在 `next.config.ts` 中加入 `serverExternalPackages`，不下载托管浏览器二进制）。启动时按优先级只读探测本机浏览器：`SOCIAL_BROWSER_EXECUTABLE_PATH` → 系统 Chrome → 系统 Edge → Playwright 缓存 Chromium。
+  - 使用独立持久化登录目录 `SOCIAL_BROWSER_DATA_DIR`（默认 `./data/social-browser`，随 `data/` 一并被 `.gitignore` 忽略），遵循 **Headless 优先 + A3 按需升级可见窗口** 状态机（详见第 9 节），严禁任何反爬指纹伪造或验证码自动绕过。
+  - Android 端通过本地 Tauri 插件 `src-tauri/plugins/social-collector/`（`com.newmeet.socialcollector`）驱动应用内原生 WebView 采集，并复用纯 JS 解析器 `src/lib/social/parsers/*`。
   - URL 与导航安全：纯共享模块 `src/lib/social/url-client.ts` 严格限制协议、端口、禁用 IP/本地地址及域名白名单（小红书完整保留 `xsec_token` / `xsec_source`）；服务端 `src/lib/social/url-server.ts` 逐跳校验短链重定向（最多 5 跳）并校验 DNS 解析为公网单播 IP（放行 TUN 代理常用 Fake-IP 段 RFC 2544 `198.18.0.0/15` 与 `fc00::/18`）；运行期挂载主 Frame 域名守卫防止越界跳转。
   - 板块与隐私隔离：抖音支持 `作品 / 推荐（强信号）/ 喜欢 / 收藏` 四板块（小红书、微博隐藏 `推荐`），严格按目标 `sec_user_id` 与本人登录态隔离，未公开的喜欢/收藏归类为 `private`（中性隐私态，不作为错误警告）。
 - **模型路由**：
   - 全部默认直连 **DeepSeek 官方 API**（单个 `DEEPSEEK_API_KEY` 覆盖全链路）：
     - 多模态截图解析与社媒作品视觉洞察（朋友圈 / 微信聊天截图 / 精选作品配图与视频关键帧）：`deepseek-flash`（原生视觉输入）
     - 策略推演 / 替身嘴润色 / 记忆抽取 / 社媒快照建档与自身画像融合 / 视觉候选轻量复排：`deepseek-chat` / `deepseek-reasoner`
-  - 同时保留可选 `VISION_*` 环境变量用于自由替换其他 OpenAI 兼容视觉接口。
+  - 同时保留可选 `VISION_*` 环境变量用于自由替换其他 OpenAI 兼容视觉接口；Android 端通过 Rust `reqwest` AI 代理转发（`src-tauri/src/mobile/ai_proxy.rs`），规避 WebView CORS 与密钥暴露。
 
 ## 3. 核心数据表
 
@@ -128,3 +134,79 @@
 
 - 使用文档：`src/content/user-guide.ts` 维护结构化章节、步骤、提示与常见问题，由 `src/components/guide/GuideView.tsx` 配合 `src/components/guide/GuideDiagrams.tsx`（随 `--nm-*` 主题变量自适应的内联 SVG 流程图）呈现，支持目录锚点追踪与跨视图快捷跳转。
 - 关于与隐私：`src/content/about-privacy.ts` 维护产品版本、核心特点、本地数据存储路径说明与隐私政策正文，由 `src/components/about/AboutView.tsx` 以 `about` / `privacy` 双标签呈现；所有文案均面向普通用户直白表达，并在 `AGENTS.md` 中约定功能变更时同步更新。
+
+### 6.6 设置中心四分区重组（`src/lib/settings-nav.ts`）
+
+- 设置分区枚举统一收敛为 `SettingsSectionId = "ai" | "collector" | "data" | "advanced"`（对应界面：`AI 服务配置` / `社媒采集与浏览器`［手机端为 `社媒采集与网页`］/ `数据备份与迁移` / `高级 / 调试`）。
+- 通过 `normalizeSettingsSectionId` 向后兼容历史分区 ID（`deepseek` / `vision` → `ai`；`browser` / `social` → `collector`；`storage` → `advanced`）。
+- `ui_preferences` 中新增 `debugMode`（默认 `false`）控制采集运行记录与调试窗口入口可见性。
+
+## 7. 跨端客户端架构（Tauri v2 统一工程）
+
+工程位于 `src-tauri/`（标识 `com.newmeet.client`），共享同一份前端组件与领域逻辑，通过构建配置区分桌面与移动运行态：
+
+### 7.1 Windows 桌面端（Portable Node.js + Next.js Standalone Sidecar）
+
+- **打包脚本**：`scripts/desktop/fetch-node-runtime.mjs` 拉取便携 Node.js 运行时，`scripts/desktop/prepare-standalone.mjs` 组装 Next.js standalone 产物与 `scripts/desktop/sidecar-entry.cjs` 启动入口。
+- **生命周期管理**（`src-tauri/src/desktop/sidecar.rs`）：
+  - 以 `CREATE_NO_WINDOW` 静默启动子进程，并绑定 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），保证宿主异常退出时绝不残留孤儿 Node 进程。
+  - 在 `RunEvent::ExitRequested` 时拦截退出，优雅关闭 sidecar 后再结束进程；暴露 `desktop_open_data_dir`、`desktop_restart_app`、`desktop_retry_sidecar` 命令。
+- **通信与安全隔离**：
+  - Sidecar 绑定本地临时随机端口（ephemeral port），生成一次性引导 nonce（`__nm_desktop`），换取 `HttpOnly; SameSite=Strict` 会话 Cookie（校验使用 `timingSafeEqual`）。
+  - 锁定关键环境变量（`NODE_ENV`、`PORT`、`HOSTNAME`、`DATABASE_PATH`、`UPLOAD_DIR`）禁止被 `.env.local` 覆盖。
+  - 窗口侧（`src-tauri/src/desktop/mod.rs`）通过 `on_navigation` 与 `on_new_window` 实施 Origin 白名单锁定，外链一律交给系统默认浏览器打开。
+
+### 7.2 Android 移动端（Vite SPA + Rust 本地后端 + 本地路由）
+
+- **静态构建**：通过 `vite.mobile.config.ts` 将同一套 React 视图打包为静态 SPA，经 `src/runtime/mobile/bootstrap.ts` 启动时注册移动桥接层。
+- **Rust 原生运行时**（`src-tauri/src/mobile/`）：
+  - `sqlite_actor.rs` + `schema_sql.rs`：基于 `rusqlite`（`bundled` + FTS5）的串行 actor，提供 `mobile_db_{get,all,run,exec,batch,tx_begin,tx_commit,tx_rollback,pre_restore_backup}` 命令。
+  - `media_store.rs`：管理应用私有媒体文件（`mobile_media_{save,read_base64,delete}`、`mobile_storage_stats`），并注册自定义协议 `nmmedia://` 安全回显图片。
+  - `config_store.rs`：在应用私有目录持久化 AI 密钥、Base URL 与模型配置，向前端仅返回脱敏摘要。
+  - `ai_proxy.rs`：基于 `reqwest`（`rustls-tls`）提供 `mobile_ai_proxy_request` 与 `mobile_ai_test_connection`，避免 WebView CORS 与凭证外泄。
+- **前端本地路由**（`src/runtime/mobile/`）：
+  - `local-router.ts` 在进程内完整承接 `/api/*` 契约，直接复用 `src/db/repositories.ts`、`src/lib/ai/workflows.ts` 与 `src/lib/backup/{exporter,importer}.ts`。
+  - 配套适配：`tauri-sqlite.ts`、`tauri-media.ts`、`tauri-ai-fetch.ts`、`android-collector.ts`（含非移动环境的 `android-collector-stub.ts`）。
+- **移动端交互导航**：`src/components/AppShell.tsx` 在窄屏/Android 下提供 `概览 / 联系人 / 我 / 设置` 四标签底栏及推入式详情页（挂载 `window.__newMeetHandleBack` 配合系统返回键）。
+
+## 8. 异步 DB / Media / Config 解耦层
+
+为使核心仓储层、AI 工作流与备份引擎可在 Node.js 与 Android WebView 之间零修改复用，数据访问层已完成异步解耦且不引入 `node:*` 依赖：
+
+- **`src/db/adapter.ts`**：定义 `DbAdapter`（`get`/`all`/`run`/`exec`/`batch`/`transaction`）与 `MediaStoreAdapter`（`saveBuffer`/`readAsDataUrl`/`readBuffer`/`deleteFile`/`getUploadDirLabel`）抽象接口与全局注册表；Node.js 入口通过 `@/db/node-bootstrap` 注入 `node:sqlite` 与文件系统实现，Android 端通过 `src/runtime/mobile/bootstrap.ts` 注入 Tauri 实现。
+- **`src/db/schema-sql.ts`**：纯数据共享模块，集中维护 `CURRENT_SCHEMA_VERSION`、全部 DDL 语句与默认种子数据，供 Node.js 初始化与 Rust/备份校验共同引用。
+- **`src/lib/runtime-config.ts`**：抽象 `RuntimeConfigProvider`（`getAiStatus`、`getOpenAiClientConfig`、`getFetch`）与同源校验工具 `isSameOriginUrl`，消除 AI 模块对 `process.env` 的硬编码依赖。
+- **`src/lib/api-client.ts`**：统一前端 `apiFetch` 与媒体地址解析入口，在 Web/Desktop 走标准 `fetch`，在 Android/iOS 通过 `registerMobileApiHandler` 路由至 `local-router.ts`；同时提供 `getClientRuntimePlatform()` 识别运行平台。
+
+## 9. 社媒采集：Headless 优先 A3 升级状态机与 Android 原生插件
+
+### 9.1 桌面端 A3 状态机（`src/lib/social/browser-manager.ts`）
+
+- **默认后台静默**：启动采集任务时默认 `headless: true`（仅在 `ui_preferences.debugMode === true` 且显式传入 `forceVisible: true` 时直接以可见窗口启动）。
+- **按需升级可见窗口**：当命中登录墙、验证码或单条作品页挂起为 `waiting_for_user` 时，前端仅展示克制轻提醒；用户点击动作按钮后触发 `POST /api/social-collect/[jobId]/action`（`action: "open_visible"`），经 `escalateJobToVisible` 切换为可见窗口并保持持久化登录目录会话（锁冲突时按 `[150, 300, 600]ms` 退避重试）。
+- **调试排障入口**：新增 `POST /api/social-collect/browser/open-debug`（`openDebugBrowserWindow`），供「调试模式」开启时手动拉起可见窗口排查问题；日常界面默认隐藏运行日志，仅在 `debugMode` 开启后展示。
+
+### 9.2 Android 原生 WebView 采集插件
+
+- 插件位于 `src-tauri/plugins/social-collector/`（标识 `com.newmeet.socialcollector`），负责短链解析（`resolve_url`）、受限媒体拉取（`fetch_media_image`）、原生 WebView 会话生命周期（`getStatus` / 启动 / 切可见 / Cookie 提取 / 清理会话）。
+- 页面结构化解析逻辑已抽离为纯 JS 共享模块 `src/lib/social/parsers/{common,douyin,xiaohongshu,weibo,index,types}.ts`，由 `src/runtime/mobile/android-collector.ts` 驱动并产出统一的 `SocialProfileCollection` 数据结构。
+
+## 10. 便携 `.newmeet` 备份与迁移引擎
+
+### 10.1 模块组成与 API 契约
+
+- **纯 JS 核心（零 `node:*` 依赖，两端共用）**：`src/lib/backup/{schema,zip,exporter,importer}.ts`。
+- **Node.js 服务端封装**：`src/lib/backup/node-service.ts`（进程内互斥锁 `runWithBackupLock`、错误映射、请求体大小校验与 `VACUUM INTO` 恢复前备份）。
+- **REST API**：`GET /api/backup/export`（支持 `?includeMedia=0|1`）、`POST /api/backup/inspect`（预检并返回摘要与计数）、`POST /api/backup/import`（原子事务恢复）。Android 端由 `src/runtime/mobile/local-router.ts` 实现同名契约。
+
+### 10.2 包结构与隐私边界
+
+- 按严格外键拓扑顺序导出 13 张用户表（`self_profiles`、`self_style_samples`、`app_settings`、`contacts`、`contact_traits`、`media_assets`、`chat_sessions`、`chat_messages`、`memory_facts`、`episodic_lessons`、`profile_change_proposals`、`simulations`、`social_snapshots`）。
+- `app_settings` 仅允许白名单键 `social_media_analysis` 与 `ui_preferences`；**严禁**将 `DEEPSEEK_API_KEY`、`VISION_API_KEY`、Base URL 或平台浏览器登录状态打包进 `.newmeet` 文件。
+- 媒体资产归一化为 `media/<sha16>.<ext>` 并写入 SHA-256 校验表；`manifest.json` 记录 `formatVersion`、`appVersion`、`schemaVersion`、`sourcePlatform`、`exportedAt` 与记录计数。
+
+### 10.3 安全加固与恢复前快照
+
+- **ZIP 防护**：限制总归档体积（`500 MB`）、解压总大小（`1 GB`）、条目数上限（`5000`）、压缩比阈值（`100:1`，超过 `1024 B` 检查）、manifest（`2 MB`）、database（`100 MB`）与单媒体文件（`50 MB`）；拦截路径穿越（zip-slip）、未知条目、重复条目及篡改校验和。
+- **内容与版本校验**：媒体文件同时核验允许扩展名（`jpg/jpeg/png/webp/gif`）与二进制魔数；`schemaVersion` 高于当前客户端时返回 `409 newer_version` 阻止降级损坏。
+- **原子恢复与 `VACUUM INTO`**：恢复前在 `data/backups/` 自动执行 `VACUUM INTO 'pre-restore-<timestamp>.db'`（Android 对应 `mobile_db_pre_restore_backup`）并保留最近 `3` 份；随后在单事务内按逆序清空、正序插入并重建/校验外键一致性，失败自动回滚。

@@ -5,7 +5,9 @@ import path from "node:path";
 import { z } from "zod";
 import {
   getActiveDatabasePath,
+  getDataRootDir,
   getDatabasePath,
+  getRuntimePlatform,
   isDatabaseRestartRequired,
   resolveSocialBrowserDataDirPath,
   resolveUploadDirPath,
@@ -160,8 +162,67 @@ function withEnvWriteLock<T>(fn: () => Promise<T>): Promise<T> {
   });
 }
 
+function isDesktopMode(): boolean {
+  return getRuntimePlatform() === "desktop";
+}
+
+function getDefaultPlainValues(): Record<EnvPlainKey, string> {
+  const customDataDir = process.env.NEWMEET_DATA_DIR?.trim();
+  if (customDataDir) {
+    const root = getDataRootDir();
+    return {
+      ...DEFAULT_PLAIN_VALUES,
+      DATABASE_PATH: path.join(root, "social-crm.db"),
+      UPLOAD_DIR: path.join(root, "uploads"),
+      SOCIAL_BROWSER_DATA_DIR: path.join(root, "social-browser"),
+    };
+  }
+  return DEFAULT_PLAIN_VALUES;
+}
+
+function getEnvTargetInfo(): { filePath: string; targetFile: string } {
+  const customEnvFile = process.env.NEWMEET_ENV_FILE?.trim();
+  if (customEnvFile) {
+    if (CONTROL_CHAR_RE.test(customEnvFile)) {
+      throw new AppHttpError(
+        400,
+        "NEWMEET_ENV_FILE 包含非法控制字符。",
+        "invalid_env_file"
+      );
+    }
+    if (WINDOWS_DEVICE_OR_UNC_RE.test(customEnvFile)) {
+      throw new AppHttpError(
+        400,
+        "禁止将 UNC 或设备路径作为 NEWMEET_ENV_FILE。",
+        "invalid_env_file"
+      );
+    }
+    const candidate = path.isAbsolute(customEnvFile)
+      ? path.resolve(customEnvFile)
+      : path.resolve(getDataRootDir(), customEnvFile);
+    assertSafeEnvLocalFile(candidate);
+    const dataRootReal = resolveRealWithExistingAncestor(getDataRootDir());
+    const candidateReal = resolveRealWithExistingAncestor(candidate);
+    if (!isStrictlyInsidePath(dataRootReal, candidateReal)) {
+      throw new AppHttpError(
+        400,
+        "NEWMEET_ENV_FILE 必须位于数据根目录内部。",
+        "invalid_env_file"
+      );
+    }
+    return {
+      filePath: candidateReal,
+      targetFile: path.basename(candidateReal) || (isDesktopMode() ? "config.env" : ".env.local"),
+    };
+  }
+  return {
+    filePath: path.resolve(process.cwd(), ".env.local"),
+    targetFile: isDesktopMode() ? "config.env" : ".env.local",
+  };
+}
+
 function getEnvLocalPath(): string {
-  return path.resolve(process.cwd(), ".env.local");
+  return getEnvTargetInfo().filePath;
 }
 
 function comparePathsEqual(a: string, b: string): boolean {
@@ -601,20 +662,19 @@ export function validateBrowserExecutablePath(
     };
   }
 
-  const projectRoot = path.resolve(process.cwd());
   let dataRootReal: string;
   try {
-    dataRootReal = resolveRealWithExistingAncestor(path.join(projectRoot, "data"));
+    dataRootReal = resolveRealWithExistingAncestor(getDataRootDir());
   } catch {
     return {
       ok: false,
-      error: "无法校验项目 data/ 目录边界，已拒绝该浏览器可执行文件路径。",
+      error: "无法校验数据根目录边界，已拒绝该浏览器可执行文件路径。",
     };
   }
   if (isSameOrInsidePath(dataRootReal, realPath)) {
     return {
       ok: false,
-      error: "出于安全限制，禁止将项目 data/ 目录内的文件作为浏览器可执行文件。",
+      error: "出于安全限制，禁止将数据目录内的文件作为浏览器可执行文件。",
     };
   }
 
@@ -952,6 +1012,9 @@ function readEnvLocalDocument(): { exists: boolean; doc: ParsedEnvDocument } {
 }
 
 function readFallbackEnvMap(): Record<string, string> {
+  if (isDesktopMode()) {
+    return {};
+  }
   const projectRoot = path.resolve(process.cwd());
   const mode = process.env.NODE_ENV === "production" ? "production" : "development";
   // Load .env first, then .env.{mode} so higher-precedence file wins
@@ -1147,6 +1210,7 @@ async function writeFileAtomically(targetPath: string, content: string): Promise
   assertSafeEnvLocalFile(targetPath);
 
   const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
   const tmpPath = path.join(
     dir,
     `.env.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}.local`
@@ -1220,6 +1284,8 @@ function buildSettingsSnapshot(options: {
   isLoopbackHost: boolean;
   updatedKeys?: EnvSettingKey[];
 }): EnvSettingsResponse {
+  const { targetFile } = getEnvTargetInfo();
+  const defaultPlainValues = getDefaultPlainValues();
   const { exists, doc } = readEnvLocalDocument();
   const fallbackMap = readFallbackEnvMap();
   const warnings: string[] = [];
@@ -1234,7 +1300,7 @@ function buildSettingsSnapshot(options: {
     };
     if (resolved.isProcessOverride) {
       warnings.push(
-        `环境变量 ${key} 当前被启动进程环境（process.env）覆盖，WebUI 修改 .env.local 在服务重启后仍可能被外部环境覆盖。`
+        `环境变量 ${key} 当前被启动进程环境（process.env）覆盖，WebUI 修改 ${targetFile} 在服务重启后仍可能被外部环境覆盖。`
       );
     }
   }
@@ -1248,22 +1314,22 @@ function buildSettingsSnapshot(options: {
     resolvedPlainRaw[key] = resolved;
     if (resolved.isProcessOverride) {
       warnings.push(
-        `环境变量 ${key} 当前被启动进程环境（process.env）覆盖，WebUI 修改 .env.local 在服务重启后仍可能被外部环境覆盖。`
+        `环境变量 ${key} 当前被启动进程环境（process.env）覆盖，WebUI 修改 ${targetFile} 在服务重启后仍可能被外部环境覆盖。`
       );
     }
   }
 
   const effectiveDeepseekBaseUrl =
     resolvedPlainRaw.DEEPSEEK_BASE_URL.rawValue ||
-    DEFAULT_PLAIN_VALUES.DEEPSEEK_BASE_URL;
+    defaultPlainValues.DEEPSEEK_BASE_URL;
   const effectiveDeepseekVisionModel =
     resolvedPlainRaw.DEEPSEEK_VISION_MODEL.rawValue ||
-    DEFAULT_PLAIN_VALUES.DEEPSEEK_VISION_MODEL;
+    defaultPlainValues.DEEPSEEK_VISION_MODEL;
 
   const values = {} as Record<EnvPlainKey, EnvPlainFieldState>;
   for (const key of ENV_PLAIN_KEYS) {
     const item = resolvedPlainRaw[key];
-    const defaultValue = DEFAULT_PLAIN_VALUES[key];
+    const defaultValue = defaultPlainValues[key];
     let effectiveValue = item.rawValue || defaultValue;
     if (key === "VISION_BASE_URL") {
       effectiveValue = item.rawValue || effectiveDeepseekBaseUrl;
@@ -1312,12 +1378,16 @@ function buildSettingsSnapshot(options: {
   }
 
   return {
-    targetFile: ".env.local",
+    targetFile,
     targetFileExists: exists,
     editable: isWebEnvEditEnabled(),
     accessContext: {
       isLoopbackHost: options.isLoopbackHost,
     },
+    runtime: {
+      platform: getRuntimePlatform(),
+    },
+    dataRootDir: getDataRootDir(),
     secrets,
     values,
     aiStatus,
@@ -1391,9 +1461,7 @@ function validateStoragePath(
   }
 
   const projectRoot = path.resolve(process.cwd());
-  const dataRootReal = resolveRealWithExistingAncestor(
-    path.join(projectRoot, "data")
-  );
+  const dataRootReal = resolveRealWithExistingAncestor(getDataRootDir());
   const candidateAbs = path.isAbsolute(trimmed)
     ? path.resolve(trimmed)
     : path.resolve(projectRoot, trimmed);
@@ -1403,7 +1471,7 @@ function validateStoragePath(
     if (!isStrictlyInsidePath(dataRootReal, candidateReal)) {
       throw new AppHttpError(
         400,
-        "DATABASE_PATH 必须位于项目 data/ 目录内部。",
+        "DATABASE_PATH 必须位于数据根目录内部。",
         "storage_path_outside_sandbox"
       );
     }
@@ -1434,7 +1502,7 @@ function validateStoragePath(
   ) {
     throw new AppHttpError(
       400,
-      `${key} 必须严格位于项目 data/ 目录的子目录内，且不能等于 data/ 本身。`,
+      `${key} 必须严格位于数据根目录的子目录内，且不能等于数据根目录本身。`,
       "storage_path_outside_sandbox"
     );
   }
@@ -1584,17 +1652,18 @@ export async function updateEnvSettings(
     }
 
     // 3. Cross-field validation: UPLOAD_DIR vs SOCIAL_BROWSER_DATA_DIR collision check
+    const defaultPlainValues = getDefaultPlainValues();
     if (
       updates.has("UPLOAD_DIR") ||
       updates.has("SOCIAL_BROWSER_DATA_DIR")
     ) {
       const uploadReal = resolveCandidateStoragePath(
         nextPlain.UPLOAD_DIR,
-        DEFAULT_PLAIN_VALUES.UPLOAD_DIR
+        defaultPlainValues.UPLOAD_DIR
       );
       const browserDataReal = resolveCandidateStoragePath(
         nextPlain.SOCIAL_BROWSER_DATA_DIR,
-        DEFAULT_PLAIN_VALUES.SOCIAL_BROWSER_DATA_DIR
+        defaultPlainValues.SOCIAL_BROWSER_DATA_DIR
       );
       if (
         isSameOrInsidePath(uploadReal, browserDataReal) ||

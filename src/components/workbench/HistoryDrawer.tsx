@@ -43,7 +43,7 @@ export function HistoryDrawer({
   }, [simulations, filter]);
 
   return (
-    <Drawer open={open} onClose={onClose} width="md" title="参谋记录">
+    <Drawer open={open} onClose={onClose} width="md" mobile="sheet" title="参谋记录">
       <div className="space-y-3">
         <SegmentedControl
           ariaLabel="筛选记录类型"

@@ -79,7 +79,7 @@ export function ImageDropStrip({
               variant="ghost"
               size="sm"
               className="h-6 px-2 text-xs text-warning-fg hover:bg-warning-bg hover:text-fg"
-              onClick={() => openSettings(deepseekConfigured ? "vision" : "deepseek")}
+              onClick={() => openSettings("ai")}
             >
               去设置
             </Button>
@@ -94,7 +94,7 @@ export function ImageDropStrip({
               variant="ghost"
               size="sm"
               className="h-6 px-2 text-xs text-warning-fg hover:bg-warning-bg hover:text-fg"
-              onClick={() => openSettings(deepseekConfigured ? "vision" : "deepseek")}
+              onClick={() => openSettings("ai")}
             >
               去设置
             </Button>
@@ -122,7 +122,7 @@ export function ImageDropStrip({
                 type="button"
                 onClick={() => onChange(images.filter((_, i) => i !== idx))}
                 aria-label="移除该截图"
-                className="absolute right-1 top-1 rounded-full bg-black/75 p-0.5 text-white opacity-80 transition-colors hover:bg-rose-500 hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                className="absolute right-1 top-1 rounded-full bg-black/75 p-0.5 text-white opacity-80 transition-colors hover:bg-danger-fg hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
                 title="移除截图"
               >
                 <X className="size-3" strokeWidth={1.75} aria-hidden="true" />

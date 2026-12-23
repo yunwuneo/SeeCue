@@ -17,6 +17,7 @@ export interface ModalProps {
   size?: ModalSize;
   headerActions?: React.ReactNode;
   footer?: React.ReactNode;
+  hideCloseButton?: boolean;
   onBeforeClose?: () => boolean;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
   children: React.ReactNode;
@@ -51,6 +52,7 @@ export function Modal({
   size = "md",
   headerActions,
   footer,
+  hideCloseButton = false,
   onBeforeClose,
   initialFocusRef,
   children,
@@ -169,7 +171,9 @@ export function Modal({
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {headerActions}
-            <IconButton icon={X} label="关闭" size="sm" onClick={requestClose} />
+            {!hideCloseButton && (
+              <IconButton icon={X} label="关闭" size="sm" onClick={requestClose} />
+            )}
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>

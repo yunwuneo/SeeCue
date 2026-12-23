@@ -26,6 +26,7 @@ export interface ActionMenuItem {
   tone?: "default" | "danger";
   disabled?: boolean;
   separatorBefore?: boolean;
+  className?: string;
 }
 
 export interface ActionMenuProps {
@@ -221,7 +222,7 @@ export function ActionMenu({
             {items.map((item, idx) => {
               const Icon = item.icon;
               return (
-                <div key={item.key}>
+                <div key={item.key} className={item.className}>
                   {item.separatorBefore && (
                     <div role="separator" className="my-1 border-t border-line" />
                   )}
@@ -239,7 +240,7 @@ export function ActionMenu({
                     }}
                     onKeyDown={(e) => handleItemKeyDown(e, idx)}
                     className={cn(
-                      "flex h-8 w-full items-center gap-2 px-2.5 text-left text-[13px] transition-colors focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40",
+                      "flex h-8 max-md:min-h-11 w-full items-center gap-2 px-2.5 text-left text-[13px] transition-colors focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40",
                       item.tone === "danger"
                         ? "text-danger-fg hover:bg-danger-bg focus-visible:bg-danger-bg"
                         : "text-fg-secondary hover:bg-hover hover:text-fg focus-visible:bg-hover focus-visible:text-fg"

@@ -12,6 +12,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { apiFetch } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
 import {
@@ -20,6 +21,7 @@ import {
 } from "@/lib/settings-nav";
 import type {
   AppSettingsSnapshot,
+  RuntimePlatform,
   SelfLifeProfile,
   SelfProfileRecord,
   SelfSocialFusionDraft,
@@ -130,6 +132,8 @@ function SocialDirtyMarker() {
 interface SelfProfileViewProps {
   deepDivePolicy?: SocialMediaAnalysisSettings | null;
   visionConfigured?: boolean;
+  debugMode?: boolean;
+  runtimePlatform?: RuntimePlatform;
   isVisible?: boolean;
   onSelectContact?: (contactId: string) => void;
 }
@@ -147,6 +151,8 @@ interface UndoFusionState {
 export function SelfProfileView({
   deepDivePolicy: propDeepDivePolicy,
   visionConfigured: propVisionConfigured,
+  debugMode: propDebugMode,
+  runtimePlatform,
   isVisible = true,
   onSelectContact,
 }: SelfProfileViewProps) {
@@ -352,7 +358,7 @@ export function SelfProfileView({
   // Load app settings fallback & listen for updates
   const fetchLocalAppSettings = useCallback(async () => {
     try {
-      const res = await fetch("/api/settings/app", { cache: "no-store" });
+      const res = await apiFetch("/api/settings/app", { cache: "no-store" });
       if (!res.ok) return;
       const appData = (await res.json()) as AppSettingsSnapshot;
       if (!mountedRef.current) return;
@@ -378,7 +384,7 @@ export function SelfProfileView({
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/self-profile", { cache: "no-store" });
+      const res = await apiFetch("/api/self-profile", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "加载失败");
       const loadedProfile: SelfProfileRecord = {
@@ -418,7 +424,7 @@ export function SelfProfileView({
   // Refresh snapshots without clobbering user's unsaved profile draft
   const refreshSnapshotsOnly = useCallback(async () => {
     try {
-      const res = await fetch("/api/self-profile", { cache: "no-store" });
+      const res = await apiFetch("/api/self-profile", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
       if (!mountedRef.current) return;
@@ -488,7 +494,7 @@ export function SelfProfileView({
     setBrowserChecking(true);
     setBrowserStatusError(null);
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         "/api/social-collect/status?ownerType=self&contactId=default"
       );
       if (!res.ok) {
@@ -514,7 +520,7 @@ export function SelfProfileView({
   }> => {
     setClosingBrowser(true);
     try {
-      const res = await fetch("/api/social-collect/browser/close", {
+      const res = await apiFetch("/api/social-collect/browser/close", {
         method: "POST",
       });
       const data = await res.json().catch(() => ({}));
@@ -548,6 +554,11 @@ export function SelfProfileView({
     (activeGlobalJob && RUNNING_JOB_STATUSES.has(activeGlobalJob.status)) ||
       (busyOtherContact && RUNNING_JOB_STATUSES.has(busyOtherContact.status))
   );
+  const showBrowserPill =
+    runtimePlatform !== "android" &&
+    (Boolean(propDebugMode) ||
+      Boolean(browser && !browser.available) ||
+      Boolean(busyOtherContact));
 
   const patchSnapshotFusionStatus = async (
     snapshotId: string,
@@ -555,7 +566,7 @@ export function SelfProfileView({
     mergedCount?: number
   ) => {
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/self-profile/social-collect/snapshots/${encodeURIComponent(snapshotId)}`,
         {
           method: "PATCH",
@@ -617,7 +628,7 @@ export function SelfProfileView({
           ...(lp.sourceSummary ? { sourceSummary: lp.sourceSummary } : {}),
         },
       };
-      const res = await fetch("/api/self-profile", {
+      const res = await apiFetch("/api/self-profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -660,7 +671,7 @@ export function SelfProfileView({
     setDistilling(true);
     setError("");
     try {
-      const res = await fetch("/api/self-profile/distill", {
+      const res = await apiFetch("/api/self-profile/distill", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rawChatText: rawChats }),
@@ -705,7 +716,7 @@ export function SelfProfileView({
     setError("");
     if (fromModal) setAddingSample(true);
     try {
-      const res = await fetch("/api/self-profile/samples", {
+      const res = await apiFetch("/api/self-profile/samples", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(sampleInput),
@@ -734,7 +745,7 @@ export function SelfProfileView({
 
   const handleDeleteSample = async (id: string) => {
     try {
-      await fetch(`/api/self-profile/samples?id=${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/self-profile/samples?id=${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
       setSamples((prev) => prev.filter((s) => s.id !== id));
@@ -1098,7 +1109,7 @@ export function SelfProfileView({
 
   const inputClass = (key: string) =>
     cn(
-      "w-full rounded-md border px-3 py-1.5 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle transition-colors focus:outline-none",
+      "w-full rounded-md border px-3 py-1.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle transition-colors focus:outline-none",
       isSocialDirty(key)
         ? "border-accent/45 bg-accent/[0.04] focus:border-accent/70"
         : "border-line bg-surface-2/60 focus:border-accent/60"
@@ -1180,7 +1191,7 @@ export function SelfProfileView({
             )}
           </Button>
           <Button
-            variant="primary"
+            variant={collectorJobStatus === "waiting_for_user" ? "ghost" : "primary"}
             size="sm"
             icon={Save}
             loading={saving}
@@ -1294,7 +1305,7 @@ export function SelfProfileView({
       )}
 
       {/* Secondary Navigation */}
-      <nav className="shrink-0 border-b border-line px-4 md:px-6">
+      <nav className="shrink-0 overflow-x-auto border-b border-line px-4 md:px-6">
         <UnderlineTabs<ProfileTab>
           value={activeTab}
           onChange={setActiveTab}
@@ -1756,9 +1767,10 @@ export function SelfProfileView({
         onClose={() => setIntakeOpen(false)}
         title="学习我的风格"
         width="xl"
+        mobile="fullscreen"
         keepMounted
         headerActions={
-          intakeMode === "social" ? (
+          intakeMode === "social" && showBrowserPill ? (
             <BrowserStatusPill
               browser={browser}
               checking={browserChecking}
@@ -1823,7 +1835,7 @@ export function SelfProfileView({
                 onChange={(e) => setRawChats(e.target.value)}
                 rows={8}
                 placeholder={`示例：\n朋友：周末干嘛去\n我：大概率在家当咸鱼\n我：除非有人请喝冰美式\n朋友：你可真好打发\n我：那叫情绪价值门槛低`}
-                className="w-full rounded-md border border-line bg-surface-2/60 px-3 py-2 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+                className="w-full rounded-md border border-line bg-surface-2/60 px-3 py-2 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
 
               {suggestedSamples.length > 0 && (
@@ -1894,6 +1906,8 @@ export function SelfProfileView({
               busyOtherContact={busyOtherContact}
               deepDivePolicy={effectivePolicy}
               visionConfigured={effectiveVisionConfigured}
+              debugMode={Boolean(propDebugMode)}
+              runtimePlatform={runtimePlatform}
               onStatusSync={handleStatusSync}
               onRefreshBrowser={handleRefreshBrowser}
               onCloseBrowser={handleCloseBrowser}
@@ -1934,6 +1948,7 @@ export function SelfProfileView({
         }}
         title="社媒形象融合"
         width="xl"
+        mobile="fullscreen"
       >
         {activeFusion && (
           <SelfFusionReviewPanel
@@ -1956,6 +1971,7 @@ export function SelfProfileView({
         onClose={() => setSelectedSample(null)}
         title="我的原话详情"
         width="md"
+        mobile="sheet"
         footer={
           selectedSample ? (
             <>
@@ -2061,7 +2077,7 @@ export function SelfProfileView({
               onChange={(e) =>
                 setNewSample({ ...newSample, scenarioTag: e.target.value })
               }
-              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-fg focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] max-md:text-base text-fg focus:border-accent/60 focus:outline-none"
             >
               {SCENARIO_OPTIONS.map((tag) => (
                 <option key={tag} value={tag}>
@@ -2086,7 +2102,7 @@ export function SelfProfileView({
                 setNewSample({ ...newSample, contextPrompt: e.target.value })
               }
               placeholder="例如：对方说「你看起来挺高冷的」"
-              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
 
@@ -2105,7 +2121,7 @@ export function SelfProfileView({
                 setNewSample({ ...newSample, myActualReply: e.target.value })
               }
               placeholder="例如：主要是怕一开口就暴露抽象本质"
-              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
 
@@ -2123,7 +2139,7 @@ export function SelfProfileView({
                 setNewSample({ ...newSample, whyItWorks: e.target.value })
               }
               placeholder="例如：用轻度自嘲化解距离感"
-              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-surface-2 px-3 py-1.5 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
           </div>
         </div>

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeftRight, Trash2, Upload, X } from "lucide-react";
+import { apiFetch } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
 import { OPEN_SETTINGS_EVENT } from "@/lib/settings-nav";
@@ -169,7 +170,7 @@ export function ContactMemoryView({
     setParsing(true);
     setError("");
     try {
-      const res = await fetch("/api/ingest/parse", {
+      const res = await apiFetch("/api/ingest/parse", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -219,7 +220,7 @@ export function ContactMemoryView({
     setCommitting(true);
     setError("");
     try {
-      const res = await fetch("/api/ingest/commit", {
+      const res = await apiFetch("/api/ingest/commit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -273,7 +274,7 @@ export function ContactMemoryView({
     itemId: string
   ) => {
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/contacts/${contact.id}/memory?type=${type}&itemId=${encodeURIComponent(itemId)}`,
         { method: "DELETE" }
       );
@@ -362,7 +363,7 @@ export function ContactMemoryView({
       )}
 
       {/* Main Scrollable List */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto max-md:pb-safe">
         {activeTab === "lessons" &&
           (visibleLessons.length === 0 ? (
             <div className="px-5 py-14 text-center text-xs text-fg-subtle">
@@ -659,6 +660,7 @@ export function ContactMemoryView({
         open={importDrawerOpen}
         onClose={() => setImportDrawerOpen(false)}
         width="lg"
+        mobile="fullscreen"
         title="导入聊天记录"
         footer={
           draftMessages.length === 0 ? (
@@ -704,7 +706,7 @@ export function ContactMemoryView({
                 }
               }}
               placeholder={`粘贴刚聊完的记录，或直接 Ctrl/⌘ + V 粘贴聊天截图：\n${contact.nickname}: 今天加班到九点，好想吃寿喜锅\n我: 辛苦了\n${contact.nickname}: 周六下午有空可以早点去`}
-              className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+              className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
             <ImageDropStrip
               variant="compact"
@@ -731,7 +733,7 @@ export function ContactMemoryView({
                 onChange={(e) => setDraftTitle(e.target.value)}
                 aria-label="对话标题"
                 placeholder="对话标题"
-                className="h-8 min-w-0 flex-1 rounded-md border border-line bg-canvas px-2.5 text-[13px] text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+                className="h-8 max-md:h-10 min-w-0 flex-1 rounded-md border border-line bg-canvas px-2.5 text-[13px] max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
               <Button
                 variant="ghost"

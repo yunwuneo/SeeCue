@@ -1,0 +1,20 @@
+<lint-module
+    format="1"
+    dir="C:\Users\zewen\repos\new-meet\src-tauri\plugins\social-collector\android"
+    name=":tauri-plugin-social-collector"
+    type="LIBRARY"
+    maven="android:tauri-plugin-social-collector:unspecified"
+    agpVersion="9.5.2"
+    buildFolder="build"
+    bootClassPath="C:\Users\zewen\AppData\Local\Android\Sdk\platforms\android-36\android.jar;C:\Users\zewen\AppData\Local\Android\Sdk\build-tools\36.0.0\core-lambda-stubs.jar"
+    javaSourceLevel="1.8"
+    compileTarget="android-36"
+    neverShrinking="true"
+    highlightGradualR8Api="false">
+  <lintOptions
+      abortOnError="true"
+      absolutePaths="true"
+      checkReleaseBuilds="true"
+      explainIssues="true"/>
+  <variant name="release"/>
+</lint-module>

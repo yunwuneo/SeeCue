@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Menu, RotateCcw } from "lucide-react";
+import { ArrowRight, ChevronLeft, RotateCcw } from "lucide-react";
 import { GuideDiagram } from "@/components/guide/GuideDiagrams";
 import { Button, IconButton } from "@/components/ui";
 import {
@@ -14,7 +14,8 @@ import { cn } from "@/lib/cn";
 
 export interface GuideViewProps {
   initialSectionId?: string | null;
-  onOpenMobileNav: () => void;
+  onOpenMobileNav?: () => void;
+  onBack?: () => void;
   onReplayTour: () => void;
   onNavigateAction: (action: GuideActionLink) => void;
 }
@@ -22,6 +23,7 @@ export interface GuideViewProps {
 export function GuideView({
   initialSectionId = null,
   onOpenMobileNav,
+  onBack,
   onReplayTour,
   onNavigateAction,
 }: GuideViewProps) {
@@ -107,10 +109,10 @@ export function GuideView({
       <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4 md:px-6">
         <div className="flex min-w-0 items-center gap-2.5">
           <IconButton
-            icon={Menu}
-            label="打开导航菜单"
+            icon={ChevronLeft}
+            label="返回"
             size="sm"
-            onClick={onOpenMobileNav}
+            onClick={onBack ?? onOpenMobileNav}
             className="md:hidden"
           />
           <h1 className="truncate text-sm font-medium text-fg">使用文档</h1>
