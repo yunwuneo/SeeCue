@@ -23,9 +23,9 @@ interface PostmortemResultProps {
 }
 
 const IMPACT_META = {
-  positive: { label: "加分节点", dotClass: "bg-success-fg" },
-  negative: { label: "失分拐点", dotClass: "bg-danger-fg" },
-  missed_opportunity: { label: "错过机会", dotClass: "bg-warning-fg" },
+  positive: { label: "聊得顺的地方", dotClass: "bg-success-fg" },
+  negative: { label: "变冷的那句", dotClass: "bg-danger-fg" },
+  missed_opportunity: { label: "错过的小机会", dotClass: "bg-warning-fg" },
 } as const;
 
 export function PostmortemResult({
@@ -80,7 +80,7 @@ export function PostmortemResult({
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok && !(res.status === 200 && data?.deduplicated)) {
-      throw new Error(data?.error || "保存失败");
+      throw new Error(data?.error || "没存进去，稍后再试");
     }
     return data;
   };
@@ -98,7 +98,7 @@ export function PostmortemResult({
     } catch (e) {
       setRowErrors((prev) => ({
         ...prev,
-        [fingerprint]: e instanceof Error ? e.message : "保存失败",
+        [fingerprint]: e instanceof Error ? e.message : "没存进去，稍后再试",
       }));
     } finally {
       setSavingKeys((prev) => ({ ...prev, [fingerprint]: false }));
@@ -117,7 +117,7 @@ export function PostmortemResult({
           await postLesson(row.item);
           savedAny = true;
         } catch (e) {
-          nextErrors[row.fingerprint] = e instanceof Error ? e.message : "保存失败";
+          nextErrors[row.fingerprint] = e instanceof Error ? e.message : "没存进去";
         }
       }
       if (Object.keys(nextErrors).length > 0) {
@@ -145,13 +145,13 @@ export function PostmortemResult({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data?.error || "撤回失败");
+        throw new Error(data?.error || "没能撤回");
       }
       await onRefresh();
     } catch (e) {
       setRowErrors((prev) => ({
         ...prev,
-        [fingerprint]: e instanceof Error ? e.message : "撤回失败",
+        [fingerprint]: e instanceof Error ? e.message : "没能撤回",
       }));
     } finally {
       setSavingKeys((prev) => ({ ...prev, [fingerprint]: false }));
@@ -159,25 +159,30 @@ export function PostmortemResult({
   };
 
   return (
-    <div className="space-y-8">
-      {/* 1. 发生了什么 & 为什么 */}
-      <section className="space-y-2 border-b border-line pb-6">
+    <div className="space-y-7">
+      {/* 1. 发生了什么 */}
+      <section className="space-y-2 border-b border-line pb-6 motion-safe:animate-[cue-reveal_0.24s_cubic-bezier(0.22,1,0.36,1)_both]">
         <h3 className="text-xs font-medium text-fg-subtle">发生了什么</h3>
-        <p className="text-sm leading-relaxed text-fg">{output.overallVerdict}</p>
+        <p className="text-[15px] font-medium leading-[1.6] text-fg">
+          {output.overallVerdict}
+        </p>
         <p className="text-[13px] leading-relaxed text-fg-muted">{output.moodTrajectory}</p>
       </section>
 
-      {/* 2. 关键拐点 */}
+      {/* 2. 温和时间轴：关键拐点 */}
       {output.turningPoints.length > 0 && (
-        <section className="space-y-4 border-b border-line pb-6">
-          <h3 className="text-xs font-medium text-fg-subtle">关键拐点</h3>
-          <div className="relative ml-1.5 space-y-5 border-l border-line pl-5">
+        <section
+          className="space-y-4 border-b border-line pb-6 motion-safe:animate-[cue-reveal_0.24s_cubic-bezier(0.22,1,0.36,1)_both]"
+          style={{ animationDelay: "55ms" }}
+        >
+          <h3 className="text-xs font-medium text-fg-subtle">聊天的转折点</h3>
+          <div className="relative ml-1.5 space-y-6 border-l border-line pl-5">
             {output.turningPoints.map((tp, idx) => {
               const meta = IMPACT_META[tp.impact];
               const copyKey = `pm-alt-${idx}`;
               const altCopied = copiedKey === copyKey;
               return (
-                <article key={idx} className="relative space-y-2">
+                <article key={idx} className="relative space-y-2.5">
                   <span
                     aria-hidden="true"
                     className={cn(
@@ -186,9 +191,9 @@ export function PostmortemResult({
                     )}
                   />
                   <div className="flex flex-wrap items-center gap-2 text-xs text-fg-subtle">
-                    <span className="text-fg-secondary">{meta.label}</span>
+                    <span className="font-medium text-fg-secondary">{meta.label}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{tp.speaker === "self" ? "我说的" : "对方说的"}</span>
+                    <span>{tp.speaker === "self" ? "我说的" : "TA 说的"}</span>
                   </div>
 
                   {tp.quote && (
@@ -200,28 +205,61 @@ export function PostmortemResult({
                   <p className="text-[13px] leading-relaxed text-fg-muted">{tp.analysis}</p>
 
                   {tp.betterAlternative && tp.betterAlternative.length > 0 && (
-                    <div className="flex flex-wrap items-start justify-between gap-2 pt-1">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="text-xs text-fg-subtle">换个说法</div>
-                        <div className="flex flex-col items-start gap-1">
-                          {tp.betterAlternative.map((line, lIdx) => (
-                            <div
-                              key={lIdx}
-                              className="max-w-full rounded-lg bg-hover px-2.5 py-1.5 text-[13px] leading-relaxed text-fg-secondary"
-                            >
-                              {line}
-                            </div>
-                          ))}
-                        </div>
+                    <div className="space-y-1.5 pt-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-fg-subtle">换成这样说</span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className={cn(
+                            "h-6 px-2 text-xs",
+                            altCopied && "text-success-fg hover:text-success-fg"
+                          )}
+                          onClick={() => onCopy(copyKey, tp.betterAlternative!)}
+                        >
+                          {altCopied ? (
+                            <Check
+                              className="size-3.5 shrink-0 text-success-fg motion-safe:animate-copy-pop"
+                              strokeWidth={2}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Copy
+                              className="size-3.5 shrink-0"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{altCopied ? "已复制" : "复制"}</span>
+                        </Button>
                       </div>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={altCopied ? Check : Copy}
-                        onClick={() => onCopy(copyKey, tp.betterAlternative!)}
-                      >
-                        {altCopied ? "已复制" : "复制"}
-                      </Button>
+                      <div className="flex flex-col items-end gap-1.5">
+                        {tp.betterAlternative.map((line, lIdx) => {
+                          const lineKey = `pm-alt-${idx}-line-${lIdx}`;
+                          const lineCopied = copiedKey === lineKey;
+                          return (
+                            <button
+                              key={lIdx}
+                              type="button"
+                              onClick={() => onCopy(lineKey, [line])}
+                              title="点一下直接复制这句"
+                              className={cn(
+                                "max-w-[88%] cursor-pointer rounded-2xl rounded-br-[4px] border border-line-strong bg-bubble-cue-bg px-3.5 py-2 text-left text-[13px] leading-[1.6] text-fg whitespace-pre-wrap break-words transition-colors hover:border-accent/45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+                                (lineCopied || altCopied) &&
+                                  "border-success-border motion-safe:animate-cue-copied-flash"
+                              )}
+                            >
+                              <span>{line}</span>
+                              {lineCopied && (
+                                <span className="ml-2 inline-flex items-center gap-0.5 text-[11px] font-medium text-success-fg">
+                                  <Check className="size-3" strokeWidth={2.25} aria-hidden="true" />
+                                  已复制
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
                 </article>
@@ -231,12 +269,15 @@ export function PostmortemResult({
         </section>
       )}
 
-      {/* 3. 可以存下来的经验 */}
+      {/* 3. 可以记住的经验 */}
       {lessonRows.length > 0 && (
-        <section className="space-y-3 border-b border-line pb-6">
+        <section
+          className="space-y-3 border-b border-line pb-6 motion-safe:animate-[cue-reveal_0.24s_cubic-bezier(0.22,1,0.36,1)_both]"
+          style={{ animationDelay: "110ms" }}
+        >
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-medium text-fg-subtle">可以存下来的经验</h3>
-            {unsavedRows.length > 0 && (
+            <h3 className="text-xs font-medium text-fg-subtle">可以记住这几条</h3>
+            {unsavedRows.length > 1 && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -245,7 +286,7 @@ export function PostmortemResult({
                 disabled={savingAll}
                 onClick={() => void handleSaveAll()}
               >
-                全部存入
+                全部记住
               </Button>
             )}
           </div>
@@ -254,7 +295,6 @@ export function PostmortemResult({
             {lessonRows.map(({ item, fingerprint, matchedLesson }) => {
               const isSaving = Boolean(savingKeys[fingerprint]);
               const isPositive = item.polarity === "positive";
-              const polarityLabel = isPositive ? "有效" : "避坑";
               const rowError = rowErrors[fingerprint];
 
               return (
@@ -287,13 +327,13 @@ export function PostmortemResult({
                     <div className="flex shrink-0 items-center gap-1">
                       {matchedLesson ? (
                         <>
-                          <span className="inline-flex items-center gap-1.5 px-1 text-xs text-fg-muted">
+                          <span className="inline-flex items-center gap-1 px-1.5 text-xs text-success-fg">
                             <Check
-                              className="size-3.5 shrink-0 text-success-fg"
-                              strokeWidth={1.75}
+                              className="size-3.5 shrink-0 motion-safe:animate-copy-pop"
+                              strokeWidth={2}
                               aria-hidden="true"
                             />
-                            <span>已存入 · {polarityLabel}</span>
+                            <span>已记住</span>
                           </span>
                           <ActionMenu
                             label="经验操作"
@@ -318,7 +358,7 @@ export function PostmortemResult({
                           disabled={savingAll}
                           onClick={() => void handleSaveOne(fingerprint, item)}
                         >
-                          存入经验
+                          记住这条
                         </Button>
                       )}
                     </div>
@@ -334,10 +374,12 @@ export function PostmortemResult({
         </section>
       )}
 
-      {/* 4. 下一步 */}
+      {/* 4. 下次可以这样 */}
       <section className="space-y-2">
-        <h3 className="text-xs font-medium text-fg-subtle">下一步</h3>
-        <p className="text-[13px] leading-relaxed text-fg-secondary">{output.nextStepAdvice}</p>
+        <h3 className="text-xs font-medium text-fg-subtle">下次怎么聊</h3>
+        <p className="text-[13px] leading-relaxed text-fg-secondary">
+          {output.nextStepAdvice}
+        </p>
       </section>
     </div>
   );

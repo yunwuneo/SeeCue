@@ -443,7 +443,7 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
         val safeFilename = args.filename
             .replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f\\x7f]"), "_")
             .trim()
-            .ifEmpty { "newmeet-backup.newmeet" }
+            .ifEmpty { "seecue-backup.seecue" }
 
         val decodedBytes = try {
             Base64.decode(args.dataBase64, Base64.DEFAULT)

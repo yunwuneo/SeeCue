@@ -1,11 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { IconButton } from "./IconButton";
-import { isTopOverlay, popOverlay, pushOverlay } from "./overlay-stack";
+import {
+  getOverlayIndex,
+  isTopOverlay,
+  popOverlay,
+  pushOverlay,
+  subscribeOverlayStack,
+} from "./overlay-stack";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export type ModalSize = "sm" | "md" | "lg";
 
@@ -60,6 +77,12 @@ export function Modal({
   const [mounted, setMounted] = useState(false);
   const titleId = useId();
   const overlayId = useId();
+  const getStackIndex = useCallback(() => getOverlayIndex(overlayId), [overlayId]);
+  const stackIndex = useSyncExternalStore(
+    subscribeOverlayStack,
+    getStackIndex,
+    () => -1
+  );
   const panelRef = useRef<HTMLDivElement | null>(null);
   const prevFocusedRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -76,7 +99,7 @@ export function Modal({
     onCloseRef.current();
   }, []);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!open || !mounted) return;
 
     prevFocusedRef.current =
@@ -143,11 +166,14 @@ export function Modal({
   if (!mounted || !open) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[51] flex items-center justify-center p-4">
+    <div
+      style={{ zIndex: 40 + Math.max(0, stackIndex) * 2 }}
+      className="fixed inset-0 flex items-center justify-center p-4"
+    >
       <div
         aria-hidden="true"
         onClick={requestClose}
-        className="absolute inset-0 z-[51] bg-scrim motion-safe:animate-overlay-in"
+        className="absolute inset-0 z-0 bg-scrim motion-safe:animate-overlay-in"
       />
       <div
         ref={panelRef}
@@ -156,7 +182,7 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cn(
-          "relative z-[52] flex max-h-[85vh] w-full flex-col overflow-hidden rounded-lg border border-line-strong bg-surface focus:outline-none motion-safe:animate-fade-up",
+          "relative z-10 flex max-h-[85vh] w-full flex-col overflow-hidden rounded-2xl border border-line-strong bg-elevated shadow-[0_6px_24px_rgb(28_22_18/0.08)] focus:outline-none motion-safe:animate-fade-up",
           SIZE_CLASSES[size]
         )}
       >

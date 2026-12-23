@@ -32,6 +32,7 @@ import {
   listStyleSamples,
   resolveProposal,
   saveMediaAsset,
+  saveQuickCueToContact,
   updateContact,
   updateContactTrait,
   updateSelfSocialSnapshotSummary,
@@ -42,12 +43,17 @@ import {
 } from "@/db/repositories";
 import { AiConfigError, getAiStatus, isSameOriginUrl } from "@/lib/ai/client";
 import {
+  QuickCueRequestSchema,
+  SaveQuickCueRequestSchema,
+} from "@/lib/ai/schemas";
+import {
   analyzeSnapshotSelectedMedia,
   distillSelfProfileFromChats,
   distillSelfProfileFromSocial,
   extractColdStartProfile,
   extractMemoryFromSession,
   parseChatToMessages,
+  runQuickCueWorkflow,
   runSimulationWorkflow,
 } from "@/lib/ai/workflows";
 import { buildBackupArchive } from "@/lib/backup/exporter";
@@ -262,7 +268,7 @@ async function readBackupBytes(init?: RequestInit): Promise<Uint8Array> {
     if (!(file instanceof File)) {
       throw new LocalHttpError(
         400,
-        "请在表单字段 file 中上传 .newmeet 或 .zip 备份文件",
+        "请在表单字段 file 中上传 .seecue（兼容 .newmeet / .zip）备份文件",
         "invalid_archive"
       );
     }
@@ -435,13 +441,13 @@ function buildEnvSettingsResponse(
 function formatExportFilename(isoTimestamp: string): string {
   const datePart = isoTimestamp.slice(0, 10);
   if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
-    return `newmeet-backup-${datePart}.newmeet`;
+    return `seecue-backup-${datePart}.seecue`;
   }
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
-  return `newmeet-backup-${y}-${m}-${d}.newmeet`;
+  return `seecue-backup-${y}-${m}-${d}.seecue`;
 }
 
 // ==========================================
@@ -1134,6 +1140,29 @@ export async function handleMobileApiRequest(
         },
         201
       );
+    }
+
+    // POST /api/quick-cue
+    if (pathname === "/api/quick-cue" && method === "POST") {
+      const parsed = QuickCueRequestSchema.parse(await readJsonBody(init));
+      const quickCue = await runQuickCueWorkflow(parsed);
+      assertNotAborted(signal);
+      return jsonResponse({ quickCue }, 200);
+    }
+
+    // POST /api/quick-cue/save
+    if (pathname === "/api/quick-cue/save" && method === "POST") {
+      const parsed = SaveQuickCueRequestSchema.parse(await readJsonBody(init));
+      try {
+        const result = await saveQuickCueToContact(parsed);
+        assertNotAborted(signal);
+        return jsonResponse(result, 201);
+      } catch (err) {
+        if (err instanceof Error && err.message === "contact_not_found") {
+          return jsonResponse({ error: "联系人不存在" }, 404);
+        }
+        throw err;
+      }
     }
 
     // /api/simulate

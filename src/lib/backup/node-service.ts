@@ -125,7 +125,7 @@ export async function readBackupBytesFromRequest(
     if (!(file instanceof File)) {
       throw new AppHttpError(
         400,
-        "请在表单字段 file 中上传 .newmeet 或 .zip 备份文件",
+        "请在表单字段 file 中上传 .seecue（兼容 .newmeet / .zip）备份文件",
         "invalid_archive"
       );
     }

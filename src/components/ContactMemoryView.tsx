@@ -55,7 +55,7 @@ const FACT_CATEGORY_LABELS: Record<MemoryFactRecord["category"], string> = {
 const SESSION_SOURCE_LABELS: Record<ChatSessionRecord["source"], string> = {
   screenshot: "截图",
   text_paste: "粘贴文本",
-  csv: "CSV",
+  csv: "表格文件",
 };
 
 function formatShortDate(ts: number): string {
@@ -181,7 +181,7 @@ export function ContactMemoryView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "解析失败");
-      setDraftTitle(data.inferredTitle || "新聊天归档");
+      setDraftTitle(data.inferredTitle || "新聊天记录");
       setDraftSource(data.source || "text_paste");
       setDraftMessages(data.messages || []);
     } catch (e) {
@@ -232,26 +232,26 @@ export function ContactMemoryView({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "归档失败");
+      if (!res.ok) throw new Error(data.error || "保存失败");
 
       if (data.extraction) {
         const factsCount = data.extraction.facts?.length ?? 0;
         const lessonsCount = data.extraction.lessons?.length ?? 0;
         const proposalsCount = data.extraction.proposals?.length ?? 0;
         const proposalPart =
-          proposalsCount > 0 ? `，${proposalsCount} 处画像变化` : "";
+          proposalsCount > 0 ? `，${proposalsCount} 处印象变化` : "";
         setArchiveNotice({
-          summary: `已归档 ${data.messagesCount} 条，记下 ${factsCount} 件事、${lessonsCount} 条经验${proposalPart}`,
+          summary: `已存下 ${data.messagesCount} 条，记下 ${factsCount} 件小事、${lessonsCount} 条经验${proposalPart}`,
           proposalsCount,
         });
       } else if (data.extractionError) {
         setArchiveNotice({
-          summary: `已归档 ${data.messagesCount} 条，记忆提取失败：${data.extractionError}`,
+          summary: `已存下 ${data.messagesCount} 条，小事提取没成功：${data.extractionError}`,
           proposalsCount: 0,
         });
       } else {
         setArchiveNotice({
-          summary: `已归档 ${data.messagesCount} 条`,
+          summary: `已存下 ${data.messagesCount} 条`,
           proposalsCount: 0,
         });
       }
@@ -263,7 +263,7 @@ export function ContactMemoryView({
       setImportDrawerOpen(false);
       await onRefresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "归档失败");
+      setError(e instanceof Error ? e.message : "保存失败");
     } finally {
       setCommitting(false);
     }
@@ -299,11 +299,11 @@ export function ContactMemoryView({
           <SegmentedControl<MemoryTab>
             value={activeTab}
             onChange={setActiveTab}
-            ariaLabel="记忆分类"
+            ariaLabel="记忆与经验分类"
             items={[
-              { value: "lessons", label: "经验", count: lessons.length },
-              { value: "facts", label: "记住的事", count: facts.length },
-              { value: "sessions", label: "聊天记录", count: sessions.length },
+              { value: "lessons", label: "避坑与有效经验", count: lessons.length },
+              { value: "facts", label: "记住的小事", count: facts.length },
+              { value: "sessions", label: "聊过的记录", count: sessions.length },
             ]}
           />
           {activeTab === "lessons" && (
@@ -366,10 +366,10 @@ export function ContactMemoryView({
       <div className="min-h-0 flex-1 overflow-y-auto max-md:pb-safe">
         {activeTab === "lessons" &&
           (visibleLessons.length === 0 ? (
-            <div className="px-5 py-14 text-center text-xs text-fg-subtle">
+            <div className="px-5 py-14 text-center text-xs leading-relaxed text-fg-subtle">
               {lessons.length === 0
-                ? "还没有沉淀的经验"
-                : "当前筛选下还没有经验"}
+                ? "聊过的经验和记住的小事会收在这里，以后每次提词都会自动带上"
+                : "当前筛选下还没有这类经验"}
             </div>
           ) : (
             <div className="divide-y divide-line">
@@ -417,8 +417,8 @@ export function ContactMemoryView({
 
         {activeTab === "facts" &&
           (facts.length === 0 ? (
-            <div className="px-5 py-14 text-center text-xs text-fg-subtle">
-              还没有记住的事
+            <div className="px-5 py-14 text-center text-xs leading-relaxed text-fg-subtle">
+              聊过的经验和记住的小事会收在这里，以后每次提词都会自动带上
             </div>
           ) : (
             <div className="divide-y divide-line">
@@ -443,7 +443,7 @@ export function ContactMemoryView({
                     </span>
                   </button>
                   <ActionMenu
-                    label="记忆操作"
+                    label="小事操作"
                     items={[
                       {
                         key: "delete",
@@ -461,8 +461,8 @@ export function ContactMemoryView({
 
         {activeTab === "sessions" &&
           (sessions.length === 0 ? (
-            <div className="px-5 py-14 text-center text-xs text-fg-subtle">
-              还没有归档的聊天记录
+            <div className="px-5 py-14 text-center text-xs leading-relaxed text-fg-subtle">
+              聊过的经验和记住的小事会收在这里，以后每次提词都会自动带上
             </div>
           ) : (
             <div className="divide-y divide-line">
@@ -474,7 +474,7 @@ export function ContactMemoryView({
                   className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hover-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 md:px-5"
                 >
                   <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
-                    {s.title || "未命名对话"}
+                    {s.title || "未命名聊天"}
                   </span>
                   <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
                     {s.messageCount || 0} 条
@@ -540,7 +540,7 @@ export function ContactMemoryView({
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-[11px] text-fg-subtle">可执行规则</div>
+              <div className="text-[11px] text-fg-subtle">下次可以这样做</div>
               <p className="text-sm leading-relaxed text-fg">
                 {selectedLesson.actionableRule}
               </p>
@@ -568,7 +568,7 @@ export function ContactMemoryView({
         open={Boolean(selectedFact)}
         onClose={() => setSelectedFactId(null)}
         width="sm"
-        title="记住的事"
+        title="记住的小事"
         footer={
           selectedFact && (
             <Button
@@ -609,7 +609,7 @@ export function ContactMemoryView({
         open={Boolean(selectedSession)}
         onClose={() => setSelectedSessionId(null)}
         width="md"
-        title={selectedSession?.title || "未命名对话"}
+        title={selectedSession?.title || "未命名聊天"}
       >
         {selectedSession && (
           <div className="space-y-5 text-xs">
@@ -661,7 +661,7 @@ export function ContactMemoryView({
         onClose={() => setImportDrawerOpen(false)}
         width="lg"
         mobile="fullscreen"
-        title="导入聊天记录"
+        title="导入聊过的记录"
         footer={
           draftMessages.length === 0 ? (
             <Button
@@ -670,7 +670,7 @@ export function ContactMemoryView({
               disabled={!rawText.trim() && images.length === 0}
               onClick={handleParse}
             >
-              {parsing ? "解析中" : "解析"}
+              {parsing ? "读取中" : "识别对话"}
             </Button>
           ) : (
             <>
@@ -686,7 +686,7 @@ export function ContactMemoryView({
                 loading={committing}
                 onClick={handleCommit}
               >
-                {committing ? "归档中" : "确认归档"}
+                {committing ? "保存中" : "确认存下"}
               </Button>
             </>
           )
@@ -699,10 +699,19 @@ export function ContactMemoryView({
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               onPaste={async (e) => {
-                const pasted = await extractImagesFromClipboard(e);
-                if (pasted.length > 0) {
+                const hasImage = Array.from(e.clipboardData?.items ?? []).some(
+                  (item) => item.type.startsWith("image/")
+                );
+                if (hasImage) {
                   e.preventDefault();
-                  setImages((prev) => [...prev, ...pasted].slice(0, 6));
+                }
+                try {
+                  const pasted = await extractImagesFromClipboard(e);
+                  if (pasted.length > 0) {
+                    setImages((prev) => [...prev, ...pasted].slice(0, 6));
+                  }
+                } catch {
+                  // ignore clipboard image read/compression errors
                 }
               }}
               placeholder={`粘贴刚聊完的记录，或直接 Ctrl/⌘ + V 粘贴聊天截图：\n${contact.nickname}: 今天加班到九点，好想吃寿喜锅\n我: 辛苦了\n${contact.nickname}: 周六下午有空可以早点去`}
@@ -789,7 +798,7 @@ export function ContactMemoryView({
                 onChange={(e) => setRunExtraction(e.target.checked)}
                 className="rounded border-line-strong bg-canvas accent-accent"
               />
-              顺便提取记忆和经验
+              顺便记下小事和经验
             </label>
 
             {error && (

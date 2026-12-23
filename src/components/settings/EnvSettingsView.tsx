@@ -853,7 +853,7 @@ export function EnvSettingsView({
     ? [
         {
           id: "ai",
-          label: "AI 服务配置",
+          label: "AI 连接",
           Icon: Sparkles,
           statusText: data.secrets.DEEPSEEK_API_KEY.configured
             ? isOfficialDeepSeekUrl(data.values.DEEPSEEK_BASE_URL.effectiveValue)
@@ -864,10 +864,10 @@ export function EnvSettingsView({
         },
         {
           id: "collector",
-          label: isAndroid ? "社媒采集与网页" : "社媒采集与浏览器",
+          label: "读 TA 主页",
           Icon: Globe,
           statusText: isAndroid
-            ? "使用系统内置网页"
+            ? "使用内置浏览组件"
             : data.browserStatus.available
               ? `已找到 ${data.browserStatus.browserName || "浏览器"}`
               : "没找到 Chrome 或 Edge",
@@ -875,7 +875,7 @@ export function EnvSettingsView({
         },
         {
           id: "data",
-          label: "数据备份与迁移",
+          label: "数据与备份",
           Icon: ArchiveRestore,
           statusText: effectiveLastBackupExportAt
             ? `上次导出 ${effectiveLastBackupExportAt.slice(0, 10)}`
@@ -883,7 +883,7 @@ export function EnvSettingsView({
         },
         {
           id: "advanced",
-          label: "高级 / 调试",
+          label: "存储与更多",
           Icon: SlidersHorizontal,
           statusText: effectiveDebugMode ? "调试模式已开启" : `v${APP_VERSION}`,
         },
@@ -1245,7 +1245,7 @@ export function EnvSettingsView({
             <fieldset disabled={saving} className={activeSection === "ai" ? "min-w-0 space-y-5" : "hidden"}>
               <div className="space-y-1 border-b border-line pb-3">
                 <h2 className="hidden text-sm font-medium text-fg md:block">
-                  AI 服务配置
+                  AI 连接
                 </h2>
                 <div className="flex items-center gap-2 text-xs text-fg-secondary">
                   <span
@@ -1368,7 +1368,7 @@ export function EnvSettingsView({
                     <div className="grid gap-4 md:grid-cols-2">
                       {providerPreset === "deepseek" && (
                         <EnvTextField
-                          label="日常对话模型"
+                          label="快速回复模型"
                           envKey="DEEPSEEK_CHAT_MODEL"
                           state={data.values.DEEPSEEK_CHAT_MODEL}
                           draftValue={plainDrafts.DEEPSEEK_CHAT_MODEL}
@@ -1378,11 +1378,11 @@ export function EnvSettingsView({
                           mono
                           disabled={readOnly}
                           hideEnvKey
-                          presets={[{ value: "deepseek-chat" }]}
+                          presets={[{ value: "deepseek-chat", note: "快速" }]}
                         />
                       )}
                       <EnvTextField
-                        label="深度分析模型"
+                        label="深度思考模型"
                         envKey="DEEPSEEK_REASONER_MODEL"
                         state={data.values.DEEPSEEK_REASONER_MODEL}
                         draftValue={plainDrafts.DEEPSEEK_REASONER_MODEL}
@@ -1393,12 +1393,12 @@ export function EnvSettingsView({
                         disabled={readOnly}
                         hideEnvKey
                         presets={[
-                          { value: "deepseek-chat", note: "快" },
+                          { value: "deepseek-chat", note: "快速" },
                           { value: "deepseek-reasoner", note: "深度" },
                         ]}
                       />
                       <EnvTextField
-                        label="默认看图模型"
+                        label="看图模型"
                         envKey="DEEPSEEK_VISION_MODEL"
                         state={data.values.DEEPSEEK_VISION_MODEL}
                         draftValue={plainDrafts.DEEPSEEK_VISION_MODEL}
@@ -1408,7 +1408,7 @@ export function EnvSettingsView({
                         mono
                         disabled={readOnly}
                         hideEnvKey
-                        presets={[{ value: "deepseek-flash" }]}
+                        presets={[{ value: "deepseek-flash", note: "看图" }]}
                       />
                       {providerPreset === "deepseek" && (
                         <EnvTextField
@@ -1517,17 +1517,17 @@ export function EnvSettingsView({
             <div className={activeSection === "collector" ? "min-w-0 space-y-6" : "hidden"}>
               <div className="space-y-3 border-b border-line pb-5">
                 <h2 className="hidden text-sm font-medium text-fg md:block">
-                  {isAndroid ? "社媒采集与网页" : "社媒采集与浏览器"}
+                  读 TA 主页
                 </h2>
 
                 {isAndroid ? (
                   <div className="flex items-center gap-2 text-xs text-fg-secondary">
                     <span className="size-1.5 shrink-0 rounded-full bg-success-fg" aria-hidden="true" />
                     <span>
-                      使用系统内置网页
+                      使用内置浏览组件
                       {data.browserStatus.webviewVersion ? (
                         <span className="ml-1.5 tabular-nums text-fg-subtle">
-                          · WebView {data.browserStatus.webviewVersion}
+                          · 版本 {data.browserStatus.webviewVersion}
                         </span>
                       ) : data.browserStatus.browserName ? (
                         <span className="ml-1.5 tabular-nums text-fg-subtle">
@@ -1612,7 +1612,7 @@ export function EnvSettingsView({
             {/* Section 3: 数据备份与迁移 */}
             <div className={activeSection === "data" ? "min-w-0 space-y-4" : "hidden"}>
               <h2 className="hidden text-sm font-medium text-fg md:block">
-                数据备份与迁移
+                数据与备份
               </h2>
               <BackupMigrationSection
                 lastBackupExportAt={effectiveLastBackupExportAt}
@@ -1628,7 +1628,7 @@ export function EnvSettingsView({
             {/* Section 4: 高级 / 调试 */}
             <div className={activeSection === "advanced" ? "min-w-0 space-y-6" : "hidden"}>
               <h2 className="hidden border-b border-line pb-3 text-sm font-medium text-fg md:block">
-                高级 / 调试
+                存储与更多
               </h2>
 
               <div className="divide-y divide-line border-b border-line">
@@ -1655,7 +1655,7 @@ export function EnvSettingsView({
                     disabled={savingDebugMode}
                     onChange={(next) => void handleToggleDebugMode(next)}
                     label="调试模式"
-                    description="显示采集运行记录，并可打开可见窗口排查问题"
+                    description="显示读主页运行记录，并可打开可见窗口排查问题"
                   />
                 </div>
 
@@ -1744,7 +1744,7 @@ export function EnvSettingsView({
                       <div className="mt-4 space-y-4">
                         {!data.editable && (
                           <div className="rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-fg">
-                            已锁定只读模式（<code className="font-mono">NEWMEET_WEB_ENV_EDIT=false</code>），请手动编辑 <code className="font-mono">.env.local</code>。
+                            当前运行模式为只读配置，请在本地配置文件中修改。
                           </div>
                         )}
                         {!data.accessContext.isLoopbackHost && !nonLoopbackDismissed && (
@@ -1763,7 +1763,7 @@ export function EnvSettingsView({
                           </div>
                         )}
                         <p className="text-[11px] text-fg-subtle">
-                          当前 Web 模式配置写入本机 <code className="font-mono">.env.local</code>。
+                          当前网页模式配置保存在本机配置文件（.env.local）中。
                         </p>
                         <EnvTextField
                           label="数据库文件路径"
@@ -1803,7 +1803,7 @@ export function EnvSettingsView({
               </div>
 
               <div className="pt-1 text-xs tabular-nums text-fg-subtle">
-                NewMeet v{APP_VERSION}
+                SeeCue v{APP_VERSION}
               </div>
             </div>
           </div>

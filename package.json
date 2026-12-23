@@ -2,7 +2,7 @@
   "name": "new-meet",
   "version": "0.1.0",
   "private": true,
-  "description": "个性化社交推演与沟通参谋（Chat Simulator & Social CRM）",
+  "description": "SeeCue · 本地私密的聊天读心与耳返提词工具",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

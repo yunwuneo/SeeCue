@@ -1,11 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { IconButton } from "./IconButton";
-import { isTopOverlay, popOverlay, pushOverlay } from "./overlay-stack";
+import {
+  getOverlayIndex,
+  isTopOverlay,
+  popOverlay,
+  pushOverlay,
+  subscribeOverlayStack,
+} from "./overlay-stack";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export type DrawerWidth = "sm" | "md" | "lg" | "xl";
 
@@ -19,6 +36,7 @@ export interface DrawerProps {
   mobile?: "sheet" | "fullscreen";
   headerActions?: React.ReactNode;
   footer?: React.ReactNode;
+  flushBody?: boolean;
   keepMounted?: boolean;
   onBeforeClose?: () => boolean;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
@@ -28,7 +46,7 @@ export interface DrawerProps {
 const WIDTH_CLASSES: Record<DrawerWidth, string> = {
   sm: "md:max-w-[380px]",
   md: "md:max-w-[480px]",
-  lg: "md:max-w-[640px]",
+  lg: "md:max-w-[560px]",
   xl: "md:max-w-[760px]",
 };
 
@@ -57,6 +75,7 @@ export function Drawer({
   mobile = "sheet",
   headerActions,
   footer,
+  flushBody = false,
   keepMounted = false,
   onBeforeClose,
   initialFocusRef,
@@ -66,6 +85,12 @@ export function Drawer({
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const titleId = useId();
   const overlayId = useId();
+  const getStackIndex = useCallback(() => getOverlayIndex(overlayId), [overlayId]);
+  const stackIndex = useSyncExternalStore(
+    subscribeOverlayStack,
+    getStackIndex,
+    () => -1
+  );
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const prevFocusedRef = useRef<HTMLElement | null>(null);
@@ -122,7 +147,7 @@ export function Drawer({
     el.inert = !open;
   }, [open, keepMounted, mounted]);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!open || !mounted) return;
 
     prevFocusedRef.current =
@@ -196,8 +221,9 @@ export function Drawer({
     <div
       ref={rootRef}
       aria-hidden={keepMounted && !open ? true : undefined}
+      style={{ zIndex: 40 + Math.max(0, stackIndex) * 2 }}
       className={cn(
-        "fixed inset-0 z-40 flex",
+        "fixed inset-0 flex",
         isSheetMobile
           ? side === "right"
             ? "max-md:items-end md:justify-end"
@@ -211,7 +237,7 @@ export function Drawer({
       <div
         aria-hidden="true"
         onClick={requestClose}
-        className="absolute inset-0 z-40 bg-scrim motion-safe:animate-overlay-in"
+        className="absolute inset-0 z-0 bg-scrim motion-safe:animate-overlay-in"
       />
       <div
         ref={panelRef}
@@ -225,10 +251,11 @@ export function Drawer({
             : undefined
         }
         className={cn(
-          "relative z-50 flex w-full flex-col bg-surface focus:outline-none",
+          "relative z-10 flex w-full flex-col bg-surface focus:outline-none",
           isSheetMobile
             ? cn(
-                "max-md:inset-x-0 max-md:bottom-0 max-md:top-auto max-md:h-auto max-md:max-h-[90dvh] max-md:w-full max-md:max-w-none max-md:rounded-t-xl max-md:border-t max-md:border-line-strong max-md:motion-safe:animate-sheet-up",
+                flushBody ? "max-md:h-[85dvh]" : "max-md:h-auto",
+                "max-md:inset-x-0 max-md:bottom-0 max-md:top-auto max-md:max-h-[90dvh] max-md:w-full max-md:max-w-none max-md:rounded-t-2xl max-md:border-t max-md:border-line-strong max-md:motion-safe:animate-sheet-up",
                 "md:h-full",
                 side === "right"
                   ? "md:border-l md:border-line-strong md:motion-safe:animate-drawer-in"
@@ -283,8 +310,12 @@ export function Drawer({
         </div>
         <div
           className={cn(
-            "min-h-0 flex-1 overflow-y-auto px-4 py-4",
-            isSheetMobile && !footer && "pb-safe"
+            flushBody
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+              : cn(
+                  "min-h-0 flex-1 overflow-y-auto px-4 py-4",
+                  isSheetMobile && !footer && "pb-safe"
+                )
           )}
         >
           {children}

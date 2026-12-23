@@ -49,15 +49,15 @@ export function DeepDivePolicyStrip({
   visionConfigured: boolean;
 }) {
   const summaryText = useMemo(() => {
-    if (!policy) return "正在读取视觉深挖策略…";
-    if (!policy.enabled) return "视觉深挖已关闭（仅采集文本与主页资料）";
+    if (!policy) return "正在读取看图设置…";
+    if (!policy.enabled) return "自动读懂作品配图已关闭（仅看文字与主页资料）";
     if (policy.maxItemsPerSnapshot <= 0) {
-      return "视觉深挖上限为 0（等效关闭）";
+      return "每次最多看 0 条作品（等效关闭）";
     }
     const videoText = policy.enableVideoFrameCapture
       ? `视频抽 ${policy.maxFramesPerVideo} 帧`
       : "视频仅抓封面";
-    return `智能视觉深挖：最多 ${policy.maxItemsPerSnapshot} 条作品 · 图文最多 ${policy.maxImagesPerItem} 张 · ${videoText}`;
+    return `自动读懂作品配图：每次最多看 ${policy.maxItemsPerSnapshot} 条作品 · 图文最多 ${policy.maxImagesPerItem} 张 · ${videoText}`;
   }, [policy]);
 
   const isOff = Boolean(
@@ -96,9 +96,9 @@ export function DeepDivePolicyStrip({
             <AlertTriangle className="h-3 w-3 shrink-0 text-warning-fg" strokeWidth={1.75} />
             <span
               className="truncate"
-              title="未配置视觉模型：采集时仍会抓取画面留档，整理印象将退回纯文本分析"
+              title="还没配好看图服务：仍会保存作品配图，整理印象先按文字分析"
             >
-              未配置视觉模型：采集时仍会抓取画面留档，整理印象将退回纯文本分析
+              还没配好看图服务：仍会保存作品配图，整理印象先按文字分析
             </span>
           </span>
           <button
@@ -106,7 +106,7 @@ export function DeepDivePolicyStrip({
             onClick={() => openSettings("ai")}
             className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-fg underline-offset-2 transition-opacity hover:underline hover:opacity-85"
           >
-            <span>配置视觉模型</span>
+            <span>去配看图服务</span>
             <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
           </button>
         </div>
@@ -128,7 +128,7 @@ export function DeepDiveBadge({
   const noteId = useId();
   const isHighValue = reason === "high_value";
   const Icon = isHighValue ? ScanFace : FileImage;
-  const label = isHighValue ? "高画像价值" : "补全文案";
+  const label = isHighValue ? "很能反映 TA" : "补全文案";
   const colorClass = isHighValue
     ? "border-accent/35 bg-accent/10 text-accent-fg"
     : "border-line-strong bg-hover-subtle text-fg-secondary";
@@ -283,7 +283,7 @@ export function MediaLightbox({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="视觉深挖画面预览"
+      aria-label="作品配图预览"
       className="fixed inset-0 z-[60] flex items-center justify-center bg-scrim-strong p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -366,7 +366,7 @@ export function MediaLightbox({
 
         {current.visualSummary && (
           <div className="border-t border-line px-4 py-3 text-xs leading-relaxed text-fg-secondary">
-            <span className="mr-1.5 font-medium text-accent-fg">画面摘要：</span>
+            <span className="mr-1.5 font-medium text-accent-fg">配图里看到的：</span>
             {current.visualSummary}
           </div>
         )}
@@ -510,7 +510,7 @@ export function VisualSummaryBlock({
     if (hasCapturedMedia && !visionConfigured) {
       return (
         <div className="text-[10px] text-fg-subtle">
-          未做视觉分析（视觉模型未配置）
+          还没读配图（未配好看图服务）
         </div>
       );
     }
@@ -529,7 +529,7 @@ export function VisualSummaryBlock({
       >
         <span className="inline-flex items-center gap-1.5">
           <ScanEye className="h-3 w-3 text-accent-fg" strokeWidth={1.75} />
-          视觉摘要
+          配图里看到的
         </span>
         {open ? (
           <ChevronUp className="h-3 w-3 text-accent-fg/80 motion-safe:transition-transform" strokeWidth={1.75} />

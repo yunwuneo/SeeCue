@@ -208,7 +208,7 @@ export function createMobileRuntimeConfigProvider(): RuntimeConfigProvider {
       if (target === "deepseek") {
         if (!status.deepseekConfigured) {
           throw new RuntimeConfigError(
-            "未配置 DEEPSEEK_API_KEY。请在『环境与模型设置』中填入你的 DeepSeek API Key，保存后即可立即生效。",
+            "还没连上 AI，请先前往「设置 → AI 连接」填入你的 AI 钥匙，保存后即可使用。",
             400
           );
         }
@@ -223,7 +223,7 @@ export function createMobileRuntimeConfigProvider(): RuntimeConfigProvider {
 
       if (!status.visionConfigured) {
         throw new RuntimeConfigError(
-          "未配置视觉模型所需的 API Key。请在『环境与模型设置』中填写 DEEPSEEK_API_KEY 或单独配置 VISION_API_KEY。",
+          "还不能直接读截图，请先前往「设置 → AI 连接」开启看图服务，或改贴文字。",
           400
         );
       }

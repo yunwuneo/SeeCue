@@ -1,4 +1,50 @@
 import { z } from "zod";
+import { SIMULATE_LIMITS } from "@/lib/simulation-utils";
+
+export const RelationshipStageEnum = z.enum([
+  "initial",
+  "warming",
+  "flirting",
+  "cooling",
+  "dating",
+  "work",
+  "friend",
+]);
+
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const IMAGE_DATA_URL_RE =
+  /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=]+)$/;
+
+export const BASE64_IMAGE_DATA_URL_DETECT_RE =
+  /data:image\/[a-zA-Z0-9.+-]+;base64,/i;
+
+function estimateBase64Bytes(base64Payload: string): number {
+  const len = base64Payload.length;
+  let padding = 0;
+  if (base64Payload.endsWith("==")) padding = 2;
+  else if (base64Payload.endsWith("=")) padding = 1;
+  return Math.floor((len * 3) / 4) - padding;
+}
+
+export const ImageDataUrlSchema = z
+  .string()
+  .min(1, "图片数据不能为空")
+  .superRefine((value, ctx) => {
+    const match = IMAGE_DATA_URL_RE.exec(value);
+    if (!match || !match[1]) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "仅支持 jpeg / jpg / png / webp / gif 格式的 base64 图片",
+      });
+      return;
+    }
+    if (estimateBase64Bytes(match[1]) > MAX_IMAGE_BYTES) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "单张图片大小不能超过 6MB",
+      });
+    }
+  });
 
 export const SelfProfileDistillSchema = z.object({
   surfaceStyle: z.object({
@@ -249,3 +295,129 @@ export const SelfSocialDistillSchema = z.object({
     .max(20)
     .default([]),
 });
+
+// ==========================================
+// Quick Cue (Instant Ear-Piece Mode)
+// ==========================================
+
+export const QuickCueRequestSchema = z
+  .object({
+    mode: z.enum(["coach", "sandbox"]).default("coach"),
+    inputContext: z.string().max(SIMULATE_LIMITS.inputContext).default(""),
+    draftMessage: z.string().max(SIMULATE_LIMITS.draftMessage).optional(),
+    userGoal: z.string().max(SIMULATE_LIMITS.userGoal).optional(),
+    relationshipStage: RelationshipStageEnum.optional(),
+    targetLabel: z.string().trim().max(40).optional(),
+    imageDataUrls: z.array(ImageDataUrlSchema).max(4).optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasDraft = Boolean(data.draftMessage?.trim());
+    const hasInputContext = Boolean(data.inputContext.trim());
+    const hasImages = Boolean(data.imageDataUrls && data.imageDataUrls.length > 0);
+
+    if (data.mode !== "sandbox" && hasDraft) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["draftMessage"],
+        message: "仅发前排雷模式支持 draftMessage 字段",
+      });
+    }
+
+    if (data.mode === "sandbox" && !hasDraft) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["draftMessage"],
+        message: "请填写你打算发出去的草稿内容",
+      });
+    }
+
+    if (data.mode === "coach" && !hasInputContext && !hasImages) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["inputContext"],
+        message: "请输入对方说的话或粘贴聊天截图",
+      });
+    }
+  });
+
+export const CoachStrategyOptionSchema = z.object({
+  riskLevel: z.enum(["conservative", "balanced", "bold"]),
+  riskLabel: z.string(),
+  strategyName: z.string(),
+  strategicIntent: z.string(),
+  pitfallCheck: z.string(),
+  messages: z.array(z.string()).min(1),
+  toneNotes: z.string(),
+});
+
+export const CoachOutputSchema = z.object({
+  mode: z.literal("coach").default("coach"),
+  situationAnalysis: z.object({
+    surfaceMeaning: z.string(),
+    subtext: z.string(),
+    emotionalTemperature: z.string(),
+    confidenceCaveat: z.string(),
+  }),
+  antiPitfallAlerts: z.array(z.string()).default([]),
+  options: z.array(CoachStrategyOptionSchema).min(1),
+});
+
+export const SaveQuickCueRequestSchema = z
+  .object({
+    target: z.discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("existing"),
+        contactId: z.string().trim().min(1, "请选择联系人"),
+      }),
+      z.object({
+        kind: z.literal("new"),
+        nickname: z.string().trim().min(1, "请填写对方昵称或代号").max(80),
+        relationshipStage: RelationshipStageEnum.default("initial"),
+        currentGoal: z.string().trim().max(SIMULATE_LIMITS.userGoal).optional(),
+      }),
+    ]),
+    mode: z.enum(["coach", "sandbox"]),
+    stageSnapshot: RelationshipStageEnum.nullable().optional(),
+    userGoal: z.string().trim().max(SIMULATE_LIMITS.userGoal).nullable().optional(),
+    inputContext: z
+      .string()
+      .trim()
+      .min(1, "缺少对话上下文")
+      .max(SIMULATE_LIMITS.inputContext + 4000)
+      .refine(
+        (val) => !BASE64_IMAGE_DATA_URL_DETECT_RE.test(val),
+        "inputContext 不能包含 base64 图片数据"
+      ),
+    outputJson: z.discriminatedUnion("mode", [
+      CoachOutputSchema,
+      SandboxOutputSchema,
+    ]),
+    userFeedback: z
+      .enum(["adopted", "ooc", "too_cringey", "worked", "backfired"])
+      .nullable()
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.outputJson.mode !== data.mode) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["outputJson", "mode"],
+        message: "outputJson.mode 必须与 mode 一致",
+      });
+    }
+    const serialized = JSON.stringify(data.outputJson);
+    if (new TextEncoder().encode(serialized).length > 65_536) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["outputJson"],
+        message: "保存的推演结果体积超出上限（64KB）",
+      });
+    }
+    if (BASE64_IMAGE_DATA_URL_DETECT_RE.test(serialized)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["outputJson"],
+        message: "outputJson 不能包含 base64 图片数据",
+      });
+    }
+  });

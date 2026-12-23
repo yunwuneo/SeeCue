@@ -53,40 +53,32 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
 
 const TOUR_STEPS: TourStep[] = [
   {
-    target: "nav-home",
-    title: "工作台概览",
-    description: "查看准备进度、近 7 天推演和待确认更新，随时继续跟进最近联系人。",
-    fallbackHint: "位于左侧边栏顶部，或手机底部导航的「概览」。",
-  },
-  {
-    target: "sidebar-settings",
-    title: "AI 钥匙与设置",
-    description: "在这里填入 DeepSeek AI 钥匙并测试连接，看图设置与社媒深挖参数也收在这里。",
-    fallbackHint: "位于左侧边栏顶部右侧，或手机底部导航的「设置」。",
-  },
-  {
-    target: "nav-self",
-    title: "完善我的风格",
-    description: "写下你的口癖、标点习惯、绝对雷区和原话样例，让 AI 回复更贴近本人。",
-    fallbackHint: "位于左侧边栏，或手机底部导航的「我」。",
+    target: "cue-composer",
+    title: "贴进来，立刻拿到回法",
+    description:
+      "把 TA 发来的话或聊天截图直接贴到这里，马上看懂潜台词，拿到 3 句顺口的回法。",
+    fallbackHint: "打开「闪回提词」即可在中间看到输入框。",
   },
   {
     target: "nav-new-contact",
-    title: "新建联系人",
-    description: "为沟通对象建档并选择关系阶段，之后就能在参谋台、对方画像和记忆里持续跟进。",
-    fallbackHint: "位于左侧边栏联系人列表旁，或手机「联系人」页右上角。",
+    title: "常聊的人，顺手存下来",
+    description:
+      "想长期跟进的对象点这里记下，之后每次提词都会自动带上 TA 的习惯、小事和相处经验。",
+    fallbackHint: "位于左侧栏「常聊的人」旁边，或手机「联系人」页右上角。",
   },
   {
-    target: "home-actions",
-    title: "高频快捷入口",
-    description: "这里会突出下一步最常用的操作：继续跟进联系人、完善风格或翻阅文档。",
-    fallbackHint: "回到「概览」页后，即可在统计条下方看到这组快捷入口。",
+    target: "nav-self",
+    title: "调出你的说话口吻",
+    description:
+      "写下你的口癖、绝对不说的话和几句平时会发的话，SeeCue 给的建议就会越来越像你本人。",
+    fallbackHint: "位于左侧栏底部，或手机底部导航的「我的」。",
   },
   {
-    target: "nav-guide",
-    title: "使用文档与引导",
-    description: "随时在这里查看图文用法、隐私承诺，或重新播放本引导。",
-    fallbackHint: "位于左侧边栏底部区域，或手机「设置」页底部入口。",
+    target: "sidebar-settings",
+    title: "连上 AI 钥匙就能用",
+    description:
+      "点这里填入 AI 钥匙并测一下连接，备份导出也收在设置里。",
+    fallbackHint: "位于左侧栏左下角，或手机底部导航的「设置」。",
   },
 ];
 

@@ -10,4 +10,10 @@ export { Drawer, type DrawerProps, type DrawerWidth } from "./Drawer";
 export { Modal, type ModalProps, type ModalSize } from "./Modal";
 export { ConfirmModal, type ConfirmModalProps } from "./ConfirmModal";
 export { ActionMenu, type ActionMenuProps, type ActionMenuItem } from "./ActionMenu";
-export { pushOverlay, popOverlay, isTopOverlay } from "./overlay-stack";
+export {
+  pushOverlay,
+  popOverlay,
+  getOverlayIndex,
+  isTopOverlay,
+  subscribeOverlayStack,
+} from "./overlay-stack";

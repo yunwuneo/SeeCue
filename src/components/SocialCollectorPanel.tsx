@@ -158,6 +158,7 @@ interface SocialCollectorPanelProps {
   visionConfigured?: boolean;
   debugMode?: boolean;
   runtimePlatform?: RuntimePlatform;
+  isVisible?: boolean;
   onStatusSync: (payload: {
     browser?: SocialBrowserRuntimeStatus | null;
     activeJob?: SocialCollectJobState | null;
@@ -507,6 +508,7 @@ export function SocialCollectorPanel({
   visionConfigured = false,
   debugMode = false,
   runtimePlatform: propRuntimePlatform,
+  isVisible: panelVisible = true,
   onStatusSync,
   onRefreshBrowser,
   onCloseBrowser,
@@ -676,6 +678,13 @@ export function SocialCollectorPanel({
     onPreviewOpenChange?.(Boolean(previewSnapshot && detailsDrawerOpen));
   }, [previewSnapshot, detailsDrawerOpen, onPreviewOpenChange]);
 
+  // Close portal details drawer when panel is hidden (keepMounted parent)
+  useEffect(() => {
+    if (!panelVisible) {
+      setDetailsDrawerOpen(false);
+    }
+  }, [panelVisible]);
+
   // Show undo toast helper (delegates to parent layer when available so hidden never obscures it)
   const showToast = useCallback(
     (payload: {
@@ -778,7 +787,7 @@ export function SocialCollectorPanel({
       prevSamePlatform.profile.nickname ||
       prevSamePlatform.profile.handle ||
       "上次主页";
-    return `该链接与上次采集的同平台主页「${prevName}」不同，请确认没有粘贴错账号。`;
+    return `该链接与上次读取的同平台主页「${prevName}」不同，请确认没有粘贴错账号。`;
   }, [parseResult, snapshots]);
 
   // Trigger build API (guarded with AbortController & activeOwnerKeyRef)
@@ -832,7 +841,7 @@ export function SocialCollectorPanel({
         if (!res.ok) {
           throw new Error(
             data.error ||
-              (isSelf ? "生成画像融合建议失败" : "生成待验证印象失败")
+              (isSelf ? "整理合并到我的风格建议失败" : "整理待验证猜想失败")
           );
         }
         const updatedSnap: SocialSnapshotRecord =
@@ -889,8 +898,8 @@ export function SocialCollectorPanel({
           err instanceof Error
             ? err.message
             : isSelf
-              ? "生成画像融合建议失败"
-              : "生成待验证印象失败";
+              ? "整理合并到我的风格建议失败"
+              : "整理待验证猜想失败";
         const isConfigError =
           msg.includes("DEEPSEEK_API_KEY") ||
           msg.includes("API Key") ||
@@ -900,8 +909,8 @@ export function SocialCollectorPanel({
         setBuildErrorIsConfig(isConfigError);
         setBuildError(
           isConfigError
-            ? "还没填写 AI 钥匙，采集内容已经保存好了"
-            : "生成失败，采集内容已经保存好了"
+            ? "还没填写 AI 钥匙，读到的内容已经保存好了"
+            : "生成失败，读到的内容已经保存好了"
         );
         // Keep snapshot accessible so user never loses it
         setPreviewSnapshot(targetSnapshot);
@@ -1153,7 +1162,7 @@ export function SocialCollectorPanel({
       if (originalTitleRef.current === null) {
         originalTitleRef.current = document.title;
       }
-      document.title = "需要你确认 · NewMeet";
+      document.title = "需要你确认 · SeeCue";
     } else {
       waitStartedAtRef.current = null;
       if (originalTitleRef.current !== null) {
@@ -1330,7 +1339,7 @@ export function SocialCollectorPanel({
       if (!res.ok) {
         setStartError({
           code: data.code,
-          message: data.error || "启动采集任务失败",
+          message: data.error || "没能开始读取主页，稍后再试",
         });
         onRefreshBrowser();
         return;
@@ -1575,11 +1584,11 @@ export function SocialCollectorPanel({
         : "当前未勾选任何有效内容，请至少保留一项或填写补充备注";
     }
     const deepDiveSuffix =
-      deepDiveItemsCount > 0 ? `，其中 ${deepDiveItemsCount} 条含视觉深挖` : "";
+      deepDiveItemsCount > 0 ? `，其中 ${deepDiveItemsCount} 条已读懂作品配图` : "";
     if (isSelf) {
       return totalItems > 0
-        ? `将基于 ${parts.join(" + ")} 生成融合建议（共 ${totalItems} 条内容${deepDiveSuffix}）`
-        : `将基于 ${parts.join(" + ")} 生成融合建议`;
+        ? `将基于 ${parts.join(" + ")} 整理合并到我的风格（共 ${totalItems} 条内容${deepDiveSuffix}）`
+        : `将基于 ${parts.join(" + ")} 整理合并到我的风格`;
     }
     return totalItems > 0
       ? `将基于 ${parts.join(" + ")} 生成（共 ${totalItems} 条内容${deepDiveSuffix}），全部标记为待验证印象`
@@ -1736,7 +1745,7 @@ export function SocialCollectorPanel({
                 ? [
                     {
                       key: "capture_current",
-                      label: "直接采集当前页面",
+                      label: "直接读取当前页面",
                       disabled: Boolean(actionPending),
                       onSelect: () => void handleJobAction("capture_current"),
                     },
@@ -1958,13 +1967,13 @@ export function SocialCollectorPanel({
             const menuItems: ActionMenuItem[] = [
               {
                 key: "new",
-                label: "再采集一个主页",
+                label: "再读一个主页",
                 icon: Link2,
                 onSelect: resetToIdle,
               },
               {
                 key: "rebuild",
-                label: isSelf ? "重新生成融合建议" : "重新生成印象",
+                label: isSelf ? "重新生成合并建议" : "重新生成印象",
                 icon: RotateCcw,
                 disabled: !canSubmitBuild,
                 onSelect: () => {
@@ -2018,7 +2027,7 @@ export function SocialCollectorPanel({
                         <span className="font-medium tabular-nums text-fg">
                           {builtResult.selfFusionCount ?? 0}
                         </span>{" "}
-                        条画像融合建议
+                        条可合并到我的风格的建议
                       </>
                     ) : (
                       <>
@@ -2039,7 +2048,7 @@ export function SocialCollectorPanel({
                     />
                     <span>
                       {isSelf
-                        ? "正在整理画像融合建议…"
+                        ? "正在整理可合并到我的风格的内容…"
                         : "正在整理待验证印象…"}
                     </span>
                   </div>
@@ -2138,11 +2147,9 @@ export function SocialCollectorPanel({
                       }
                     >
                       {building
-                        ? isSelf
-                          ? "生成中…"
-                          : "整理中…"
+                        ? "整理中…"
                         : isSelf
-                          ? "生成画像融合建议"
+                          ? "合并到我的风格"
                           : "生成待验证印象"}
                     </Button>
                   )}
@@ -2151,7 +2158,7 @@ export function SocialCollectorPanel({
                     variant="ghost"
                     onClick={() => setDetailsDrawerOpen(true)}
                   >
-                    查看采集内容
+                    查看整理记录
                   </Button>
 
                   <ActionMenu label="更多操作" items={menuItems} />
@@ -2173,7 +2180,7 @@ export function SocialCollectorPanel({
           <Drawer
             open={detailsDrawerOpen}
             onClose={() => setDetailsDrawerOpen(false)}
-            title="采集内容明细"
+            title="整理记录明细"
             width="lg"
             mobile="fullscreen"
             footer={
@@ -2207,7 +2214,7 @@ export function SocialCollectorPanel({
                         ? "重新生成建议"
                         : "重新生成印象"
                       : isSelf
-                        ? "生成画像融合建议"
+                        ? "合并到我的风格"
                         : "生成待验证印象"}
                 </Button>
               </>
@@ -2310,7 +2317,7 @@ export function SocialCollectorPanel({
                     </a>
                   )}
                   <span className="tabular-nums">
-                    采集于 {formatRelativeTime(previewSnapshot.createdAt)}
+                    整理于 {formatRelativeTime(previewSnapshot.createdAt)}
                   </span>
                 </div>
               </div>
@@ -2408,11 +2415,11 @@ export function SocialCollectorPanel({
                             `${w.label}（${
                               w.sec.status === "login_required"
                                 ? "需登录"
-                                : "采集失败"
+                                : "读取失败"
                             }）`
                         )
                         .join("、")}
-                      ，可重新采集或先基于已读取内容整理印象。
+                      ，可重新读取或先用已读到的内容整理印象。
                     </span>
                   </div>
                 );
@@ -2561,7 +2568,7 @@ export function SocialCollectorPanel({
                             }`}
                           >
                             <ScanEye className="h-2.5 w-2.5 text-accent-fg" strokeWidth={1.75} />
-                            仅看深挖 ({deepDiveInSection})
+                            仅看已读图 ({deepDiveInSection})
                           </button>
                         )}
                       </div>
@@ -2600,7 +2607,7 @@ export function SocialCollectorPanel({
                                     : sec.status === "login_required"
                                       ? "需要登录后才能读取此板块"
                                       : sec.status === "skipped"
-                                        ? "本次采集未勾选此板块"
+                                        ? "本次未勾选此板块"
                                         : sec.status === "failed"
                                           ? "读取该板块失败"
                                           : "暂未读取到内容"
@@ -2608,7 +2615,7 @@ export function SocialCollectorPanel({
                           </div>
                           {sec.status === "private" ? (
                             <p className="mt-1 max-w-md text-[11px] text-fg-subtle">
-                              这属于对方的正常隐私设置，不是采集错误，不影响其他板块整理印象。
+                              这属于对方的正常隐私设置，不是读取错误，不影响其他板块整理印象。
                             </p>
                           ) : (
                             sec.statusMessage && (
@@ -2755,7 +2762,7 @@ export function SocialCollectorPanel({
 
                                   {excluded && isDeepDiveItem && (
                                     <div className="text-[10px] text-fg-subtle">
-                                      已剔除：不参与整理印象，也不会送去视觉分析
+                                      已跳过：不参与整理印象，也不会去读配图
                                     </div>
                                   )}
 
@@ -2873,8 +2880,8 @@ export function SocialCollectorPanel({
                     <div>
                       <div className="font-medium text-fg">
                         {buildErrorIsConfig
-                          ? "还没填写 AI 钥匙（采集内容已保存）"
-                          : "整理失败（采集内容已保存）"}
+                          ? "还没填写 AI 钥匙（读到的内容已保存）"
+                          : "整理失败（读到的内容已保存）"}
                       </div>
                       <p className="mt-0.5 leading-relaxed text-fg-muted">
                         {buildError}
@@ -2920,7 +2927,7 @@ export function SocialCollectorPanel({
                           onChange={(e) => setReplaceExisting(e.target.checked)}
                           className="h-3.5 w-3.5 rounded border-line-strong bg-surface-2 accent-accent"
                         />
-                        <span>替换此采集记录之前生成的待验证印象</span>
+                        <span>替换这份整理记录之前生成的待验证印象</span>
                       </label>
                     )}
                   </div>
@@ -2943,7 +2950,7 @@ export function SocialCollectorPanel({
           {latestSnapshot && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-2/60 px-3 py-2 text-[11px] text-fg-muted">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="text-fg-subtle">上次采集：</span>
+                <span className="text-fg-subtle">上次整理：</span>
                 <PlatformBadge platform={latestSnapshot.platform} />
                 <span className="truncate font-medium text-fg-secondary">
                   {latestSnapshot.profile.nickname ||
@@ -2962,7 +2969,7 @@ export function SocialCollectorPanel({
                   onClick={() => loadSnapshotIntoPreview(latestSnapshot, true)}
                   className="text-accent-fg transition-opacity hover:opacity-80"
                 >
-                  查看采集内容
+                  查看整理记录
                 </button>
                 <span className="text-fg-subtle">·</span>
                 <button
@@ -3032,8 +3039,8 @@ export function SocialCollectorPanel({
                 }}
                 placeholder={
                   isSelf
-                    ? "直接粘贴你自己的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始采集）…"
-                    : "直接粘贴对方的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始采集）…"
+                    ? "直接粘贴你自己的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始读取）…"
+                    : "直接粘贴对方的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始读取）…"
                 }
                 className="w-full rounded-md border border-line bg-surface-2 px-3.5 py-2.5 pr-9 text-sm max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
@@ -3088,7 +3095,7 @@ export function SocialCollectorPanel({
                       )}
                     {parseResult.parsed.isShortLink && (
                       <span className="rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-fg">
-                        短链将在采集时自动跳转解析
+                        短链将在读取时自动跳转
                       </span>
                     )}
                     {parseResult.parsed.isSinglePostHint && (
@@ -3297,7 +3304,7 @@ export function SocialCollectorPanel({
           {/* Section Chips + Auto-build + Start Button */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] text-fg-subtle">采集板块：</span>
+              <span className="text-[11px] text-fg-subtle">读取板块：</span>
               {getVisibleSectionKeys(detectedPlatform).map((key) => {
                 const secMeta = detectedPlatform
                   ? SOCIAL_PLATFORM_META[detectedPlatform].sections[key]
@@ -3366,7 +3373,7 @@ export function SocialCollectorPanel({
                     onChange={(e) => toggleAutoBuild(e.target.checked)}
                     className="h-3.5 w-3.5 rounded border-line-strong bg-surface-2 accent-accent"
                   />
-                  <span>采集后自动整理印象</span>
+                  <span>读完后自动整理印象</span>
                 </label>
               )}
             </div>

@@ -241,18 +241,27 @@ export function SimulationWorkbench({
     e: React.ClipboardEvent,
     targetMode: SimulationMode
   ) => {
-    const pasted = await extractImagesFromClipboard(e);
-    if (pasted.length === 0) return;
-    e.preventDefault();
-    if (targetMode === "coach") {
-      setCoachDraft((prev) => ({ ...prev, images: [...prev.images, ...pasted].slice(0, 4) }));
-    } else if (targetMode === "sandbox") {
-      setSandboxDraft((prev) => ({ ...prev, images: [...prev.images, ...pasted].slice(0, 4) }));
-    } else {
-      setPostmortemDraft((prev) => ({
-        ...prev,
-        images: [...prev.images, ...pasted].slice(0, 4),
-      }));
+    const hasImage = Array.from(e.clipboardData?.items ?? []).some((item) =>
+      item.type.startsWith("image/")
+    );
+    if (hasImage) {
+      e.preventDefault();
+    }
+    try {
+      const pasted = await extractImagesFromClipboard(e);
+      if (pasted.length === 0) return;
+      if (targetMode === "coach") {
+        setCoachDraft((prev) => ({ ...prev, images: [...prev.images, ...pasted].slice(0, 4) }));
+      } else if (targetMode === "sandbox") {
+        setSandboxDraft((prev) => ({ ...prev, images: [...prev.images, ...pasted].slice(0, 4) }));
+      } else {
+        setPostmortemDraft((prev) => ({
+          ...prev,
+          images: [...prev.images, ...pasted].slice(0, 4),
+        }));
+      }
+    } catch {
+      // ignore clipboard image read/compression errors
     }
   };
 
