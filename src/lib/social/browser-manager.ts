@@ -175,6 +175,20 @@ function findPlaywrightChromiumCandidates(): string[] {
   } else if (platform === "darwin") {
     cacheRoot = path.join(os.homedir(), "Library", "Caches", "ms-playwright");
     subPaths = [
+      path.join(
+        "chrome-mac-arm64",
+        "Google Chrome for Testing.app",
+        "Contents",
+        "MacOS",
+        "Google Chrome for Testing"
+      ),
+      path.join(
+        "chrome-mac-x64",
+        "Google Chrome for Testing.app",
+        "Contents",
+        "MacOS",
+        "Google Chrome for Testing"
+      ),
       path.join("chrome-mac-arm64", "Chromium.app", "Contents", "MacOS", "Chromium"),
       path.join("chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
     ];
@@ -209,7 +223,7 @@ function findPlaywrightChromiumCandidates(): string[] {
 }
 
 function getSystemBrowserCandidates(): Array<{
-  source: "chrome" | "edge";
+  source: "chrome" | "edge" | "chromium";
   name: string;
   paths: string[];
 }> {
@@ -240,18 +254,58 @@ function getSystemBrowserCandidates(): Array<{
   }
 
   if (process.platform === "darwin") {
-    return [
+    const appDirs = ["/Applications", path.join(os.homedir(), "Applications")];
+    const macBrowsers: Array<{
+      source: "chrome" | "edge" | "chromium";
+      name: string;
+      relPath: string;
+    }> = [
       {
         source: "chrome",
         name: "Google Chrome",
-        paths: ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
+        relPath: "Google Chrome.app/Contents/MacOS/Google Chrome",
       },
       {
         source: "edge",
         name: "Microsoft Edge",
-        paths: ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
+        relPath: "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      },
+      {
+        source: "chromium",
+        name: "Brave Browser",
+        relPath: "Brave Browser.app/Contents/MacOS/Brave Browser",
+      },
+      {
+        source: "chromium",
+        name: "Chromium",
+        relPath: "Chromium.app/Contents/MacOS/Chromium",
+      },
+      {
+        source: "chromium",
+        name: "Arc",
+        relPath: "Arc.app/Contents/MacOS/Arc",
+      },
+      {
+        source: "chromium",
+        name: "Vivaldi",
+        relPath: "Vivaldi.app/Contents/MacOS/Vivaldi",
+      },
+      {
+        source: "chromium",
+        name: "Opera",
+        relPath: "Opera.app/Contents/MacOS/Opera",
+      },
+      {
+        source: "chrome",
+        name: "Google Chrome Canary",
+        relPath: "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
       },
     ];
+    return macBrowsers.map((b) => ({
+      source: b.source,
+      name: b.name,
+      paths: appDirs.map((dir) => path.join(dir, b.relPath)),
+    }));
   }
 
   return [

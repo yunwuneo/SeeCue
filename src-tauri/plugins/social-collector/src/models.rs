@@ -120,3 +120,18 @@ pub struct SaveBackupFileResponse {
     pub saved: bool,
     pub cancelled: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAppearanceRequest {
+    pub mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncNativeChromeRequest {
+    pub visible: bool,
+    pub active_tab: String,
+    pub has_pending_proposals: bool,
+    pub needs_key: bool,
+}

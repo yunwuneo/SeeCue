@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertCircle, ChevronDown, ImagePlus, Send, Sparkles } from "lucide-react";
+import { isMobileLocalRuntime } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { extractImagesFromClipboard, fileToDataUrl } from "@/lib/image-paste";
 import { SIMULATE_LIMITS } from "@/lib/simulation-utils";
@@ -69,6 +70,14 @@ export function CueInputPane({
   onInputFocusChange,
 }: CueInputPaneProps) {
   const [dragging, setDraggingState] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    setIsMobile(
+      isMobileLocalRuntime() ||
+        (typeof window !== "undefined" &&
+          window.matchMedia("(pointer: coarse)").matches)
+    );
+  }, []);
   const setDragging = (next: boolean) => {
     setDraggingState((prev) => {
       if (prev !== next) {
@@ -215,7 +224,11 @@ export function CueInputPane({
               onFocus={() => onInputFocusChange?.(true)}
               onBlur={() => onInputFocusChange?.(false)}
               onKeyDown={handleKeyDown}
-              placeholder="把 TA 刚发的话贴过来，也可以直接 Ctrl/⌘+V 贴截图"
+              placeholder={
+                isMobile
+                  ? "把 TA 刚发的话贴过来，或点左下角「贴截图」"
+                  : "把 TA 刚发的话贴过来，也可以直接 Ctrl/⌘+V 贴截图"
+              }
               className={cn(
                 "w-full resize-none bg-transparent text-[14px] max-md:text-base leading-[1.6] text-fg placeholder:text-fg-subtle focus:outline-none",
                 !isHero &&
@@ -472,7 +485,7 @@ export function CueInputPane({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1">
             <label
-              title="也可以直接 Ctrl/⌘ + V 粘贴截图"
+              title={isMobile ? undefined : "也可以直接 Ctrl/⌘ + V 粘贴截图"}
               className={cn(
                 "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-within:ring-1 focus-within:ring-accent/60",
                 currentImages.length >= 4 && "cursor-not-allowed opacity-50"
@@ -549,7 +562,7 @@ export function CueInputPane({
             icon={Send}
             loading={running}
             disabled={!canSubmit || running}
-            title="Ctrl/⌘ + Enter"
+            title={isMobile ? undefined : "Ctrl/⌘ + Enter"}
             onClick={onSubmit}
             onMouseEnter={() => onSubmitHoverChange?.(true)}
             onMouseLeave={() => onSubmitHoverChange?.(false)}

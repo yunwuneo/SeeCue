@@ -4,6 +4,7 @@
 
 :root {
   color-scheme: light;
+  --nm-native-bottom-inset: 0px;
   --nm-canvas: #FAF8F5;
   --nm-surface: #F3EFE9;
   --nm-surface-2: #EAE4DC;
@@ -168,6 +169,97 @@
 @utility px-safe {
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
+}
+@utility pb-native-nav {
+  padding-bottom: var(--nm-native-bottom-inset);
+}
+
+html[data-native-glass="ios"][data-native-bottom-nav="active"] {
+  --nm-native-bottom-inset: calc(env(safe-area-inset-bottom) + 78px);
+}
+
+html[data-native-glass="macos"] {
+  --nm-glass-border-outer: rgb(42 35 28 / 0.11);
+  --nm-glass-line: rgb(42 35 28 / 0.09);
+  --nm-glass-hover: rgb(42 35 28 / 0.055);
+  --nm-glass-active-bg: rgb(255 253 250 / 0.58);
+  --nm-glass-active-ring: rgb(42 35 28 / 0.07);
+  --nm-glass-accent-bg: rgb(184 80 50 / 0.14);
+  --nm-glass-accent-ring: rgb(184 80 50 / 0.20);
+  --nm-glass-accent-fg: #9E4227;
+  --nm-glass-input-bg: rgb(255 253 250 / 0.52);
+  --nm-glass-input-focus-bg: rgb(255 253 250 / 0.82);
+}
+
+html.dark[data-native-glass="macos"] {
+  --nm-glass-border-outer: rgb(250 245 238 / 0.12);
+  --nm-glass-line: rgb(250 245 238 / 0.10);
+  --nm-glass-hover: rgb(250 245 238 / 0.065);
+  --nm-glass-active-bg: rgb(250 245 238 / 0.11);
+  --nm-glass-active-ring: rgb(250 245 238 / 0.08);
+  --nm-glass-accent-bg: rgb(223 123 91 / 0.18);
+  --nm-glass-accent-ring: rgb(223 123 91 / 0.24);
+  --nm-glass-accent-fg: #EA9073;
+  --nm-glass-input-bg: rgb(22 20 18 / 0.42);
+  --nm-glass-input-focus-bg: rgb(22 20 18 / 0.68);
+}
+
+html[data-native-glass="macos"],
+html[data-native-glass="macos"] body,
+html[data-native-glass="macos"] [data-shell-root],
+html[data-native-glass="macos"] [data-shell-sidebar] {
+  background-color: transparent;
+}
+
+html[data-native-glass="macos"] [data-shell-main] {
+  background-color: var(--nm-canvas);
+}
+
+html[data-native-glass="macos"] [data-shell-sidebar] {
+  --nm-line: var(--nm-glass-line);
+  --nm-hover-subtle: var(--nm-glass-hover);
+  --nm-fg-muted: #4A433C;
+  --nm-fg-subtle: #5C544C;
+  border-color: var(--nm-glass-border-outer);
+}
+
+html.dark[data-native-glass="macos"] [data-shell-sidebar] {
+  --nm-fg-muted: #BFB6AC;
+  --nm-fg-subtle: #A39A90;
+}
+
+html[data-native-glass="macos"] [data-shell-sidebar] [data-sidebar-active="default"] {
+  background-color: var(--nm-glass-active-bg);
+  box-shadow: inset 0 0 0 1px var(--nm-glass-active-ring);
+}
+
+html[data-native-glass="macos"] [data-shell-sidebar] [data-sidebar-active="accent"] {
+  background-color: var(--nm-glass-accent-bg);
+  box-shadow: inset 0 0 0 1px var(--nm-glass-accent-ring);
+  color: var(--nm-glass-accent-fg);
+}
+
+html[data-native-glass="macos"] [data-shell-sidebar] [data-sidebar-search] {
+  background-color: var(--nm-glass-input-bg);
+  border-color: var(--nm-glass-line);
+}
+
+html[data-native-glass="macos"] [data-shell-sidebar] [data-sidebar-search]:focus {
+  background-color: var(--nm-glass-input-focus-bg);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-native-glass="macos"],
+  html[data-native-glass="macos"] body,
+  html[data-native-glass="macos"] [data-shell-root] {
+    background-color: var(--nm-canvas);
+  }
+
+  html[data-native-glass="macos"] [data-shell-sidebar] {
+    background-color: var(--nm-surface);
+    --nm-glass-active-bg: var(--nm-surface-2);
+    --nm-glass-input-bg: var(--nm-canvas);
+  }
 }
 
 @keyframes fade-up {

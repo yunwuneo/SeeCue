@@ -107,31 +107,43 @@ function computeCardPosition(
   cardWidth: number,
   cardHeight: number,
   viewportWidth: number,
-  viewportHeight: number
+  viewportHeight: number,
+  safeTop = 0,
+  safeBottom = 0
 ): { top: number; left: number } {
   const holeRight = hole.left + hole.width;
   const holeBottom = hole.top + hole.height;
+  const isNarrow = viewportWidth < 640;
+  const topMargin = isNarrow ? Math.max(VIEWPORT_MARGIN, safeTop) : VIEWPORT_MARGIN;
+  const bottomMargin = isNarrow
+    ? Math.max(VIEWPORT_MARGIN, safeBottom)
+    : VIEWPORT_MARGIN;
+  const centeredLeft = clamp(
+    hole.left + (hole.width - cardWidth) / 2,
+    VIEWPORT_MARGIN,
+    viewportWidth - cardWidth - VIEWPORT_MARGIN
+  );
 
   // Prefer right of target
   if (holeRight + CARD_GAP + cardWidth <= viewportWidth - VIEWPORT_MARGIN) {
     return {
       left: holeRight + CARD_GAP,
-      top: clamp(hole.top, VIEWPORT_MARGIN, viewportHeight - cardHeight - VIEWPORT_MARGIN),
+      top: clamp(hole.top, topMargin, viewportHeight - cardHeight - bottomMargin),
     };
   }
 
-  // Fallback below target
-  if (holeBottom + CARD_GAP + cardHeight <= viewportHeight - VIEWPORT_MARGIN) {
+  // Fallback below target (horizontally centered against target)
+  if (holeBottom + CARD_GAP + cardHeight <= viewportHeight - bottomMargin) {
     return {
-      left: clamp(hole.left, VIEWPORT_MARGIN, viewportWidth - cardWidth - VIEWPORT_MARGIN),
+      left: centeredLeft,
       top: holeBottom + CARD_GAP,
     };
   }
 
-  // Fallback above target
-  if (hole.top - CARD_GAP - cardHeight >= VIEWPORT_MARGIN) {
+  // Fallback above target (horizontally centered against target)
+  if (hole.top - CARD_GAP - cardHeight >= topMargin) {
     return {
-      left: clamp(hole.left, VIEWPORT_MARGIN, viewportWidth - cardWidth - VIEWPORT_MARGIN),
+      left: centeredLeft,
       top: hole.top - CARD_GAP - cardHeight,
     };
   }
@@ -140,7 +152,7 @@ function computeCardPosition(
   if (hole.left - CARD_GAP - cardWidth >= VIEWPORT_MARGIN) {
     return {
       left: hole.left - CARD_GAP - cardWidth,
-      top: clamp(hole.top, VIEWPORT_MARGIN, viewportHeight - cardHeight - VIEWPORT_MARGIN),
+      top: clamp(hole.top, topMargin, viewportHeight - cardHeight - bottomMargin),
     };
   }
 
@@ -153,10 +165,25 @@ function computeCardPosition(
     ),
     top: clamp(
       (viewportHeight - cardHeight) / 2,
-      VIEWPORT_MARGIN,
-      viewportHeight - cardHeight - VIEWPORT_MARGIN
+      topMargin,
+      viewportHeight - cardHeight - bottomMargin
     ),
   };
+}
+
+function readSafeAreaInsets(): { top: number; bottom: number } {
+  if (typeof document === "undefined" || !document.body) {
+    return { top: 0, bottom: 0 };
+  }
+  const probe = document.createElement("div");
+  probe.style.cssText =
+    "position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);";
+  document.body.appendChild(probe);
+  const style = window.getComputedStyle(probe);
+  const top = Number.parseFloat(style.paddingTop) || 0;
+  const bottom = Number.parseFloat(style.paddingBottom) || 0;
+  probe.remove();
+  return { top, bottom };
 }
 
 export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
@@ -171,6 +198,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
   const [stepIdx, setStepIdx] = useState(0);
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
   const [viewport, setViewport] = useState({ width: 1280, height: 800 });
+  const [safeInsets, setSafeInsets] = useState({ top: 0, bottom: 0 });
   const [cardSize, setCardSize] = useState({ width: CARD_MAX_WIDTH, height: 196 });
 
   useEffect(() => {
@@ -222,6 +250,7 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
         width: window.innerWidth,
         height: window.innerHeight,
       });
+      setSafeInsets(readSafeAreaInsets());
 
       const el = findVisibleTourTarget(step.target);
       if (el !== observedTarget) {
@@ -379,10 +408,19 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
       })()
     : null;
 
-  const effectiveCardWidth = Math.min(
-    CARD_MAX_WIDTH,
-    Math.max(240, viewport.width - VIEWPORT_MARGIN * 2)
-  );
+  const effectiveCardWidth =
+    viewport.width < 640
+      ? Math.max(
+          240,
+          Math.min(
+            Math.max(CARD_MAX_WIDTH, hole ? hole.width : 340),
+            viewport.width - 32
+          )
+        )
+      : Math.min(
+          CARD_MAX_WIDTH,
+          Math.max(240, viewport.width - VIEWPORT_MARGIN * 2)
+        );
 
   const cardPos = hole
     ? computeCardPosition(
@@ -390,7 +428,9 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
         cardSize.width || effectiveCardWidth,
         cardSize.height || 196,
         viewport.width,
-        viewport.height
+        viewport.height,
+        safeInsets.top,
+        safeInsets.bottom
       )
     : null;
 

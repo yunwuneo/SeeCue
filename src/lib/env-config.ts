@@ -88,6 +88,7 @@ const WIN_ALLOWED_BROWSER_NAMES = new Set([
 const MAC_ALLOWED_BROWSER_NAMES = new Set([
   "Google Chrome",
   "Google Chrome Canary",
+  "Google Chrome for Testing",
   "Microsoft Edge",
   "Chromium",
   "Brave Browser",
@@ -706,7 +707,7 @@ export function validateBrowserExecutablePath(
         return {
           ok: false,
           error:
-            "出于安全限制，WebUI 在 macOS 仅允许位于 .app/Contents/MacOS/ 下的常见 Chromium 系浏览器可执行文件（Google Chrome、Microsoft Edge、Chromium、Brave Browser、Vivaldi、Arc、Opera）。",
+            "出于安全限制，WebUI 在 macOS 仅允许位于 .app/Contents/MacOS/ 下的常见 Chromium 系浏览器可执行文件（Google Chrome、Google Chrome for Testing、Microsoft Edge、Chromium、Brave Browser、Vivaldi、Arc、Opera）。",
         };
       }
     } else if (!LINUX_ALLOWED_BROWSER_NAMES.has(baseName)) {

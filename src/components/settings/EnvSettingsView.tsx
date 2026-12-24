@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { APP_VERSION } from "@/content/about-privacy";
-import { apiFetch, getClientRuntimePlatform } from "@/lib/api-client";
+import { apiFetch, getClientRuntimePlatform, isMobilePlatform } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { openExternalUrl } from "@/lib/external-url";
 import type { ThemeMode } from "@/lib/theme";
@@ -245,7 +245,7 @@ export function EnvSettingsView({
 
   const effectivePlatform: RuntimePlatform =
     propRuntimePlatform ?? data?.runtime?.platform ?? getClientRuntimePlatform();
-  const isAndroid = effectivePlatform === "android";
+  const isMobile = isMobilePlatform(effectivePlatform);
   const isWeb = effectivePlatform === "web";
   const isDesktopTauri =
     effectivePlatform === "desktop" &&
@@ -866,12 +866,12 @@ export function EnvSettingsView({
           id: "collector",
           label: "读 TA 主页",
           Icon: Globe,
-          statusText: isAndroid
+          statusText: isMobile
             ? "使用内置浏览组件"
             : data.browserStatus.available
               ? `已找到 ${data.browserStatus.browserName || "浏览器"}`
               : "没找到 Chrome 或 Edge",
-          warning: !isAndroid && !data.browserStatus.available,
+          warning: !isMobile && !data.browserStatus.available,
         },
         {
           id: "data",
@@ -1049,7 +1049,7 @@ export function EnvSettingsView({
 
         {/* Mobile Settings Root List */}
         {!mobileDetailOpen && (
-          <div className="min-h-0 flex-1 overflow-y-auto md:hidden">
+          <div className="min-h-0 flex-1 overflow-y-auto pb-[calc(1rem+var(--nm-native-bottom-inset))] md:hidden">
             <div className="divide-y divide-line border-b border-line">
               {navItems.map(({ id, label, Icon, statusText, warning }) => {
                 const dirtyCount = dirtyStats.sectionDirtyCounts[id];
@@ -1167,7 +1167,10 @@ export function EnvSettingsView({
           ref={contentScrollRef}
           className={cn(
             "min-h-0 flex-1 overflow-y-auto px-4 py-5 md:block md:px-8",
-            mobileDetailOpen ? "block" : "hidden"
+            mobileDetailOpen ? "block" : "hidden",
+            mobileDetailOpen &&
+              !showSaveBar &&
+              "max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
           )}
         >
           <div className="max-w-2xl space-y-6">
@@ -1201,7 +1204,7 @@ export function EnvSettingsView({
               </div>
             )}
 
-            {data.requiresBrowserRestart && !isAndroid && (
+            {data.requiresBrowserRestart && !isMobile && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-fg">
                 <span className="flex items-center gap-2">
                   <span className="size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
@@ -1520,7 +1523,7 @@ export function EnvSettingsView({
                   读 TA 主页
                 </h2>
 
-                {isAndroid ? (
+                {isMobile ? (
                   <div className="flex items-center gap-2 text-xs text-fg-secondary">
                     <span className="size-1.5 shrink-0 rounded-full bg-success-fg" aria-hidden="true" />
                     <span>
@@ -1665,7 +1668,7 @@ export function EnvSettingsView({
                     <div className="text-xs font-medium text-fg">
                       本地数据文件夹
                     </div>
-                    {isAndroid ? (
+                    {isMobile ? (
                       <p className="text-xs text-fg-muted">应用私有存储</p>
                     ) : (
                       <>
@@ -1693,7 +1696,7 @@ export function EnvSettingsView({
                 </div>
 
                 {/* Manual browser executable path (Desktop/Web only) */}
-                {!isAndroid && (
+                {!isMobile && (
                   <fieldset disabled={saving} className="min-w-0 py-5">
                     <details>
                       <summary className="cursor-pointer select-none text-xs font-medium text-fg-muted hover:text-fg">

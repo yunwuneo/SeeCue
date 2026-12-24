@@ -16,7 +16,7 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, isMobileLocalRuntime } from "@/lib/api-client";
 import type { RelationDrawerTab } from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
 import { openQuickKeyModal } from "@/lib/settings-nav";
@@ -154,6 +154,14 @@ export function CueStage({
   onActiveSimChange,
 }: CueStageProps) {
   const isQuickCue = contact === null;
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    setIsMobile(
+      isMobileLocalRuntime() ||
+        (typeof window !== "undefined" &&
+          window.matchMedia("(pointer: coarse)").matches)
+    );
+  }, []);
 
   // Mode states
   const [quickMode, setQuickMode] = useState<QuickCueMode>("coach");
@@ -649,6 +657,30 @@ export function CueStage({
   const hasResult = isQuickCue ? Boolean(quickResult) : Boolean(activeSim);
   const hasContextHistory = traitsCount > 0 || lessons.length > 0 || factsCount > 0;
   const recentShortcuts = contacts.slice(0, 3);
+  const shouldCollapseCompact = hasResult && !running && !compactInputOpen;
+
+  // Notify AppShell when Quick Cue composer is focused/expanded so iOS 26 native glass bar can hide
+  const quickComposerActive =
+    isQuickCue &&
+    (quickResult ? compactInputOpen || running : heroInputFocused || running);
+  useEffect(() => {
+    if (typeof window === "undefined" || !isQuickCue) return;
+    window.dispatchEvent(
+      new CustomEvent<{ focused: boolean }>("seecue:composer-focus", {
+        detail: { focused: quickComposerActive },
+      })
+    );
+  }, [isQuickCue, quickComposerActive]);
+  useEffect(() => {
+    if (typeof window === "undefined" || !isQuickCue) return;
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent<{ focused: boolean }>("seecue:composer-focus", {
+          detail: { focused: false },
+        })
+      );
+    };
+  }, [isQuickCue]);
 
   const contextPill = !isQuickCue && (
     <button
@@ -706,7 +738,7 @@ export function CueStage({
           />
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-8 sm:px-6">
+        <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pt-8 pb-[calc(2rem+var(--nm-native-bottom-inset))] sm:px-6">
           <div className="my-auto flex w-full max-w-[640px] flex-col items-center pb-[6vh]">
             <h1 className="text-center text-[22px] font-medium tracking-tight text-fg sm:text-[24px]">
               {quickMode === "coach"
@@ -846,8 +878,6 @@ export function CueStage({
     />
   );
 
-  const shouldCollapseCompact = hasResult && !running && !compactInputOpen;
-
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
       {/* Top Bar */}
@@ -940,7 +970,7 @@ export function CueStage({
                 variant="subtle"
                 size="sm"
                 icon={UserRound}
-                title="TA 的档案 (Ctrl/⌘ + ])"
+                title={isMobile ? "TA 的档案" : "TA 的档案 (Ctrl/⌘ + ])"}
                 onClick={() => onOpenRelationDrawer?.("profile")}
                 className="h-7 px-2.5 text-xs"
               >
@@ -1278,7 +1308,15 @@ export function CueStage({
       </div>
 
       {/* Mobile Bottom Single-Hand Input Dock */}
-      <div className="shrink-0 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
+      <div
+        className={cn(
+          "shrink-0 border-t border-line bg-surface md:hidden",
+          shouldCollapseCompact &&
+            (isQuickCue
+              ? "pb-[max(env(safe-area-inset-bottom),var(--nm-native-bottom-inset))]"
+              : "pb-[env(safe-area-inset-bottom)]")
+        )}
+      >
         {shouldCollapseCompact ? (
           <button
             type="button"

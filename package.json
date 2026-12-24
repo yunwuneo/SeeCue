@@ -13,11 +13,17 @@
     "desktop:prepare": "node scripts/desktop/prepare-standalone.mjs",
     "desktop:dev": "tauri dev --config src-tauri/tauri.desktop.conf.json",
     "desktop:build": "node scripts/desktop/prepare-standalone.mjs && tauri build --config src-tauri/tauri.desktop.conf.json",
+    "desktop:macos:build": "node scripts/desktop/prepare-standalone.mjs && tauri build --config src-tauri/tauri.desktop.conf.json --bundles app,dmg",
+    "desktop:macos:build:universal": "node scripts/desktop/prepare-standalone.mjs --arch universal && tauri build --config src-tauri/tauri.desktop.conf.json --target universal-apple-darwin --bundles app,dmg",
     "mobile:dev": "vite -c vite.mobile.config.ts --port 1420",
     "mobile:build": "vite build -c vite.mobile.config.ts",
     "mobile:android:init": "tauri android init --config src-tauri/tauri.mobile.conf.json",
     "mobile:android:build": "pnpm mobile:build && tauri android build --config src-tauri/tauri.mobile.conf.json --apk --debug --target aarch64 --target x86_64",
-    "mobile:android:build:release": "pnpm mobile:build && tauri android build --config src-tauri/tauri.mobile.conf.json --apk --target aarch64"
+    "mobile:android:build:release": "pnpm mobile:build && tauri android build --config src-tauri/tauri.mobile.conf.json --apk --target aarch64",
+    "mobile:ios:init": "tauri ios init --config src-tauri/tauri.mobile.conf.json",
+    "mobile:ios:dev": "tauri ios dev --config src-tauri/tauri.mobile.conf.json",
+    "mobile:ios:build:sim": "pnpm mobile:build && node scripts/ios/build-sim.mjs",
+    "mobile:ios:build:release": "pnpm mobile:build && tauri ios build --config src-tauri/tauri.mobile.conf.json --target aarch64"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

@@ -61,7 +61,10 @@ export function DesktopSidebar({
   const needsKey = healthLoaded && !deepseekConfigured;
 
   return (
-    <aside className="hidden w-[236px] shrink-0 flex-col border-r border-line bg-surface md:flex">
+    <aside
+      data-shell-sidebar
+      className="hidden w-[236px] shrink-0 flex-col border-r border-line bg-surface md:flex"
+    >
       {/* Brand Row */}
       <div className="flex h-12 shrink-0 items-center justify-between px-3.5">
         <button
@@ -87,6 +90,7 @@ export function DesktopSidebar({
         <button
           type="button"
           data-tour="nav-cue"
+          data-sidebar-active={isCueActive ? "accent" : undefined}
           onClick={() => onNavigate({ view: "cue" })}
           aria-current={isCueActive ? "page" : undefined}
           className={cn(
@@ -131,6 +135,7 @@ export function DesktopSidebar({
               />
               <input
                 type="search"
+                data-sidebar-search
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="找一下…"
@@ -156,6 +161,7 @@ export function DesktopSidebar({
                 <button
                   key={c.id}
                   type="button"
+                  data-sidebar-active={selected ? "default" : undefined}
                   onClick={() => onNavigate({ view: "contact", contactId: c.id })}
                   aria-current={selected ? "page" : undefined}
                   className={cn(
@@ -206,6 +212,7 @@ export function DesktopSidebar({
         <button
           type="button"
           data-tour="nav-self"
+          data-sidebar-active={activeView === "self" ? "default" : undefined}
           onClick={() => onNavigate({ view: "self" })}
           aria-current={activeView === "self" ? "page" : undefined}
           className={cn(
@@ -223,6 +230,7 @@ export function DesktopSidebar({
           <button
             type="button"
             data-tour="sidebar-settings"
+            data-sidebar-active={activeView === "settings" ? "default" : undefined}
             onClick={() => onNavigate({ view: "settings" })}
             aria-current={activeView === "settings" ? "page" : undefined}
             className={cn(
@@ -252,6 +260,7 @@ export function DesktopSidebar({
               label="使用指南"
               size="sm"
               active={activeView === "guide"}
+              data-sidebar-active={activeView === "guide" ? "default" : undefined}
               onClick={() => onNavigate({ view: "guide" })}
             />
             <IconButton
@@ -259,6 +268,7 @@ export function DesktopSidebar({
               label="关于与隐私"
               size="sm"
               active={activeView === "about"}
+              data-sidebar-active={activeView === "about" ? "default" : undefined}
               onClick={() => onNavigate({ view: "about" })}
             />
             <IconButton

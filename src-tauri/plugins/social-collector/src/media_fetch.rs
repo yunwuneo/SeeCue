@@ -11,6 +11,9 @@ use std::time::Duration;
 const MAX_REDIRECT_HOPS: usize = 3;
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(target_os = "ios")]
+const FETCH_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+#[cfg(not(target_os = "ios"))]
 const FETCH_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
 fn platform_referer(platform: &str) -> &'static str {

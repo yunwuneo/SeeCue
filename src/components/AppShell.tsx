@@ -39,12 +39,23 @@ import {
   type SettingsSectionId,
 } from "@/lib/settings-nav";
 import { cn } from "@/lib/cn";
+import {
+  getNativeGlassMode,
+  listenNativeNavSelect,
+  syncNativeBottomNav,
+  type NativeGlassMode,
+  type NativeNavTab,
+} from "@/lib/native-chrome";
 import { shouldAutoStartOnboarding } from "@/lib/onboarding";
 import { type ThemeMode } from "@/lib/theme";
 import { useTheme } from "@/lib/use-theme";
 import type { GuideActionLink } from "@/content/user-guide";
 import { Button, ConfirmModal } from "./ui";
-import { getOverlayStackSize, hasOpenOverlay } from "./ui/overlay-stack";
+import {
+  getOverlayStackSize,
+  hasOpenOverlay,
+  subscribeOverlayStack,
+} from "./ui/overlay-stack";
 import { NewContactModal } from "./NewContactModal";
 import { SelfProfileView } from "./SelfProfileView";
 import { EnvSettingsView } from "./settings/EnvSettingsView";
@@ -164,6 +175,12 @@ export function AppShell() {
   // Soft keyboard detection for mobile bottom nav hiding
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
+  // Native OS 26 Liquid Glass shell coordination
+  const [nativeGlass, setNativeGlass] = useState<NativeGlassMode>("none");
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
+
   // Guard against re-entering our own NAVIGATE_EVENT listener
   const dispatchingNavEventRef = useRef(false);
 
@@ -216,6 +233,36 @@ export function AppShell() {
     return () => {
       vv.removeEventListener("resize", handleResize);
       window.removeEventListener("resize", handleResize);
+    };
+  }, []);
+
+  // Detect native glass shell & track overlay/composer/viewport state for iOS 26 floating tab bar
+  useEffect(() => {
+    const syncGlassMode = () => {
+      setNativeGlass(getNativeGlassMode());
+    };
+    syncGlassMode();
+    setOverlayOpen(hasOpenOverlay());
+    const unsubOverlay = subscribeOverlayStack(() => {
+      setOverlayOpen(hasOpenOverlay());
+    });
+    const handleComposerFocus = (event: Event) => {
+      const custom = event as CustomEvent<{ focused?: boolean }>;
+      setComposerFocused(Boolean(custom.detail?.focused));
+    };
+    const mql = window.matchMedia("(max-width: 767px)");
+    const syncViewport = () => {
+      setIsMobileViewport(mql.matches);
+    };
+    syncViewport();
+    mql.addEventListener("change", syncViewport);
+    window.addEventListener("seecue:native-shell-ready", syncGlassMode);
+    window.addEventListener("seecue:composer-focus", handleComposerFocus);
+    return () => {
+      unsubOverlay();
+      mql.removeEventListener("change", syncViewport);
+      window.removeEventListener("seecue:native-shell-ready", syncGlassMode);
+      window.removeEventListener("seecue:composer-focus", handleComposerFocus);
     };
   }, []);
 
@@ -797,9 +844,74 @@ export function AppShell() {
     (activeView === "contact" && mobileContactsListOpen) ||
     (activeView === "settings" && !settingsMobileInDetail);
   const showMobileBottomNav = isMobileRootScreen && !keyboardOpen;
+  const nativeBottomNavVisible =
+    isMobileViewport && showMobileBottomNav && !overlayOpen && !composerFocused;
+  const nativeActiveTab: NativeNavTab =
+    activeView === "contact"
+      ? "contact"
+      : activeView === "self"
+        ? "self"
+        : activeView === "settings"
+          ? "settings"
+          : "cue";
+
+  // Reset composer focus when switching away from Quick Cue screen
+  useEffect(() => {
+    if (activeView !== "cue" && activeView !== "home") {
+      setComposerFocused(false);
+    }
+  }, [activeView]);
+
+  // Sync iOS 26 native glass bottom tab bar visibility & active tab
+  useEffect(() => {
+    if (nativeGlass !== "ios") {
+      return;
+    }
+    const rootEl = document.documentElement;
+    rootEl.dataset.nativeBottomNav = nativeBottomNavVisible ? "active" : "hidden";
+    syncNativeBottomNav({
+      visible: nativeBottomNavVisible,
+      activeTab: nativeActiveTab,
+      hasPendingProposals: hasAnyPendingProposals,
+      needsKey,
+    });
+  }, [
+    nativeGlass,
+    nativeBottomNavVisible,
+    nativeActiveTab,
+    hasAnyPendingProposals,
+    needsKey,
+  ]);
+
+  useEffect(() => {
+    if (nativeGlass !== "ios") {
+      return;
+    }
+    return () => {
+      delete document.documentElement.dataset.nativeBottomNav;
+    };
+  }, [nativeGlass]);
+
+  // Listen for iOS 26 native glass bottom tab bar selection events
+  useEffect(() => {
+    if (nativeGlass !== "ios") {
+      return;
+    }
+    return listenNativeNavSelect((tab) => {
+      if (tab === "settings") {
+        setSettingsMobileInDetail(false);
+        navigateTo({ view: "settings" });
+        return;
+      }
+      navigateTo({ view: tab });
+    });
+  }, [nativeGlass, navigateTo]);
 
   return (
-    <div className="flex h-screen supports-[height:100dvh]:h-dvh w-screen flex-col overflow-hidden bg-canvas text-fg md:flex-row">
+    <div
+      data-shell-root
+      className="flex h-screen supports-[height:100dvh]:h-dvh w-screen flex-col overflow-hidden bg-canvas text-fg md:flex-row"
+    >
       {/* Desktop Minimalist Left Sidebar */}
       <DesktopSidebar
         contacts={contacts}
@@ -817,8 +929,9 @@ export function AppShell() {
 
       {/* Main Single-Screen Workspace */}
       <main
+        data-shell-main
         className={cn(
-          "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-safe px-safe md:pt-0 md:px-0",
+          "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas pt-safe px-safe md:pt-0 md:px-0",
           !showMobileBottomNav &&
             !keyboardOpen &&
             (activeView === "guide" || activeView === "about") &&
@@ -1020,8 +1133,8 @@ export function AppShell() {
         </div>
       </main>
 
-      {/* Mobile Fixed 4-Item Bottom Navigation Bar */}
-      {showMobileBottomNav && (
+      {/* Mobile Fixed 4-Item Bottom Navigation Bar (hidden on iOS 26 native glass shell) */}
+      {showMobileBottomNav && nativeGlass !== "ios" && (
         <MobileBottomNav
           activeView={activeView}
           hasAnyPendingProposals={hasAnyPendingProposals}
@@ -1073,9 +1186,11 @@ export function AppShell() {
           aria-live="polite"
           className={cn(
             "fixed left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 rounded-xl border border-line-strong bg-elevated px-3.5 py-2 text-xs text-fg shadow-[0_6px_24px_rgb(28_22_18/0.08)] md:bottom-5 md:left-auto md:right-5 md:translate-x-0",
-            showMobileBottomNav
-              ? "bottom-[calc(env(safe-area-inset-bottom)+4.5rem)]"
-              : "bottom-[calc(env(safe-area-inset-bottom)+1rem)]"
+            nativeGlass === "ios" && nativeBottomNavVisible
+              ? "bottom-[calc(var(--nm-native-bottom-inset)+8px)]"
+              : showMobileBottomNav
+                ? "bottom-[calc(env(safe-area-inset-bottom)+4.5rem)]"
+                : "bottom-[calc(env(safe-area-inset-bottom)+1rem)]"
           )}
         >
           <CheckCircle2

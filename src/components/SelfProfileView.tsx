@@ -12,7 +12,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, isMobilePlatform } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
 import {
@@ -555,7 +555,7 @@ export function SelfProfileView({
       (busyOtherContact && RUNNING_JOB_STATUSES.has(busyOtherContact.status))
   );
   const showBrowserPill =
-    runtimePlatform !== "android" &&
+    !isMobilePlatform(runtimePlatform) &&
     (Boolean(propDebugMode) ||
       Boolean(browser && !browser.available) ||
       Boolean(busyOtherContact));
@@ -1321,7 +1321,7 @@ export function SelfProfileView({
       </nav>
 
       {/* Main Scrollable Content */}
-      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-6">
+      <main className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-[calc(1.5rem+var(--nm-native-bottom-inset))] md:px-6">
         <div className="max-w-3xl">
           {activeTab === "style" && (
             <div className="space-y-8">
