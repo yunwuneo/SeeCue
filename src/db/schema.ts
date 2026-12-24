@@ -14,7 +14,13 @@ export {
 };
 
 export function initSchema(db: DatabaseSync): void {
-  db.exec(SCHEMA_SQL);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
+  for (const stmt of SCHEMA_DDL_STATEMENTS) {
+    // Defer owner_type index until after legacy social_snapshots migration
+    if (stmt.includes("idx_social_snapshots_owner")) continue;
+    db.exec(stmt);
+  }
 
   // Idempotent migration: add life_profile column to self_profiles
   const selfProfileCols = db
@@ -24,13 +30,14 @@ export function initSchema(db: DatabaseSync): void {
     db.exec("ALTER TABLE self_profiles ADD COLUMN life_profile TEXT;");
   }
 
-  // Idempotent 12-step migration for social_snapshots (owner_type / nullable contact_id / self_profile_id / visual_insights_json)
+  // Idempotent 12-step migration for social_snapshots (owner_type / nullable contact_id / self_profile_id / visual_insights_json / archive_digest_json)
   const snapCols = db
     .prepare("PRAGMA table_info(social_snapshots)")
     .all() as Array<{ name: string; notnull: number }>;
   const hasOwnerType = snapCols.some((c) => c.name === "owner_type");
   const hasSelfProfileId = snapCols.some((c) => c.name === "self_profile_id");
   const hasVisualInsights = snapCols.some((c) => c.name === "visual_insights_json");
+  const hasArchiveDigest = snapCols.some((c) => c.name === "archive_digest_json");
   const contactIdCol = snapCols.find((c) => c.name === "contact_id");
   const contactIdNotNull = contactIdCol ? Number(contactIdCol.notnull) === 1 : false;
 
@@ -52,6 +59,7 @@ export function initSchema(db: DatabaseSync): void {
           sections_json        TEXT NOT NULL,
           summary_json         TEXT,
           visual_insights_json TEXT,
+          archive_digest_json  TEXT,
           screenshot_asset_id  TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
           status               TEXT NOT NULL DEFAULT 'collected',
           created_at           INTEGER NOT NULL,
@@ -65,12 +73,14 @@ export function initSchema(db: DatabaseSync): void {
       db.exec(`
         INSERT INTO social_snapshots_v2_tmp (
           id, owner_type, contact_id, self_profile_id, platform, source_url, resolved_url,
-          profile_json, sections_json, summary_json, visual_insights_json,
+          profile_json, sections_json, summary_json, visual_insights_json, archive_digest_json,
           screenshot_asset_id, status, created_at, updated_at
         )
         SELECT
           id, 'contact', contact_id, NULL, platform, source_url, resolved_url,
-          profile_json, sections_json, summary_json, NULL,
+          profile_json, sections_json, summary_json,
+          ${hasVisualInsights ? "visual_insights_json" : "NULL"},
+          ${hasArchiveDigest ? "archive_digest_json" : "NULL"},
           screenshot_asset_id, status, created_at, updated_at
         FROM social_snapshots;
       `);
@@ -107,6 +117,9 @@ export function initSchema(db: DatabaseSync): void {
     if (!hasVisualInsights) {
       db.exec("ALTER TABLE social_snapshots ADD COLUMN visual_insights_json TEXT;");
     }
+    if (!hasArchiveDigest) {
+      db.exec("ALTER TABLE social_snapshots ADD COLUMN archive_digest_json TEXT;");
+    }
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_social_snapshots_contact
         ON social_snapshots(contact_id, created_at DESC);
@@ -114,6 +127,8 @@ export function initSchema(db: DatabaseSync): void {
         ON social_snapshots(owner_type, self_profile_id, created_at DESC);
     `);
   }
+
+  db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
 
   // Seed default self_profile if empty so user can edit immediately
   const existing = db.prepare("SELECT id FROM self_profiles LIMIT 1").get();

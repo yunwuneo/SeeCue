@@ -12,6 +12,7 @@ const ActionSchema = z.object({
     "open_visible",
     "resume",
     "capture_current",
+    "finish_early",
     "cancel",
     "skip_deep_dive",
   ]),

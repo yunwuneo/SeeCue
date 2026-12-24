@@ -20,6 +20,7 @@ const StartSocialCollectSchema = z.object({
     })
     .optional(),
   forceVisible: z.boolean().optional(),
+  maxItemsPerSection: z.union([z.number().int().min(1).safe(), z.null()]).optional(),
 });
 
 export async function POST(
@@ -44,6 +45,7 @@ export async function POST(
       selectedIndex: parsed.selectedIndex,
       sections: parsed.sections,
       forceVisible: parsed.forceVisible,
+      maxItemsPerSection: parsed.maxItemsPerSection,
     });
 
     return NextResponse.json({ job }, { status: 202 });

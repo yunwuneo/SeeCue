@@ -1,6 +1,7 @@
 use crate::mobile::schema_sql::{
-    DEFAULT_ANTI_PATTERNS_JSON, DEFAULT_CORE_PERSONA_JSON, DEFAULT_SELF_PROFILE_ID,
-    DEFAULT_SELF_PROFILE_NAME, DEFAULT_SURFACE_STYLE_JSON, SCHEMA_DDL_STATEMENTS,
+    CURRENT_SCHEMA_VERSION, DEFAULT_ANTI_PATTERNS_JSON, DEFAULT_CORE_PERSONA_JSON,
+    DEFAULT_SELF_PROFILE_ID, DEFAULT_SELF_PROFILE_NAME, DEFAULT_SURFACE_STYLE_JSON,
+    SCHEMA_DDL_STATEMENTS,
 };
 use crate::mobile::MobileState;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -290,9 +291,212 @@ fn init_connection(db_path: &PathBuf) -> Result<Connection, String> {
     .map_err(|e| format!("Failed to apply SQLite pragmas: {e}"))?;
 
     for ddl in SCHEMA_DDL_STATEMENTS {
+        // Defer owner_type index until after legacy social_snapshots migration
+        if ddl.contains("idx_social_snapshots_owner") {
+            continue;
+        }
         conn.execute_batch(ddl)
             .map_err(|e| format!("Failed to execute schema DDL: {e}"))?;
     }
+
+    // Idempotent migration: add life_profile column to self_profiles
+    let has_life_profile = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(self_profiles)")
+            .map_err(|e| format!("Failed to inspect self_profiles schema: {e}"))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|e| format!("Failed to read self_profiles table_info: {e}"))?;
+        let mut found = false;
+        while let Some(row) = rows
+            .next()
+            .map_err(|e| format!("Failed to iterate self_profiles table_info: {e}"))?
+        {
+            if let Ok(name) = row.get::<_, String>(1) {
+                if name == "life_profile" {
+                    found = true;
+                }
+            }
+        }
+        found
+    };
+    if !has_life_profile {
+        conn.execute_batch("ALTER TABLE self_profiles ADD COLUMN life_profile TEXT;")
+            .map_err(|e| format!("Failed to add life_profile column to self_profiles: {e}"))?;
+    }
+
+    // Idempotent migration for social_snapshots (owner_type / nullable contact_id / self_profile_id / visual_insights_json / archive_digest_json)
+    let (has_owner_type, has_self_profile_id, has_visual_insights, has_archive_digest, contact_id_not_null) = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(social_snapshots)")
+            .map_err(|e| format!("Failed to inspect social_snapshots schema: {e}"))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|e| format!("Failed to read social_snapshots table_info: {e}"))?;
+        let mut owner_type = false;
+        let mut self_profile_id = false;
+        let mut visual_insights = false;
+        let mut archive_digest = false;
+        let mut contact_not_null = false;
+        while let Some(row) = rows
+            .next()
+            .map_err(|e| format!("Failed to iterate social_snapshots table_info: {e}"))?
+        {
+            let name: String = row.get(1).unwrap_or_default();
+            let notnull: i64 = row.get(3).unwrap_or(0);
+            match name.as_str() {
+                "owner_type" => owner_type = true,
+                "self_profile_id" => self_profile_id = true,
+                "visual_insights_json" => visual_insights = true,
+                "archive_digest_json" => archive_digest = true,
+                "contact_id" => contact_not_null = notnull == 1,
+                _ => {}
+            }
+        }
+        (
+            owner_type,
+            self_profile_id,
+            visual_insights,
+            archive_digest,
+            contact_not_null,
+        )
+    };
+
+    if !has_owner_type || !has_self_profile_id || contact_id_not_null {
+        conn.execute_batch("PRAGMA foreign_keys = OFF;")
+            .map_err(|e| format!("Failed to disable foreign keys for migration: {e}"))?;
+        let migration_res = (|| -> Result<(), String> {
+            conn.execute_batch("BEGIN IMMEDIATE;")
+                .map_err(|e| format!("BEGIN IMMEDIATE failed for social_snapshots migration: {e}"))?;
+            conn.execute_batch("DROP TABLE IF EXISTS social_snapshots_v2_tmp;")
+                .map_err(|e| format!("Failed to drop temp social_snapshots table: {e}"))?;
+            conn.execute_batch(
+                r#"CREATE TABLE social_snapshots_v2_tmp (
+  id                   TEXT PRIMARY KEY,
+  owner_type           TEXT NOT NULL DEFAULT 'contact' CHECK (owner_type IN ('contact', 'self')),
+  contact_id           TEXT REFERENCES contacts(id) ON DELETE CASCADE,
+  self_profile_id      TEXT REFERENCES self_profiles(id) ON DELETE CASCADE,
+  platform             TEXT NOT NULL,
+  source_url           TEXT NOT NULL,
+  resolved_url         TEXT NOT NULL,
+  profile_json         TEXT NOT NULL,
+  sections_json        TEXT NOT NULL,
+  summary_json         TEXT,
+  visual_insights_json TEXT,
+  archive_digest_json  TEXT,
+  screenshot_asset_id  TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  status               TEXT NOT NULL DEFAULT 'collected',
+  created_at           INTEGER NOT NULL,
+  updated_at           INTEGER NOT NULL,
+  CHECK (
+    (owner_type = 'contact' AND contact_id IS NOT NULL AND self_profile_id IS NULL) OR
+    (owner_type = 'self' AND contact_id IS NULL AND self_profile_id IS NOT NULL)
+  )
+);"#,
+            )
+            .map_err(|e| format!("Failed to create social_snapshots_v2_tmp: {e}"))?;
+
+            let owner_expr = if has_owner_type {
+                "owner_type"
+            } else {
+                "'contact'"
+            };
+            let self_profile_expr = if has_self_profile_id {
+                "self_profile_id"
+            } else {
+                "NULL"
+            };
+            let visual_expr = if has_visual_insights {
+                "visual_insights_json"
+            } else {
+                "NULL"
+            };
+            let digest_expr = if has_archive_digest {
+                "archive_digest_json"
+            } else {
+                "NULL"
+            };
+            let copy_sql = format!(
+                r#"INSERT INTO social_snapshots_v2_tmp (
+  id, owner_type, contact_id, self_profile_id, platform, source_url, resolved_url,
+  profile_json, sections_json, summary_json, visual_insights_json, archive_digest_json,
+  screenshot_asset_id, status, created_at, updated_at
+)
+SELECT
+  id, {owner_expr}, contact_id, {self_profile_expr}, platform, source_url, resolved_url,
+  profile_json, sections_json, summary_json, {visual_expr}, {digest_expr},
+  screenshot_asset_id, status, created_at, updated_at
+FROM social_snapshots;"#
+            );
+            conn.execute_batch(&copy_sql)
+                .map_err(|e| format!("Failed to copy social_snapshots rows: {e}"))?;
+            conn.execute_batch("DROP TABLE social_snapshots;")
+                .map_err(|e| format!("Failed to drop legacy social_snapshots: {e}"))?;
+            conn.execute_batch("ALTER TABLE social_snapshots_v2_tmp RENAME TO social_snapshots;")
+                .map_err(|e| format!("Failed to rename social_snapshots_v2_tmp: {e}"))?;
+            conn.execute_batch(
+                r#"CREATE INDEX IF NOT EXISTS idx_social_snapshots_contact
+  ON social_snapshots(contact_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_social_snapshots_owner
+  ON social_snapshots(owner_type, self_profile_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_social_snapshots_created
+  ON social_snapshots(created_at DESC);"#,
+            )
+            .map_err(|e| format!("Failed to recreate social_snapshots indexes: {e}"))?;
+
+            let fk_issue_count: i64 = {
+                let mut fk_stmt = conn
+                    .prepare("PRAGMA foreign_key_check(social_snapshots)")
+                    .map_err(|e| format!("Failed to run foreign_key_check: {e}"))?;
+                let mut fk_rows = fk_stmt
+                    .query([])
+                    .map_err(|e| format!("Failed to query foreign_key_check: {e}"))?;
+                let mut count = 0i64;
+                while fk_rows
+                    .next()
+                    .map_err(|e| format!("Failed to iterate foreign_key_check: {e}"))?
+                    .is_some()
+                {
+                    count += 1;
+                }
+                count
+            };
+            if fk_issue_count > 0 {
+                return Err(format!(
+                    "social_snapshots migration foreign key check failed ({fk_issue_count} issues)"
+                ));
+            }
+            conn.execute_batch("COMMIT;")
+                .map_err(|e| format!("COMMIT failed for social_snapshots migration: {e}"))?;
+            Ok(())
+        })();
+        if let Err(err) = migration_res {
+            let _ = conn.execute_batch("ROLLBACK;");
+            let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+            return Err(err);
+        }
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(|e| format!("Failed to re-enable foreign keys after migration: {e}"))?;
+    } else {
+        if !has_visual_insights {
+            conn.execute_batch("ALTER TABLE social_snapshots ADD COLUMN visual_insights_json TEXT;")
+                .map_err(|e| format!("Failed to add visual_insights_json column: {e}"))?;
+        }
+        if !has_archive_digest {
+            conn.execute_batch("ALTER TABLE social_snapshots ADD COLUMN archive_digest_json TEXT;")
+                .map_err(|e| format!("Failed to add archive_digest_json column: {e}"))?;
+        }
+        conn.execute_batch(
+            r#"CREATE INDEX IF NOT EXISTS idx_social_snapshots_contact
+  ON social_snapshots(contact_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_social_snapshots_owner
+  ON social_snapshots(owner_type, self_profile_id, created_at DESC);"#,
+        )
+        .map_err(|e| format!("Failed to ensure social_snapshots indexes: {e}"))?;
+    }
+
+    conn.execute_batch(&format!("PRAGMA user_version = {CURRENT_SCHEMA_VERSION};"))
+        .map_err(|e| format!("Failed to set SQLite user_version: {e}"))?;
 
     // Verify FTS5 virtual table is functional
     conn.query_row("SELECT COUNT(*) FROM memory_facts_fts", [], |row| {

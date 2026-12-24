@@ -8,6 +8,7 @@ import type {
 } from "@/types/domain";
 import { detectSinglePostHint } from "../url-client";
 import {
+  DEFAULT_MAX_ITEMS_PER_SECTION,
   createEmptyProfile,
   createEmptySections,
   createInitialItemMediaMeta,
@@ -657,11 +658,16 @@ export function parseDouyinCapture(
   const sections = createEmptySections();
   const ephemeralMedia = new Map<string, EphemeralItemMedia>();
 
+  const maxItems =
+    options?.maxItemsPerSection !== undefined
+      ? options.maxItemsPerSection
+      : DEFAULT_MAX_ITEMS_PER_SECTION;
+
   const pushItems = (key: SocialSectionKey, incoming: SocialSectionItem[]) => {
     if (!requestedSections[key] || incoming.length === 0) return;
     sections[key].items = dedupeAndTrimItems(
       [...sections[key].items, ...incoming],
-      20,
+      maxItems,
       240,
       120,
       "douyin"
@@ -906,7 +912,12 @@ export function parseDouyinCapture(
       sections.posts.items.length === 0 &&
       captured.domSnapshot?.cards?.length
     ) {
-      const domMapped = domCardsToItems(captured.domSnapshot.cards, "dy_dom", "douyin");
+      const domMapped = domCardsToItems(
+        captured.domSnapshot.cards,
+        "dy_dom",
+        "douyin",
+        maxItems
+      );
       const domItems: SocialSectionItem[] = [];
       for (const entry of domMapped) {
         domItems.push(entry.item);
@@ -970,7 +981,7 @@ export function parseDouyinCapture(
       resolvedUrl: captured.pageUrl || targetUrl,
       collectedAt: Date.now(),
       profile,
-      sections: finalizeSections(sections, "douyin"),
+      sections: finalizeSections(sections, "douyin", maxItems),
     },
     ephemeralMedia,
   };

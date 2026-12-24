@@ -37,6 +37,8 @@ export interface MediaSelectionResult {
 interface ScoredCandidate {
   itemId: string;
   section: SocialSectionKey;
+  sectionIndex: number;
+  isRecentFocus: boolean;
   item: SocialSectionItem;
   media: EphemeralItemMedia;
   isLowTextInfo: boolean;
@@ -118,6 +120,7 @@ function scoreCandidates(
 ): ScoredCandidate[] {
   const rawList: Array<{
     section: SocialSectionKey;
+    sectionIndex: number;
     item: SocialSectionItem;
     media: EphemeralItemMedia;
     likes: number;
@@ -131,20 +134,23 @@ function scoreCandidates(
 
   for (const section of ALL_SOCIAL_SECTION_KEYS) {
     const items = sections[section]?.items || [];
-    for (const item of items) {
+    for (let sectionIndex = 0; sectionIndex < items.length; sectionIndex++) {
+      const item = items[sectionIndex]!;
       const media = ephemeralMedia.get(item.id);
       if (!hasUsableMedia(media)) continue;
       const likes = extractLikesCount(item, media);
       if (likes > maxLikesBySection[section]) {
         maxLikesBySection[section] = likes;
       }
-      rawList.push({ section, item, media, likes });
+      rawList.push({ section, sectionIndex, item, media, likes });
     }
   }
 
-  return rawList.map(({ section, item, media, likes }) => {
+  return rawList.map(({ section, sectionIndex, item, media, likes }) => {
     const sectionWeight = SECTION_WEIGHTS[section];
     const isPinned = Boolean(media.isPinned || item.media?.isPinned);
+    const isRecentFocus = sectionIndex < 20 || isPinned;
+    const recencyBonus = sectionIndex < 5 ? 18 : sectionIndex < 20 ? 12 : 0;
     const pinnedBonus = isPinned ? 25 : 0;
     const originalBonus = item.isRepost ? -25 : 15;
     const clueText = `${item.title || ""} ${item.text || ""} ${(item.tags || []).join(" ")}`;
@@ -153,11 +159,18 @@ function scoreCandidates(
     const maxLikes = maxLikesBySection[section];
     const engagementBonus =
       maxLikes > 0
-        ? Math.min(12, Math.max(0, Math.round((likes / maxLikes) * 12)))
+        ? Math.min(
+            12,
+            Math.max(
+              0,
+              Math.round((Math.log1p(likes) / Math.log1p(maxLikes)) * 12)
+            )
+          )
         : 0;
 
     const highValueScore =
       sectionWeight +
+      recencyBonus +
       pinnedBonus +
       originalBonus +
       clueBonus +
@@ -165,9 +178,9 @@ function scoreCandidates(
       engagementBonus;
 
     const lowText = isLowTextInfoItem(item);
-    // For low_text_info ranking, still favor posts/pinned/media richness/engagement
+    // For low_text_info ranking, still favor posts/recent/pinned/media richness/engagement
     const lowTextScore = lowText
-      ? sectionWeight + pinnedBonus + mediaBonus + engagementBonus
+      ? sectionWeight + recencyBonus + pinnedBonus + mediaBonus + engagementBonus
       : -1;
 
     const primaryReason: SocialMediaSelectionReason = lowText
@@ -182,6 +195,8 @@ function scoreCandidates(
     return {
       itemId: item.id,
       section,
+      sectionIndex,
+      isRecentFocus,
       item,
       media,
       isLowTextInfo: lowText,
@@ -321,23 +336,67 @@ function selectByRules(
 }
 
 function buildShortlistForAi(candidates: ScoredCandidate[]): ScoredCandidate[] {
-  const topHigh = [...candidates]
-    .sort((a, b) => b.highValueScore - a.highValueScore)
-    .slice(0, 18);
-  const topLow = candidates
-    .filter((c) => c.isLowTextInfo)
-    .sort((a, b) => b.lowTextScore - a.lowTextScore)
-    .slice(0, 7);
+  const MAX_SHORTLIST = 25;
+  const TARGET_RECENT_SEATS = 20;
+
+  const recentPool = candidates.filter((c) => c.isRecentFocus);
+  const historicalPool = candidates.filter((c) => !c.isRecentFocus);
 
   const seen = new Set<string>();
   const out: ScoredCandidate[] = [];
-  for (const c of [...topHigh, ...topLow]) {
-    if (seen.has(c.itemId)) continue;
-    seen.add(c.itemId);
-    out.push(c);
-    if (out.length >= 25) break;
+
+  const appendBalanced = (pool: ScoredCandidate[], limit: number) => {
+    if (limit <= 0 || pool.length === 0) return;
+    const highLimit = Math.ceil(limit * 0.72);
+    const lowLimit = Math.max(0, limit - highLimit);
+
+    const topHigh = [...pool].sort((a, b) => b.highValueScore - a.highValueScore);
+    const topLow = pool
+      .filter((c) => c.isLowTextInfo)
+      .sort((a, b) => b.lowTextScore - a.lowTextScore);
+
+    let added = 0;
+    let highAdded = 0;
+    for (const c of topHigh) {
+      if (added >= limit || highAdded >= highLimit) break;
+      if (seen.has(c.itemId)) continue;
+      seen.add(c.itemId);
+      out.push(c);
+      added += 1;
+      highAdded += 1;
+    }
+
+    let lowAdded = 0;
+    for (const c of topLow) {
+      if (added >= limit || lowAdded >= lowLimit) break;
+      if (seen.has(c.itemId)) continue;
+      seen.add(c.itemId);
+      out.push(c);
+      added += 1;
+      lowAdded += 1;
+    }
+
+    for (const c of topHigh) {
+      if (added >= limit) break;
+      if (seen.has(c.itemId)) continue;
+      seen.add(c.itemId);
+      out.push(c);
+      added += 1;
+    }
+  };
+
+  // Reserve 18-20 seats for recent focus (first 20 per section + pinned)
+  appendBalanced(recentPool, TARGET_RECENT_SEATS);
+
+  // Reserve up to 5-7 seats for historical standouts (or backfill if recent is short)
+  appendBalanced(historicalPool, MAX_SHORTLIST - out.length);
+
+  // If historical pool couldn't fill the remaining seats, backfill from recent pool
+  if (out.length < MAX_SHORTLIST) {
+    appendBalanced(recentPool, MAX_SHORTLIST - out.length);
   }
-  return out;
+
+  return out.slice(0, MAX_SHORTLIST);
 }
 
 function clipNote(raw: string | undefined): string | undefined {
@@ -357,6 +416,9 @@ async function tryAiRerank(
     index: idx + 1,
     itemId: c.itemId,
     section: c.section,
+    rankInSection: c.sectionIndex + 1,
+    isRecentFocus: c.isRecentFocus,
+    ...(c.item.publishedAt ? { publishedAt: c.item.publishedAt } : {}),
     mediaType: c.media.mediaType,
     isPinned: Boolean(c.media.isPinned),
     isRepost: Boolean(c.item.isRepost),
@@ -382,8 +444,9 @@ async function tryAiRerank(
 选择原则：
 1. 只能从给定的 itemId 中选择，绝不可编造新 ID 或重复选择。
 2. 优先兼顾两类作品：
-   - high_value：最能体现审美、穿搭气质、生活方式、兴趣与社交形象的作品（优先原创、主页 posts、置顶）。
+   - high_value：最能体现审美、穿搭气质、生活方式、兴趣与社交形象的作品（优先近期重点 isRecentFocus、原创、主页 posts、置顶）。
    - low_text_info：文案极短或无文案、光看文字难以判断内容的图片/视频（若候选存在，至少留 1 席）。
+   - 可留少量席位给历史高代表性作品，避免全部挤在单一时期。
 3. 避免视觉冗余：如果有多条相似的自拍/人像/同类穿搭，仅挑选最具代表性的 1~2 条，把名额留给其他生活切面。
 4. 每条给出的 note 必须精炼，不超过 30 个汉字。`;
 

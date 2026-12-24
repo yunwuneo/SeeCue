@@ -1,18 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Bookmark,
   Check,
-  ChevronDown,
   ChevronRight,
-  ChevronUp,
   Copy,
   ExternalLink,
   EyeOff,
   FilePlus2,
   Heart,
+  Info,
   Link2,
   Loader2,
   Lock,
@@ -20,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   ScanEye,
+  Search,
   ShieldCheck,
   ThumbsUp,
   Trash2,
@@ -73,7 +73,65 @@ import {
 } from "./social-ui";
 
 const AUTOBUILD_STORAGE_KEY = "newmeet.coldstart.autobuild";
+const LIMIT_STORAGE_KEY = "newmeet.collector.limitPerSection";
+const DEFAULT_LIMIT_PER_SECTION = 60;
+const INITIAL_VISIBLE_COUNT = 20;
+const LOAD_MORE_STEP = 40;
+const LIMIT_PRESETS: ReadonlyArray<{
+  key: string;
+  value: number | null;
+  label: string;
+  ariaLabel?: string;
+}> = [
+  { key: "20", value: 20, label: "快速 20" },
+  { key: "60", value: 60, label: "标准 60" },
+  { key: "200", value: 200, label: "深度 200" },
+  { key: "unlimited", value: null, label: "全部", ariaLabel: "全部（不限条数）" },
+];
 const jobStorageKey = (contactId: string) => `newmeet.collector.job.${contactId}`;
+
+function parseStoredLimit(raw: string | null): number | null {
+  if (!raw) return DEFAULT_LIMIT_PER_SECTION;
+  if (raw === "unlimited") return null;
+  if (!/^\d+$/.test(raw)) return DEFAULT_LIMIT_PER_SECTION;
+  const num = Number(raw);
+  if (!Number.isSafeInteger(num) || num < 1) return DEFAULT_LIMIT_PER_SECTION;
+  return num;
+}
+
+function parseLimitDraft(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  if (!Number.isSafeInteger(num) || num < 1) return null;
+  return num;
+}
+
+function serializeLimit(value: number | null): string {
+  return value === null ? "unlimited" : String(value);
+}
+
+function isPresetLimit(value: number | null): boolean {
+  return value === null || value === 20 || value === 60 || value === 200;
+}
+
+function isSectionScrollingPhase(phase: SocialCollectJobState["phase"]): boolean {
+  return (
+    phase === "posts" ||
+    phase === "recommends" ||
+    phase === "likes" ||
+    phase === "favorites"
+  );
+}
+
+function getJobTotalCollectedCount(job: SocialCollectJobState): number {
+  const visibleKeys = getVisibleSectionKeys(job.platform);
+  let total = 0;
+  for (const key of visibleKeys) {
+    total += job.sectionProgress[key]?.count ?? 0;
+  }
+  return total;
+}
 
 const RUNNING_STATUSES = new Set([
   "launching",
@@ -142,6 +200,20 @@ interface BuiltResultState {
   suggestedIcebreakers: ColdStartIcebreaker[];
   selfFusionCount?: number;
 }
+
+type SnapshotFetchState =
+  | { status: "idle" }
+  | {
+      status: "loading";
+      snapshotId: string;
+      completedJob: SocialCollectJobState;
+    }
+  | {
+      status: "error";
+      snapshotId: string;
+      completedJob: SocialCollectJobState;
+      message: string;
+    };
 
 export type SocialCollectorOwner =
   | { type: "contact"; contact: ContactRecord }
@@ -288,40 +360,77 @@ function getWaitMeta(
 ): {
   title: string;
   subline: string;
+  waitingSubline: string;
   openLabel: string;
+  reopenLabel: string;
   waitingLabel: string;
+  resumeLabel: string;
+  transitionLabel: string;
 } {
   const platformName = SOCIAL_PLATFORM_META[platform].label;
-  const surface = isMobilePlatform(runtimePlatform) ? "应用内网页" : "浏览器";
+  const isMobile = isMobilePlatform(runtimePlatform);
+  const surface = isMobile ? "应用内网页" : "授权窗口";
   if (reason === "login") {
     return {
       title: `需要先登录${platformName}`,
-      subline: "登录信息只保存在这台设备上",
+      subline: isMobile
+        ? "登录信息只保存在这台设备上"
+        : "登录完可点确认，或直接关掉窗口，会自动在后台继续读取；登录信息只留在这台设备上。",
+      waitingSubline: isMobile
+        ? "登录信息只保存在这台设备上"
+        : "登录完点下面按钮，或直接关掉窗口，都会自动切回后台继续读取。",
       openLabel: `打开${surface}登录`,
-      waitingLabel: "等你完成登录…",
+      reopenLabel: `重新打开${surface}登录`,
+      waitingLabel: isMobile ? "等你完成登录…" : "授权窗口已打开，等你完成登录",
+      resumeLabel: isMobile ? "我已完成，继续读取" : "我已登录，后台继续",
+      transitionLabel: "正在切回后台并检查登录状态…",
     };
   }
   if (reason === "captcha") {
     return {
       title: `${platformName}要求做一次安全验证`,
-      subline: "完成后会自动继续",
+      subline: isMobile
+        ? "完成后会自动继续"
+        : "完成验证后可点确认，或直接关掉窗口，会自动在后台继续读取。",
+      waitingSubline: isMobile
+        ? "完成后会自动继续"
+        : "完成验证后点下面按钮，或直接关掉窗口，都会自动切回后台继续读取。",
       openLabel: `打开${surface}验证`,
-      waitingLabel: "等你完成验证…",
+      reopenLabel: `重新打开${surface}验证`,
+      waitingLabel: isMobile ? "等你完成验证…" : "授权窗口已打开，等你完成验证",
+      resumeLabel: isMobile ? "我已完成，继续读取" : "我已完成，后台继续",
+      transitionLabel: "正在切回后台并检查验证状态…",
     };
   }
   if (reason === "single_post") {
     return {
       title: "这是一条内容，不是主页",
-      subline: "点进作者头像后会自动继续",
+      subline: isMobile
+        ? "点进作者头像后会自动继续"
+        : "点进作者头像后可点确认，或直接关掉窗口，会自动在后台继续读取。",
+      waitingSubline: isMobile
+        ? "点进作者头像后会自动继续"
+        : "点进作者主页后点下面按钮，或直接关掉窗口，都会自动切回后台继续读取。",
       openLabel: `打开${surface}调整`,
-      waitingLabel: "等你点进作者主页…",
+      reopenLabel: `重新打开${surface}调整`,
+      waitingLabel: isMobile ? "等你点进作者主页…" : "授权窗口已打开，等你点进作者主页",
+      resumeLabel: isMobile ? "我已完成，继续读取" : "已进主页，后台继续",
+      transitionLabel: "正在切回后台并检查页面状态…",
     };
   }
   return {
     title: `${platformName}需要你确认一下`,
-    subline: "处理完会自动继续",
+    subline: isMobile
+      ? "处理完会自动继续"
+      : "处理完可点确认，或直接关掉窗口，会自动在后台继续读取。",
+    waitingSubline: isMobile
+      ? "处理完会自动继续"
+      : "处理完点下面按钮，或直接关掉窗口，都会自动切回后台继续读取。",
     openLabel: `打开${surface}查看`,
-    waitingLabel: "等你完成确认…",
+    reopenLabel: `重新打开${surface}查看`,
+    waitingLabel: isMobile ? "等你完成确认…" : "授权窗口已打开，等你完成确认",
+    resumeLabel: isMobile ? "我已完成，继续读取" : "我已完成，后台继续",
+    transitionLabel: "正在切回后台并检查页面状态…",
   };
 }
 
@@ -452,13 +561,54 @@ function getPhaseLabel(
 
 function getPhaseProgressPct(job: SocialCollectJobState): number {
   if (job.status === "completed") return 100;
+  const maxPerSec = job.maxItemsPerSection;
+  if (typeof maxPerSec === "number" && maxPerSec > 0) {
+    if (job.phase === "launching") return 8;
+    if (job.phase === "navigating") return 15;
+    if (job.phase === "profile") return 22;
+    if (isSectionScrollingPhase(job.phase)) {
+      const visibleKeys = getVisibleSectionKeys(job.platform);
+      const selectedKeys = visibleKeys.filter((k) => job.requestedSections[k]);
+      if (selectedKeys.length === 0) return 84;
+      const span = (84 - 22) / selectedKeys.length;
+      let progress = 0;
+      for (const k of selectedKeys) {
+        const p = job.sectionProgress[k];
+        const status = p?.status ?? "pending";
+        if (
+          status === "collected" ||
+          status === "partial" ||
+          status === "private" ||
+          status === "empty" ||
+          status === "unsupported" ||
+          status === "skipped" ||
+          status === "failed" ||
+          status === "login_required"
+        ) {
+          progress += 1;
+        } else if (status === "collecting" || job.phase === k) {
+          progress += Math.min(0.95, (p?.count ?? 0) / maxPerSec);
+        }
+      }
+      return Math.min(84, Math.round(22 + progress * span));
+    }
+    if (job.phase === "selecting_media") return 84;
+    if (job.phase === "capturing_media") {
+      const mp = job.mediaCaptureProgress;
+      if (mp && mp.total > 0) {
+        return Math.min(98, 84 + Math.round((mp.captured / mp.total) * 14));
+      }
+      return 90;
+    }
+    return 30;
+  }
   switch (job.phase) {
     case "launching":
       return 10;
     case "navigating":
-      return 22;
+      return 18;
     case "profile":
-      return 34;
+      return 22;
     case "posts":
       return 48;
     case "recommends":
@@ -481,20 +631,68 @@ function getPhaseProgressPct(job: SocialCollectJobState): number {
   }
 }
 
-function formatLiveCountsLine(job: SocialCollectJobState): string {
+interface LiveSectionSegment {
+  key: string;
+  text: string;
+  active: boolean;
+}
+
+function getLiveCountSegments(job: SocialCollectJobState): LiveSectionSegment[] {
   const meta = SOCIAL_PLATFORM_META[job.platform];
   const visibleKeys = getVisibleSectionKeys(job.platform);
-  const parts: string[] = [];
+  const selectedKeys = visibleKeys.filter((k) => job.requestedSections[k]);
+  const isUnlimited = job.maxItemsPerSection === null;
+  const maxPerSec =
+    typeof job.maxItemsPerSection === "number" && job.maxItemsPerSection > 0
+      ? job.maxItemsPerSection
+      : null;
+  const totalCollected = getJobTotalCollectedCount(job);
+
+  const segments: LiveSectionSegment[] = [];
+
+  if (isUnlimited && isSectionScrollingPhase(job.phase)) {
+    segments.push({
+      key: "_total",
+      text: `已读 ${totalCollected} 条（持续加载中…）`,
+      active: true,
+    });
+    if (selectedKeys.length <= 1) {
+      return segments;
+    }
+  }
+
   for (const key of visibleKeys) {
     const p = job.sectionProgress[key];
     if (!p) continue;
-    if (p.count > 0) {
-      parts.push(`${meta.sections[key].label} ${p.count}`);
+    const isRequested = Boolean(job.requestedSections[key]);
+    if (!isRequested && p.count === 0 && p.status === "pending") continue;
+    const label = meta.sections[key].label;
+    const isActiveSection =
+      p.status === "collecting" ||
+      (job.status === "collecting" && job.phase === key);
+
+    if (isActiveSection) {
+      segments.push({
+        key,
+        text: maxPerSec !== null ? `${label} ${p.count}/${maxPerSec}` : `${label} ${p.count} 条`,
+        active: !(isUnlimited && isSectionScrollingPhase(job.phase)),
+      });
+    } else if (p.status === "collected" || p.status === "partial") {
+      segments.push({ key, text: `${label} ${p.count} 条`, active: false });
     } else if (p.status === "private") {
-      parts.push(`${meta.sections[key].label} 未公开`);
+      segments.push({ key, text: `${label} 未公开`, active: false });
+    } else if (p.status === "empty") {
+      segments.push({ key, text: `${label} 0 条`, active: false });
+    } else if (p.status === "pending" && isRequested) {
+      segments.push({ key, text: `${label} 等待中`, active: false });
+    } else if (p.status === "failed") {
+      segments.push({ key, text: `${label} 失败`, active: false });
+    } else if (p.status === "login_required") {
+      segments.push({ key, text: `${label} 需登录`, active: false });
     }
   }
-  return parts.join(" · ");
+
+  return segments;
 }
 
 export function SocialCollectorPanel({
@@ -542,8 +740,18 @@ export function SocialCollectorPanel({
       : { posts: true, recommends: false, likes: true, favorites: false }
   );
   const [autoBuild, setAutoBuild] = useState(false);
+  const [limitPerSection, setLimitPerSection] = useState<number | null>(
+    DEFAULT_LIMIT_PER_SECTION
+  );
+  const [customLimitEditing, setCustomLimitEditing] = useState(false);
+  const [customLimitDraft, setCustomLimitDraft] = useState("");
+  const customLimitInputRef = useRef<HTMLInputElement | null>(null);
+  const customButtonRef = useRef<HTMLButtonElement | null>(null);
+  const cancelCustomLimitEditRef = useRef(false);
 
   const [job, setJob] = useState<SocialCollectJobState | null>(null);
+  const [snapshotFetchState, setSnapshotFetchState] =
+    useState<SnapshotFetchState>({ status: "idle" });
   const [starting, setStarting] = useState(false);
   const [actionPending, setActionPending] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -551,6 +759,9 @@ export function SocialCollectorPanel({
     code?: string;
     message: string;
   } | null>(null);
+  const [finishedEarlySnapshotIds, setFinishedEarlySnapshotIds] = useState<
+    Set<string>
+  >(() => new Set());
 
   // Preview & Build state
   const [previewSnapshot, setPreviewSnapshot] =
@@ -559,7 +770,13 @@ export function SocialCollectorPanel({
   const [logsCopied, setLogsCopied] = useState(false);
   const [openingDebugBrowser, setOpeningDebugBrowser] = useState(false);
   const [activeTab, setActiveTab] = useState<SocialSectionKey>("posts");
-  const [onlyDeepDive, setOnlyDeepDive] = useState(false);
+  const [filterMode, setFilterMode] = useState<"all" | "recent20" | "deepdive">(
+    "all"
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
+  const listTopRef = useRef<HTMLDivElement | null>(null);
   const [includeSections, setIncludeSections] = useState<
     Record<SocialSectionKey, boolean>
   >(() =>
@@ -570,18 +787,12 @@ export function SocialCollectorPanel({
   const [excludedItemIds, setExcludedItemIds] = useState<Set<string>>(
     () => new Set()
   );
-  const [expandedTabs, setExpandedTabs] = useState<
-    Record<SocialSectionKey, boolean>
-  >({
-    posts: false,
-    recommends: false,
-    likes: false,
-    favorites: false,
-  });
   const [bioExpanded, setBioExpanded] = useState(false);
   const [supplementaryNote, setSupplementaryNote] = useState("");
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [building, setBuilding] = useState(false);
+  const [buildStartedAt, setBuildStartedAt] = useState<number | null>(null);
+  const [buildNowTs, setBuildNowTs] = useState(() => Date.now());
   const [buildError, setBuildError] = useState("");
   const [buildErrorIsConfig, setBuildErrorIsConfig] = useState(false);
   const [builtResult, setBuiltResult] = useState<BuiltResultState | null>(null);
@@ -603,7 +814,12 @@ export function SocialCollectorPanel({
   // Timers & cancellation guards
   const [nowTs, setNowTs] = useState(() => Date.now());
   const waitStartedAtRef = useRef<number | null>(null);
+  const transitionStartedAtRef = useRef<number | null>(null);
   const deepDiveStartedAtRef = useRef<number | null>(null);
+  const fetchedSnapshotIdRef = useRef<string | null>(null);
+  const snapshotFetchAbortRef = useRef<AbortController | null>(null);
+  const actionSeqRef = useRef(0);
+  const cancelledJobIdRef = useRef<string | null>(null);
   const originalTitleRef = useRef<string | null>(null);
   const lastPlatformRef = useRef<SocialPlatform | null>(null);
   const autoBuiltIdsRef = useRef<Set<string>>(new Set());
@@ -616,16 +832,15 @@ export function SocialCollectorPanel({
 
   const loadSnapshotIntoPreview = useCallback(
     (snap: SocialSnapshotRecord, openDrawer = false) => {
+      snapshotFetchAbortRef.current?.abort();
+      snapshotFetchAbortRef.current = null;
+      setSnapshotFetchState({ status: "idle" });
       setPreviewSnapshot(snap);
       setDetailsDrawerOpen(openDrawer);
-      setOnlyDeepDive(false);
+      setFilterMode("all");
+      setSearchQuery("");
+      setVisibleCount(INITIAL_VISIBLE_COUNT);
       setExcludedItemIds(new Set());
-      setExpandedTabs({
-        posts: false,
-        recommends: false,
-        likes: false,
-        favorites: false,
-      });
       setBioExpanded(false);
       setBuildError("");
       setBuildErrorIsConfig(false);
@@ -655,14 +870,68 @@ export function SocialCollectorPanel({
     []
   );
 
-  // Load persisted auto-build preference
+  // Load persisted auto-build & limit-per-section preferences
   useEffect(() => {
     try {
       setAutoBuild(window.localStorage.getItem(AUTOBUILD_STORAGE_KEY) === "true");
     } catch {
       // ignore storage errors
     }
+    try {
+      const parsed = parseStoredLimit(
+        window.localStorage.getItem(LIMIT_STORAGE_KEY)
+      );
+      setLimitPerSection(parsed);
+    } catch {
+      // ignore storage errors
+    }
   }, []);
+
+  const commitLimit = useCallback((next: number | null) => {
+    setLimitPerSection(next);
+    try {
+      window.localStorage.setItem(LIMIT_STORAGE_KEY, serializeLimit(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const commitCustomLimitDraft = useCallback(() => {
+    if (cancelCustomLimitEditRef.current) {
+      cancelCustomLimitEditRef.current = false;
+      return;
+    }
+    const parsed = parseLimitDraft(customLimitDraft);
+    if (parsed !== null) {
+      commitLimit(parsed);
+    }
+    setCustomLimitEditing(false);
+    setCustomLimitDraft("");
+  }, [commitLimit, customLimitDraft]);
+
+  useEffect(() => {
+    if (!customLimitEditing) return;
+    const raf = window.requestAnimationFrame(() => {
+      customLimitInputRef.current?.focus();
+      customLimitInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [customLimitEditing]);
+
+  // Build elapsed timer for tiered-reading phase microcopy
+  useEffect(() => {
+    if (!building) {
+      setBuildStartedAt(null);
+      return;
+    }
+    const started = Date.now();
+    setBuildStartedAt(started);
+    setBuildNowTs(started);
+    const timer = window.setInterval(() => {
+      setBuildNowTs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [building]);
 
   const toggleAutoBuild = (next: boolean) => {
     setAutoBuild(next);
@@ -721,6 +990,8 @@ export function SocialCollectorPanel({
         toastTimerRef.current = null;
       }
       buildAbortRef.current?.abort();
+      snapshotFetchAbortRef.current?.abort();
+      snapshotFetchAbortRef.current = null;
     };
   }, [ownerKey]);
 
@@ -929,22 +1200,161 @@ export function SocialCollectorPanel({
     [ownerKey, ownerId, isSelf, onRefreshBundle, onBuildSuccess, onSelfFusionReady, onRebuildingChange]
   );
 
+  // Fetch and apply snapshot for a completed job (shared by mount restore & polling completion)
+  const fetchAndApplySnapshot = useCallback(
+    (
+      completedJob: SocialCollectJobState,
+      options: { triggerAutoBuild: boolean }
+    ) => {
+      const completedOwnerKey =
+        completedJob.ownerType === "self" ? "self" : completedJob.contactId;
+      if (activeOwnerKeyRef.current !== completedOwnerKey) return;
+      try {
+        window.sessionStorage.removeItem(jobStorageKey(completedOwnerKey));
+      } catch {
+        // ignore
+      }
+
+      const applySnapshot = (snap: SocialSnapshotRecord) => {
+        if (activeOwnerKeyRef.current !== completedOwnerKey) return;
+        if (
+          completedJob.finishedEarly ||
+          completedJob.snapshotMeta?.finishedEarly
+        ) {
+          setFinishedEarlySnapshotIds((prev) => {
+            const next = new Set(prev);
+            next.add(snap.id);
+            return next;
+          });
+        }
+        loadSnapshotIntoPreview(snap, false);
+        void onRefreshBundle();
+
+        if (
+          options.triggerAutoBuild &&
+          !isSelf &&
+          autoBuild &&
+          !autoBuiltIdsRef.current.has(snap.id)
+        ) {
+          autoBuiltIdsRef.current.add(snap.id);
+          const autoInclude = getSnapshotDefaultIncludes(snap);
+          void runBuild(snap, {
+            include: autoInclude,
+            excludedIds: [],
+            note: "",
+            replace: false,
+          });
+        }
+      };
+
+      if (completedJob.snapshot) {
+        applySnapshot(completedJob.snapshot);
+        return;
+      }
+
+      const snapId = completedJob.snapshotId;
+      if (!snapId) {
+        setSnapshotFetchState({ status: "idle" });
+        void onRefreshBundle();
+        return;
+      }
+      if (fetchedSnapshotIdRef.current === snapId) return;
+      fetchedSnapshotIdRef.current = snapId;
+
+      snapshotFetchAbortRef.current?.abort();
+      const controller = new AbortController();
+      snapshotFetchAbortRef.current = controller;
+      setSnapshotFetchState({
+        status: "loading",
+        snapshotId: snapId,
+        completedJob,
+      });
+
+      const ownerTypeParam =
+        completedJob.ownerType === "self" ? "self" : "contact";
+      const contactIdParam =
+        ownerTypeParam === "self"
+          ? completedJob.contactId || ownerId
+          : completedJob.contactId;
+      const query = `ownerType=${ownerTypeParam}&contactId=${encodeURIComponent(
+        contactIdParam
+      )}`;
+
+      void apiFetch(
+        `/api/social-collect/snapshots/${encodeURIComponent(snapId)}?${query}`,
+        { signal: controller.signal }
+      )
+        .then((res) =>
+          res.ok
+            ? res.json()
+            : Promise.reject(new Error("fetch_snapshot_failed"))
+        )
+        .then((data) => {
+          if (
+            controller.signal.aborted ||
+            activeOwnerKeyRef.current !== completedOwnerKey
+          ) {
+            return;
+          }
+          const snap = data?.snapshot as SocialSnapshotRecord | undefined;
+          if (!snap) {
+            throw new Error("snapshot_missing");
+          }
+          applySnapshot(snap);
+        })
+        .catch((err) => {
+          if (
+            controller.signal.aborted ||
+            activeOwnerKeyRef.current !== completedOwnerKey ||
+            (err instanceof DOMException && err.name === "AbortError")
+          ) {
+            return;
+          }
+          fetchedSnapshotIdRef.current = null;
+          setSnapshotFetchState({
+            status: "error",
+            snapshotId: snapId,
+            completedJob,
+            message: "读取已完成，但暂时没拉到已保存的整理记录。",
+          });
+          void onRefreshBundle();
+        })
+        .finally(() => {
+          if (snapshotFetchAbortRef.current === controller) {
+            snapshotFetchAbortRef.current = null;
+          }
+        });
+    },
+    [autoBuild, isSelf, loadSnapshotIntoPreview, onRefreshBundle, ownerId, runBuild]
+  );
+
+  const fetchAndApplySnapshotRef = useRef(fetchAndApplySnapshot);
+  fetchAndApplySnapshotRef.current = fetchAndApplySnapshot;
+
   // Restore job state on mount / owner switch
   useEffect(() => {
     const targetOwnerKey = ownerKey;
+    snapshotFetchAbortRef.current?.abort();
+    snapshotFetchAbortRef.current = null;
+    cancelledJobIdRef.current = null;
     setJob(null);
+    setSnapshotFetchState({ status: "idle" });
     setStartError(null);
     setActionError(null);
     setPreviewSnapshot(null);
     setDetailsDrawerOpen(false);
-    setOnlyDeepDive(false);
+    setFilterMode("all");
+    setSearchQuery("");
+    setVisibleCount(INITIAL_VISIBLE_COUNT);
     setBuiltResult(null);
     setBuildError("");
     setBuildErrorIsConfig(false);
     setExcludedItemIds(new Set());
     setSupplementaryNote("");
     waitStartedAtRef.current = null;
+    transitionStartedAtRef.current = null;
     deepDiveStartedAtRef.current = null;
+    fetchedSnapshotIdRef.current = null;
 
     let savedJobId = "";
     try {
@@ -988,14 +1398,13 @@ export function SocialCollectorPanel({
           return;
         }
         if (savedJobId && restoredJob.jobId === savedJobId) {
-          if (restoredJob.status === "completed" && restoredJob.snapshot) {
-            try {
-              window.sessionStorage.removeItem(jobStorageKey(targetOwnerKey));
-            } catch {
-              // ignore
-            }
-            loadSnapshotIntoPreview(restoredJob.snapshot, false);
-            void onRefreshBundle();
+          if (
+            restoredJob.status === "completed" &&
+            (restoredJob.snapshot || restoredJob.snapshotId)
+          ) {
+            fetchAndApplySnapshotRef.current(restoredJob, {
+              triggerAutoBuild: false,
+            });
           } else if (restoredJob.status === "failed") {
             // Keep failed job visible after refresh so Retry / Edit URL loop works
             setJob(restoredJob);
@@ -1030,31 +1439,9 @@ export function SocialCollectorPanel({
   // Handle job completion side effects (save snapshot refresh, preview, optional auto-build)
   const handleJobSnapshotReady = useCallback(
     (completedJob: SocialCollectJobState) => {
-      const completedOwnerKey =
-        completedJob.ownerType === "self" ? "self" : completedJob.contactId;
-      if (activeOwnerKeyRef.current !== completedOwnerKey) return;
-      try {
-        window.sessionStorage.removeItem(jobStorageKey(completedOwnerKey));
-      } catch {
-        // ignore
-      }
-      const snap = completedJob.snapshot;
-      if (!snap) return;
-      loadSnapshotIntoPreview(snap, false);
-      void onRefreshBundle();
-
-      if (!isSelf && autoBuild && !autoBuiltIdsRef.current.has(snap.id)) {
-        autoBuiltIdsRef.current.add(snap.id);
-        const autoInclude = getSnapshotDefaultIncludes(snap);
-        void runBuild(snap, {
-          include: autoInclude,
-          excludedIds: [],
-          note: "",
-          replace: false,
-        });
-      }
+      fetchAndApplySnapshot(completedJob, { triggerAutoBuild: true });
     },
-    [autoBuild, isSelf, loadSnapshotIntoPreview, onRefreshBundle, runBuild]
+    [fetchAndApplySnapshot]
   );
 
   // Polling when job is running OR another owner's job is active
@@ -1093,6 +1480,12 @@ export function SocialCollectorPanel({
 
         if (isJobRunning && data.job) {
           const nextJob: SocialCollectJobState = data.job;
+          if (
+            nextJob.jobId === cancelledJobIdRef.current &&
+            RUNNING_STATUSES.has(nextJob.status)
+          ) {
+            return;
+          }
           setJob(nextJob);
           if (!RUNNING_STATUSES.has(nextJob.status)) {
             setActionError(null);
@@ -1152,8 +1545,25 @@ export function SocialCollectorPanel({
   }, [isJobRunning]);
 
   // Waiting state side effects: wait timer + temporary document.title + immediate refresh on focus/visibility
-  const isWaitingForUser = job?.status === "waiting_for_user";
+  const isTransitioningToHeadless = Boolean(
+    job &&
+      RUNNING_STATUSES.has(job.status) &&
+      (job.browserTransition === "to_headless" || actionPending === "resume")
+  );
+  const isWaitingForUser =
+    job?.status === "waiting_for_user" && !isTransitioningToHeadless;
   const isWaitingVisible = Boolean(isWaitingForUser && job?.windowVisible);
+
+  useEffect(() => {
+    if (isTransitioningToHeadless) {
+      if (transitionStartedAtRef.current === null) {
+        transitionStartedAtRef.current = Date.now();
+      }
+    } else {
+      transitionStartedAtRef.current = null;
+    }
+  }, [isTransitioningToHeadless]);
+
   useEffect(() => {
     if (isWaitingForUser) {
       if (waitStartedAtRef.current === null) {
@@ -1192,6 +1602,12 @@ export function SocialCollectorPanel({
         });
         if (data.job) {
           const nextJob: SocialCollectJobState = data.job;
+          if (
+            nextJob.jobId === cancelledJobIdRef.current &&
+            RUNNING_STATUSES.has(nextJob.status)
+          ) {
+            return;
+          }
           setJob(nextJob);
           if (!RUNNING_STATUSES.has(nextJob.status)) {
             setActionError(null);
@@ -1266,6 +1682,11 @@ export function SocialCollectorPanel({
 
   useEffect(() => {
     if (!externalFillUrlRequest) return;
+    snapshotFetchAbortRef.current?.abort();
+    snapshotFetchAbortRef.current = null;
+    fetchedSnapshotIdRef.current = null;
+    cancelledJobIdRef.current = null;
+    setSnapshotFetchState({ status: "idle" });
     setInputText(externalFillUrlRequest.url);
     setSelectedIndex(0);
     setStartError(null);
@@ -1284,6 +1705,18 @@ export function SocialCollectorPanel({
     const raw = (overrideText ?? inputText).trim();
     if (!raw || starting || isJobRunning || busyOtherContact) return;
 
+    let effectiveLimit = limitPerSection;
+    if (customLimitEditing) {
+      cancelCustomLimitEditRef.current = true;
+      const parsedDraft = parseLimitDraft(customLimitDraft);
+      if (parsedDraft !== null) {
+        effectiveLimit = parsedDraft;
+        commitLimit(parsedDraft);
+      }
+      setCustomLimitEditing(false);
+      setCustomLimitDraft("");
+    }
+
     const currentParse = parseSocialInput(raw, overrideText ? 0 : selectedIndex);
     if (!currentParse.parsed) {
       setStartError({
@@ -1298,6 +1731,10 @@ export function SocialCollectorPanel({
     }
 
     const targetOwnerKey = ownerKey;
+    snapshotFetchAbortRef.current?.abort();
+    snapshotFetchAbortRef.current = null;
+    cancelledJobIdRef.current = null;
+    setSnapshotFetchState({ status: "idle" });
     setStarting(true);
     setStartError(null);
     setActionError(null);
@@ -1305,6 +1742,7 @@ export function SocialCollectorPanel({
     setBuiltResult(null);
     setBuildError("");
     setBuildErrorIsConfig(false);
+    fetchedSnapshotIdRef.current = null;
 
     const platform = currentParse.parsed.platform;
     const meta = SOCIAL_PLATFORM_META[platform];
@@ -1332,6 +1770,7 @@ export function SocialCollectorPanel({
           inputText: raw,
           selectedIndex: overrideText ? 0 : currentParse.selectedIndex,
           sections: reqSections,
+          maxItemsPerSection: effectiveLimit,
         }),
       });
       const data = await res.json();
@@ -1355,6 +1794,7 @@ export function SocialCollectorPanel({
         onStatusSync({
           browser: {
             ...browser,
+            windowOpen: false,
             windowVisible: false,
             browserRunning: true,
             mode: "headless",
@@ -1376,15 +1816,28 @@ export function SocialCollectorPanel({
   };
 
   const handleJobAction = async (
-    action: "open_visible" | "resume" | "capture_current" | "cancel" | "skip_deep_dive"
+    action:
+      | "open_visible"
+      | "resume"
+      | "capture_current"
+      | "finish_early"
+      | "cancel"
+      | "skip_deep_dive"
   ) => {
-    if (!job || actionPending) return;
+    if (!job) return;
+    if (action !== "cancel" && actionPending) return;
+    if (action === "cancel" && actionPending === "cancel") return;
     const targetOwnerKey = ownerKey;
+    const targetJobId = job.jobId;
+    const seq = ++actionSeqRef.current;
+    if (action === "cancel") {
+      cancelledJobIdRef.current = targetJobId;
+    }
     setActionPending(action);
     setActionError(null);
     setStartError(null);
     try {
-      const res = await apiFetch(`/api/social-collect/${job.jobId}/action`, {
+      const res = await apiFetch(`/api/social-collect/${targetJobId}/action`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1395,6 +1848,12 @@ export function SocialCollectorPanel({
       });
       const data = await res.json();
       if (activeOwnerKeyRef.current !== targetOwnerKey) return;
+      if (
+        action !== "cancel" &&
+        (cancelledJobIdRef.current === targetJobId || seq !== actionSeqRef.current)
+      ) {
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || "操作没成功，稍后再试");
       }
@@ -1412,10 +1871,16 @@ export function SocialCollectorPanel({
       }
     } catch (err) {
       if (activeOwnerKeyRef.current !== targetOwnerKey) return;
+      if (
+        action !== "cancel" &&
+        (cancelledJobIdRef.current === targetJobId || seq !== actionSeqRef.current)
+      ) {
+        return;
+      }
       setActionError(err instanceof Error ? err.message : "操作没成功，稍后再试");
     } finally {
       if (activeOwnerKeyRef.current === targetOwnerKey) {
-        setActionPending(null);
+        setActionPending((curr) => (curr === action ? null : curr));
       }
     }
   };
@@ -1480,6 +1945,17 @@ export function SocialCollectorPanel({
         message: result.error || "没能关闭浏览器，请手动关闭后再试",
       });
       return;
+    }
+    if (browser) {
+      onStatusSync({
+        browser: {
+          ...browser,
+          windowOpen: false,
+          windowVisible: false,
+          browserRunning: false,
+          mode: undefined,
+        },
+      });
     }
     await handleStartCollect(inputText.trim() ? undefined : job?.inputUrl);
   };
@@ -1555,9 +2031,9 @@ export function SocialCollectorPanel({
     });
   };
 
-  // Compute live inclusion summary for preview build bar
-  const buildSummaryText = useMemo(() => {
-    if (!previewSnapshot) return "";
+  // Compute live inclusion summary & item count for preview build bar
+  const { buildSummaryText, activeBuildItemCount } = useMemo(() => {
+    if (!previewSnapshot) return { buildSummaryText: "", activeBuildItemCount: 0 };
     const meta = SOCIAL_PLATFORM_META[previewSnapshot.platform];
     const visibleKeys = getVisibleSectionKeys(previewSnapshot.platform);
     const parts: string[] = [];
@@ -1579,21 +2055,53 @@ export function SocialCollectorPanel({
     }
     if (!isSelf && supplementaryNote.trim()) parts.push("补充备注");
     if (parts.length === 0) {
-      return isSelf
-        ? "当前未勾选任何有效内容，请至少保留一项作品或主页资料"
-        : "当前未勾选任何有效内容，请至少保留一项或填写补充备注";
+      return {
+        buildSummaryText: isSelf
+          ? "当前未勾选任何有效内容，请至少保留一项作品或主页资料"
+          : "当前未勾选任何有效内容，请至少保留一项或填写补充备注",
+        activeBuildItemCount: 0,
+      };
     }
     const deepDiveSuffix =
       deepDiveItemsCount > 0 ? `，其中 ${deepDiveItemsCount} 条已读懂作品配图` : "";
+    const countDetail =
+      totalItems > 20
+        ? `（共 ${totalItems} 条，重点细读前 20 条、其余自动归档提炼${deepDiveSuffix}）`
+        : `（共 ${totalItems} 条内容${deepDiveSuffix}）`;
     if (isSelf) {
-      return totalItems > 0
-        ? `将基于 ${parts.join(" + ")} 整理合并到我的风格（共 ${totalItems} 条内容${deepDiveSuffix}）`
-        : `将基于 ${parts.join(" + ")} 整理合并到我的风格`;
+      return {
+        buildSummaryText:
+          totalItems > 0
+            ? `将基于 ${parts.join(" + ")} 整理合并到我的风格${countDetail}`
+            : `将基于 ${parts.join(" + ")} 整理合并到我的风格`,
+        activeBuildItemCount: totalItems,
+      };
     }
-    return totalItems > 0
-      ? `将基于 ${parts.join(" + ")} 生成（共 ${totalItems} 条内容${deepDiveSuffix}），全部标记为待验证印象`
-      : `将基于 ${parts.join(" + ")} 生成，全部标记为待验证印象`;
+    return {
+      buildSummaryText:
+        totalItems > 0
+          ? `将基于 ${parts.join(" + ")} 生成${countDetail}，全部标记为待验证印象`
+          : `将基于 ${parts.join(" + ")} 生成，全部标记为待验证印象`,
+      activeBuildItemCount: totalItems,
+    };
   }, [previewSnapshot, includeSections, excludedItemIds, supplementaryNote, isSelf]);
+
+  const buildElapsedSec =
+    buildStartedAt !== null
+      ? Math.max(0, Math.floor((buildNowTs - buildStartedAt) / 1000))
+      : 0;
+  const buildPhaseText =
+    activeBuildItemCount > 20
+      ? buildElapsedSec < 6
+        ? `内容较多（共 ${activeBuildItemCount} 条），正在重点细读近期动态…`
+        : buildElapsedSec < 16
+          ? "内容较多，正在分段梳理过往动态与近期重点…"
+          : isSelf
+            ? "正在汇总全部线索，整理可合并到我的风格的建议，马上就好…"
+            : "正在汇总全部线索，整理更稳妥的待验证印象，马上就好…"
+      : isSelf
+        ? "正在整理可合并到我的风格的内容…"
+        : "正在整理待验证印象…";
 
   const canSubmitBuild = useMemo(() => {
     if (!previewSnapshot || building) return false;
@@ -1622,6 +2130,11 @@ export function SocialCollectorPanel({
   const isBrowserUnavailable = Boolean(browser && !browser.available);
 
   const resetToIdle = () => {
+    snapshotFetchAbortRef.current?.abort();
+    snapshotFetchAbortRef.current = null;
+    fetchedSnapshotIdRef.current = null;
+    cancelledJobIdRef.current = null;
+    setSnapshotFetchState({ status: "idle" });
     setJob(null);
     setStartError(null);
     setActionError(null);
@@ -1728,7 +2241,62 @@ export function SocialCollectorPanel({
       {/* 1. Running / Waiting State */}
       {job && RUNNING_STATUSES.has(job.status) ? (
         <div className="space-y-3 motion-safe:animate-fade-up">
-          {job.status === "waiting_for_user" ? (
+          {isTransitioningToHeadless ? (
+            (() => {
+              const waitMeta = getWaitMeta(
+                job.waitReason,
+                job.platform,
+                runtimePlatform
+              );
+              const transitionElapsedMs =
+                transitionStartedAtRef.current !== null
+                  ? nowTs - transitionStartedAtRef.current
+                  : 0;
+
+              return (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="overflow-hidden rounded-md border border-line bg-surface text-xs"
+                >
+                  <div className="flex flex-col items-stretch gap-2.5 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <Loader2
+                        className="mt-0.5 size-3.5 shrink-0 text-accent-fg motion-safe:animate-spin"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[13px] font-medium text-fg">
+                          {waitMeta.transitionLabel}
+                        </div>
+                        {transitionElapsedMs >= 6000 && (
+                          <p className="text-[11px] text-fg-subtle">
+                            正在确认页面状态，马上就好…
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center sm:justify-end">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={actionPending === "cancel"}
+                        onClick={() => void handleJobAction("cancel")}
+                        className="max-sm:w-full max-md:min-h-9"
+                      >
+                        取消
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="h-[2px] w-full overflow-hidden bg-hover">
+                    <div className="h-full w-1/3 bg-accent/80 motion-safe:animate-progress-flow motion-reduce:w-full motion-reduce:opacity-45" />
+                  </div>
+                </div>
+              );
+            })()
+          ) : job.status === "waiting_for_user" ? (
             (() => {
               const waitMeta = getWaitMeta(
                 job.waitReason,
@@ -1741,6 +2309,7 @@ export function SocialCollectorPanel({
                   : 0;
               const waitedTooLong = waitedMs > 5 * 60 * 1000;
               const isVisible = Boolean(job.windowVisible);
+              const hasRetryNotice = Boolean(job.waitRetryNotice);
               const debugWaitItems: ActionMenuItem[] = debugMode
                 ? [
                     {
@@ -1759,17 +2328,29 @@ export function SocialCollectorPanel({
                   className="space-y-3 rounded-md border border-line bg-surface px-3.5 py-3 text-xs"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <span
-                        className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning-fg"
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0 space-y-0.5">
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      {isVisible ? (
+                        <span className="relative mt-1.5 flex size-1.5 shrink-0" aria-hidden="true">
+                          <span className="absolute inline-flex h-full w-full rounded-full bg-warning-fg opacity-70 motion-safe:animate-ping" />
+                          <span className="relative inline-flex size-1.5 rounded-full bg-warning-fg" />
+                        </span>
+                      ) : (
+                        <span
+                          className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning-fg"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
                         <div className="text-[13px] font-medium text-fg">
                           {isVisible ? waitMeta.waitingLabel : waitMeta.title}
                         </div>
+                        {hasRetryNotice && (
+                          <div className="rounded border border-warning-border/60 bg-warning-bg px-2.5 py-1.5 text-[11px] text-warning-fg">
+                            {job.waitRetryNotice}
+                          </div>
+                        )}
                         <p className="text-xs text-fg-muted">
-                          {waitMeta.subline}
+                          {isVisible ? waitMeta.waitingSubline : waitMeta.subline}
                         </p>
                       </div>
                     </div>
@@ -1791,8 +2372,9 @@ export function SocialCollectorPanel({
                         loading={actionPending === "open_visible"}
                         disabled={Boolean(actionPending)}
                         onClick={() => void handleJobAction("open_visible")}
+                        className="max-md:min-h-10"
                       >
-                        {waitMeta.openLabel}
+                        {hasRetryNotice ? waitMeta.reopenLabel : waitMeta.openLabel}
                       </Button>
                     ) : (
                       <>
@@ -1802,8 +2384,9 @@ export function SocialCollectorPanel({
                           loading={actionPending === "resume"}
                           disabled={Boolean(actionPending)}
                           onClick={() => void handleJobAction("resume")}
+                          className="max-md:min-h-10"
                         >
-                          我已完成，继续读取
+                          {waitMeta.resumeLabel}
                         </Button>
                         {!isMobile && (
                           <Button
@@ -1811,6 +2394,7 @@ export function SocialCollectorPanel({
                             size="sm"
                             disabled={Boolean(actionPending)}
                             onClick={() => void handleJobAction("open_visible")}
+                            className="max-md:min-h-9"
                           >
                             前置窗口
                           </Button>
@@ -1822,6 +2406,7 @@ export function SocialCollectorPanel({
                       size="sm"
                       disabled={Boolean(actionPending)}
                       onClick={() => void handleJobAction("cancel")}
+                      className="max-md:min-h-9"
                     >
                       取消
                     </Button>
@@ -1846,28 +2431,56 @@ export function SocialCollectorPanel({
               const canSkipDeepDive =
                 isDeepDive &&
                 (job.phase === "capturing_media" || deepDiveElapsedMs >= 20000);
+              const totalCollected = getJobTotalCollectedCount(job);
+              const isFinishEarlyRequested = Boolean(
+                job.finishEarlyRequested || actionPending === "finish_early"
+              );
+              const canFinishEarly =
+                job.status === "collecting" &&
+                isSectionScrollingPhase(job.phase) &&
+                totalCollected >= 1;
+              const isUnlimitedIndeterminate =
+                job.maxItemsPerSection === null &&
+                isSectionScrollingPhase(job.phase);
               const progressPct = getPhaseProgressPct(job);
-              const countsLine = formatLiveCountsLine(job);
+              const countSegments = getLiveCountSegments(job);
 
               return (
                 <div className="space-y-2">
                   <div className="border-y border-line py-2.5 text-[13px] text-fg-secondary">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-col items-stretch gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                       <div className="flex min-w-0 items-center gap-2">
                         <Loader2
                           className="size-3.5 shrink-0 text-fg-muted motion-safe:animate-spin"
                           strokeWidth={1.75}
                           aria-hidden="true"
                         />
-                        <span className="truncate">
-                          {getPhaseLabel(job, isSelf)}
+                        <span className="truncate tabular-nums">
+                          {isFinishEarlyRequested
+                            ? "正在收尾并保存已读内容…"
+                            : getPhaseLabel(job, isSelf)}
                         </span>
                         <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
                           {formatDuration(nowTs - job.startedAt)}
                         </span>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex flex-col gap-2 sm:shrink-0 sm:flex-row sm:items-center sm:gap-1.5">
+                        {canFinishEarly && !isDeepDive && (
+                          <Button
+                            variant="subtle"
+                            size="sm"
+                            icon={Check}
+                            loading={isFinishEarlyRequested}
+                            disabled={
+                              isFinishEarlyRequested || actionPending === "cancel"
+                            }
+                            onClick={() => void handleJobAction("finish_early")}
+                            className="max-sm:w-full max-md:min-h-9"
+                          >
+                            {isFinishEarlyRequested ? "正在保存…" : "就到这里，先保存"}
+                          </Button>
+                        )}
                         {canSkipDeepDive && (
                           <Button
                             variant="ghost"
@@ -1876,6 +2489,7 @@ export function SocialCollectorPanel({
                             onClick={() =>
                               void handleJobAction("skip_deep_dive")
                             }
+                            className="max-sm:w-full max-md:min-h-9"
                           >
                             {actionPending === "skip_deep_dive"
                               ? "正在跳过…"
@@ -1885,8 +2499,12 @@ export function SocialCollectorPanel({
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={actionPending === "cancel"}
+                          disabled={
+                            (!isDeepDive && isFinishEarlyRequested) ||
+                            actionPending === "cancel"
+                          }
                           onClick={() => void handleJobAction("cancel")}
+                          className="max-sm:w-full max-md:min-h-9"
                         >
                           取消
                         </Button>
@@ -1894,23 +2512,54 @@ export function SocialCollectorPanel({
                     </div>
                   </div>
 
-                  <div
-                    role="progressbar"
-                    aria-label="读取进度"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={progressPct}
-                    className="h-[2px] w-full overflow-hidden bg-hover"
-                  >
+                  {isUnlimitedIndeterminate ? (
                     <div
-                      className="h-full bg-accent duration-500 motion-safe:transition-[width]"
-                      style={{ width: `${progressPct}%` }}
-                    />
-                  </div>
+                      role="progressbar"
+                      aria-label="读取进度"
+                      aria-valuetext={`已读 ${totalCollected} 条，持续加载中`}
+                      className="h-[3px] w-full overflow-hidden rounded-full bg-hover"
+                    >
+                      <div className="h-full w-1/3 rounded-full bg-accent/80 motion-safe:animate-progress-flow motion-reduce:w-full motion-reduce:opacity-45" />
+                    </div>
+                  ) : (
+                    <div
+                      role="progressbar"
+                      aria-label="读取进度"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={progressPct}
+                      className="h-[3px] w-full overflow-hidden rounded-full bg-hover"
+                    >
+                      <div
+                        className="h-full rounded-full bg-accent duration-500 motion-safe:transition-[width]"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                  )}
 
-                  {countsLine && (
-                    <p className="text-[11px] tabular-nums text-fg-subtle">
-                      {countsLine}
+                  {countSegments.length > 0 && (
+                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums text-fg-subtle">
+                      {countSegments.map((seg, idx) => (
+                        <span
+                          key={seg.key}
+                          className="inline-flex items-center gap-1"
+                        >
+                          {idx > 0 && (
+                            <span className="text-fg-subtle/60" aria-hidden="true">
+                              ·
+                            </span>
+                          )}
+                          {seg.active && (
+                            <span
+                              className="size-1.5 shrink-0 rounded-full bg-accent"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className={seg.active ? "text-fg-secondary" : ""}>
+                            {seg.text}
+                          </span>
+                        </span>
+                      ))}
                     </p>
                   )}
                 </div>
@@ -1918,8 +2567,8 @@ export function SocialCollectorPanel({
             })()
           )}
 
-          {/* Inline action error visible during running / waiting states */}
-          {(actionError || startError) && (
+          {/* Inline action error visible during running / waiting states (suppressed during to_headless transition) */}
+          {!isTransitioningToHeadless && (actionError || startError) && (
             <div
               role="alert"
               className="flex items-start justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2 text-xs text-fg-secondary"
@@ -1947,6 +2596,62 @@ export function SocialCollectorPanel({
 
           {renderDebugPanel(job)}
         </div>
+      ) : snapshotFetchState.status === "loading" ? (
+        /* 1.5 Loading saved snapshot after job completed */
+        <div
+          role="status"
+          aria-live="polite"
+          className="overflow-hidden border-y border-line py-3.5 text-xs motion-safe:animate-fade-up"
+        >
+          <div className="flex items-center gap-2 text-fg-secondary">
+            <Loader2
+              className="size-3.5 shrink-0 text-fg-muted motion-safe:animate-spin"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>正在打开已保存的整理记录…</span>
+          </div>
+          <div className="mt-2.5 h-[2px] w-full overflow-hidden rounded-full bg-hover">
+            <div className="h-full w-1/3 rounded-full bg-accent/80 motion-safe:animate-progress-flow motion-reduce:w-full motion-reduce:opacity-45" />
+          </div>
+        </div>
+      ) : snapshotFetchState.status === "error" ? (
+        /* 1.6 Error fetching saved snapshot after job completed */
+        <div
+          role="alert"
+          className="space-y-2.5 border-y border-line py-3.5 text-xs motion-safe:animate-fade-up"
+        >
+          <div className="flex items-center gap-2 text-fg-secondary">
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-warning-fg"
+              aria-hidden="true"
+            />
+            <span>{snapshotFetchState.message}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pl-3.5">
+            <Button
+              variant="subtle"
+              size="sm"
+              icon={RotateCcw}
+              onClick={() =>
+                void fetchAndApplySnapshot(snapshotFetchState.completedJob, {
+                  triggerAutoBuild: false,
+                })
+              }
+              className="max-md:min-h-9"
+            >
+              重新加载
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={resetToIdle}
+              className="max-md:min-h-9"
+            >
+              回到输入
+            </Button>
+          </div>
+        </div>
       ) : previewSnapshot ? (
         /* 2. Quiet Result-First Summary + Details Drawer */
         <div className="space-y-4 motion-safe:animate-fade-up">
@@ -1962,6 +2667,11 @@ export function SocialCollectorPanel({
               ? `我的${platformLabel}主页${handleText ? ` · ${handleText}` : ""}`
               : `TA 的${platformLabel}主页${handleText ? ` · ${handleText}` : ""}`;
             const brief = formatSnapshotBrief(previewSnapshot);
+            const isFinishedEarlySnapshot =
+              finishedEarlySnapshotIds.has(previewSnapshot.id) ||
+              getVisibleSectionKeys(previewSnapshot.platform).some((k) =>
+                previewSnapshot.sections[k]?.statusMessage?.includes("提前结束")
+              );
             const originalUrl =
               previewSnapshot.resolvedUrl || previewSnapshot.sourceUrl;
             const menuItems: ActionMenuItem[] = [
@@ -2011,15 +2721,39 @@ export function SocialCollectorPanel({
                         )}
                       </span>
                     </div>
-                    {brief && (
+                    {(brief || isFinishedEarlySnapshot) && (
                       <p className="text-xs tabular-nums text-fg-subtle">
                         {brief}
+                        {isFinishedEarlySnapshot && (
+                          <span className="text-fg-subtle">（提前结束）</span>
+                        )}
                       </p>
                     )}
                   </div>
                 </div>
 
-                {builtResult ? (
+                {building ? (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-fg-secondary">
+                      <Loader2
+                        className="size-3.5 shrink-0 text-fg-muted motion-safe:animate-spin"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span className="tabular-nums">{buildPhaseText}</span>
+                      {activeBuildItemCount > 20 && (
+                        <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
+                          {formatDuration(buildElapsedSec * 1000)}
+                        </span>
+                      )}
+                    </div>
+                    {activeBuildItemCount > 20 && (
+                      <div className="h-[2px] w-full overflow-hidden rounded-full bg-hover">
+                        <div className="h-full w-1/3 rounded-full bg-accent/80 motion-safe:animate-progress-flow motion-reduce:w-full motion-reduce:opacity-45" />
+                      </div>
+                    )}
+                  </div>
+                ) : builtResult ? (
                   <p className="text-xs text-fg-secondary">
                     {isSelf ? (
                       <>
@@ -2039,19 +2773,6 @@ export function SocialCollectorPanel({
                       </>
                     )}
                   </p>
-                ) : building ? (
-                  <div className="flex items-center gap-2 text-xs text-fg-secondary">
-                    <Loader2
-                      className="size-3.5 shrink-0 text-fg-muted motion-safe:animate-spin"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {isSelf
-                        ? "正在整理可合并到我的风格的内容…"
-                        : "正在整理待验证印象…"}
-                    </span>
-                  </div>
                 ) : null}
 
                 {/* Nickname suggestion strip (contact mode only) */}
@@ -2127,7 +2848,7 @@ export function SocialCollectorPanel({
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {builtResult && onScrollToHypotheses ? (
+                  {!building && builtResult && onScrollToHypotheses ? (
                     <Button variant="primary" onClick={onScrollToHypotheses}>
                       {isSelf ? "去审阅" : "查看印象"}
                     </Button>
@@ -2184,40 +2905,68 @@ export function SocialCollectorPanel({
             width="lg"
             mobile="fullscreen"
             footer={
-              <>
-                <Button
-                  variant="ghost"
-                  onClick={() => setDetailsDrawerOpen(false)}
-                >
-                  关闭
-                </Button>
-                <Button
-                  variant="primary"
-                  icon={FilePlus2}
-                  loading={building}
-                  disabled={!canSubmitBuild}
-                  onClick={() =>
-                    void runBuild(previewSnapshot, {
-                      include: includeSections,
-                      excludedIds: Array.from(excludedItemIds),
-                      note: supplementaryNote,
-                      replace: replaceExisting,
-                    })
-                  }
-                >
-                  {building
-                    ? isSelf
-                      ? "生成中…"
-                      : "整理中…"
-                    : previewSnapshot.status === "built"
+              <div className="flex w-full flex-col gap-2">
+                {building && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs text-fg-secondary">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Loader2
+                          className="size-3.5 shrink-0 text-accent-fg motion-safe:animate-spin"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate tabular-nums">
+                          {buildPhaseText}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
+                        {formatDuration(buildElapsedSec * 1000)}
+                      </span>
+                    </div>
+                    <div className="h-[2px] w-full overflow-hidden rounded-full bg-hover">
+                      <div className="h-full w-1/3 rounded-full bg-accent/80 motion-safe:animate-progress-flow motion-reduce:w-full motion-reduce:opacity-45" />
+                    </div>
+                  </div>
+                )}
+                <div className="flex w-full items-center justify-end gap-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => setDetailsDrawerOpen(false)}
+                  >
+                    关闭
+                  </Button>
+                  <Button
+                    variant="primary"
+                    icon={FilePlus2}
+                    loading={building}
+                    disabled={!canSubmitBuild}
+                    onClick={() =>
+                      void runBuild(previewSnapshot, {
+                        include: includeSections,
+                        excludedIds: Array.from(excludedItemIds),
+                        note: supplementaryNote,
+                        replace: replaceExisting,
+                      })
+                    }
+                  >
+                    {building
                       ? isSelf
-                        ? "重新生成建议"
-                        : "重新生成印象"
-                      : isSelf
-                        ? "合并到我的风格"
-                        : "生成待验证印象"}
-                </Button>
-              </>
+                        ? "生成中…"
+                        : "整理中…"
+                      : previewSnapshot.status === "built"
+                        ? isSelf
+                          ? "重新生成建议"
+                          : "重新生成印象"
+                        : isSelf
+                          ? "合并到我的风格"
+                          : "生成待验证印象"}
+                  </Button>
+                </div>
+              </div>
             }
           >
             <div className="space-y-4">
@@ -2425,8 +3174,8 @@ export function SocialCollectorPanel({
                 );
               })()}
 
-              {/* Section Tabs & Controls (locked while building) */}
-              <fieldset disabled={building} className="min-w-0 space-y-4">
+              {/* Section Tabs & Controls (read-only browsing stays interactive while building) */}
+              <div className="min-w-0 space-y-4">
               <div className="space-y-3">
                 <div className="flex flex-nowrap gap-2 overflow-x-auto border-b border-line pb-2.5">
                   {getVisibleSectionKeys(previewSnapshot.platform).map((key) => {
@@ -2444,7 +3193,7 @@ export function SocialCollectorPanel({
                     return (
                       <div
                         key={key}
-                        className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
+                        className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors max-md:min-h-9 ${
                           active
                             ? "border-accent/50 bg-accent/15 text-fg"
                             : "border-line bg-surface text-fg-muted hover:text-fg-secondary"
@@ -2453,6 +3202,7 @@ export function SocialCollectorPanel({
                         {allowInclude && (
                           <input
                             type="checkbox"
+                            disabled={building}
                             checked={includeSections[key]}
                             onChange={(e) =>
                               setIncludeSections((prev) => ({
@@ -2462,16 +3212,18 @@ export function SocialCollectorPanel({
                             }
                             aria-label={`纳入${label}参与整理印象`}
                             title="勾选后纳入待验证印象生成"
-                            className="h-3.5 w-3.5 cursor-pointer rounded border-line-strong bg-surface-2 accent-accent disabled:cursor-not-allowed"
+                            className="h-3.5 w-3.5 cursor-pointer rounded border-line-strong bg-surface-2 accent-accent disabled:cursor-not-allowed disabled:opacity-50"
                           />
                         )}
                         <button
                           type="button"
                           onClick={() => {
                             setActiveTab(key);
-                            setOnlyDeepDive(false);
+                            setFilterMode("all");
+                            setSearchQuery("");
+                            setVisibleCount(INITIAL_VISIBLE_COUNT);
                           }}
-                          className="flex items-center gap-1.5"
+                          className="flex items-center gap-1.5 max-md:min-h-9"
                         >
                           {key === "recommends" && (
                             <ThumbsUp className="h-3 w-3 shrink-0 text-accent-fg" strokeWidth={1.75} />
@@ -2515,17 +3267,44 @@ export function SocialCollectorPanel({
                   const allowInclude = canToggleSectionInclude(sec);
                   const sectionExcludedFromBuild =
                     allowInclude && !includeSections[safeActiveTab];
-                  const deepDiveInSection = sec.items.filter(
+                  const secItems = sec.items;
+                  const deepDiveInSection = secItems.filter(
                     (it) => it.media?.selectedForDeepDive
                   ).length;
-                  const filteredItems =
-                    onlyDeepDive && deepDiveInSection > 0
-                      ? sec.items.filter((it) => it.media?.selectedForDeepDive)
-                      : sec.items;
-                  const showAll = expandedTabs[safeActiveTab];
-                  const visibleItems = showAll
-                    ? filteredItems
-                    : filteredItems.slice(0, 6);
+                  const baseItems =
+                    filterMode === "recent20"
+                      ? secItems.slice(0, 20)
+                      : filterMode === "deepdive" && deepDiveInSection > 0
+                        ? secItems.filter((it) => it.media?.selectedForDeepDive)
+                        : secItems;
+                  const normalizedQuery = deferredSearchQuery.trim().toLowerCase();
+                  const filteredItems = normalizedQuery
+                    ? baseItems.filter((it) => {
+                        const insightSummary =
+                          previewSnapshot.visualInsights?.[it.id]?.insight
+                            .visualSummary ?? "";
+                        const haystack = [
+                          it.title ?? "",
+                          it.text ?? "",
+                          it.tags.join(" "),
+                          insightSummary,
+                        ]
+                          .join(" ")
+                          .toLowerCase();
+                        return haystack.includes(normalizedQuery);
+                      })
+                    : baseItems;
+                  const visibleItems = filteredItems.slice(0, visibleCount);
+                  const remainingCount = Math.max(
+                    0,
+                    filteredItems.length - visibleItems.length
+                  );
+                  const nextLoadCount = Math.min(LOAD_MORE_STEP, remainingCount);
+                  const showArchiveDivider =
+                    filterMode === "all" &&
+                    !normalizedQuery &&
+                    filteredItems.length > 20 &&
+                    visibleItems.length > 20;
 
                   return (
                     <div className="space-y-3">
@@ -2556,22 +3335,106 @@ export function SocialCollectorPanel({
                                 : `${secLabel} = 公开展示面（可能经过人设包装）`}
                           </span>
                         </div>
-                        {deepDiveInSection > 0 && (
-                          <button
-                            type="button"
-                            aria-pressed={onlyDeepDive}
-                            onClick={() => setOnlyDeepDive((v) => !v)}
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium tabular-nums transition-colors ${
-                              onlyDeepDive
-                                ? "border-accent/50 bg-accent/20 text-accent-fg"
-                                : "border-accent/30 bg-accent/10 text-accent-fg hover:bg-accent/15"
-                            }`}
-                          >
-                            <ScanEye className="h-2.5 w-2.5 text-accent-fg" strokeWidth={1.75} />
-                            仅看已读图 ({deepDiveInSection})
-                          </button>
-                        )}
                       </div>
+
+                      {secItems.length > 0 && (
+                        <div className="sticky top-0 z-10 -mx-4 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/95 px-4 py-2 backdrop-blur-xs">
+                          <div
+                            className="flex flex-wrap items-center gap-1.5"
+                            role="group"
+                            aria-label="筛选内容"
+                          >
+                            <button
+                              type="button"
+                              aria-pressed={filterMode === "all"}
+                              onClick={() => {
+                                setFilterMode("all");
+                                setVisibleCount(INITIAL_VISIBLE_COUNT);
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium tabular-nums transition-colors max-md:min-h-9 ${
+                                filterMode === "all"
+                                  ? "border-accent/45 bg-accent/15 text-accent-fg"
+                                  : "border-line bg-hover-subtle text-fg-muted hover:text-fg-secondary"
+                              }`}
+                            >
+                              全部 {secItems.length}
+                            </button>
+                            {secItems.length > 20 && (
+                              <button
+                                type="button"
+                                aria-pressed={filterMode === "recent20"}
+                                onClick={() => {
+                                  setFilterMode("recent20");
+                                  setVisibleCount(INITIAL_VISIBLE_COUNT);
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors max-md:min-h-9 ${
+                                  filterMode === "recent20"
+                                    ? "border-accent/45 bg-accent/15 text-accent-fg"
+                                    : "border-line bg-hover-subtle text-fg-muted hover:text-fg-secondary"
+                                }`}
+                              >
+                                近期重点（前 20）
+                              </button>
+                            )}
+                            {deepDiveInSection > 0 && (
+                              <button
+                                type="button"
+                                aria-pressed={filterMode === "deepdive"}
+                                onClick={() => {
+                                  setFilterMode("deepdive");
+                                  setVisibleCount(INITIAL_VISIBLE_COUNT);
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium tabular-nums transition-colors max-md:min-h-9 ${
+                                  filterMode === "deepdive"
+                                    ? "border-accent/45 bg-accent/15 text-accent-fg"
+                                    : "border-line bg-hover-subtle text-fg-muted hover:text-fg-secondary"
+                                }`}
+                              >
+                                <ScanEye
+                                  className="h-3 w-3 shrink-0"
+                                  strokeWidth={1.75}
+                                  aria-hidden="true"
+                                />
+                                已看配图 {deepDiveInSection}
+                              </button>
+                            )}
+                          </div>
+
+                          {secItems.length > 10 && (
+                            <div className="relative min-w-[160px] flex-1 sm:max-w-[220px]">
+                              <Search
+                                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-subtle"
+                                strokeWidth={1.75}
+                                aria-hidden="true"
+                              />
+                              <input
+                                type="text"
+                                value={searchQuery}
+                                onChange={(e) => {
+                                  setSearchQuery(e.target.value);
+                                  setVisibleCount(INITIAL_VISIBLE_COUNT);
+                                }}
+                                placeholder="搜标题、正文或标签…"
+                                aria-label="搜索当前板块内容"
+                                className="w-full rounded-md border border-line bg-canvas py-1 pl-8 pr-8 max-md:pr-10 text-xs max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+                              />
+                              {searchQuery && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSearchQuery("");
+                                    setVisibleCount(INITIAL_VISIBLE_COUNT);
+                                  }}
+                                  aria-label="清空搜索"
+                                  className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center justify-center rounded p-1 text-fg-subtle hover:bg-hover hover:text-fg-secondary max-md:min-h-8 max-md:min-w-8"
+                                >
+                                  <X className="h-3 w-3" strokeWidth={1.75} />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {sectionExcludedFromBuild && (
                         <div className="flex items-center gap-2 rounded-md border border-dashed border-line-strong bg-hover-subtle px-3 py-1.5 text-[11px] text-fg-muted">
@@ -2580,7 +3443,7 @@ export function SocialCollectorPanel({
                         </div>
                       )}
 
-                      {sec.items.length === 0 ? (
+                      {secItems.length === 0 ? (
                         <div
                           className={`flex flex-col items-center justify-center rounded-lg border px-4 py-8 text-center text-xs text-fg-muted ${
                             sec.status === "private"
@@ -2625,14 +3488,32 @@ export function SocialCollectorPanel({
                             )
                           )}
                         </div>
+                      ) : filteredItems.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-line px-4 py-8 text-center text-xs text-fg-muted">
+                          <span>没有找到匹配的内容</span>
+                          {searchQuery && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="mt-2 max-md:min-h-9"
+                              onClick={() => {
+                                setSearchQuery("");
+                                setVisibleCount(INITIAL_VISIBLE_COUNT);
+                              }}
+                            >
+                              清空搜索
+                            </Button>
+                          )}
+                        </div>
                       ) : (
                         <>
+                          <div ref={listTopRef} className="scroll-mt-14 max-md:scroll-mt-24" />
                           <div
-                            className={`grid gap-2.5 transition-opacity sm:grid-cols-2 xl:grid-cols-3 ${
+                            className={`divide-y divide-line border-y border-line transition-opacity ${
                               sectionExcludedFromBuild ? "opacity-50" : ""
                             }`}
                           >
-                            {visibleItems.map((item) => {
+                            {visibleItems.map((item, idx) => {
                               const excluded = excludedItemIds.has(item.id);
                               const media = item.media;
                               const isDeepDiveItem = Boolean(
@@ -2647,196 +3528,243 @@ export function SocialCollectorPanel({
                               );
                               const insight =
                                 previewSnapshot.visualInsights?.[item.id];
+                              const rowNumber = String(idx + 1).padStart(2, "0");
 
                               return (
                                 <div
                                   key={item.id}
-                                  className={`group relative flex flex-col justify-between gap-2 rounded-lg border p-3 text-xs transition-colors ${
-                                    excluded
-                                      ? "border-dashed border-line bg-hover-subtle"
-                                      : isDeepDiveItem
-                                        ? "border-accent/35 bg-accent/[0.04] hover:border-accent/55"
-                                        : "border-line bg-surface hover:border-line-strong"
-                                  }`}
+                                  className={
+                                    showArchiveDivider && idx === 20
+                                      ? "!border-t-0"
+                                      : undefined
+                                  }
                                 >
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleExcludeItem(item.id)}
-                                    title={
-                                      excluded
-                                        ? "恢复纳入整理印象"
-                                        : "剔除此条噪声内容"
-                                    }
-                                    className={`absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] transition ${
-                                      excluded
-                                        ? "border-success-border bg-success-bg text-success-fg opacity-100 hover:opacity-85"
-                                        : "border-line bg-surface-2/90 text-fg-muted opacity-100 hover:border-danger-border hover:text-danger-fg focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
-                                    }`}
-                                  >
-                                    {excluded ? (
-                                      <>
-                                        <Undo2 className="h-2.5 w-2.5" strokeWidth={1.75} />
-                                        <span>恢复</span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Trash2 className="h-2.5 w-2.5" strokeWidth={1.75} />
-                                        <span>剔除</span>
-                                      </>
-                                    )}
-                                  </button>
-
+                                  {showArchiveDivider && idx === 20 && (
+                                    <div className="flex items-center gap-2.5 py-2.5 text-[11px] text-fg-subtle">
+                                      <span className="h-px flex-1 bg-line" aria-hidden="true" />
+                                      <span className="shrink-0">
+                                        以下为更早的历史内容 · 将自动归档提炼
+                                      </span>
+                                      <span className="h-px flex-1 bg-line" aria-hidden="true" />
+                                    </div>
+                                  )}
                                   <div
-                                    className={`space-y-2 pr-12 ${
-                                      excluded ? "opacity-45" : ""
-                                    }`}
+                                    className={`group flex items-start gap-3 py-3 text-xs transition-colors ${
+                                      isDeepDiveItem && !excluded
+                                        ? "border-l-2 border-accent/50 pl-2.5"
+                                        : ""
+                                    } ${excluded ? "bg-hover-subtle/50" : ""}`}
                                   >
-                                    {isDeepDiveItem && (
-                                      <div className="flex flex-wrap items-start gap-1.5">
-                                        {selectionReason && (
-                                          <DeepDiveBadge
-                                            reason={selectionReason}
-                                            reasonText={media?.selectionNote}
-                                            disabled={excluded}
-                                          />
-                                        )}
-                                        {media?.captureStatus ===
-                                          "degraded_cover_only" && (
-                                          <span className="inline-flex items-center rounded-md border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg">
-                                            仅封面
-                                          </span>
-                                        )}
-                                        {media?.captureStatus === "failed" && (
-                                          <span className="inline-flex items-center rounded-md border border-danger-border bg-danger-bg px-1.5 py-0.5 text-[10px] font-medium text-danger-fg">
-                                            抓图失败
-                                          </span>
-                                        )}
-                                      </div>
-                                    )}
+                                    <span
+                                      className="mt-0.5 w-6 shrink-0 text-[10px] tabular-nums text-fg-subtle"
+                                      aria-hidden="true"
+                                    >
+                                      {rowNumber}
+                                    </span>
 
-                                    {item.title && (
+                                    <div className="min-w-0 flex-1 space-y-2">
                                       <div
-                                        className={`line-clamp-2 font-medium ${
-                                          excluded
-                                            ? "text-fg-subtle line-through"
-                                            : "text-fg"
+                                        className={`space-y-1.5 ${
+                                          excluded ? "opacity-45" : ""
                                         }`}
                                       >
-                                        {item.title}
+                                        {isDeepDiveItem && (
+                                          <div className="flex flex-wrap items-start gap-1.5">
+                                            {selectionReason && (
+                                              <DeepDiveBadge
+                                                reason={selectionReason}
+                                                reasonText={media?.selectionNote}
+                                                disabled={excluded}
+                                              />
+                                            )}
+                                            {media?.captureStatus ===
+                                              "degraded_cover_only" && (
+                                              <span className="inline-flex items-center rounded-md border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg">
+                                                仅封面
+                                              </span>
+                                            )}
+                                            {media?.captureStatus === "failed" && (
+                                              <span className="inline-flex items-center rounded-md border border-danger-border bg-danger-bg px-1.5 py-0.5 text-[10px] font-medium text-danger-fg">
+                                                抓图失败
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
+
+                                        {item.title && (
+                                          <div
+                                            className={`line-clamp-2 font-medium ${
+                                              excluded
+                                                ? "text-fg-subtle line-through"
+                                                : "text-fg"
+                                            }`}
+                                          >
+                                            {item.title}
+                                          </div>
+                                        )}
+                                        {item.text && item.text !== item.title && (
+                                          <p
+                                            className={`line-clamp-3 text-[11px] leading-relaxed ${
+                                              excluded
+                                                ? "text-fg-subtle line-through"
+                                                : "text-fg-muted"
+                                            }`}
+                                          >
+                                            {item.text}
+                                          </p>
+                                        )}
                                       </div>
-                                    )}
-                                    {item.text && item.text !== item.title && (
-                                      <p
-                                        className={`line-clamp-3 text-[11px] leading-relaxed ${
-                                          excluded
-                                            ? "text-fg-subtle line-through"
-                                            : "text-fg-muted"
+
+                                      {hasCapturedMedia && (
+                                        <MediaThumbStrip
+                                          capturedMedia={media?.capturedMedia}
+                                          capturedAssetIds={media?.capturedAssetIds}
+                                          itemTitle={item.title || item.text}
+                                          visualSummary={
+                                            insight?.insight.visualSummary
+                                          }
+                                          max={4}
+                                          size="sm"
+                                          dimmed={excluded}
+                                        />
+                                      )}
+
+                                      {!excluded && isDeepDiveItem && (
+                                        <VisualSummaryBlock
+                                          insight={insight}
+                                          hasCapturedMedia={hasCapturedMedia}
+                                          visionConfigured={visionConfigured}
+                                        />
+                                      )}
+
+                                      {excluded && isDeepDiveItem && (
+                                        <div className="text-[10px] text-fg-subtle">
+                                          已跳过：不参与整理印象，也不会去读配图
+                                        </div>
+                                      )}
+
+                                      <div
+                                        className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-fg-subtle ${
+                                          excluded ? "opacity-45" : ""
                                         }`}
                                       >
-                                        {item.text}
-                                      </p>
-                                    )}
-                                  </div>
-
-                                  {hasCapturedMedia && (
-                                    <MediaThumbStrip
-                                      capturedMedia={media?.capturedMedia}
-                                      capturedAssetIds={media?.capturedAssetIds}
-                                      itemTitle={item.title || item.text}
-                                      visualSummary={
-                                        insight?.insight.visualSummary
-                                      }
-                                      max={4}
-                                      size="sm"
-                                      dimmed={excluded}
-                                    />
-                                  )}
-
-                                  {!excluded && isDeepDiveItem && (
-                                    <VisualSummaryBlock
-                                      insight={insight}
-                                      hasCapturedMedia={hasCapturedMedia}
-                                      visionConfigured={visionConfigured}
-                                    />
-                                  )}
-
-                                  {excluded && isDeepDiveItem && (
-                                    <div className="text-[10px] text-fg-subtle">
-                                      已跳过：不参与整理印象，也不会去读配图
+                                        {item.isRepost && (
+                                          <span className="rounded bg-hover px-1 py-0.5 text-fg-muted">
+                                            转发
+                                          </span>
+                                        )}
+                                        {item.publishedAt && (
+                                          <span className="tabular-nums">
+                                            {item.publishedAt}
+                                          </span>
+                                        )}
+                                        {item.likesText && (
+                                          <span className="inline-flex items-center gap-0.5 tabular-nums">
+                                            <Heart
+                                              className="h-2.5 w-2.5"
+                                              strokeWidth={1.75}
+                                            />
+                                            {item.likesText}
+                                          </span>
+                                        )}
+                                        {isSafeHttpUrl(item.url) && (
+                                          <a
+                                            href={item.url}
+                                            onClick={(e) => {
+                                              e.preventDefault();
+                                              if (item.url) {
+                                                void openExternalUrl(item.url);
+                                              }
+                                            }}
+                                            className="inline-flex items-center gap-0.5 text-fg-subtle hover:text-accent-fg"
+                                            title="查看原内容"
+                                            aria-label="查看原内容"
+                                          >
+                                            <ExternalLink
+                                              className="h-3 w-3"
+                                              strokeWidth={1.75}
+                                            />
+                                          </a>
+                                        )}
+                                      </div>
                                     </div>
-                                  )}
 
-                                  <div
-                                    className={`mt-auto flex flex-wrap items-center justify-between gap-1.5 pt-0.5 text-[10px] text-fg-subtle ${
-                                      excluded ? "opacity-45" : ""
-                                    }`}
-                                  >
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      {item.isRepost && (
-                                        <span className="rounded bg-hover px-1 py-0.5 text-fg-muted">
-                                          转发
-                                        </span>
-                                      )}
-                                      {item.publishedAt && (
-                                        <span className="tabular-nums">{item.publishedAt}</span>
-                                      )}
-                                      {item.likesText && (
-                                        <span className="inline-flex items-center gap-0.5 tabular-nums">
-                                          <Heart className="h-2.5 w-2.5" strokeWidth={1.75} />
-                                          {item.likesText}
-                                        </span>
-                                      )}
-                                    </div>
-                                    {isSafeHttpUrl(item.url) && (
-                                      <a
-                                        href={item.url}
-                                        onClick={(e) => {
-                                          e.preventDefault();
-                                          if (item.url) void openExternalUrl(item.url);
-                                        }}
-                                        className="text-fg-subtle hover:text-accent-fg"
-                                        title="查看原内容"
-                                        aria-label="查看原内容"
+                                    <div className="shrink-0 pt-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={building}
+                                        onClick={() => toggleExcludeItem(item.id)}
+                                        title={
+                                          excluded
+                                            ? "恢复纳入整理印象"
+                                            : "剔除此条噪声内容"
+                                        }
+                                        className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-45 max-md:min-h-9 ${
+                                          excluded
+                                            ? "border-success-border bg-success-bg text-success-fg opacity-100 hover:opacity-85"
+                                            : "border-line bg-surface text-fg-muted opacity-100 hover:border-danger-border hover:text-danger-fg focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                                        }`}
                                       >
-                                        <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
-                                      </a>
-                                    )}
+                                        {excluded ? (
+                                          <>
+                                            <Undo2
+                                              className="h-2.5 w-2.5"
+                                              strokeWidth={1.75}
+                                            />
+                                            <span>恢复</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Trash2
+                                              className="h-2.5 w-2.5"
+                                              strokeWidth={1.75}
+                                            />
+                                            <span>剔除</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
                                   </div>
                                 </div>
                               );
                             })}
                           </div>
 
-                          {filteredItems.length > 6 && (
-                            <div className="flex justify-center">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedTabs((prev) => ({
-                                    ...prev,
-                                    [safeActiveTab]: !prev[safeActiveTab],
-                                  }))
-                                }
-                                className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-3 py-1.5 text-[11px] tabular-nums text-fg-secondary transition-colors hover:bg-hover"
-                              >
-                                {showAll ? (
-                                  <>
-                                    <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
-                                    收起列表
-                                  </>
-                                ) : (
-                                  <>
-                                    <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} />
-                                    <span>
-                                      展开全部{" "}
-                                      <span className="tabular-nums">
-                                        {filteredItems.length}
-                                      </span>{" "}
-                                      条
-                                    </span>
-                                  </>
-                                )}
-                              </button>
+                          {(remainingCount > 0 ||
+                            visibleCount > INITIAL_VISIBLE_COUNT) && (
+                            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                              {remainingCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setVisibleCount(
+                                      (prev) => prev + LOAD_MORE_STEP
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-3 py-1.5 text-[11px] tabular-nums text-fg-secondary transition-colors hover:bg-hover max-md:min-h-9"
+                                >
+                                  {remainingCount > LOAD_MORE_STEP
+                                    ? `再看 ${nextLoadCount} 条（剩余 ${remainingCount} 条）`
+                                    : `再看剩余 ${remainingCount} 条`}
+                                </button>
+                              )}
+                              {visibleCount > INITIAL_VISIBLE_COUNT && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVisibleCount(INITIAL_VISIBLE_COUNT);
+                                    window.requestAnimationFrame(() => {
+                                      listTopRef.current?.scrollIntoView({
+                                        behavior: getScrollBehavior(),
+                                        block: "start",
+                                      });
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] text-fg-subtle transition-colors hover:bg-hover-subtle hover:text-fg-secondary max-md:min-h-9"
+                                >
+                                  收起至前 20 条
+                                </button>
+                              )}
                             </div>
                           )}
                         </>
@@ -2846,13 +3774,28 @@ export function SocialCollectorPanel({
                 })()}
               </div>
 
-              {/* Building skeleton */}
+              {/* Building skeleton & phase microcopy */}
               {building && (
                 <div className="space-y-2.5 rounded-lg border border-line bg-surface p-3.5">
-                  <div className="flex items-center gap-2 text-xs text-fg-secondary">
-                    <Loader2 className="h-3.5 w-3.5 text-accent-fg motion-safe:animate-spin" strokeWidth={1.75} />
-                    正在结合展示面与偏好信号整理待验证印象…
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-secondary">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Loader2
+                        className="h-3.5 w-3.5 shrink-0 text-accent-fg motion-safe:animate-spin"
+                        strokeWidth={1.75}
+                      />
+                      <span className="tabular-nums">{buildPhaseText}</span>
+                    </div>
+                    {activeBuildItemCount > 20 && (
+                      <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
+                        {formatDuration(buildElapsedSec * 1000)}
+                      </span>
+                    )}
                   </div>
+                  {activeBuildItemCount > 20 && (
+                    <div className="h-[2px] w-full overflow-hidden rounded-full bg-hover">
+                      <div className="h-full w-1/3 rounded-full bg-accent/80 motion-safe:animate-progress-flow motion-reduce:w-full motion-reduce:opacity-45" />
+                    </div>
+                  )}
                   <div className="grid gap-2 sm:grid-cols-3">
                     {[0, 1, 2].map((idx) => (
                       <div
@@ -2908,11 +3851,12 @@ export function SocialCollectorPanel({
                     <div className="relative min-w-[220px] flex-1">
                       <input
                         type="text"
+                        disabled={building}
                         maxLength={120}
                         value={supplementaryNote}
                         onChange={(e) => setSupplementaryNote(e.target.value)}
                         placeholder="可选观察备注（最多 120 字），如：共同朋友提到她本人很慢热"
-                        className="w-full rounded-md border border-line bg-surface px-3 py-2 pr-14 text-xs max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
+                        className="w-full rounded-md border border-line bg-surface px-3 py-2 pr-14 text-xs max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                       />
                       <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] tabular-nums text-fg-subtle">
                         {supplementaryNote.length}/120
@@ -2923,9 +3867,10 @@ export function SocialCollectorPanel({
                       <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-fg-secondary">
                         <input
                           type="checkbox"
+                          disabled={building}
                           checked={replaceExisting}
                           onChange={(e) => setReplaceExisting(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-line-strong bg-surface-2 accent-accent"
+                          className="h-3.5 w-3.5 rounded border-line-strong bg-surface-2 accent-accent disabled:cursor-not-allowed disabled:opacity-50"
                         />
                         <span>替换这份整理记录之前生成的待验证印象</span>
                       </label>
@@ -2939,7 +3884,7 @@ export function SocialCollectorPanel({
                   </span>
                 </div>
               </div>
-              </fieldset>
+              </div>
             </div>
           </Drawer>
         </div>
@@ -3305,124 +4250,296 @@ export function SocialCollectorPanel({
             </div>
           )}
 
-          {/* Section Chips + Auto-build + Start Button */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] text-fg-subtle">读取板块：</span>
-              {getVisibleSectionKeys(detectedPlatform).map((key) => {
-                const secMeta = detectedPlatform
-                  ? SOCIAL_PLATFORM_META[detectedPlatform].sections[key]
-                  : {
-                      key,
-                      label:
-                        key === "posts"
-                          ? "作品 / 动态"
-                          : key === "likes"
-                            ? "点赞 / 喜欢"
-                            : "收藏",
-                      supported: true,
-                      note: undefined,
-                    };
-                const disabled = !secMeta.supported;
-                const checked = !disabled && sections[key];
-                const isRecommends = key === "recommends";
-                const chipTitle = disabled
-                  ? secMeta.note || "微博不公开展示他人收藏"
-                  : isRecommends
-                    ? "仅抖音支持：对方主动推荐的作品，是较强的兴趣与价值共鸣信号"
-                    : secMeta.note;
+          {/* Minimal 3-row Controls: Row A Sections / Row B Range / Row C Action Bar */}
+          <div className="space-y-3 pt-1">
+            {/* Row A: Sections */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+              <span className="text-[11px] text-fg-subtle sm:w-14 sm:shrink-0">
+                读取板块
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {getVisibleSectionKeys(detectedPlatform).map((key) => {
+                  const secMeta = detectedPlatform
+                    ? SOCIAL_PLATFORM_META[detectedPlatform].sections[key]
+                    : {
+                        key,
+                        label:
+                          key === "posts"
+                            ? "作品 / 动态"
+                            : key === "likes"
+                              ? "点赞 / 喜欢"
+                              : "收藏",
+                        supported: true,
+                        note: undefined,
+                      };
+                  const disabled = !secMeta.supported;
+                  const checked = !disabled && sections[key];
+                  const isRecommends = key === "recommends";
+                  const chipTitle = disabled
+                    ? secMeta.note || "微博不公开展示他人收藏"
+                    : isRecommends
+                      ? "仅抖音支持：对方主动推荐的作品，是较强的兴趣与价值共鸣信号"
+                      : secMeta.note;
 
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    disabled={disabled}
-                    aria-pressed={checked}
-                    title={chipTitle}
-                    onClick={() =>
-                      setSections((prev) => ({ ...prev, [key]: !prev[key] }))
-                    }
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                      disabled
-                        ? "cursor-not-allowed border-line bg-hover-subtle text-fg-subtle line-through"
-                        : checked
-                          ? "border-accent/45 bg-accent/15 font-medium text-accent-fg"
-                          : "border-line bg-hover-subtle text-fg-muted hover:border-line-strong hover:text-fg-secondary"
-                    }`}
-                  >
-                    <span
-                      className={`flex h-3.5 w-3.5 items-center justify-center rounded border ${
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={disabled}
+                      aria-pressed={checked}
+                      title={chipTitle}
+                      onClick={() =>
+                        setSections((prev) => ({ ...prev, [key]: !prev[key] }))
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors max-md:min-h-9 ${
                         disabled
-                          ? "border-line"
+                          ? "cursor-not-allowed border-line bg-hover-subtle text-fg-subtle line-through"
                           : checked
-                            ? "border-accent bg-accent text-on-accent"
-                            : "border-line-strong bg-transparent"
+                            ? "border-accent/45 bg-accent/15 font-medium text-accent-fg"
+                            : "border-line bg-hover-subtle text-fg-muted hover:border-line-strong hover:text-fg-secondary"
                       }`}
                     >
-                      {checked && <Check className="h-2.5 w-2.5" strokeWidth={2.25} />}
-                    </span>
-                    {isRecommends && (
-                      <ThumbsUp className="h-3 w-3 shrink-0 text-accent-fg" strokeWidth={1.75} />
-                    )}
-                    <span>{secMeta.label}</span>
-                  </button>
-                );
-              })}
+                      <span
+                        className={`flex h-3.5 w-3.5 items-center justify-center rounded border ${
+                          disabled
+                            ? "border-line"
+                            : checked
+                              ? "border-accent bg-accent text-on-accent"
+                              : "border-line-strong bg-transparent"
+                        }`}
+                      >
+                        {checked && (
+                          <Check className="h-2.5 w-2.5" strokeWidth={2.25} />
+                        )}
+                      </span>
+                      {isRecommends && (
+                        <ThumbsUp
+                          className="h-3 w-3 shrink-0 text-accent-fg"
+                          strokeWidth={1.75}
+                        />
+                      )}
+                      <span>{secMeta.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-              {!isSelf && (
-                <label className="ml-2 inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-fg-muted hover:text-fg-secondary">
-                  <input
-                    type="checkbox"
-                    checked={autoBuild}
-                    onChange={(e) => toggleAutoBuild(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-line-strong bg-surface-2 accent-accent"
+            {/* Row B: Reading Scope */}
+            <div className="space-y-1.5">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                <span className="text-[11px] text-fg-subtle sm:w-14 sm:shrink-0">
+                  读取范围
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="每板块读取范围"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {LIMIT_PRESETS.map((preset) => {
+                    const selected =
+                      !customLimitEditing && limitPerSection === preset.value;
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        aria-label={preset.ariaLabel}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          cancelCustomLimitEditRef.current = true;
+                          setCustomLimitEditing(false);
+                          setCustomLimitDraft("");
+                          commitLimit(preset.value);
+                        }}
+                        className={`inline-flex items-center rounded-md border px-2.5 py-1 text-xs tabular-nums transition-colors max-md:min-h-9 ${
+                          selected
+                            ? "border-accent/45 bg-accent/15 font-medium text-accent-fg"
+                            : "border-line bg-hover-subtle text-fg-muted hover:border-line-strong hover:text-fg-secondary"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+
+                  {customLimitEditing ? (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-accent/55 bg-canvas px-2 py-0.5 text-xs max-md:min-h-9">
+                      <input
+                        ref={customLimitInputRef}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={customLimitDraft}
+                        aria-label="自定义每板块读取条数"
+                        placeholder="如 120"
+                        onChange={(e) => {
+                          const cleaned = e.target.value
+                            .replace(/\D+/g, "")
+                            .replace(/^0+/, "");
+                          setCustomLimitDraft(cleaned);
+                        }}
+                        onBlur={commitCustomLimitDraft}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            commitCustomLimitDraft();
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.nativeEvent.stopImmediatePropagation();
+                            cancelCustomLimitEditRef.current = true;
+                            setCustomLimitEditing(false);
+                            setCustomLimitDraft("");
+                            window.requestAnimationFrame(() => {
+                              customButtonRef.current?.focus();
+                            });
+                          }
+                        }}
+                        className="w-16 bg-transparent text-xs max-md:text-base tabular-nums text-fg placeholder:text-fg-subtle focus:outline-none"
+                      />
+                      <span className="shrink-0 text-[11px] text-fg-subtle">
+                        条/板块
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="恢复默认 60"
+                        title="恢复默认 60"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          cancelCustomLimitEditRef.current = true;
+                          commitLimit(DEFAULT_LIMIT_PER_SECTION);
+                          setCustomLimitEditing(false);
+                          setCustomLimitDraft("");
+                        }}
+                        className="inline-flex items-center justify-center rounded p-0.5 text-fg-subtle hover:bg-hover hover:text-fg-secondary max-md:min-h-8 max-md:min-w-8"
+                      >
+                        <X className="h-3 w-3" strokeWidth={1.75} />
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      ref={customButtonRef}
+                      type="button"
+                      role="radio"
+                      aria-checked={
+                        !isPresetLimit(limitPerSection) &&
+                        limitPerSection !== null
+                      }
+                      onClick={() => {
+                        cancelCustomLimitEditRef.current = false;
+                        setCustomLimitDraft(
+                          !isPresetLimit(limitPerSection) &&
+                            limitPerSection !== null
+                            ? String(limitPerSection)
+                            : ""
+                        );
+                        setCustomLimitEditing(true);
+                      }}
+                      className={`inline-flex items-center rounded-md border border-dashed px-2.5 py-1 text-xs tabular-nums transition-colors max-md:min-h-9 ${
+                        !isPresetLimit(limitPerSection) &&
+                        limitPerSection !== null
+                          ? "border-accent/55 bg-accent/15 font-medium text-accent-fg"
+                          : "border-line-strong bg-transparent text-fg-muted hover:border-fg-subtle hover:text-fg-secondary"
+                      }`}
+                    >
+                      {!isPresetLimit(limitPerSection) &&
+                      limitPerSection !== null
+                        ? `自定义 ${limitPerSection}`
+                        : "自定义"}
+                    </button>
+                  )}
+
+                  {!customLimitEditing && (
+                    <span className="ml-0.5 text-[11px] text-fg-subtle">
+                      {limitPerSection === null ? "不限条数" : "条/板块"}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {(limitPerSection === null || limitPerSection >= 200) && (
+                <div className="flex items-start gap-1.5 text-[11px] leading-relaxed text-fg-subtle sm:pl-[68px]">
+                  <Info
+                    className="mt-0.5 size-3.5 shrink-0 text-fg-subtle"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
                   />
-                  <span>读完后自动整理印象</span>
-                </label>
+                  <span>
+                    {limitPerSection === null
+                      ? "会重点细读最近 20 条，更早的内容自动归档提炼；读取中随时可点「就到这里，先保存」。"
+                      : "范围较大耗时稍长，会重点细读最近 20 条、其余自动归档提炼；途中随时可点「就到这里，先保存」。"}
+                  </span>
+                </div>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {busyOtherContact && (
-                <div className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] text-fg-secondary">
-                  <span className="size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
-                  <span>
-                    正在为「{busyOtherContact.contactNickname}」读取主页
-                  </span>
-                  {(busyOtherContact.ownerType === "self"
-                    ? onSelectSelf
-                    : onSelectContact) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (busyOtherContact.ownerType === "self") {
-                          onSelectSelf?.();
-                        } else {
-                          onSelectContact?.(busyOtherContact.contactId);
-                        }
-                      }}
-                      className="font-medium underline hover:text-fg"
-                    >
-                      查看
-                    </button>
-                  )}
-                </div>
-              )}
+            {/* Row C: Bottom Action Bar */}
+            <div className="flex flex-col gap-2.5 border-t border-line pt-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center">
+                {!isSelf && (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-fg-muted hover:text-fg-secondary max-md:min-h-9">
+                    <input
+                      type="checkbox"
+                      checked={autoBuild}
+                      onChange={(e) => toggleAutoBuild(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-line-strong bg-surface-2 accent-accent"
+                    />
+                    <span>读完后自动整理印象</span>
+                  </label>
+                )}
+              </div>
 
-              <Button
-                variant="primary"
-                icon={Link2}
-                loading={starting}
-                disabled={
-                  starting ||
-                  isBrowserUnavailable ||
-                  Boolean(busyOtherContact) ||
-                  !parseResult?.parsed
-                }
-                onClick={() => handleStartCollect()}
-              >
-                {starting ? "正在准备…" : "开始读取主页"}
-              </Button>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {busyOtherContact && (
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] text-fg-secondary">
+                    <span
+                      className="size-1.5 shrink-0 rounded-full bg-warning-fg"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      正在为「{busyOtherContact.contactNickname}」读取主页
+                    </span>
+                    {(busyOtherContact.ownerType === "self"
+                      ? onSelectSelf
+                      : onSelectContact) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (busyOtherContact.ownerType === "self") {
+                            onSelectSelf?.();
+                          } else {
+                            onSelectContact?.(busyOtherContact.contactId);
+                          }
+                        }}
+                        className="font-medium underline hover:text-fg"
+                      >
+                        查看
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <Button
+                  variant="primary"
+                  icon={Link2}
+                  loading={starting}
+                  disabled={
+                    starting ||
+                    isBrowserUnavailable ||
+                    Boolean(busyOtherContact) ||
+                    !parseResult?.parsed
+                  }
+                  onMouseDown={(e) => {
+                    if (customLimitEditing) e.preventDefault();
+                  }}
+                  onClick={() => handleStartCollect()}
+                  className="max-sm:w-full max-md:min-h-10"
+                >
+                  {starting ? "正在准备…" : "开始读取主页"}
+                </Button>
+              </div>
             </div>
           </div>
 

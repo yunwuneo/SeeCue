@@ -16,6 +16,7 @@ import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
   AiRuntimeStatus,
   AppSettingsSnapshot,
+  CachedSocialArchiveBatchDigest,
   CachedSocialItemVisualInsight,
   ChatMessageRecord,
   ChatSessionRecord,
@@ -43,6 +44,8 @@ import type {
   SimulationMode,
   SimulationOutput,
   SimulationRecord,
+  SocialArchiveDigestCache,
+  SocialArchiveDigestStats,
   SocialCapturedMediaRef,
   SocialCollectOwnerType,
   SocialItemMediaMeta,
@@ -1864,7 +1867,6 @@ export async function saveQuickCueToContact(input: SaveQuickCueInput): Promise<{
 // ==========================================
 
 const SOCIAL_SECTION_KEYS: SocialSectionKey[] = ALL_SOCIAL_SECTION_KEYS;
-const MAX_SNAPSHOT_ITEMS_PER_SECTION = 25;
 const MAX_SNAPSHOT_ITEM_TEXT = 300;
 const MAX_SNAPSHOT_ITEM_TITLE = 120;
 
@@ -2075,7 +2077,6 @@ function sanitizeSocialSections(
       continue;
     }
     const items = (raw.items || [])
-      .slice(0, MAX_SNAPSHOT_ITEMS_PER_SECTION)
       .map((item) => sanitizeSocialItem(item, platform))
       .filter(
         (item) =>
@@ -2107,6 +2108,50 @@ function parseVisualInsightsColumn(
     return parsed as Record<string, CachedSocialItemVisualInsight>;
   } catch {
     return {};
+  }
+}
+
+function parseArchiveDigestCacheColumn(
+  raw: unknown
+): SocialArchiveDigestCache | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed) ||
+      (parsed as { version?: unknown }).version !== 1
+    ) {
+      return null;
+    }
+    const rawEntries = (parsed as { entries?: unknown }).entries;
+    if (!rawEntries || typeof rawEntries !== "object" || Array.isArray(rawEntries)) {
+      return null;
+    }
+    const entries: Record<string, CachedSocialArchiveBatchDigest> = {};
+    for (const [key, value] of Object.entries(rawEntries)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        continue;
+      }
+      const candidate = value as Partial<CachedSocialArchiveBatchDigest>;
+      if (
+        typeof candidate.cacheKey !== "string" ||
+        typeof candidate.section !== "string" ||
+        typeof candidate.model !== "string" ||
+        typeof candidate.itemCount !== "number" ||
+        typeof candidate.createdAt !== "number" ||
+        !candidate.digest ||
+        typeof candidate.digest !== "object" ||
+        Array.isArray(candidate.digest)
+      ) {
+        continue;
+      }
+      entries[key] = candidate as CachedSocialArchiveBatchDigest;
+    }
+    return { version: 1, entries };
+  } catch {
+    return null;
   }
 }
 
@@ -2145,6 +2190,9 @@ function mapSocialSnapshot(row: Record<string, unknown>): SocialSnapshotRecord {
     ? (JSON.parse(String(row.summary_json)) as SocialSnapshotSummary)
     : null;
   const visualInsights = parseVisualInsightsColumn(row.visual_insights_json);
+  const archiveDigestCache = parseArchiveDigestCacheColumn(
+    row.archive_digest_json
+  );
   return {
     id: String(row.id),
     ownerType,
@@ -2157,6 +2205,7 @@ function mapSocialSnapshot(row: Record<string, unknown>): SocialSnapshotRecord {
     sections,
     summary,
     visualInsights,
+    archiveDigestCache,
     status: String(row.status) as SocialSnapshotRecord["status"],
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -2305,6 +2354,73 @@ export async function getSelfSocialSnapshotById(
     [snapshotId, selfProfileId]
   );
   return row ? mapSocialSnapshot(row) : null;
+}
+
+export async function getSocialSnapshotForOwner(params: {
+  snapshotId: string;
+  ownerType: SocialCollectOwnerType;
+  ownerId: string;
+}): Promise<SocialSnapshotRecord | null> {
+  const db = getDbAdapter();
+  const row =
+    params.ownerType === "self"
+      ? await db.get<Record<string, unknown>>(
+          `SELECT * FROM social_snapshots
+           WHERE id = ? AND owner_type = 'self' AND self_profile_id = ?`,
+          [params.snapshotId, params.ownerId]
+        )
+      : await db.get<Record<string, unknown>>(
+          `SELECT * FROM social_snapshots
+           WHERE id = ? AND owner_type = 'contact' AND contact_id = ?`,
+          [params.snapshotId, params.ownerId]
+        );
+  return row ? mapSocialSnapshot(row) : null;
+}
+
+export async function upsertSocialSnapshotArchiveDigestBatch(
+  snapshotId: string,
+  entry: CachedSocialArchiveBatchDigest,
+  maxEntries = 48
+): Promise<void> {
+  const db = getDbAdapter();
+  const now = Date.now();
+  const limit = Math.max(1, Math.floor(maxEntries));
+  await db.transaction(async (tx) => {
+    const row = await tx.get<{ archive_digest_json?: unknown }>(
+      "SELECT archive_digest_json FROM social_snapshots WHERE id = ?",
+      [snapshotId]
+    );
+    if (!row) {
+      return;
+    }
+    const existing = parseArchiveDigestCacheColumn(row.archive_digest_json);
+    const mergedEntries: Record<string, CachedSocialArchiveBatchDigest> = {
+      ...(existing?.entries ?? {}),
+      [entry.cacheKey]: entry,
+    };
+    const sorted = Object.entries(mergedEntries).sort((a, b) => {
+      if (b[1].createdAt !== a[1].createdAt) {
+        return b[1].createdAt - a[1].createdAt;
+      }
+      if (a[0] === entry.cacheKey) return -1;
+      if (b[0] === entry.cacheKey) return 1;
+      return 0;
+    });
+    const trimmed: Record<string, CachedSocialArchiveBatchDigest> = {};
+    for (const [k, v] of sorted.slice(0, limit)) {
+      trimmed[k] = v;
+    }
+    const nextCache: SocialArchiveDigestCache = {
+      version: 1,
+      entries: trimmed,
+    };
+    await tx.run(
+      `UPDATE social_snapshots
+       SET archive_digest_json = ?, updated_at = ?
+       WHERE id = ?`,
+      [JSON.stringify(nextCache), now, snapshotId]
+    );
+  });
 }
 
 export async function updateSocialSnapshotVisualInsights(
@@ -2465,6 +2581,7 @@ export async function commitSocialSnapshotBuildTransaction(input: {
   supplementaryNote?: string;
   summaryKind?: SocialSnapshotSummary["summaryKind"];
   visualAnalysisStats?: VisualAnalysisStats;
+  archiveDigestStats?: SocialArchiveDigestStats;
 }): Promise<{
   snapshot: SocialSnapshotRecord;
   createdTraits: ContactTraitRecord[];
@@ -2584,6 +2701,9 @@ export async function commitSocialSnapshotBuildTransaction(input: {
       ...(input.supplementaryNote ? { supplementaryNote: input.supplementaryNote } : {}),
       ...(input.visualAnalysisStats
         ? { visualAnalysisStats: input.visualAnalysisStats }
+        : {}),
+      ...(input.archiveDigestStats
+        ? { archiveDigestStats: input.archiveDigestStats }
         : {}),
     };
 

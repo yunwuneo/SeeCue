@@ -24,6 +24,7 @@ import {
   sleepAbortable,
   smoothScrollCollect,
   throwIfAborted,
+  updateSectionPagination,
 } from "./common";
 import type {
   EphemeralItemMedia,
@@ -31,8 +32,11 @@ import type {
   SocialPlatformAdapter,
 } from "./types";
 
+const MAX_WAIT_ROUNDS = 10;
+
 interface WeiboJobState {
   targetUid: string | null;
+  flushPendingResponses: ((timeoutMs?: number) => Promise<void>) | null;
 }
 
 const jobStates = new WeakMap<SocialAdapterContext, WeiboJobState>();
@@ -139,6 +143,7 @@ function getJobState(ctx: SocialAdapterContext): WeiboJobState {
   if (!state) {
     state = {
       targetUid: extractWeiboUidFromUrl(ctx.resolvedUrl),
+      flushPendingResponses: null,
     };
     jobStates.set(ctx, state);
   }
@@ -538,11 +543,95 @@ async function extractWeiboProfileFromDom(ctx: SocialAdapterContext): Promise<vo
   }
 }
 
+function extractWeiboPagination(
+  raw: unknown,
+  kind: "mymblog" | "likelist"
+): { hasMore: boolean | null; isEmptyList: boolean } {
+  if (!raw || typeof raw !== "object") {
+    return { hasMore: null, isEmptyList: false };
+  }
+  const obj = raw as Record<string, unknown>;
+  const data =
+    obj.data && typeof obj.data === "object"
+      ? (obj.data as Record<string, unknown>)
+      : obj;
+  if (obj.ok === 0 || !Array.isArray(data.list)) {
+    return { hasMore: null, isEmptyList: false };
+  }
+  const list = data.list;
+  if (list.length === 0) {
+    return { hasMore: false, isEmptyList: true };
+  }
+  if (kind === "mymblog") {
+    if (
+      data.bottom_tips_visible === true ||
+      !data.since_id ||
+      data.since_id === "0" ||
+      data.since_id === 0
+    ) {
+      return { hasMore: false, isEmptyList: false };
+    }
+    return { hasMore: true, isEmptyList: false };
+  }
+  // likelist
+  if (
+    data.max_id === 0 ||
+    data.max_id === "0" ||
+    data.next_cursor === 0 ||
+    data.next_cursor === "0"
+  ) {
+    return { hasMore: false, isEmptyList: false };
+  }
+  return { hasMore: true, isEmptyList: false };
+}
+
+async function handleWeiboSectionCaptcha(
+  ctx: SocialAdapterContext,
+  jobState: WeiboJobState,
+  key: SocialSectionKey,
+  label: string
+): Promise<"resolved" | "finish_early" | "exhausted"> {
+  let retryNotice: string | undefined;
+  let round = 0;
+  let signals = await detectCommonPageSignals(ctx.page);
+  while (signals.hasCaptcha && !ctx.isFinishEarlyRequested() && round < MAX_WAIT_ROUNDS) {
+    round++;
+    const res = await ctx.waitForUser(
+      "captcha",
+      `采集微博「${label}」时触发安全验证，请在浏览器窗口完成后点击“我已处理，继续”。`,
+      retryNotice ? { retryNotice } : undefined
+    );
+    if (res.action === "finish_early") return "finish_early";
+    await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+    await jobState.flushPendingResponses?.(1500);
+    if (res.deescalated) {
+      if (key === "posts") {
+        await clickSemanticTab(ctx.page, [/^微博$/]);
+      } else if (key === "likes") {
+        await clickSemanticTab(ctx.page, [/^赞$/, /^点赞$/]);
+      }
+      await sleepAbortable(randomBetween(1000, 1500), ctx.signal, ctx.finishEarlySignal);
+    }
+    signals = await detectCommonPageSignals(ctx.page);
+    if (signals.hasCaptcha && !ctx.isFinishEarlyRequested()) {
+      retryNotice =
+        res.trigger === "window_closed"
+          ? "还没检测到验证通过，可以重新打开窗口继续验证。"
+          : "还没检测到验证通过，请完成验证后再继续。";
+    } else {
+      retryNotice = undefined;
+    }
+  }
+  if (ctx.isFinishEarlyRequested()) return "finish_early";
+  return signals.hasCaptcha ? "exhausted" : "resolved";
+}
+
 async function collectWeiboSection(
   ctx: SocialAdapterContext,
   key: SocialSectionKey
 ): Promise<void> {
   throwIfAborted(ctx.signal);
+  const jobState = getJobState(ctx);
 
   if (key === "recommends") {
     setSectionStatus(ctx, "recommends", "unsupported", "微博不支持「推荐」板块");
@@ -566,6 +655,16 @@ async function collectWeiboSection(
     return;
   }
 
+  if (ctx.isFinishEarlyRequested()) {
+    if (
+      ctx.store.sections[key].items.length === 0 &&
+      !isTerminalSectionStatus(ctx.store.sections[key].status)
+    ) {
+      setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+    }
+    return;
+  }
+
   ctx.setSectionProgress(key, {
     status: "collecting",
     count: ctx.store.sections[key].items.length,
@@ -575,7 +674,7 @@ async function collectWeiboSection(
     // Switch from "精选" to "微博" tab if available
     const clicked = await clickSemanticTab(ctx.page, [/^微博$/]);
     if (clicked === "clicked") {
-      await sleepAbortable(randomBetween(1100, 1600), ctx.signal);
+      await sleepAbortable(randomBetween(1100, 1600), ctx.signal, ctx.finishEarlySignal);
     }
   } else if (key === "likes") {
     const clicked = await clickSemanticTab(ctx.page, [/^赞$/, /^点赞$/]);
@@ -583,24 +682,63 @@ async function collectWeiboSection(
       setSectionStatus(ctx, "likes", "unsupported", "当前微博主页未展示「赞」Tab");
       return;
     }
-    await sleepAbortable(randomBetween(1200, 1800), ctx.signal);
+    await sleepAbortable(randomBetween(1200, 1800), ctx.signal, ctx.finishEarlySignal);
   }
 
   const label = key === "posts" ? "微博" : "赞";
-  const signals = await detectCommonPageSignals(ctx.page);
-  if (signals.hasCaptcha) {
-    await ctx.waitForUser(
-      "captcha",
-      `采集微博「${label}」时触发安全验证，请在浏览器窗口完成后点击“我已处理，继续”。`
-    );
-    await sleepAbortable(1000, ctx.signal);
+  if (ctx.isFinishEarlyRequested()) {
+    await jobState.flushPendingResponses?.(1200);
+    const earlyCount = ctx.store.sections[key].items.length;
+    if (earlyCount > 0) {
+      setSectionStatus(ctx, key, "partial", `已采集 ${earlyCount} 条${label}（已提前结束）`);
+    } else {
+      setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+    }
+    return;
   }
 
-  await smoothScrollCollect(
-    ctx.page,
+  const initialCaptcha = await handleWeiboSectionCaptcha(ctx, jobState, key, label);
+  if (initialCaptcha === "finish_early") {
+    await jobState.flushPendingResponses?.(1200);
+    const earlyCount = ctx.store.sections[key].items.length;
+    if (earlyCount > 0) {
+      setSectionStatus(ctx, key, "partial", `已采集 ${earlyCount} 条${label}（已提前结束）`);
+    } else {
+      setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+    }
+    return;
+  }
+
+  const scrollRes = await smoothScrollCollect(
+    () => ctx.page,
     ctx.signal,
-    () => ctx.store.sections[key].items.length
+    () => ctx.store.sections[key].items.length,
+    {
+      targetCount: ctx.maxItemsPerSection,
+      finishEarlySignal: ctx.finishEarlySignal,
+      getPagination: () => ctx.store.pagination[key],
+      flushPending: (ms) => jobState.flushPendingResponses?.(ms) ?? Promise.resolve(),
+      onProgressHint: (msg) => ctx.log("info", msg),
+      onCaptchaDetected: async () => {
+        const capRes = await handleWeiboSectionCaptcha(ctx, jobState, key, label);
+        return capRes !== "resolved";
+      },
+    }
   );
+
+  if (scrollRes.stoppedReason === "finish_early" || ctx.isFinishEarlyRequested()) {
+    await jobState.flushPendingResponses?.(1200);
+    const earlyCount = ctx.store.sections[key].items.length;
+    if (earlyCount > 0) {
+      setSectionStatus(ctx, key, "partial", `已采集 ${earlyCount} 条${label}（已提前结束）`);
+      ctx.log("info", `微博「${label}」已提前结束，保留 ${earlyCount} 条`);
+    } else {
+      setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+    }
+    return;
+  }
+
+  await jobState.flushPendingResponses?.(1500);
 
   // DOM fallback
   if (ctx.store.sections[key].items.length === 0) {
@@ -613,7 +751,7 @@ async function collectWeiboSection(
         ".wb-text",
       ],
       `wb_${key}`,
-      undefined,
+      ctx.maxItemsPerSection,
       ctx.platform
     );
     if (domItems.length > 0) {
@@ -646,7 +784,7 @@ export const weiboAdapter: SocialPlatformAdapter = {
 
   attachListeners(ctx) {
     const jobState = getJobState(ctx);
-    return registerSafeJsonListeners(
+    const cleanup = registerSafeJsonListeners(
       ctx.page,
       ctx.signal,
       [
@@ -666,11 +804,16 @@ export const weiboAdapter: SocialPlatformAdapter = {
           onJson: (url, data) => {
             if (!ctx.requestedSections.posts) return;
             if (!isMatchingWeiboApiUid(url, jobState.targetUid, ctx.page.url())) return;
+            const pag = extractWeiboPagination(data, "mymblog");
             const items = parseWeiboStatuses(
               data,
               ctx.ephemeralMedia,
               jobState.targetUid
             );
+            updateSectionPagination(ctx, "posts", {
+              hasMore: pag.hasMore,
+              emptyPage: pag.isEmptyList || items.length === 0,
+            });
             if (items.length > 0) {
               const added = appendSectionItems(ctx, "posts", items);
               if (added > 0 && !isTerminalSectionStatus(ctx.store.sections.posts.status)) {
@@ -687,7 +830,12 @@ export const weiboAdapter: SocialPlatformAdapter = {
           onJson: (url, data) => {
             if (!ctx.requestedSections.likes) return;
             if (!isMatchingWeiboApiUid(url, jobState.targetUid, ctx.page.url())) return;
+            const pag = extractWeiboPagination(data, "likelist");
             const items = parseWeiboStatuses(data, ctx.ephemeralMedia);
+            updateSectionPagination(ctx, "likes", {
+              hasMore: pag.hasMore,
+              emptyPage: pag.isEmptyList || items.length === 0,
+            });
             if (items.length > 0) {
               const added = appendSectionItems(ctx, "likes", items);
               if (added > 0 && !isTerminalSectionStatus(ctx.store.sections.likes.status)) {
@@ -702,6 +850,11 @@ export const weiboAdapter: SocialPlatformAdapter = {
       ],
       ctx.log
     );
+    jobState.flushPendingResponses = cleanup.flushPending;
+    return () => {
+      jobState.flushPendingResponses = null;
+      cleanup();
+    };
   },
 
   async collect(ctx) {
@@ -721,29 +874,88 @@ export const weiboAdapter: SocialPlatformAdapter = {
     }
     ctx.updatePageInfo({ currentUrl: ctx.page.url() });
 
+    const syncCurrentProfileUrl = () => {
+      if (isAllowedPlatformUrl(ctx.page.url(), "weibo")) {
+        if (!isWeiboNonProfilePage(ctx.page.url())) {
+          ctx.resolvedUrl = ctx.page.url();
+        }
+        const uid = extractWeiboUidFromUrl(ctx.page.url());
+        if (!jobState.targetUid && uid) {
+          jobState.targetUid = uid;
+        }
+      }
+      ctx.updatePageInfo({ currentUrl: ctx.page.url() });
+    };
+
     // Weibo visitor / passport login redirect is allowed in allowlist
     let signals = await detectCommonPageSignals(ctx.page);
+    const needsWeiboLogin = () =>
+      (/passport\.weibo\.com|login\.sina\.com\.cn/i.test(ctx.page.url()) ||
+        signals.hasLoginWall) &&
+      !ctx.store.profile.nickname &&
+      ctx.store.sections.posts.items.length === 0;
+
     if (
       /passport\.weibo\.com|login\.sina\.com\.cn/i.test(ctx.page.url()) ||
       signals.hasLoginWall
     ) {
       await extractWeiboProfileFromDom(ctx);
-      if (!ctx.store.profile.nickname && ctx.store.sections.posts.items.length === 0) {
-        await ctx.waitForUser(
+      let loginRound = 0;
+      let loginRetryNotice: string | undefined;
+      while (
+        needsWeiboLogin() &&
+        !ctx.isFinishEarlyRequested() &&
+        loginRound < MAX_WAIT_ROUNDS
+      ) {
+        loginRound++;
+        const res = await ctx.waitForUser(
           "login",
-          "微博需要访客验证或登录后查看主页，请在浏览器窗口完成后点击“我已处理，继续”。"
+          "微博需要访客验证或登录后查看主页，请在浏览器窗口完成后点击“我已处理，继续”。",
+          loginRetryNotice ? { retryNotice: loginRetryNotice } : undefined
         );
-        await sleepAbortable(1600, ctx.signal);
+        if (res.action === "finish_early") break;
+        await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+        await jobState.flushPendingResponses?.(1500);
+        syncCurrentProfileUrl();
         signals = await detectCommonPageSignals(ctx.page);
+        await extractWeiboProfileFromDom(ctx);
+        if (needsWeiboLogin() && !ctx.isFinishEarlyRequested()) {
+          loginRetryNotice =
+            res.trigger === "window_closed"
+              ? "还没检测到登录完成，可以重新打开窗口继续登录。"
+              : "还没检测到登录完成，请确认已登录后再继续。";
+        } else {
+          loginRetryNotice = undefined;
+        }
       }
     }
 
-    if (signals.hasCaptcha) {
-      await ctx.waitForUser(
+    let captchaRound = 0;
+    let captchaRetryNotice: string | undefined;
+    while (
+      signals.hasCaptcha &&
+      !ctx.isFinishEarlyRequested() &&
+      captchaRound < MAX_WAIT_ROUNDS
+    ) {
+      captchaRound++;
+      const res = await ctx.waitForUser(
         "captcha",
-        "微博触发了安全验证，请在浏览器窗口完成后点击“我已处理，继续”。"
+        "微博触发了安全验证，请在浏览器窗口完成后点击“我已处理，继续”。",
+        captchaRetryNotice ? { retryNotice: captchaRetryNotice } : undefined
       );
-      await sleepAbortable(1200, ctx.signal);
+      if (res.action === "finish_early") break;
+      await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+      await jobState.flushPendingResponses?.(1500);
+      syncCurrentProfileUrl();
+      signals = await detectCommonPageSignals(ctx.page);
+      if (signals.hasCaptcha && !ctx.isFinishEarlyRequested()) {
+        captchaRetryNotice =
+          res.trigger === "window_closed"
+            ? "还没检测到验证通过，可以重新打开窗口继续验证。"
+            : "还没检测到验证通过，请完成验证后再继续。";
+      } else {
+        captchaRetryNotice = undefined;
+      }
     }
 
     // Single post redirect handling
@@ -762,24 +974,37 @@ export const weiboAdapter: SocialPlatformAdapter = {
           waitUntil: "domcontentloaded",
           timeout: 30000,
         });
-        await sleepAbortable(randomBetween(1500, 2200), ctx.signal);
-        if (isAllowedPlatformUrl(ctx.page.url(), "weibo")) {
-          ctx.resolvedUrl = ctx.page.url();
-          const uid = extractWeiboUidFromUrl(ctx.page.url());
-          if (!jobState.targetUid && uid) {
-            jobState.targetUid = uid;
-          }
-        }
+        await sleepAbortable(randomBetween(1500, 2200), ctx.signal, ctx.finishEarlySignal);
+        syncCurrentProfileUrl();
       } else {
-        await ctx.waitForUser(
-          "single_post",
-          "当前打开的是单条微博，请在浏览器窗口点击作者头像进入主页后，再点击“我已处理，继续”。"
-        );
-        if (isAllowedPlatformUrl(ctx.page.url(), "weibo")) {
-          ctx.resolvedUrl = ctx.page.url();
-          const uid = extractWeiboUidFromUrl(ctx.page.url());
-          if (!jobState.targetUid && uid) {
-            jobState.targetUid = uid;
+        let singleRound = 0;
+        let singleRetryNotice: string | undefined;
+        while (
+          detectSinglePostHint(ctx.page.url(), "weibo") &&
+          !ctx.isFinishEarlyRequested() &&
+          singleRound < MAX_WAIT_ROUNDS
+        ) {
+          singleRound++;
+          const res = await ctx.waitForUser(
+            "single_post",
+            "当前打开的是单条微博，请在浏览器窗口点击作者头像进入主页后，再点击“我已处理，继续”。",
+            singleRetryNotice ? { retryNotice: singleRetryNotice } : undefined
+          );
+          if (res.action === "finish_early") break;
+          await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+          await jobState.flushPendingResponses?.(1500);
+          syncCurrentProfileUrl();
+          await extractWeiboProfileFromDom(ctx);
+          if (
+            detectSinglePostHint(ctx.page.url(), "weibo") &&
+            !ctx.isFinishEarlyRequested()
+          ) {
+            singleRetryNotice =
+              res.trigger === "window_closed"
+                ? "还没检测到进入作者主页，可以重新打开窗口点进作者头像。"
+                : "当前仍是单条微博页，请点击作者头像进入主页后再继续。";
+          } else {
+            singleRetryNotice = undefined;
           }
         }
       }
@@ -816,7 +1041,7 @@ export const weiboAdapter: SocialPlatformAdapter = {
         ctx.page,
         ["article", '[class*="Feed_body"]', ".wb-text"],
         "wb_cap",
-        undefined,
+        ctx.maxItemsPerSection,
         ctx.platform
       );
       if (domItems.length > 0) {

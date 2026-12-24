@@ -253,6 +253,23 @@ export const SocialItemVisualInsightSchema = z.object({
   personaRelevance: z.enum(["high", "medium", "low"]).default("medium"),
 });
 
+export const ArchiveBatchDigestSchema = z.object({
+  periodLabel: z.string().max(120),
+  recurringThemes: z.array(z.string().max(100)).max(6).default([]),
+  interestSignals: z.array(z.string().max(160)).max(6).default([]),
+  aestheticAndTone: z.string().max(320),
+  notableChangesOrContrast: z.string().max(320),
+  representativeEvidence: z
+    .array(
+      z.object({
+        itemId: z.string().max(120),
+        quote: z.string().max(200),
+      })
+    )
+    .max(4)
+    .default([]),
+});
+
 export const SelfSocialFusionFieldEnum = z.enum([
   "lifeProfile.interests",
   "lifeProfile.lifestyle",

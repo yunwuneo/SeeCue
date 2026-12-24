@@ -19,6 +19,7 @@ import {
   getSelfProfile,
   getSelfSocialSnapshotById,
   getSocialSnapshotById,
+  getSocialSnapshotForOwner,
   getWorkspaceOverview,
   listChatSessions,
   listContacts,
@@ -645,6 +646,14 @@ const EnvTestSchema = z
   })
   .strict();
 
+const MaxItemsPerSectionSchema = z
+  .number()
+  .int()
+  .positive()
+  .refine(Number.isSafeInteger, "必须是安全正整数")
+  .nullable()
+  .optional();
+
 const BuildSocialProfileSchema = z.object({
   snapshotId: z.string().min(1),
   includeSections: z
@@ -655,7 +664,7 @@ const BuildSocialProfileSchema = z.object({
       favorites: z.boolean().default(true),
     })
     .optional(),
-  excludedItemIds: z.array(z.string()).max(200).optional(),
+  excludedItemIds: z.array(z.string().max(120)).max(50_000).optional(),
   supplementaryNote: z.string().max(4000).optional(),
   replaceExistingForSnapshot: z.boolean().default(false),
 });
@@ -670,7 +679,7 @@ const BuildSelfSocialSchema = z.object({
       favorites: z.boolean().optional(),
     })
     .optional(),
-  excludedItemIds: z.array(z.string()).max(200).optional(),
+  excludedItemIds: z.array(z.string().max(120)).max(50_000).optional(),
 });
 
 const StartSocialCollectSchema = z.object({
@@ -684,6 +693,7 @@ const StartSocialCollectSchema = z.object({
       favorites: z.boolean().optional(),
     })
     .optional(),
+  maxItemsPerSection: MaxItemsPerSectionSchema,
   forceVisible: z.boolean().optional(),
 });
 
@@ -704,6 +714,7 @@ const SelfSocialCollectSchema = z
         }),
       ])
       .optional(),
+    maxItemsPerSection: MaxItemsPerSectionSchema,
     forceVisible: z.boolean().optional(),
   })
   .refine((data) => Boolean(data.url?.trim() || data.inputText?.trim()), {
@@ -717,6 +728,7 @@ const SocialActionSchema = z.object({
     "capture_current",
     "cancel",
     "skip_deep_dive",
+    "finish_early",
   ]),
   contactId: z.string().min(1).optional(),
   ownerType: z.enum(["contact", "self"]).optional(),
@@ -1354,6 +1366,45 @@ export async function handleMobileApiRequest(
       return jsonResponse(result, 200);
     }
 
+    // GET /api/social-collect/snapshots/:snapshotId
+    const snapshotDetailMatch = pathname.match(
+      /^\/api\/social-collect\/snapshots\/([^/]+)$/
+    );
+    if (snapshotDetailMatch && method === "GET") {
+      const snapshotId = decodeURIComponent(snapshotDetailMatch[1]);
+      const rawOwnerType = url.searchParams.get("ownerType")?.trim();
+      let ownerType: "contact" | "self" = "contact";
+      if (rawOwnerType) {
+        if (rawOwnerType !== "contact" && rawOwnerType !== "self") {
+          throw new LocalHttpError(
+            400,
+            "无效的 ownerType 参数",
+            "invalid_owner_type"
+          );
+        }
+        ownerType = rawOwnerType;
+      }
+      const contactId = url.searchParams.get("contactId")?.trim() || undefined;
+      const ownerId =
+        ownerType === "self" ? contactId || "default" : contactId;
+      if (!ownerId) {
+        throw new LocalHttpError(400, "缺少 contactId 参数", "missing_contact_id");
+      }
+      const snapshot = await getSocialSnapshotForOwner({
+        snapshotId,
+        ownerType,
+        ownerId,
+      });
+      if (!snapshot) {
+        throw new LocalHttpError(
+          404,
+          "采集快照不存在或无权访问",
+          "snapshot_not_found"
+        );
+      }
+      return jsonResponse({ snapshot });
+    }
+
     // GET /api/social-collect/status
     if (pathname === "/api/social-collect/status" && method === "GET") {
       const rawOwnerType = url.searchParams.get("ownerType")?.trim();
@@ -1394,6 +1445,7 @@ export async function handleMobileApiRequest(
         inputText: parsed.inputText,
         selectedIndex: parsed.selectedIndex,
         sections: parsed.sections,
+        maxItemsPerSection: parsed.maxItemsPerSection,
         forceVisible: parsed.forceVisible,
       });
       return jsonResponse({ job }, 202);
@@ -1569,6 +1621,8 @@ export async function handleMobileApiRequest(
         visualInsights,
         supplementaryNote,
         existingTraitKeys,
+        snapshotId: snapshot.id,
+        archiveDigestCache: snapshot.archiveDigestCache,
       });
       assertNotAborted(signal);
 
@@ -1607,6 +1661,7 @@ export async function handleMobileApiRequest(
         supplementaryNote,
         summaryKind: "contact_cold_start",
         visualAnalysisStats,
+        archiveDigestStats: extracted.archiveDigestStats,
       });
 
       return jsonResponse({
@@ -1616,6 +1671,7 @@ export async function handleMobileApiRequest(
         personaCautionNote: extracted.personaCautionNote,
         suggestedIcebreakers: extracted.suggestedIcebreakers,
         visualAnalysisStats,
+        archiveDigestStats: extracted.archiveDigestStats,
       });
     }
 
@@ -1661,6 +1717,7 @@ export async function handleMobileApiRequest(
         inputText,
         selectedIndex: parsed.selectedIndex,
         sections,
+        maxItemsPerSection: parsed.maxItemsPerSection,
         forceVisible: parsed.forceVisible,
       });
       return jsonResponse({ job }, 202);
@@ -1747,13 +1804,14 @@ export async function handleMobileApiRequest(
           includedSections: includedSectionSet,
           excludedItemIds,
         });
-      const fusionDraft = await distillSelfProfileFromSocial({
-        currentProfile,
-        snapshot,
-        filteredSections,
-        visualInsights,
-        visualAnalysisStats,
-      });
+      const { archiveDigestStats, ...fusionDraft } =
+        await distillSelfProfileFromSocial({
+          currentProfile,
+          snapshot,
+          filteredSections,
+          visualInsights,
+          visualAnalysisStats,
+        });
       assertNotAborted(signal);
 
       const includedSections = ALL_SOCIAL_SECTION_KEYS.filter((key) => {
@@ -1775,6 +1833,7 @@ export async function handleMobileApiRequest(
         includedSections,
         selfFusion: fusionDraft,
         visualAnalysisStats,
+        ...(archiveDigestStats ? { archiveDigestStats } : {}),
       };
       const updatedSnapshot =
         (await updateSelfSocialSnapshotSummary(
@@ -1787,6 +1846,7 @@ export async function handleMobileApiRequest(
         snapshot: updatedSnapshot,
         fusionDraft,
         visualAnalysisStats,
+        archiveDigestStats,
       });
     }
 

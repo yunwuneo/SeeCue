@@ -11,7 +11,7 @@ import type {
 import { isAllowedPlatformUrl } from "../url-client";
 import type { MobileCapturedDomCard } from "./types";
 
-export const DEFAULT_MAX_ITEMS_PER_SECTION = 20;
+export const DEFAULT_MAX_ITEMS_PER_SECTION = 60;
 export const DEFAULT_MAX_ITEM_TEXT = 240;
 export const DEFAULT_MAX_ITEM_TITLE = 120;
 
@@ -184,7 +184,7 @@ export function hashText(str: string): number {
 
 export function dedupeAndTrimItems(
   items: SocialSectionItem[],
-  maxItems = DEFAULT_MAX_ITEMS_PER_SECTION,
+  maxItems: number | null = DEFAULT_MAX_ITEMS_PER_SECTION,
   maxTextLen = DEFAULT_MAX_ITEM_TEXT,
   maxTitleLen = DEFAULT_MAX_ITEM_TITLE,
   platform?: SocialPlatform
@@ -225,7 +225,7 @@ export function dedupeAndTrimItems(
       ...(item.media ? { media: item.media } : {}),
     });
 
-    if (out.length >= maxItems) break;
+    if (maxItems !== null && out.length >= maxItems) break;
   }
 
   return out;
@@ -250,7 +250,8 @@ export interface MappedDomCardItem {
 export function domCardsToItems(
   cards: MobileCapturedDomCard[] | undefined,
   idPrefix: string,
-  platform: SocialPlatform
+  platform: SocialPlatform,
+  maxItems: number | null = DEFAULT_MAX_ITEMS_PER_SECTION
 ): MappedDomCardItem[] {
   if (!Array.isArray(cards) || cards.length === 0) return [];
   const seenIds = new Set<string>();
@@ -302,7 +303,7 @@ export function domCardsToItems(
       ...(rawCover ? { coverUrl: rawCover } : {}),
     });
 
-    if (out.length >= DEFAULT_MAX_ITEMS_PER_SECTION) break;
+    if (maxItems !== null && out.length >= maxItems) break;
   }
 
   return out;
@@ -310,7 +311,8 @@ export function domCardsToItems(
 
 export function finalizeSections(
   sections: Record<SocialSectionKey, SocialSectionResult>,
-  platform: SocialPlatform
+  platform: SocialPlatform,
+  maxItems: number | null = DEFAULT_MAX_ITEMS_PER_SECTION
 ): Record<SocialSectionKey, SocialSectionResult> {
   const out = {} as Record<SocialSectionKey, SocialSectionResult>;
   for (const key of ALL_SOCIAL_SECTION_KEYS) {
@@ -318,7 +320,7 @@ export function finalizeSections(
       ...sections[key],
       items: dedupeAndTrimItems(
         sections[key].items,
-        DEFAULT_MAX_ITEMS_PER_SECTION,
+        maxItems,
         DEFAULT_MAX_ITEM_TEXT,
         DEFAULT_MAX_ITEM_TITLE,
         platform

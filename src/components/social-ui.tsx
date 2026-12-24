@@ -198,12 +198,12 @@ const SECTION_STATUS_CONFIG: Record<
   }
 > = {
   collected: {
-    label: "已采集",
+    label: "已读取",
     className: "border-success-border bg-success-bg text-success-fg",
     Icon: CheckCircle2,
   },
   partial: {
-    label: "部分采集",
+    label: "部分读取",
     className: "border-warning-border bg-warning-bg text-warning-fg",
     Icon: AlertCircle,
   },
@@ -233,7 +233,7 @@ const SECTION_STATUS_CONFIG: Record<
     Icon: Minus,
   },
   failed: {
-    label: "采集失败",
+    label: "读取失败",
     className: "border-danger-border bg-danger-bg text-danger-fg",
     Icon: XCircle,
   },
@@ -243,7 +243,7 @@ const SECTION_STATUS_CONFIG: Record<
     Icon: Clock,
   },
   collecting: {
-    label: "采集中",
+    label: "读取中",
     className: "border-accent/35 bg-accent/10 text-accent-fg",
     Icon: Loader2,
     spin: true,
@@ -487,7 +487,7 @@ export function CollectorStepper({ job }: { job: SocialCollectJobState }) {
             ? "grid-cols-4 lg:grid-cols-7"
             : "grid-cols-3 sm:grid-cols-6"
       }`}
-      aria-label="采集步骤进度"
+      aria-label="读取步骤进度"
     >
       {steps.map((step, i) => {
         const cardStyle =
@@ -748,7 +748,7 @@ export function BrowserStatusPill({
 
   if (busyOtherJob) {
     dotClass = "bg-warning-fg opacity-75 motion-safe:animate-ping";
-    label = `正在为「${busyOtherJob.contactNickname}」采集`;
+    label = `正在为「${busyOtherJob.contactNickname}」读取`;
     pillClass = "border-warning-border bg-warning-bg text-warning-fg";
   } else if (checking && !browser) {
     dotClass = "bg-accent motion-safe:animate-pulse";
@@ -766,8 +766,12 @@ export function BrowserStatusPill({
     pillClass = "border-warning-border bg-warning-bg text-warning-fg";
   } else if (browser.windowOpen) {
     dotClass = "bg-accent";
-    label = `${browser.browserName || "浏览器"} · 窗口已打开`;
+    label = "授权窗口已打开";
     pillClass = "border-accent/35 bg-accent/[0.08] text-accent-fg";
+  } else if (browser.browserRunning) {
+    dotClass = "bg-accent";
+    label = `${browser.browserName || "浏览器"} · 后台读取中`;
+    pillClass = "border-accent/30 bg-accent/[0.06] text-accent-fg";
   } else {
     dotClass = "bg-success-fg";
     label = `${browser.browserName || "浏览器"} · 就绪`;
@@ -819,14 +823,14 @@ export function BrowserStatusPill({
           <div
             ref={panelRef}
             role="dialog"
-            aria-label="采集浏览器状态"
+            aria-label="读取浏览器状态"
             style={{ top: panelPos.top, right: panelPos.right }}
             className="fixed z-[55] w-[min(18rem,calc(100vw-1.5rem))] rounded-lg border border-line-strong bg-surface p-3.5 text-xs motion-safe:animate-fade-up"
           >
           <div className="flex items-center justify-between border-b border-line pb-2.5">
             <div className="flex items-center gap-2 font-medium text-fg">
               <Globe className="h-3.5 w-3.5 text-accent-fg" strokeWidth={1.75} aria-hidden="true" />
-              采集浏览器
+              读取浏览器
             </div>
             <span className="text-[10px] text-fg-muted">
               {!browser
@@ -834,10 +838,12 @@ export function BrowserStatusPill({
                   ? "获取失败"
                   : "检测中"
                 : browser.windowOpen
-                  ? "运行中"
-                  : browser.available
-                    ? "空闲"
-                    : "未就绪"}
+                  ? "窗口已打开"
+                  : browser.browserRunning
+                    ? "后台读取中"
+                    : browser.available
+                      ? "空闲"
+                      : "未就绪"}
             </span>
           </div>
 
@@ -855,8 +861,8 @@ export function BrowserStatusPill({
                     ? "暂无法获取"
                     : "检测中…"
                   : browser.available
-                    ? browser.browserName || "已探测"
-                    : "未找到可用内核"}
+                    ? browser.browserName || "已就绪"
+                    : "没找到 Chrome 或 Edge"}
               </span>
             </div>
             <div className="flex items-start justify-between gap-2">
@@ -874,7 +880,7 @@ export function BrowserStatusPill({
 
             {busyOtherJob && (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-warning-border bg-warning-bg px-2.5 py-1.5 text-[11px] text-warning-fg">
-                <span className="truncate">正为「{busyOtherJob.contactNickname}」采集</span>
+                <span className="truncate">正为「{busyOtherJob.contactNickname}」读取</span>
                 {(busyOtherJob.ownerType === "self" ? onSelectSelf : onSelectContact) && (
                   <button
                     type="button"
@@ -898,7 +904,7 @@ export function BrowserStatusPill({
           <div className="mt-3 space-y-2 border-t border-line pt-2.5">
             {confirmClose && (
               <div className="rounded-md border border-danger-border bg-danger-bg px-2.5 py-2 text-[11px] text-danger-fg">
-                当前有进行中的采集任务，关闭窗口会中止该任务，确定继续吗？
+                当前有进行中的读取任务，关闭浏览器会中止该任务，确定继续吗？
               </div>
             )}
             {closeError && (
@@ -929,7 +935,7 @@ export function BrowserStatusPill({
                 size="sm"
                 icon={Square}
                 loading={closingBrowser}
-                disabled={!browser?.windowOpen || closingBrowser}
+                disabled={!(browser?.browserRunning || browser?.windowOpen) || closingBrowser}
                 onClick={handleCloseClick}
                 className="flex-1"
               >

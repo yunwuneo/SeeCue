@@ -7,6 +7,7 @@ import type {
 } from "@/types/domain";
 import { detectSinglePostHint } from "../url-client";
 import {
+  DEFAULT_MAX_ITEMS_PER_SECTION,
   createEmptyProfile,
   createEmptySections,
   createInitialItemMediaMeta,
@@ -194,7 +195,8 @@ function parseXhsInitialState(
   profile: SocialProfileInfo,
   sections: Record<SocialSectionKey, SocialSectionResult>,
   ephemeralOut: Map<string, EphemeralItemMedia>,
-  requestedSections: Record<SocialSectionKey, boolean>
+  requestedSections: Record<SocialSectionKey, boolean>,
+  maxItems: number | null
 ): void {
   if (!initialState || typeof initialState !== "object") return;
   const root = initialState as Record<string, unknown>;
@@ -261,7 +263,7 @@ function parseXhsInitialState(
       if (items.length > 0) {
         sections.posts.items = dedupeAndTrimItems(
           [...sections.posts.items, ...items],
-          20,
+          maxItems,
           240,
           120,
           "xiaohongshu"
@@ -284,11 +286,16 @@ export function parseXiaohongshuCapture(
   const ephemeralMedia = new Map<string, EphemeralItemMedia>();
   const sawEmptySection = new Set<SocialSectionKey>();
 
+  const maxItems =
+    options?.maxItemsPerSection !== undefined
+      ? options.maxItemsPerSection
+      : DEFAULT_MAX_ITEMS_PER_SECTION;
+
   const pushItems = (key: SocialSectionKey, incoming: SocialSectionItem[]) => {
     if (!requestedSections[key] || incoming.length === 0) return;
     sections[key].items = dedupeAndTrimItems(
       [...sections[key].items, ...incoming],
-      20,
+      maxItems,
       240,
       120,
       "xiaohongshu"
@@ -334,7 +341,8 @@ export function parseXiaohongshuCapture(
       profile,
       sections,
       ephemeralMedia,
-      requestedSections
+      requestedSections,
+      maxItems
     );
   }
 
@@ -369,7 +377,8 @@ export function parseXiaohongshuCapture(
       const domMapped = domCardsToItems(
         captured.domSnapshot.cards,
         "xhs_dom",
-        "xiaohongshu"
+        "xiaohongshu",
+        maxItems
       );
       const domItems: SocialSectionItem[] = [];
       for (const entry of domMapped) {
@@ -431,7 +440,7 @@ export function parseXiaohongshuCapture(
       resolvedUrl: captured.pageUrl || targetUrl,
       collectedAt: Date.now(),
       profile,
-      sections: finalizeSections(sections, "xiaohongshu"),
+      sections: finalizeSections(sections, "xiaohongshu", maxItems),
     },
     ephemeralMedia,
   };

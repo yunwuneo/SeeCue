@@ -363,7 +363,7 @@ export const SimulationRowSchema = z.object({
 export const SocialSnapshotRowSchema = z
   .object({
     id: z.string().min(1),
-    owner_type: z.enum(["contact", "self"]),
+    owner_type: z.enum(["contact", "self"]).default("contact"),
     contact_id: nullableString,
     self_profile_id: nullableString,
     platform: z.string(),
@@ -373,6 +373,7 @@ export const SocialSnapshotRowSchema = z
     sections_json: z.string(),
     summary_json: nullableString,
     visual_insights_json: nullableString,
+    archive_digest_json: nullableString,
     screenshot_asset_id: nullableString,
     status: z.string(),
     created_at: finiteInt,
@@ -575,6 +576,7 @@ export const TABLE_COLUMNS: Record<BackupTableName, readonly string[]> = {
     "sections_json",
     "summary_json",
     "visual_insights_json",
+    "archive_digest_json",
     "screenshot_asset_id",
     "status",
     "created_at",

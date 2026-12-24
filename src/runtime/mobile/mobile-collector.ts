@@ -8,6 +8,7 @@ import { base64ToBytes, newEntityId } from "@/lib/bytes";
 import { PLATFORM_MEDIA_ALLOWED_DOMAINS } from "@/lib/social/media-security";
 import { selectSocialItemsForDeepDive } from "@/lib/social/media-selector";
 import {
+  DEFAULT_MAX_ITEMS_PER_SECTION,
   parseCapturedSocialData,
   type EphemeralItemMedia,
   type MobileCapturedApiResponse,
@@ -44,6 +45,7 @@ export interface MobileStartCollectParams {
   inputText: string;
   selectedIndex?: number;
   sections?: Partial<Record<SocialSectionKey, boolean>>;
+  maxItemsPerSection?: number | null;
   forceVisible?: boolean;
 }
 
@@ -87,12 +89,16 @@ interface PluginModalActionEvent {
   action: "resume" | "closed";
 }
 
+const MAX_API_RESPONSES = 200;
+const MAX_API_RESPONSES_BYTES = 24 * 1024 * 1024;
+
 interface InternalJobContext {
   state: SocialCollectJobState;
   platform: SocialPlatform;
   allowedHosts: string[];
   resolvedUrl: string;
   captured: MobileCapturedPayload;
+  apiResponsesBytes: number;
   cancelled: boolean;
   skipDeepDive: boolean;
   finalizing: boolean;
@@ -349,9 +355,21 @@ class MobileSocialCollector {
       (r) => r.url === item.url && r.bodyText.length === item.bodyText.length
     );
     if (!exists) {
+      const entryBytes = item.bodyText.length * 2;
       ctx.captured.apiResponses.push(item);
-      if (ctx.captured.apiResponses.length > 40) {
-        ctx.captured.apiResponses.shift();
+      ctx.apiResponsesBytes += entryBytes;
+      while (
+        ctx.captured.apiResponses.length > 1 &&
+        (ctx.captured.apiResponses.length > MAX_API_RESPONSES ||
+          ctx.apiResponsesBytes > MAX_API_RESPONSES_BYTES)
+      ) {
+        const removed = ctx.captured.apiResponses.shift();
+        if (removed) {
+          ctx.apiResponsesBytes = Math.max(
+            0,
+            ctx.apiResponsesBytes - removed.bodyText.length * 2
+          );
+        }
       }
       ctx.state.updatedAt = Date.now();
     }
@@ -462,6 +480,11 @@ class MobileSocialCollector {
       settingsSnap.debugMode && params.forceVisible
     );
 
+    const maxItemsPerSection =
+      params.maxItemsPerSection !== undefined
+        ? params.maxItemsPerSection
+        : DEFAULT_MAX_ITEMS_PER_SECTION;
+
     const now = Date.now();
     const state: SocialCollectJobState = {
       jobId,
@@ -478,6 +501,7 @@ class MobileSocialCollector {
       phase: "launching",
       browserMode: effectiveForceVisible ? "visible" : "headless",
       windowVisible: effectiveForceVisible,
+      maxItemsPerSection,
       sectionProgress: makeInitialSectionProgress(platform, requestedSections),
       logs: [{ ts: now, level: "info", text: `正在初始化${platformMeta.label}静默采集会话…` }],
       startedAt: now,
@@ -501,6 +525,7 @@ class MobileSocialCollector {
           isSinglePost: parsedInput.parsed.isSinglePostHint,
         },
       },
+      apiResponsesBytes: 0,
       cancelled: false,
       skipDeepDive: false,
       finalizing: false,
@@ -593,14 +618,18 @@ class MobileSocialCollector {
       }).catch(() => {});
       await delay(1000);
 
-      if (ctx.cancelled || ctx.finalizing) return;
+      if (ctx.cancelled || ctx.finalizing || ctx.state.finishEarlyRequested) return;
 
       const preview = parseCapturedSocialData(
         ctx.platform,
         ctx.resolvedUrl,
         ctx.captured,
         ctx.state.requestedSections,
-        { inputUrl: ctx.state.inputUrl, ownerType: ctx.state.ownerType }
+        {
+          inputUrl: ctx.state.inputUrl,
+          ownerType: ctx.state.ownerType,
+          maxItemsPerSection: ctx.state.maxItemsPerSection,
+        }
       );
       const totalItems = countCollectionItems(preview.collection.sections);
       const hasProfile = Boolean(preview.collection.profile.nickname?.trim());
@@ -707,7 +736,11 @@ class MobileSocialCollector {
         ctx.resolvedUrl,
         ctx.captured,
         ctx.state.requestedSections,
-        { inputUrl: ctx.state.inputUrl, ownerType: ctx.state.ownerType }
+        {
+          inputUrl: ctx.state.inputUrl,
+          ownerType: ctx.state.ownerType,
+          maxItemsPerSection: ctx.state.maxItemsPerSection,
+        }
       );
       const { collection, ephemeralMedia } = parsed;
 
@@ -845,8 +878,23 @@ class MobileSocialCollector {
         sections: collection.sections,
       });
 
+      const totalItems = countCollectionItems(collection.sections);
       ctx.state.snapshotId = snapshot.id;
-      ctx.state.snapshot = snapshot;
+      ctx.state.snapshotMeta = {
+        id: snapshot.id,
+        platform: ctx.platform,
+        ...(snapshot.profile.nickname ? { nickname: snapshot.profile.nickname } : {}),
+        sectionCounts: {
+          posts: collection.sections.posts.items.length,
+          recommends: collection.sections.recommends.items.length,
+          likes: collection.sections.likes.items.length,
+          favorites: collection.sections.favorites.items.length,
+        },
+        totalItems,
+        status: snapshot.status,
+        ...(ctx.state.finishedEarly ? { finishedEarly: true } : {}),
+      };
+      delete ctx.state.snapshot;
       ctx.state.status = "completed";
       ctx.state.windowVisible = false;
       ctx.state.finishedAt = Date.now();
@@ -854,7 +902,9 @@ class MobileSocialCollector {
       appendLog(
         ctx.state,
         "info",
-        `采集完成，共获取 ${countCollectionItems(collection.sections)} 条内容`
+        ctx.state.finishedEarly
+          ? `已提前结束并保存，共获取 ${totalItems} 条内容`
+          : `采集完成，共获取 ${totalItems} 条内容`
       );
     } catch (err) {
       if (!ctx.cancelled) {
@@ -868,6 +918,8 @@ class MobileSocialCollector {
         appendLog(ctx.state, "error", `保存采集结果失败：${msg}`);
       }
     } finally {
+      ctx.captured.apiResponses = [];
+      ctx.apiResponsesBytes = 0;
       await this.stopPluginSession(ctx.state.jobId);
       if (this.activeJobId === ctx.state.jobId) {
         this.activeJobId = null;
@@ -1032,6 +1084,52 @@ class MobileSocialCollector {
         appendLog(ctx.state, "info", "已跳过视觉素材下载，仅保存文字信息");
         break;
       }
+      case "finish_early": {
+        if (ctx.cancelled) {
+          throw createHttpError(409, "任务已取消", "invalid_state");
+        }
+        if (
+          ctx.state.status !== "navigating" &&
+          ctx.state.status !== "collecting" &&
+          ctx.state.status !== "waiting_for_user"
+        ) {
+          throw createHttpError(409, "当前状态不支持提前完成", "invalid_state");
+        }
+        ctx.state.finishEarlyRequested = true;
+        ctx.state.finishedEarly = true;
+        ctx.state.updatedAt = Date.now();
+        appendLog(ctx.state, "info", "收到提前完成指令，正在保存已收集内容…");
+        if (!ctx.finalizing) {
+          ctx.finalizing = true;
+          ctx.state.status = "collecting";
+          ctx.state.phase = "profile";
+          ctx.state.windowVisible = false;
+          void (async () => {
+            try {
+              await invoke("plugin:social-collector|hide_visible", {
+                request: { jobId },
+              }).catch(() => {});
+              await invoke("plugin:social-collector|trigger_capture", {
+                request: { jobId },
+              }).catch(() => {});
+              await delay(600);
+              if (ctx.cancelled) return;
+              await this.finalizeJob(ctx, true);
+            } catch (err) {
+              if (!ctx.cancelled) {
+                const msg = err instanceof Error ? err.message : String(err);
+                ctx.state.status = "failed";
+                ctx.state.errorMessage = msg;
+                ctx.state.finishedAt = Date.now();
+                ctx.state.updatedAt = Date.now();
+                appendLog(ctx.state, "error", `提前保存采集结果失败：${msg}`);
+              }
+              await this.stopPluginSession(jobId);
+            }
+          })();
+        }
+        break;
+      }
       case "cancel": {
         ctx.cancelled = true;
         ctx.state.status = "cancelled";
@@ -1059,6 +1157,9 @@ class MobileSocialCollector {
       const ctx = this.jobs.get(activeId);
       if (ctx) {
         ctx.cancelled = true;
+        ctx.state.status = "cancelled";
+        ctx.state.errorCode = "browser_closed";
+        ctx.state.finishedAt = Date.now();
         ctx.state.windowVisible = false;
         ctx.state.updatedAt = Date.now();
       }

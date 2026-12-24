@@ -12,7 +12,7 @@ export * from "./types";
 export { parseDouyinCapture, extractDouyinSecUid } from "./douyin";
 export { parseXiaohongshuCapture, extractXhsUserId } from "./xiaohongshu";
 export { parseWeiboCapture, extractWeiboUid } from "./weibo";
-export { parseCountNumber } from "./common";
+export { DEFAULT_MAX_ITEMS_PER_SECTION, parseCountNumber } from "./common";
 
 export function parseCapturedSocialData(
   platform: SocialPlatform,

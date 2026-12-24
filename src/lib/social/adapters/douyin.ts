@@ -16,6 +16,7 @@ import {
   formatCountText,
   formatTimestamp,
   isTerminalSectionStatus,
+  MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED,
   mergeProfileInfo,
   normalizeText,
   parseCountNumber,
@@ -25,13 +26,17 @@ import {
   sleepAbortable,
   smoothScrollCollect,
   throwIfAborted,
+  updateSectionPagination,
 } from "./common";
 import type {
   EphemeralItemMedia,
   SafeJsonRequestMeta,
   SocialAdapterContext,
   SocialPlatformAdapter,
+  SocialWaitForUserResult,
 } from "./types";
+
+const MAX_WAIT_ROUNDS = 10;
 
 interface DouyinJobState {
   ownerType: SocialCollectOwnerType;
@@ -812,8 +817,11 @@ export function parseDouyinAwemeList(
 ): {
   items: SocialSectionItem[];
   isEmptyList: boolean;
+  hasMore: boolean | null;
 } {
-  if (!raw || typeof raw !== "object") return { items: [], isEmptyList: false };
+  if (!raw || typeof raw !== "object") {
+    return { items: [], isEmptyList: false, hasMore: null };
+  }
   const obj = raw as Record<string, unknown>;
   const dataObj =
     obj.data && typeof obj.data === "object"
@@ -823,6 +831,14 @@ export function parseDouyinAwemeList(
     obj.extra_data && typeof obj.extra_data === "object"
       ? (obj.extra_data as Record<string, unknown>)
       : null;
+
+  const rawHasMore = obj.has_more ?? dataObj?.has_more ?? extraDataObj?.has_more;
+  const hasMore =
+    rawHasMore === 0 || rawHasMore === false || rawHasMore === "0"
+      ? false
+      : rawHasMore === 1 || rawHasMore === true || rawHasMore === "1"
+        ? true
+        : null;
 
   const containers: Array<Record<string, unknown>> = [obj];
   if (dataObj) containers.push(dataObj);
@@ -859,7 +875,7 @@ export function parseDouyinAwemeList(
     }
   }
 
-  if (!list) return { items: [], isEmptyList: foundEmptyList };
+  if (!list) return { items: [], isEmptyList: foundEmptyList, hasMore };
 
   const items: SocialSectionItem[] = [];
   for (const entry of list) {
@@ -978,7 +994,7 @@ export function parseDouyinAwemeList(
     });
   }
 
-  return { items, isEmptyList: list.length === 0 };
+  return { items, isEmptyList: list.length === 0, hasMore };
 }
 
 function parseDouyinProfile(
@@ -2406,7 +2422,7 @@ async function extractDouyinSectionDomFallback(
       ctx.page,
       ['[data-e2e="user-post-list"] li', 'main [data-e2e*="post"] a[href*="/video/"]'],
       "dy_posts",
-      undefined,
+      ctx.maxItemsPerSection,
       ctx.platform
     );
   }
@@ -2416,7 +2432,7 @@ async function extractDouyinSectionDomFallback(
       ctx.page,
       ['[data-e2e="user-like-list"] li'],
       "dy_likes",
-      undefined,
+      ctx.maxItemsPerSection,
       ctx.platform
     );
   }
@@ -2426,17 +2442,19 @@ async function extractDouyinSectionDomFallback(
       ctx.page,
       ['[data-e2e="user-favorite-list"] li', '[data-e2e="user-collect-list"] li'],
       "dy_favorites",
-      undefined,
+      ctx.maxItemsPerSection,
       ctx.platform
     );
   }
 
   // key === "recommends"
+  const domRecommendLimit =
+    ctx.maxItemsPerSection ?? MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED;
   let candidates: SocialSectionItem[] = [];
 
   // Tier 1: Dedicated recommend/repost list containers
   try {
-    const tier1Raw = await ctx.page.evaluate(() => {
+    const tier1Raw = await ctx.page.evaluate((limit) => {
       const linkSel =
         'a[href*="/video/"], a[href*="/note/"], a[href*="/slides/"], a[href*="modal_id="]';
       const nodes = Array.from(
@@ -2460,10 +2478,10 @@ async function extractDouyinSectionDomFallback(
         if (!dedupeKey || seen.has(dedupeKey)) continue;
         seen.add(dedupeKey);
         out.push({ text: text.slice(0, 300), alt: alt.slice(0, 200), url: href });
-        if (out.length >= 20) break;
+        if (out.length >= limit) break;
       }
       return out;
-    });
+    }, domRecommendLimit);
     candidates = mapRawDomRecommendCandidates(tier1Raw, "dy_recommends");
   } catch {
     candidates = [];
@@ -2472,7 +2490,7 @@ async function extractDouyinSectionDomFallback(
   // Tier 2: Active tabpanel containers
   if (candidates.length === 0) {
     try {
-      const panelItems = await ctx.page.evaluate(() => {
+      const panelItems = await ctx.page.evaluate((limit) => {
         const isVisible = (el: Element): boolean => {
           if (!(el instanceof HTMLElement)) return false;
           if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
@@ -2520,11 +2538,11 @@ async function extractDouyinSectionDomFallback(
               alt: alt.slice(0, 200),
               url: href,
             });
-            if (out.length >= 20) return out;
+            if (out.length >= limit) return out;
           }
         }
         return out;
-      });
+      }, domRecommendLimit);
       candidates = mapRawDomRecommendCandidates(panelItems, "dy_recommends_p");
     } catch {
       candidates = [];
@@ -2534,7 +2552,7 @@ async function extractDouyinSectionDomFallback(
   // Tier 3: Strictly gated fallback below the profile tab bar when tab activation is confirmed
   if (candidates.length === 0 && options?.tabActivated === true) {
     try {
-      const tier3Raw = await ctx.page.evaluate(() => {
+      const tier3Raw = await ctx.page.evaluate((limit) => {
         const EXCLUDED_SELECTOR =
           'header, nav, aside, footer, [role="dialog"], [role="menu"], [data-e2e*="navigation"], #douyin-navigation, [class*="side-nav"], [class*="sidebar" i], [data-e2e="user-info"], [data-e2e="user-tab-list"], [data-e2e="user-post-list"], [data-e2e="user-like-list"], [data-e2e="user-favorite-list"], [data-e2e="user-collect-list"]';
         const linkSel =
@@ -2638,12 +2656,12 @@ async function extractDouyinSectionDomFallback(
               alt: alt.slice(0, 200),
               url: href,
             });
-            if (out.length >= 20) return out;
+            if (out.length >= limit) return out;
           }
           if (out.length > 0) return out;
         }
         return out;
-      });
+      }, domRecommendLimit);
       candidates = mapRawDomRecommendCandidates(tier3Raw, "dy_recommends_t3");
     } catch {
       candidates = [];
@@ -2730,6 +2748,16 @@ async function collectDouyinSection(
 
   if (!ctx.requestedSections[key]) {
     setSectionStatus(ctx, key, "skipped", "未勾选采集");
+    return;
+  }
+
+  if (ctx.isFinishEarlyRequested()) {
+    if (
+      ctx.store.sections[key].items.length === 0 &&
+      !isTerminalSectionStatus(ctx.store.sections[key].status)
+    ) {
+      setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+    }
     return;
   }
 
@@ -2915,13 +2943,89 @@ async function collectDouyinSection(
       return;
     }
 
-    const signals = await detectCommonPageSignals(ctx.page);
-    if (signals.hasCaptcha) {
-      await ctx.waitForUser(
-        "captcha",
-        `采集「${label}」时遇到安全验证，请在浏览器窗口完成验证后点击“我已处理，继续”。`
+    const reclickSectionTab = async () => {
+      await inspectAndClickDouyinProfileTab(
+        ctx.page,
+        tabPatterns[key],
+        jobState.targetSecUid,
+        {
+          allowSelfHref: isOnSelfModeProfile(jobState),
+          signal: ctx.signal,
+          getSignalAt: () => ctx.store.lastSignalAt[key],
+          sectionKey: key,
+        }
       );
-      await sleepAbortable(1000, ctx.signal);
+      await sleepAbortable(randomBetween(900, 1400), ctx.signal, ctx.finishEarlySignal);
+    };
+
+    const handleSectionCaptcha = async (): Promise<
+      "resolved" | "finish_early" | "exhausted"
+    > => {
+      let retryNotice: string | undefined;
+      let round = 0;
+      let capSignals = await detectCommonPageSignals(ctx.page);
+      while (
+        capSignals.hasCaptcha &&
+        !ctx.isFinishEarlyRequested() &&
+        round < MAX_WAIT_ROUNDS
+      ) {
+        round++;
+        const savedSection = jobState.activeCollectingSection;
+        jobState.activeCollectingSection = null;
+        let resTrigger: SocialWaitForUserResult["trigger"] = "user_resume";
+        try {
+          const res = await ctx.waitForUser(
+            "captcha",
+            `采集「${label}」时遇到安全验证，请在浏览器窗口完成验证后点击“我已处理，继续”。`,
+            retryNotice ? { retryNotice } : undefined
+          );
+          resTrigger = res.trigger;
+          if (res.action === "finish_early") return "finish_early";
+          await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+          await jobState.flushPendingResponses?.(1500);
+          syncTargetProfileUrl(ctx, ctx.page.url());
+          if (res.deescalated) {
+            jobState.activeCollectingSection = key;
+            await reclickSectionTab();
+          }
+        } finally {
+          jobState.activeCollectingSection = savedSection;
+        }
+        capSignals = await detectCommonPageSignals(ctx.page);
+        if (capSignals.hasCaptcha && !ctx.isFinishEarlyRequested()) {
+          retryNotice =
+            resTrigger === "window_closed"
+              ? "还没检测到验证通过，可以重新打开窗口继续验证。"
+              : "还没检测到验证通过，请完成验证后再继续。";
+        } else {
+          retryNotice = undefined;
+        }
+      }
+      if (ctx.isFinishEarlyRequested()) return "finish_early";
+      return capSignals.hasCaptcha ? "exhausted" : "resolved";
+    };
+
+    if (ctx.isFinishEarlyRequested()) {
+      await jobState.flushPendingResponses?.(1200);
+      const earlyCount = ctx.store.sections[key].items.length;
+      if (earlyCount > 0) {
+        setSectionStatus(ctx, key, "partial", `已采集 ${earlyCount} 条${label}（已提前结束）`);
+      } else {
+        setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+      }
+      return;
+    }
+
+    const initialCaptcha = await handleSectionCaptcha();
+    if (initialCaptcha === "finish_early") {
+      await jobState.flushPendingResponses?.(1200);
+      const earlyCount = ctx.store.sections[key].items.length;
+      if (earlyCount > 0) {
+        setSectionStatus(ctx, key, "partial", `已采集 ${earlyCount} 条${label}（已提前结束）`);
+      } else {
+        setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+      }
+      return;
     }
 
     const isPrivateBeforeScroll = await detectDouyinSectionPrivacy(ctx.page, label, key);
@@ -2936,11 +3040,34 @@ async function collectDouyinSection(
       return;
     }
 
-    await smoothScrollCollect(
-      ctx.page,
+    const scrollRes = await smoothScrollCollect(
+      () => ctx.page,
       ctx.signal,
-      () => ctx.store.sections[key].items.length
+      () => ctx.store.sections[key].items.length,
+      {
+        targetCount: ctx.maxItemsPerSection,
+        finishEarlySignal: ctx.finishEarlySignal,
+        getPagination: () => ctx.store.pagination[key],
+        flushPending: (ms) => jobState.flushPendingResponses?.(ms) ?? Promise.resolve(),
+        onProgressHint: (msg) => ctx.log("info", msg),
+        onCaptchaDetected: async () => {
+          const capRes = await handleSectionCaptcha();
+          return capRes !== "resolved";
+        },
+      }
     );
+
+    if (scrollRes.stoppedReason === "finish_early" || ctx.isFinishEarlyRequested()) {
+      await jobState.flushPendingResponses?.(1200);
+      const earlyCount = ctx.store.sections[key].items.length;
+      if (earlyCount > 0) {
+        setSectionStatus(ctx, key, "partial", `已采集 ${earlyCount} 条${label}（已提前结束）`);
+        ctx.log("info", `抖音「${label}」已提前结束，保留 ${earlyCount} 条`);
+      } else {
+        setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+      }
+      return;
+    }
 
     await jobState.flushPendingResponses?.(1500);
 
@@ -3176,7 +3303,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
                 : jobState.selfSecUid && derivedSecUid === jobState.selfSecUid
                   ? null
                   : derivedSecUid);
-            const { items } = parseDouyinAwemeList(
+            const { items, isEmptyList, hasMore } = parseDouyinAwemeList(
               data,
               {
                 targetSecUid: effectiveTargetSecUid,
@@ -3185,6 +3312,10 @@ export const douyinAdapter: SocialPlatformAdapter = {
               },
               ctx.ephemeralMedia
             );
+            updateSectionPagination(ctx, "posts", {
+              hasMore,
+              emptyPage: isEmptyList || items.length === 0,
+            });
             appendCaptured("posts", items, { allowAfterTerminal: true });
           },
         },
@@ -3211,11 +3342,15 @@ export const douyinAdapter: SocialPlatformAdapter = {
             ) {
               return;
             }
-            const { items } = parseDouyinAwemeList(
+            const { items, isEmptyList, hasMore } = parseDouyinAwemeList(
               data,
               undefined,
               ctx.ephemeralMedia
             );
+            updateSectionPagination(ctx, "likes", {
+              hasMore,
+              emptyPage: isEmptyList || items.length === 0,
+            });
             appendCaptured("likes", items, { allowAfterTerminal: true });
           },
         },
@@ -3242,11 +3377,15 @@ export const douyinAdapter: SocialPlatformAdapter = {
             ) {
               return;
             }
-            const { items } = parseDouyinAwemeList(
+            const { items, isEmptyList, hasMore } = parseDouyinAwemeList(
               data,
               undefined,
               ctx.ephemeralMedia
             );
+            updateSectionPagination(ctx, "favorites", {
+              hasMore,
+              emptyPage: isEmptyList || items.length === 0,
+            });
             appendCaptured("favorites", items, { allowAfterTerminal: true });
           },
         },
@@ -3301,12 +3440,18 @@ export const douyinAdapter: SocialPlatformAdapter = {
               }
               return;
             }
-            const { items } = parseDouyinAwemeList(
+            const { items, isEmptyList, hasMore } = parseDouyinAwemeList(
               data,
               undefined,
               ctx.ephemeralMedia
             );
             if (items.length === 0) {
+              if (hasMore !== null || isEmptyList) {
+                updateSectionPagination(ctx, "recommends", {
+                  hasMore,
+                  emptyPage: isEmptyList || items.length === 0,
+                });
+              }
               if (phaseAtArrival === "recommends") {
                 recordRecommendDiagnostic(
                   jobState,
@@ -3335,6 +3480,10 @@ export const douyinAdapter: SocialPlatformAdapter = {
               }
               return;
             }
+            updateSectionPagination(ctx, "recommends", {
+              hasMore,
+              emptyPage: filtered.items.length === 0,
+            });
             appendCaptured("recommends", filtered.items, { allowAfterTerminal: true });
           },
         },
@@ -3342,6 +3491,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
           // Phase-aware capture for Douyin's evolving recommend endpoint paths
           allowNonJsonContentType: true,
           match: (url, meta) => {
+            if (ctx.isRestoringNavigation) return false;
             if (jobState.activeCollectingSection !== "recommends") return false;
             if (!ctx.requestedSections.recommends) return false;
             const candidate = isDouyinRecommendCandidatePath(url);
@@ -3357,6 +3507,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
             return true;
           },
           onJson: (url, data, meta) => {
+            if (ctx.isRestoringNavigation) return;
             if (!ctx.requestedSections.recommends) return;
             const snap = meta ? reqSnapshots.get(meta) : undefined;
             const phaseAtArrival = snap ? snap.phase : jobState.activeCollectingSection;
@@ -3390,7 +3541,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
               );
               return;
             }
-            const { items } = parseDouyinAwemeList(
+            const { items, hasMore } = parseDouyinAwemeList(
               data,
               undefined,
               ctx.ephemeralMedia
@@ -3422,6 +3573,10 @@ export const douyinAdapter: SocialPlatformAdapter = {
             }
             if (filtered.items.length > 0) {
               if (!isTerminalSectionStatus(ctx.store.sections.recommends.status)) {
+                updateSectionPagination(ctx, "recommends", {
+                  hasMore,
+                  emptyPage: false,
+                });
                 const added = appendCaptured("recommends", filtered.items, {
                   allowAfterTerminal: false,
                 });
@@ -3529,43 +3684,113 @@ export const douyinAdapter: SocialPlatformAdapter = {
           waitUntil: "domcontentloaded",
           timeout: 30000,
         });
-        await sleepAbortable(randomBetween(1500, 2200), ctx.signal);
+        await sleepAbortable(randomBetween(1500, 2200), ctx.signal, ctx.finishEarlySignal);
         syncTargetProfileUrl(ctx, ctx.page.url());
         ctx.updatePageInfo({ currentUrl: ctx.page.url() });
       } else {
-        await ctx.waitForUser(
-          "single_post",
-          "当前打开的是单条视频页，请在浏览器窗口手动点击作者头像进入TA的主页，然后点击“我已处理，继续”。"
-        );
-        syncTargetProfileUrl(ctx, ctx.page.url());
+        let singleRound = 0;
+        let singleRetryNotice: string | undefined;
+        while (
+          detectSinglePostHint(ctx.page.url(), "douyin") &&
+          !ctx.isFinishEarlyRequested() &&
+          singleRound < MAX_WAIT_ROUNDS
+        ) {
+          singleRound++;
+          const res = await ctx.waitForUser(
+            "single_post",
+            "当前打开的是单条视频页，请在浏览器窗口手动点击作者头像进入TA的主页，然后点击“我已处理，继续”。",
+            singleRetryNotice ? { retryNotice: singleRetryNotice } : undefined
+          );
+          if (res.action === "finish_early") break;
+          await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+          await jobState.flushPendingResponses?.(1500);
+          syncTargetProfileUrl(ctx, ctx.page.url());
+          await extractDouyinProfileFromDom(ctx);
+          ctx.updatePageInfo({ currentUrl: ctx.page.url() });
+          if (
+            detectSinglePostHint(ctx.page.url(), "douyin") &&
+            !ctx.isFinishEarlyRequested()
+          ) {
+            singleRetryNotice =
+              res.trigger === "window_closed"
+                ? "还没检测到进入作者主页，可以重新打开窗口点进作者头像。"
+                : "当前仍是单条视频页，请点击作者头像进入主页后再继续。";
+          } else {
+            singleRetryNotice = undefined;
+          }
+        }
       }
     }
 
     // Check captcha / login wall
     let signals = await detectCommonPageSignals(ctx.page);
-    if (signals.hasCaptcha) {
-      await ctx.waitForUser(
+    let captchaRound = 0;
+    let captchaRetryNotice: string | undefined;
+    while (
+      signals.hasCaptcha &&
+      !ctx.isFinishEarlyRequested() &&
+      captchaRound < MAX_WAIT_ROUNDS
+    ) {
+      captchaRound++;
+      const res = await ctx.waitForUser(
         "captcha",
-        "抖音触发了安全验证，请在弹出的浏览器窗口中手动完成后点击“我已处理，继续”。"
+        "抖音触发了安全验证，请在弹出的浏览器窗口中手动完成后点击“我已处理，继续”。",
+        captchaRetryNotice ? { retryNotice: captchaRetryNotice } : undefined
       );
-      await sleepAbortable(1200, ctx.signal);
+      if (res.action === "finish_early") break;
+      await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+      await jobState.flushPendingResponses?.(1500);
       syncTargetProfileUrl(ctx, ctx.page.url());
       signals = await detectCommonPageSignals(ctx.page);
+      if (signals.hasCaptcha && !ctx.isFinishEarlyRequested()) {
+        captchaRetryNotice =
+          res.trigger === "window_closed"
+            ? "还没检测到验证通过，可以重新打开窗口继续验证。"
+            : "还没检测到验证通过，请完成验证后再继续。";
+      } else {
+        captchaRetryNotice = undefined;
+      }
     }
 
     await extractDouyinProfileFromDom(ctx);
-    const hasBasicProfile = Boolean(ctx.store.profile.nickname || ctx.store.profile.bio);
+    const hasBasicProfile = () =>
+      Boolean(ctx.store.profile.nickname || ctx.store.profile.bio);
+    const needsLoginWait = () =>
+      signals.hasLoginWall &&
+      !hasBasicProfile() &&
+      ctx.store.sections.posts.items.length === 0;
 
-    if (signals.hasLoginWall && !hasBasicProfile && ctx.store.sections.posts.items.length === 0) {
-      await ctx.waitForUser(
+    let loginRound = 0;
+    let loginRetryNotice: string | undefined;
+    while (
+      needsLoginWait() &&
+      !ctx.isFinishEarlyRequested() &&
+      loginRound < MAX_WAIT_ROUNDS
+    ) {
+      loginRound++;
+      const res = await ctx.waitForUser(
         "login",
-        "抖音需要登录后才能查看该主页内容，请在浏览器窗口完成扫码/登录后点击“我已处理，继续”。"
+        "抖音需要登录后才能查看该主页内容，请在浏览器窗口完成扫码/登录后点击“我已处理，继续”。",
+        loginRetryNotice ? { retryNotice: loginRetryNotice } : undefined
       );
-      await sleepAbortable(1500, ctx.signal);
+      if (res.action === "finish_early") break;
+      await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+      await jobState.flushPendingResponses?.(1500);
       syncTargetProfileUrl(ctx, ctx.page.url());
+      signals = await detectCommonPageSignals(ctx.page);
+      await extractDouyinProfileFromDom(ctx);
+      if (needsLoginWait() && !ctx.isFinishEarlyRequested()) {
+        loginRetryNotice =
+          res.trigger === "window_closed"
+            ? "还没检测到登录完成，可以重新打开窗口继续登录。"
+            : "还没检测到登录完成，请确认已登录后再继续。";
+      } else {
+        loginRetryNotice = undefined;
+      }
     }
 
     if (
+      !ctx.isFinishEarlyRequested() &&
       !isTargetDouyinPage(
         ctx.page.url(),
         jobState.targetSecUid,
@@ -3578,7 +3803,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
       await ensureBackOnTargetProfile(ctx, jobState, "主页");
     }
 
-    if (signals.isNotFound && !hasBasicProfile) {
+    if (signals.isNotFound && !hasBasicProfile()) {
       ctx.log("warn", "页面提示该抖音账号可能不存在或已注销");
     }
 
@@ -3649,7 +3874,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
           ctx.page,
           ['[data-e2e="user-post-list"] li', 'main [data-e2e*="post"] a[href*="/video/"]'],
           "dy_cap",
-          undefined,
+          ctx.maxItemsPerSection,
           ctx.platform
         );
         if (domItems.length > 0) {

@@ -17,6 +17,7 @@ import type {
   SafeJsonRequestMeta,
   SocialAdapterContext,
   SocialAdapterStore,
+  SocialSectionPaginationState,
 } from "./types";
 
 const TERMINAL_SECTION_STATUSES = new Set<SocialSectionStatus>([
@@ -54,9 +55,30 @@ export function finalizeCapturedSections(
   }
 }
 
-export const DEFAULT_MAX_ITEMS_PER_SECTION = 20;
+export const DEFAULT_MAX_ITEMS_PER_SECTION = 60;
+export const MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED = 500;
 export const DEFAULT_MAX_ITEM_TEXT = 240;
 export const DEFAULT_MAX_ITEM_TITLE = 120;
+
+export const BOTTOM_END_TEXT_RE =
+  /暂时没有更多了|已经到底|没有更多内容|仅展示半年内微博|没有更多了/;
+
+export function updateSectionPagination(
+  ctx: SocialAdapterContext,
+  key: SocialSectionKey,
+  patch: { hasMore?: boolean | null; emptyPage?: boolean }
+): void {
+  const pag = ctx.store.pagination[key];
+  pag.lastApiAt = Date.now();
+  if (patch.hasMore === true || patch.hasMore === false) {
+    pag.hasMore = patch.hasMore;
+  }
+  if (patch.emptyPage === true) {
+    pag.emptyApiPages += 1;
+  } else if (patch.emptyPage === false) {
+    pag.emptyApiPages = 0;
+  }
+}
 
 export class CollectAbortedError extends Error {
   constructor(message = "采集任务已取消") {
@@ -77,18 +99,33 @@ export function randomBetween(min: number, max: number): number {
   return Math.floor(min + Math.random() * (max - min + 1));
 }
 
-export function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+export function sleepAbortable(
+  ms: number,
+  signal: AbortSignal,
+  finishEarlySignal?: AbortSignal
+): Promise<void> {
   if (signal.aborted) return Promise.reject(new CollectAbortedError());
+  if (finishEarlySignal?.aborted) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const cleanup = () => {
+      clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
+      finishEarlySignal?.removeEventListener("abort", onFinishEarly);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
       resolve();
     }, ms);
     const onAbort = () => {
-      clearTimeout(timer);
+      cleanup();
       reject(new CollectAbortedError());
     };
+    const onFinishEarly = () => {
+      cleanup();
+      resolve();
+    };
     signal.addEventListener("abort", onAbort, { once: true });
+    finishEarlySignal?.addEventListener("abort", onFinishEarly, { once: true });
   });
 }
 
@@ -224,7 +261,7 @@ export function mergeProfileInfo(
 
 export function dedupeAndTrimItems(
   items: SocialSectionItem[],
-  maxItems = DEFAULT_MAX_ITEMS_PER_SECTION,
+  maxItems: number | null = DEFAULT_MAX_ITEMS_PER_SECTION,
   maxTextLen = DEFAULT_MAX_ITEM_TEXT,
   maxTitleLen = DEFAULT_MAX_ITEM_TITLE,
   platform?: SocialPlatform
@@ -265,7 +302,7 @@ export function dedupeAndTrimItems(
       ...(item.media ? { media: item.media } : {}),
     });
 
-    if (out.length >= maxItems) break;
+    if (maxItems !== null && out.length >= maxItems) break;
   }
 
   return out;
@@ -288,7 +325,7 @@ export function appendSectionItems(
   const prevLen = section.items.length;
   section.items = dedupeAndTrimItems(
     [...section.items, ...incoming],
-    DEFAULT_MAX_ITEMS_PER_SECTION,
+    ctx.maxItemsPerSection,
     DEFAULT_MAX_ITEM_TEXT,
     DEFAULT_MAX_ITEM_TITLE,
     ctx.platform
@@ -468,138 +505,429 @@ export function registerSafeJsonListeners(
   return cleanup;
 }
 
+export interface SmoothScrollCollectOptions {
+  targetCount?: number | null;
+  finishEarlySignal?: AbortSignal;
+  getPagination?: () => SocialSectionPaginationState;
+  onProgressHint?: (msg: string) => void;
+  onCaptchaDetected?: () => Promise<boolean>; // 返回 true 表示中断当前滚动
+  flushPending?: (timeoutMs?: number) => Promise<void>;
+}
+
+export interface SmoothScrollCollectResult {
+  stoppedReason:
+    | "target_reached"
+    | "finish_early"
+    | "no_more"
+    | "stalled"
+    | "captcha_or_login";
+}
+
 /**
- * Natural smooth scrolling helper (up to 3 rounds, 900-1400ms random pause).
+ * Dynamic goal-driven smooth scrolling helper.
  * Supports both window scrolling and inner scrollable containers (e.g. #douyin-right-container).
- * Stops early when no new items are discovered.
+ * Respects targetCount (null = unlimited), finishEarlySignal, API hasMore, bottom-end markers,
+ * captcha callbacks, periodic breathing pauses (every 100 new items), and anti-stall fuses.
  */
 export async function smoothScrollCollect(
-  page: Page,
+  getPage: () => Page,
   signal: AbortSignal,
   getCount: () => number,
-  options?: { maxRounds?: number; scrollStep?: number }
-): Promise<void> {
-  const maxRounds = options?.maxRounds ?? 3;
-  const scrollStep = options?.scrollStep ?? 780;
+  options?: SmoothScrollCollectOptions
+): Promise<SmoothScrollCollectResult> {
+  const targetCount =
+    options?.targetCount === undefined
+      ? DEFAULT_MAX_ITEMS_PER_SECTION
+      : options.targetCount;
+  const finishEarlySignal = options?.finishEarlySignal;
+  const getPagination = options?.getPagination;
+  const onProgressHint = options?.onProgressHint;
+  const onCaptchaDetected = options?.onCaptchaDetected;
+  const flushPending = options?.flushPending;
 
   let prevCount = getCount();
+  let lastRestAtCount = prevCount;
+  let lastProgressAt = Date.now();
+  let atBottomNoNewRounds = 0;
+  let bottomTextNoNewRounds = 0;
+  let prevScrollHeight = -1;
   let lastWindowY: number | null = null;
   let usedInnerScroll = false;
+  let stoppedReason: SmoothScrollCollectResult["stoppedReason"] = "stalled";
 
-  for (let round = 0; round < maxRounds; round++) {
-    throwIfAborted(signal);
-    if (prevCount >= DEFAULT_MAX_ITEMS_PER_SECTION) break;
+  const scrollStepBy = async (
+    stepPxOrRatio: { ratio?: number; fixedPx?: number },
+    behavior: "smooth" | "auto" = "smooth"
+  ): Promise<{
+    winY: number;
+    docHeight: number;
+    innerScrollTop: number;
+    innerScrollHeight: number;
+    innerClientHeight: number;
+    atBottom: boolean;
+    remainingScroll: number;
+    scrolledInner: boolean;
+    hasBottomText: boolean;
+  }> => {
+    const result = await getPage().evaluate(
+      ({ ratio, fixedPx, prevWinY, scrollBehavior, bottomPattern }) => {
+        const isScrollableCandidate = (el: Element): el is HTMLElement => {
+          if (!(el instanceof HTMLElement)) return false;
+          const style = window.getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") {
+            return false;
+          }
+          const oy = style.overflowY;
+          if (oy !== "auto" && oy !== "scroll" && oy !== "overlay") {
+            return false;
+          }
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 300 || rect.height < 200) return false;
+          return el.scrollHeight > el.clientHeight + 50;
+        };
 
-    try {
-      const scrollResult: { winY: number; scrolledInner: boolean } =
-        await page.evaluate(
-        ({ step, prevWinY }) => {
-          const isScrollableCandidate = (el: Element): el is HTMLElement => {
-            if (!(el instanceof HTMLElement)) return false;
-            const style = window.getComputedStyle(el);
-            if (style.display === "none" || style.visibility === "hidden") {
-              return false;
+        const findInnerContainer = (): HTMLElement | null => {
+          for (const sel of ["#douyin-right-container", "main"]) {
+            const el = document.querySelector(sel);
+            if (el && isScrollableCandidate(el)) return el;
+          }
+          let best: HTMLElement | null = null;
+          let bestRange = 0;
+          const all = document.querySelectorAll("div, section, article, main");
+          for (const el of Array.from(all)) {
+            if (!isScrollableCandidate(el)) continue;
+            const range = el.scrollHeight - el.clientHeight;
+            if (range > bestRange) {
+              bestRange = range;
+              best = el;
             }
-            const oy = style.overflowY;
-            if (oy !== "auto" && oy !== "scroll" && oy !== "overlay") {
-              return false;
-            }
-            const rect = el.getBoundingClientRect();
-            if (rect.width < 300 || rect.height < 200) return false;
-            return el.scrollHeight > el.clientHeight + 50;
-          };
+          }
+          return best;
+        };
 
-          const findInnerContainer = (): HTMLElement | null => {
-            for (const sel of ["#douyin-right-container", "main"]) {
-              const el = document.querySelector(sel);
-              if (el && isScrollableCandidate(el)) return el;
-            }
-            let best: HTMLElement | null = null;
-            let bestRange = 0;
-            const all = document.querySelectorAll("div, section, article, main");
-            for (const el of Array.from(all)) {
-              if (!isScrollableCandidate(el)) continue;
-              const range = el.scrollHeight - el.clientHeight;
-              if (range > bestRange) {
-                bestRange = range;
-                best = el;
-              }
-            }
-            return best;
-          };
+        const winY = window.scrollY;
+        const winH = window.innerHeight || 860;
+        const docHeight = document.documentElement.scrollHeight;
+        const docCanScroll = docHeight > winH + 50;
+        const winAtBottom = winY + winH >= docHeight - 24;
+        const winDidNotMove = prevWinY !== null && Math.abs(winY - prevWinY) < 8;
+        const step =
+          fixedPx !== undefined ? fixedPx : Math.max(480, Math.round(winH * (ratio ?? 1.1)));
 
-          const winY = window.scrollY;
-          const docHeight = document.documentElement.scrollHeight;
-          const docCanScroll = docHeight > window.innerHeight + 50;
-          const winAtBottom = winY + window.innerHeight >= docHeight - 24;
-          const winDidNotMove = prevWinY !== null && Math.abs(winY - prevWinY) < 8;
+        const inner =
+          !docCanScroll || winAtBottom || winDidNotMove
+            ? findInnerContainer()
+            : null;
 
+        let scrolledInner = false;
+        if (fixedPx !== undefined) {
+          if (inner) {
+            inner.scrollBy({ top: step, behavior: scrollBehavior });
+            scrolledInner = true;
+          } else {
+            window.scrollBy({ top: step, behavior: scrollBehavior });
+          }
+        } else {
           if (docCanScroll && !winAtBottom) {
-            window.scrollBy({ top: step, behavior: "smooth" });
+            window.scrollBy({ top: step, behavior: scrollBehavior });
           }
-
-          let scrolledInner = false;
-          if (!docCanScroll || winAtBottom || winDidNotMove) {
-            const inner = findInnerContainer();
-            if (inner) {
-              inner.scrollBy({ top: step, behavior: "smooth" });
-              scrolledInner = true;
-            }
+          if (inner) {
+            inner.scrollBy({ top: step, behavior: scrollBehavior });
+            scrolledInner = true;
           }
+        }
 
-          return { winY, scrolledInner };
-        },
-        { step: scrollStep, prevWinY: lastWindowY }
-      );
-      lastWindowY = scrollResult.winY;
-      if (scrollResult.scrolledInner) {
-        usedInnerScroll = true;
+        const innerScrollTop = inner ? inner.scrollTop : 0;
+        const innerScrollHeight = inner ? inner.scrollHeight : 0;
+        const innerClientHeight = inner ? inner.clientHeight : 0;
+
+        const remainingScroll = inner
+          ? Math.max(0, innerScrollHeight - (innerScrollTop + innerClientHeight))
+          : Math.max(0, docHeight - (winY + winH));
+        const atBottom = remainingScroll <= 120;
+
+        const textSampleSource = inner
+          ? inner.innerText || ""
+          : document.body?.innerText || "";
+        const bottomSlice = textSampleSource.slice(-1500);
+        const hasBottomText = new RegExp(bottomPattern).test(bottomSlice);
+
+        return {
+          winY,
+          docHeight,
+          innerScrollTop,
+          innerScrollHeight,
+          innerClientHeight,
+          atBottom,
+          remainingScroll,
+          scrolledInner,
+          hasBottomText,
+        };
+      },
+      {
+        ratio: stepPxOrRatio.ratio,
+        fixedPx: stepPxOrRatio.fixedPx,
+        prevWinY: lastWindowY,
+        scrollBehavior: behavior,
+        bottomPattern: BOTTOM_END_TEXT_RE.source,
       }
-    } catch {
-      break;
+    );
+    lastWindowY = result.winY;
+    if (result.scrolledInner) {
+      usedInnerScroll = true;
     }
+    return result;
+  };
 
-    await sleepAbortable(randomBetween(900, 1400), signal);
-
-    const nextCount = getCount();
-    if (nextCount <= prevCount && round >= 1) {
-      // No new items after a retry scroll; stop early
-      break;
-    }
-    prevCount = nextCount;
-  }
-
-  // Return gently toward top so tab bar stays easy to interact with
   try {
-    await page.evaluate((resetInner) => {
-      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-      if (!resetInner) return;
-      const isScrollableResettable = (el: Element): el is HTMLElement => {
-        if (!(el instanceof HTMLElement)) return false;
-        if (el.scrollTop <= 0) return false;
-        const style = window.getComputedStyle(el);
-        const oy = style.overflowY;
-        if (oy !== "auto" && oy !== "scroll" && oy !== "overlay") return false;
-        const rect = el.getBoundingClientRect();
-        if (rect.width < 300 || rect.height < 200) return false;
-        return el.scrollHeight > el.clientHeight + 50;
-      };
-      for (const sel of ["#douyin-right-container", "main"]) {
-        const el = document.querySelector(sel);
-        if (el instanceof HTMLElement && el.scrollTop > 0) {
-          el.scrollTop = 0;
+    while (true) {
+      throwIfAborted(signal);
+      if (finishEarlySignal?.aborted) {
+        stoppedReason = "finish_early";
+        break;
+      }
+
+      const currentCount = getCount();
+      if (targetCount !== null && currentCount >= targetCount) {
+        stoppedReason = "target_reached";
+        break;
+      }
+
+      const pagBefore = getPagination?.();
+      if (pagBefore && pagBefore.hasMore === false) {
+        await flushPending?.(800);
+        stoppedReason = "no_more";
+        break;
+      }
+
+      let scrollInfo;
+      try {
+        const stepRatio = 1.0 + Math.random() * 0.25;
+        scrollInfo = await scrollStepBy({ ratio: stepRatio }, "smooth");
+      } catch {
+        throwIfAborted(signal);
+        if (finishEarlySignal?.aborted) {
+          stoppedReason = "finish_early";
+          break;
+        }
+        stoppedReason = "stalled";
+        break;
+      }
+
+      const waitMs =
+        scrollInfo.remainingScroll > 400
+          ? randomBetween(350, 600)
+          : randomBetween(950, 1550);
+      await sleepAbortable(waitMs, signal, finishEarlySignal);
+
+      throwIfAborted(signal);
+      if (finishEarlySignal?.aborted) {
+        stoppedReason = "finish_early";
+        break;
+      }
+
+      // If an API response just arrived within the last 600ms, let in-flight JSON settle briefly
+      const pagAfterWait = getPagination?.();
+      if (
+        pagAfterWait &&
+        pagAfterWait.lastApiAt > 0 &&
+        Date.now() - pagAfterWait.lastApiAt < 600
+      ) {
+        await sleepAbortable(500, signal, finishEarlySignal);
+        throwIfAborted(signal);
+        if (finishEarlySignal?.aborted) {
+          stoppedReason = "finish_early";
+          break;
         }
       }
-      const candidates = document.querySelectorAll("div, section, article, main");
-      for (const el of Array.from(candidates)) {
-        if (isScrollableResettable(el)) {
-          el.scrollTop = 0;
+
+      const pagNow = getPagination?.();
+      if (pagNow && pagNow.hasMore === false) {
+        await flushPending?.(800);
+        stoppedReason = "no_more";
+        break;
+      }
+
+      const nextCount = getCount();
+      if (targetCount !== null && nextCount >= targetCount) {
+        stoppedReason = "target_reached";
+        break;
+      }
+
+      const currentHeight = scrollInfo.scrolledInner
+        ? scrollInfo.innerScrollHeight
+        : scrollInfo.docHeight;
+      const heightGrew = prevScrollHeight >= 0 && currentHeight > prevScrollHeight + 24;
+      prevScrollHeight = currentHeight;
+
+      if (nextCount > prevCount) {
+        prevCount = nextCount;
+        lastProgressAt = Date.now();
+        atBottomNoNewRounds = 0;
+        bottomTextNoNewRounds = 0;
+
+        if (nextCount - lastRestAtCount >= 100) {
+          lastRestAtCount = nextCount;
+          onProgressHint?.(`已累计采集 ${nextCount} 条，短暂停顿以降低风控…`);
+          await sleepAbortable(randomBetween(1800, 2600), signal, finishEarlySignal);
+          throwIfAborted(signal);
+          if (finishEarlySignal?.aborted) {
+            stoppedReason = "finish_early";
+            break;
+          }
+        }
+        continue;
+      }
+
+      // No new items in this round; only burn stall/nudge budget while at bottom
+      if (scrollInfo.atBottom) {
+        atBottomNoNewRounds += 1;
+      } else {
+        atBottomNoNewRounds = 0;
+      }
+
+      if (scrollInfo.hasBottomText) {
+        bottomTextNoNewRounds += 1;
+        if (bottomTextNoNewRounds >= 2) {
+          await flushPending?.(800);
+          stoppedReason = "no_more";
+          break;
+        }
+      } else {
+        bottomTextNoNewRounds = 0;
+      }
+
+      if (atBottomNoNewRounds === 2) {
+        // Wake lazy-load intersection sentinels: scroll up 240px then down 600px
+        try {
+          await scrollStepBy({ fixedPx: -240 }, "auto");
+          await sleepAbortable(260, signal, finishEarlySignal);
+          throwIfAborted(signal);
+          if (finishEarlySignal?.aborted) {
+            stoppedReason = "finish_early";
+            break;
+          }
+          await scrollStepBy({ fixedPx: 600 }, "smooth");
+          await sleepAbortable(randomBetween(700, 1000), signal, finishEarlySignal);
+          throwIfAborted(signal);
+          if (finishEarlySignal?.aborted) {
+            stoppedReason = "finish_early";
+            break;
+          }
+        } catch (err) {
+          if (err instanceof CollectAbortedError) throw err;
+        }
+
+        if (!finishEarlySignal?.aborted) {
+          const postNudgePag = getPagination?.();
+          if (postNudgePag && postNudgePag.hasMore === false) {
+            await flushPending?.(800);
+            stoppedReason = "no_more";
+            break;
+          }
+          const postNudgeCount = getCount();
+          if (targetCount !== null && postNudgeCount >= targetCount) {
+            stoppedReason = "target_reached";
+            break;
+          }
+          if (postNudgeCount > prevCount) {
+            prevCount = postNudgeCount;
+            lastProgressAt = Date.now();
+            atBottomNoNewRounds = 0;
+            bottomTextNoNewRounds = 0;
+            continue;
+          }
+
+          const signals = await detectCommonPageSignals(getPage());
+          if (signals.hasCaptcha && !finishEarlySignal?.aborted) {
+            if (onCaptchaDetected) {
+              const shouldStop = await onCaptchaDetected();
+              if (shouldStop) {
+                stoppedReason = "captcha_or_login";
+                break;
+              }
+              // Captcha was resolved; reset stall trackers and keep scrolling
+              atBottomNoNewRounds = 0;
+              bottomTextNoNewRounds = 0;
+              lastProgressAt = Date.now();
+              prevScrollHeight = -1;
+              lastWindowY = null;
+              usedInnerScroll = false;
+              continue;
+            }
+            stoppedReason = "captcha_or_login";
+            break;
+          }
         }
       }
-    }, usedInnerScroll);
-  } catch {
-    // Ignore
+
+      const lastActivityAt = Math.max(lastProgressAt, getPagination?.()?.lastApiAt ?? 0);
+      const stalledByTime = Date.now() - lastActivityAt >= 15_000;
+      const stalledByRounds = atBottomNoNewRounds >= 4 && !heightGrew;
+
+      if (stalledByTime && !finishEarlySignal?.aborted) {
+        const midSignals = await detectCommonPageSignals(getPage());
+        if (midSignals.hasCaptcha && !finishEarlySignal?.aborted) {
+          if (onCaptchaDetected) {
+            const shouldStop = await onCaptchaDetected();
+            if (shouldStop) {
+              stoppedReason = "captcha_or_login";
+              break;
+            }
+            atBottomNoNewRounds = 0;
+            bottomTextNoNewRounds = 0;
+            lastProgressAt = Date.now();
+            prevScrollHeight = -1;
+            lastWindowY = null;
+            usedInnerScroll = false;
+            continue;
+          }
+          stoppedReason = "captcha_or_login";
+          break;
+        }
+      }
+
+      if (stalledByRounds || stalledByTime) {
+        await flushPending?.(800);
+        stoppedReason = "stalled";
+        break;
+      }
+    }
+  } finally {
+    // Return gently toward top so tab bar stays easy to interact with
+    try {
+      await getPage().evaluate((resetInner) => {
+        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+        if (!resetInner) return;
+        const isScrollableResettable = (el: Element): el is HTMLElement => {
+          if (!(el instanceof HTMLElement)) return false;
+          if (el.scrollTop <= 0) return false;
+          const style = window.getComputedStyle(el);
+          const oy = style.overflowY;
+          if (oy !== "auto" && oy !== "scroll" && oy !== "overlay") return false;
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 300 || rect.height < 200) return false;
+          return el.scrollHeight > el.clientHeight + 50;
+        };
+        for (const sel of ["#douyin-right-container", "main"]) {
+          const el = document.querySelector(sel);
+          if (el instanceof HTMLElement && el.scrollTop > 0) {
+            el.scrollTop = 0;
+          }
+        }
+        const candidates = document.querySelectorAll("div, section, article, main");
+        for (const el of Array.from(candidates)) {
+          if (isScrollableResettable(el)) {
+            el.scrollTop = 0;
+          }
+        }
+      }, usedInnerScroll);
+    } catch {
+      // Ignore
+    }
   }
+
+  return { stoppedReason };
 }
 
 export interface CommonPageSignals {
@@ -675,9 +1003,10 @@ export async function extractGenericDomCards(
   page: Page,
   selectors: string[],
   idPrefix: string,
-  maxItems = DEFAULT_MAX_ITEMS_PER_SECTION,
+  maxItems: number | null = DEFAULT_MAX_ITEMS_PER_SECTION,
   platform?: SocialPlatform
 ): Promise<SocialSectionItem[]> {
+  const domLimit = maxItems === null ? MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED : maxItems;
   try {
     const rawItems = await page.evaluate(
       ({ sels, limit }) => {
@@ -706,7 +1035,7 @@ export async function extractGenericDomCards(
         }
         return results;
       },
-      { sels: selectors, limit: maxItems }
+      { sels: selectors, limit: domLimit }
     );
 
     return dedupeAndTrimItems(
@@ -812,7 +1141,7 @@ export function buildCollectionFromStore(
         ...ctx.store.sections.posts,
         items: dedupeAndTrimItems(
           ctx.store.sections.posts.items,
-          DEFAULT_MAX_ITEMS_PER_SECTION,
+          ctx.maxItemsPerSection,
           DEFAULT_MAX_ITEM_TEXT,
           DEFAULT_MAX_ITEM_TITLE,
           ctx.platform
@@ -822,7 +1151,7 @@ export function buildCollectionFromStore(
         ...ctx.store.sections.recommends,
         items: dedupeAndTrimItems(
           ctx.store.sections.recommends.items,
-          DEFAULT_MAX_ITEMS_PER_SECTION,
+          ctx.maxItemsPerSection,
           DEFAULT_MAX_ITEM_TEXT,
           DEFAULT_MAX_ITEM_TITLE,
           ctx.platform
@@ -832,7 +1161,7 @@ export function buildCollectionFromStore(
         ...ctx.store.sections.likes,
         items: dedupeAndTrimItems(
           ctx.store.sections.likes.items,
-          DEFAULT_MAX_ITEMS_PER_SECTION,
+          ctx.maxItemsPerSection,
           DEFAULT_MAX_ITEM_TEXT,
           DEFAULT_MAX_ITEM_TITLE,
           ctx.platform
@@ -842,7 +1171,7 @@ export function buildCollectionFromStore(
         ...ctx.store.sections.favorites,
         items: dedupeAndTrimItems(
           ctx.store.sections.favorites.items,
-          DEFAULT_MAX_ITEMS_PER_SECTION,
+          ctx.maxItemsPerSection,
           DEFAULT_MAX_ITEM_TEXT,
           DEFAULT_MAX_ITEM_TITLE,
           ctx.platform

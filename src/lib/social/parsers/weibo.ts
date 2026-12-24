@@ -7,6 +7,7 @@ import type {
 } from "@/types/domain";
 import { detectSinglePostHint } from "../url-client";
 import {
+  DEFAULT_MAX_ITEMS_PER_SECTION,
   createEmptyProfile,
   createEmptySections,
   createInitialItemMediaMeta,
@@ -401,11 +402,16 @@ export function parseWeiboCapture(
   const ephemeralMedia = new Map<string, EphemeralItemMedia>();
   const sawEmptySection = new Set<SocialSectionKey>();
 
+  const maxItems =
+    options?.maxItemsPerSection !== undefined
+      ? options.maxItemsPerSection
+      : DEFAULT_MAX_ITEMS_PER_SECTION;
+
   const pushItems = (key: SocialSectionKey, incoming: SocialSectionItem[]) => {
     if (!requestedSections[key] || incoming.length === 0) return;
     sections[key].items = dedupeAndTrimItems(
       [...sections[key].items, ...incoming],
-      20,
+      maxItems,
       240,
       120,
       "weibo"
@@ -569,7 +575,12 @@ export function parseWeiboCapture(
       sections.posts.items.length === 0 &&
       captured.domSnapshot?.cards?.length
     ) {
-      const domMapped = domCardsToItems(captured.domSnapshot.cards, "wb_dom", "weibo");
+      const domMapped = domCardsToItems(
+        captured.domSnapshot.cards,
+        "wb_dom",
+        "weibo",
+        maxItems
+      );
       const domItems: SocialSectionItem[] = [];
       for (const entry of domMapped) {
         domItems.push(entry.item);
@@ -630,7 +641,7 @@ export function parseWeiboCapture(
       resolvedUrl: captured.pageUrl || targetUrl,
       collectedAt: Date.now(),
       profile,
-      sections: finalizeSections(sections, "weibo"),
+      sections: finalizeSections(sections, "weibo", maxItems),
     },
     ephemeralMedia,
   };
