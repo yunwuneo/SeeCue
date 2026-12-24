@@ -7,6 +7,9 @@ use url::Url;
 
 const MAX_REDIRECT_HOPS: usize = 5;
 const HOP_TIMEOUT: Duration = Duration::from_secs(6);
+#[cfg(target_os = "ios")]
+const RESOLVE_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+#[cfg(not(target_os = "ios"))]
 const RESOLVE_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
 const DOUYIN_ALLOWED_HOSTS: &[&str] = &["douyin.com", "iesdouyin.com", "v.douyin.com"];

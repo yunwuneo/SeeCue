@@ -8,7 +8,7 @@ import {
   detectMobilePlatform,
   handleMobileApiRequest,
 } from "./local-router";
-import { mobileSocialCollector } from "./android-collector";
+import { mobileSocialCollector } from "./mobile-collector";
 import {
   createMobileRuntimeConfigProvider,
   refreshMobileAiStatus,

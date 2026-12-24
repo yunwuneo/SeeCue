@@ -26,10 +26,26 @@ import type {
   SocialSectionKey,
   SocialSectionResult,
 } from "@/types/domain";
-import type {
-  MobileCollectorStatusResult,
-  MobileStartCollectParams,
-} from "./android-collector-stub";
+import { detectMobilePlatform } from "./local-router";
+
+export interface MobileCollectorStatusResult {
+  browser: SocialBrowserRuntimeStatus;
+  activeJob: SocialCollectJobState | null;
+  job: SocialCollectJobState | null;
+  busyWithOtherContact: SocialBusyJobSummary | null;
+}
+
+export interface MobileStartCollectParams {
+  ownerType: SocialCollectOwnerType;
+  contactId?: string;
+  contactNickname?: string;
+  selfProfileId?: string;
+  ownerLabel?: string;
+  inputText: string;
+  selectedIndex?: number;
+  sections?: Partial<Record<SocialSectionKey, boolean>>;
+  forceVisible?: boolean;
+}
 
 interface PluginStatusResponse {
   available: boolean;
@@ -173,45 +189,64 @@ function createHttpError(
   return err;
 }
 
-class AndroidSocialCollector {
+function getMobileWebViewMeta(): {
+  baseName: string;
+  source: "ios_wkwebview" | "android_webview";
+} {
+  if (detectMobilePlatform() === "ios") {
+    return { baseName: "iOS WKWebView", source: "ios_wkwebview" };
+  }
+  return { baseName: "Android WebView", source: "android_webview" };
+}
+
+class MobileSocialCollector {
   private jobs = new Map<string, InternalJobContext>();
   private activeJobId: string | null = null;
   private listenersReady = false;
   private listenerHandles: PluginListener[] = [];
+  private cachedBrowserStatus: SocialBrowserRuntimeStatus | null = null;
 
-  private cachedBrowserStatus: SocialBrowserRuntimeStatus = {
-    available: true,
-    browserName: "Android WebView",
-    webviewVersion: null,
-    source: "android_webview",
-    dataDir: "app_data/social-webview",
-    browserRunning: false,
-    windowVisible: false,
-    windowOpen: false,
-  };
+  private ensureBrowserStatus(): SocialBrowserRuntimeStatus {
+    if (!this.cachedBrowserStatus) {
+      const meta = getMobileWebViewMeta();
+      this.cachedBrowserStatus = {
+        available: true,
+        browserName: meta.baseName,
+        webviewVersion: null,
+        source: meta.source,
+        dataDir: "app_data/social-webview",
+        browserRunning: false,
+        windowVisible: false,
+        windowOpen: false,
+      };
+    }
+    return this.cachedBrowserStatus;
+  }
 
   getBrowserStatus(): SocialBrowserRuntimeStatus {
+    const cached = this.ensureBrowserStatus();
     const activeCtx = this.activeJobId ? this.jobs.get(this.activeJobId) : undefined;
     const isRunning = Boolean(activeCtx && ACTIVE_STATUSES.has(activeCtx.state.status));
     const isVisible = Boolean(isRunning && activeCtx?.state.windowVisible);
     return {
-      ...this.cachedBrowserStatus,
-      browserRunning: isRunning || this.cachedBrowserStatus.browserRunning,
+      ...cached,
+      browserRunning: isRunning || cached.browserRunning,
       windowVisible: isVisible,
       windowOpen: isVisible,
     };
   }
 
   async refreshBrowserStatus(): Promise<SocialBrowserRuntimeStatus> {
+    const meta = getMobileWebViewMeta();
     try {
       const res = await invoke<PluginStatusResponse>("plugin:social-collector|get_status");
       this.cachedBrowserStatus = {
         available: res.available !== false,
         browserName: res.webviewVersion
-          ? `Android WebView ${res.webviewVersion}`
-          : "Android WebView",
+          ? `${meta.baseName} ${res.webviewVersion}`
+          : meta.baseName,
         webviewVersion: res.webviewVersion ?? null,
-        source: "android_webview",
+        source: meta.source,
         dataDir: "app_data/social-webview",
         browserRunning: Boolean(res.browserRunning),
         windowVisible: Boolean(res.windowVisible),
@@ -219,8 +254,8 @@ class AndroidSocialCollector {
       };
     } catch (err) {
       this.cachedBrowserStatus = {
-        ...this.cachedBrowserStatus,
-        hint: err instanceof Error ? err.message : "无法读取系统 WebView 状态",
+        ...this.ensureBrowserStatus(),
+        hint: err instanceof Error ? err.message : "无法读取应用内网页状态",
       };
     }
     return this.getBrowserStatus();
@@ -524,7 +559,7 @@ class AndroidSocialCollector {
           debugVisible: forceVisible,
         },
       });
-      this.cachedBrowserStatus.browserRunning = true;
+      this.ensureBrowserStatus().browserRunning = true;
 
       if (forceVisible) {
         ctx.state.status = "waiting_for_user";
@@ -1032,9 +1067,10 @@ class AndroidSocialCollector {
     } else {
       await this.stopPluginSession("*");
     }
-    this.cachedBrowserStatus.browserRunning = false;
-    this.cachedBrowserStatus.windowVisible = false;
-    this.cachedBrowserStatus.windowOpen = false;
+    const status = this.ensureBrowserStatus();
+    status.browserRunning = false;
+    status.windowVisible = false;
+    status.windowOpen = false;
     return { closed, browser: this.getBrowserStatus() };
   }
 
@@ -1084,9 +1120,10 @@ class AndroidSocialCollector {
         debugVisible: true,
       },
     });
-    this.cachedBrowserStatus.browserRunning = true;
-    this.cachedBrowserStatus.windowVisible = true;
-    this.cachedBrowserStatus.windowOpen = true;
+    const status = this.ensureBrowserStatus();
+    status.browserRunning = true;
+    status.windowVisible = true;
+    status.windowOpen = true;
     return { browser: this.getBrowserStatus(), url: targetUrl };
   }
 
@@ -1101,10 +1138,11 @@ class AndroidSocialCollector {
     if (this.activeJobId === jobId || jobId === "*") {
       this.activeJobId = null;
     }
-    this.cachedBrowserStatus.browserRunning = false;
-    this.cachedBrowserStatus.windowVisible = false;
-    this.cachedBrowserStatus.windowOpen = false;
+    const status = this.ensureBrowserStatus();
+    status.browserRunning = false;
+    status.windowVisible = false;
+    status.windowOpen = false;
   }
 }
 
-export const mobileSocialCollector = new AndroidSocialCollector();
+export const mobileSocialCollector = new MobileSocialCollector();

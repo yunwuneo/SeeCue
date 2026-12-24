@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { AlertTriangle, ImagePlus, X } from "lucide-react";
+import { isMobileLocalRuntime } from "@/lib/api-client";
 import { fileToDataUrl } from "@/lib/image-paste";
 import { openSettings } from "@/lib/settings-nav";
 import { cn } from "@/lib/cn";
@@ -22,10 +24,25 @@ export function ImageDropStrip({
   onChange,
   visionConfigured,
   maxImages = 4,
-  hintText = "支持 Ctrl/⌘ + V 粘贴截图，或点此选择",
+  hintText,
   variant = "default",
   hideTrigger = false,
 }: ImageDropStripProps) {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    setIsMobile(
+      isMobileLocalRuntime() ||
+        (typeof window !== "undefined" &&
+          window.matchMedia("(pointer: coarse)").matches)
+    );
+  }, []);
+
+  const resolvedHintText =
+    hintText ??
+    (isMobile
+      ? "点左侧按钮从相册选择截图"
+      : "支持 Ctrl/⌘ + V 粘贴截图，或点此选择");
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []).slice(0, maxImages - images.length);
     if (files.length === 0) return;
@@ -50,7 +67,11 @@ export function ImageDropStrip({
       {!hideTrigger && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label
-            title={isCompact ? "也可以在输入框里直接 Ctrl/⌘ + V 粘贴" : undefined}
+            title={
+              isCompact && !isMobile
+                ? "也可以在输入框里直接 Ctrl/⌘ + V 粘贴"
+                : undefined
+            }
             className={cn(
               "inline-flex cursor-pointer items-center gap-1.5 rounded-lg text-xs transition-colors focus-within:ring-1 focus-within:ring-accent/60",
               isCompact
@@ -80,7 +101,9 @@ export function ImageDropStrip({
               disabled={images.length >= maxImages}
             />
           </label>
-          {!isCompact && <span className="text-[11px] text-fg-subtle">{hintText}</span>}
+          {!isCompact && (
+            <span className="text-[11px] text-fg-subtle">{resolvedHintText}</span>
+          )}
         </div>
       )}
 

@@ -28,7 +28,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { apiFetch, getClientRuntimePlatform } from "@/lib/api-client";
+import { apiFetch, getClientRuntimePlatform, isMobilePlatform } from "@/lib/api-client";
 import { openExternalUrl } from "@/lib/external-url";
 import {
   parseSocialInput,
@@ -292,7 +292,7 @@ function getWaitMeta(
   waitingLabel: string;
 } {
   const platformName = SOCIAL_PLATFORM_META[platform].label;
-  const surface = runtimePlatform === "android" ? "应用内网页" : "浏览器";
+  const surface = isMobilePlatform(runtimePlatform) ? "应用内网页" : "浏览器";
   if (reason === "login") {
     return {
       title: `需要先登录${platformName}`,
@@ -335,7 +335,7 @@ function getErrorMeta(
   canEditUrl: boolean;
   showSettingsLink: boolean;
 } {
-  const isAndroid = platform === "android";
+  const isMobile = isMobilePlatform(platform);
   switch (code) {
     case "invalid_url":
       return {
@@ -351,13 +351,13 @@ function getErrorMeta(
         canCloseAndRetry: false,
         canRetry: false,
         canEditUrl: false,
-        showSettingsLink: !isAndroid,
+        showSettingsLink: !isMobile,
       };
     case "profile_locked":
     case "browser_launch_failed":
       return {
         message: "浏览器没打开，可能是上次没关干净",
-        canCloseAndRetry: !isAndroid,
+        canCloseAndRetry: !isMobile,
         canRetry: true,
         canEditUrl: false,
         showSettingsLink: false,
@@ -529,7 +529,7 @@ export function SocialCollectorPanel({
 }: SocialCollectorPanelProps) {
   const isSelf = owner.type === "self";
   const runtimePlatform = propRuntimePlatform ?? getClientRuntimePlatform();
-  const isAndroid = runtimePlatform === "android";
+  const isMobile = isMobilePlatform(runtimePlatform);
   const ownerKey = isSelf ? "self" : owner.contact.id;
   const ownerId = isSelf ? owner.profileId : owner.contact.id;
   const contactObj = owner.type === "contact" ? owner.contact : null;
@@ -1643,7 +1643,7 @@ export function SocialCollectorPanel({
       previewSnapshot?.sourceUrl ||
       parseResult?.parsed?.cleanedUrl ||
       "";
-    const openDebugLabel = isAndroid ? "在应用内网页中查看" : "打开可见窗口调试";
+    const openDebugLabel = isMobile ? "在应用内网页中查看" : "打开可见窗口调试";
     const isMidScroll = Boolean(
       activeJob &&
         (activeJob.status === "launching" ||
@@ -1658,7 +1658,7 @@ export function SocialCollectorPanel({
             调试
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
-            {!isAndroid || activeJob ? (
+            {!isMobile || activeJob ? (
               <Button
                 variant="ghost"
                 size="sm"
@@ -1805,7 +1805,7 @@ export function SocialCollectorPanel({
                         >
                           我已完成，继续读取
                         </Button>
-                        {!isAndroid && (
+                        {!isMobile && (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -3002,12 +3002,12 @@ export function SocialCollectorPanel({
                 <span className="text-[11px] text-fg-subtle">
                   快捷入口：
                   <span className="ml-1 text-fg-subtle">
-                    （需已在{isAndroid ? "应用内网页" : "浏览器"}登录抖音）
+                    （需已在{isMobile ? "应用内网页" : "浏览器"}登录抖音）
                   </span>
                 </span>
                 <button
                   type="button"
-                  title={`需已在${isAndroid ? "应用内网页" : "浏览器"}登录抖音`}
+                  title={`需已在${isMobile ? "应用内网页" : "浏览器"}登录抖音`}
                   onClick={() => {
                     setInputText("https://www.douyin.com/user/self");
                     setSelectedIndex(0);
@@ -3039,8 +3039,12 @@ export function SocialCollectorPanel({
                 }}
                 placeholder={
                   isSelf
-                    ? "直接粘贴你自己的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始读取）…"
-                    : "直接粘贴对方的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始读取）…"
+                    ? isMobile
+                      ? "直接粘贴你自己的抖音、小红书或微博主页链接，或整段 App 分享口令…"
+                      : "直接粘贴你自己的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始读取）…"
+                    : isMobile
+                      ? "直接粘贴对方的抖音、小红书或微博主页链接，或整段 App 分享口令…"
+                      : "直接粘贴对方的抖音、小红书或微博主页链接，或整段 App 分享口令（支持 Ctrl/⌘ + Enter 开始读取）…"
                 }
                 className="w-full rounded-md border border-line bg-surface-2 px-3.5 py-2.5 pr-9 text-sm max-md:text-base text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
@@ -3153,7 +3157,7 @@ export function SocialCollectorPanel({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-xs text-fg-secondary">
               <div className="flex items-center gap-2">
                 <span className="size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
-                <span>{isAndroid ? "应用内网页暂时没准备好，稍后再试" : "没检测到浏览器状态，点一下重试"}</span>
+                <span>{isMobile ? "应用内网页暂时没准备好，稍后再试" : "没检测到浏览器状态，点一下重试"}</span>
               </div>
               <button
                 type="button"
@@ -3171,7 +3175,7 @@ export function SocialCollectorPanel({
           )}
 
           {/* No browser guide state */}
-          {isBrowserUnavailable && !isAndroid && (
+          {isBrowserUnavailable && !isMobile && (
             <div className="space-y-2.5 rounded-md border border-line bg-surface px-3.5 py-3 text-xs text-fg-secondary">
               <div className="flex items-start gap-2.5">
                 <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />

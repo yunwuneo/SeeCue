@@ -1,6 +1,6 @@
 /**
- * Safe external URL opener for Web, Windows Desktop (Tauri), and Android (Tauri).
- * Prevents Android WebView from replacing the main app page with an external link.
+ * Safe external URL opener for Web, Windows/macOS Desktop (Tauri), and Android/iOS (Tauri).
+ * Prevents mobile WebViews from replacing the main app page with an external link.
  */
 export async function openExternalUrl(url: string): Promise<void> {
   if (!url) return;

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 build = "build.rs"
 links = "tauri-plugin-social-collector"
-description = "Android native WebView social collector plugin for NewMeet"
+description = "Android and iOS native WebView social collector plugin for NewMeet"
 
 [dependencies]
 tauri = { version = "2", default-features = false }

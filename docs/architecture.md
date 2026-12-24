@@ -18,16 +18,16 @@
 
 - **全栈与跨端框架**：
   - Web / 桌面核心：Next.js 15 (App Router) + React 19 + TypeScript + Tailwind CSS v4
-  - 统一客户端壳：Tauri v2 (`src-tauri/`，`com.newmeet.client`)，通过 `tauri.desktop.conf.json` 与 `tauri.mobile.conf.json` 复用同一套仓库同时交付 Windows 桌面端与 Android 移动端
+  - 统一客户端壳：Tauri v2 (`src-tauri/`，`com.newmeet.client`)，通过 `tauri.desktop.conf.json` 与 `tauri.mobile.conf.json` 复用同一套仓库同时交付 Windows / macOS 桌面端与 Android / iOS 移动端
   - 移动端前端打包：Vite 8 (`vite.mobile.config.ts`) 输出静态 SPA
 - **本地私有存储（异步解耦）**：
-  - Windows / Web：Node.js 内置 `node:sqlite`（零原生编译依赖、WAL 模式 + FTS5 全文检索）+ 本地文件目录 `data/uploads/`
-  - Android：Rust `rusqlite`（`bundled` + FTS5，单线程 actor）+ 应用私有目录媒体文件与 `nmmedia://` 自定义协议
-  - 便携备份：`fflate` 纯 JS ZIP + SHA-256 校验（`.newmeet` 数据包）
-- **内建浏览器采集引擎（桌面端本地隔离 / Android 原生插件）**：
-  - 桌面端仅依赖 `playwright-core`（已在 `next.config.ts` 中加入 `serverExternalPackages`，不下载托管浏览器二进制）。启动时按优先级只读探测本机浏览器：`SOCIAL_BROWSER_EXECUTABLE_PATH` → 系统 Chrome → 系统 Edge → Playwright 缓存 Chromium。
+  - Windows / macOS / Web：Node.js 内置 `node:sqlite`（零原生编译依赖、WAL 模式 + FTS5 全文检索）+ 本地文件目录 `data/uploads/`
+  - Android / iOS：Rust `rusqlite`（`bundled` + FTS5，单线程 actor）+ 应用私有目录媒体文件与 `nmmedia://` 自定义协议（iOS 走异步协议处理器响应 `nmmedia://localhost/<id>`）
+  - 便携备份：`fflate` 纯 JS ZIP + SHA-256 校验（`.seecue` 数据包，兼容旧版 `.newmeet`）
+- **内建浏览器采集引擎（桌面端本地隔离 / 移动端原生插件）**：
+  - 桌面端仅依赖 `playwright-core`（已在 `next.config.ts` 中加入 `serverExternalPackages`，不下载托管浏览器二进制）。启动时按优先级只读探测本机浏览器：`SOCIAL_BROWSER_EXECUTABLE_PATH` → 系统 Chrome → 系统 Edge → 系统 Chromium → Playwright 缓存 Chromium。
   - 使用独立持久化登录目录 `SOCIAL_BROWSER_DATA_DIR`（默认 `./data/social-browser`，随 `data/` 一并被 `.gitignore` 忽略），遵循 **Headless 优先 + A3 按需升级可见窗口** 状态机（详见第 9 节），严禁任何反爬指纹伪造或验证码自动绕过。
-  - Android 端通过本地 Tauri 插件 `src-tauri/plugins/social-collector/`（`com.newmeet.socialcollector`）驱动应用内原生 WebView 采集，并复用纯 JS 解析器 `src/lib/social/parsers/*`。
+  - Android / iOS 端通过本地 Tauri 插件 `src-tauri/plugins/social-collector/`（`com.newmeet.socialcollector`）驱动应用内原生网页组件（Android WebView / iOS `WKWebView` + 隔离的 `WKWebsiteDataStore(forIdentifier:)`）采集，并复用纯 JS 解析器 `src/lib/social/parsers/*`。
   - URL 与导航安全：纯共享模块 `src/lib/social/url-client.ts` 严格限制协议、端口、禁用 IP/本地地址及域名白名单（小红书完整保留 `xsec_token` / `xsec_source`）；服务端 `src/lib/social/url-server.ts` 逐跳校验短链重定向（最多 5 跳）并校验 DNS 解析为公网单播 IP（放行 TUN 代理常用 Fake-IP 段 RFC 2544 `198.18.0.0/15` 与 `fc00::/18`）；运行期挂载主 Frame 域名守卫防止越界跳转。
   - 板块与隐私隔离：抖音支持 `作品 / 推荐（强信号）/ 喜欢 / 收藏` 四板块（小红书、微博隐藏 `推荐`），严格按目标 `sec_user_id` 与本人登录态隔离，未公开的喜欢/收藏归类为 `private`（中性隐私态，不作为错误警告）。
 - **模型路由**：
@@ -145,29 +145,34 @@
 
 工程位于 `src-tauri/`（标识 `com.newmeet.client`），共享同一份前端组件与领域逻辑，通过构建配置区分桌面与移动运行态：
 
-### 7.1 Windows 桌面端（Portable Node.js + Next.js Standalone Sidecar）
+### 7.1 Windows / macOS 桌面端（Portable Node.js + Next.js Standalone Sidecar）
 
-- **打包脚本**：`scripts/desktop/fetch-node-runtime.mjs` 拉取便携 Node.js 运行时，`scripts/desktop/prepare-standalone.mjs` 组装 Next.js standalone 产物与 `scripts/desktop/sidecar-entry.cjs` 启动入口。
+- **打包脚本**：`scripts/desktop/fetch-node-runtime.mjs` 拉取便携 Node.js 运行时，`scripts/desktop/prepare-standalone.mjs` 组装 Next.js standalone 产物与 `scripts/desktop/sidecar-entry.cjs` 启动入口（macOS 支持 `arm64` / Universal 打包）。
 - **生命周期管理**（`src-tauri/src/desktop/sidecar.rs`）：
-  - 以 `CREATE_NO_WINDOW` 静默启动子进程，并绑定 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），保证宿主异常退出时绝不残留孤儿 Node 进程。
-  - 在 `RunEvent::ExitRequested` 时拦截退出，优雅关闭 sidecar 后再结束进程；暴露 `desktop_open_data_dir`、`desktop_restart_app`、`desktop_retry_sidecar` 命令。
+  - Windows 上以 `CREATE_NO_WINDOW` 静默启动子进程并绑定 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）；macOS 上通过独立 Unix 进程组托管子进程生命周期并在退出时向整组发送终止信号，保证宿主异常退出时绝不残留孤儿 Node 进程。
+  - 在 `RunEvent::ExitRequested` 时拦截退出，优雅关闭 sidecar 后再结束进程；暴露 `desktop_open_data_dir`、`desktop_restart_app`、`desktop_retry_sidecar` 及 `desktop_set_appearance`（同步 `NSWindow.appearance`）命令。
+- **macOS 原生体验与 OS 26 Liquid Glass**：
+  - 配备 macOS 原生应用菜单（编辑快捷键、窗口与退出）；通过 `window.__NEWMEET_NATIVE_SHELL__` 与 `html[data-native-glass="macos"]` 声明原生玻璃能力，在 macOS 26+ 侧边栏区域底层透出真实 `NSGlassEffectView`，主工作区（`[data-shell-main]`）保持不透明暖纸白/暖炭黑，并支持 `prefers-reduced-transparency: reduce` 兜底回退。
 - **通信与安全隔离**：
   - Sidecar 绑定本地临时随机端口（ephemeral port），生成一次性引导 nonce（`__nm_desktop`），换取 `HttpOnly; SameSite=Strict` 会话 Cookie（校验使用 `timingSafeEqual`）。
   - 锁定关键环境变量（`NODE_ENV`、`PORT`、`HOSTNAME`、`DATABASE_PATH`、`UPLOAD_DIR`）禁止被 `.env.local` 覆盖。
   - 窗口侧（`src-tauri/src/desktop/mod.rs`）通过 `on_navigation` 与 `on_new_window` 实施 Origin 白名单锁定，外链一律交给系统默认浏览器打开。
 
-### 7.2 Android 移动端（Vite SPA + Rust 本地后端 + 本地路由）
+### 7.2 Android / iOS 移动端（Vite SPA + Rust 本地后端 + 本地路由）
 
 - **静态构建**：通过 `vite.mobile.config.ts` 将同一套 React 视图打包为静态 SPA，经 `src/runtime/mobile/bootstrap.ts` 启动时注册移动桥接层。
 - **Rust 原生运行时**（`src-tauri/src/mobile/`）：
   - `sqlite_actor.rs` + `schema_sql.rs`：基于 `rusqlite`（`bundled` + FTS5）的串行 actor，提供 `mobile_db_{get,all,run,exec,batch,tx_begin,tx_commit,tx_rollback,pre_restore_backup}` 命令。
-  - `media_store.rs`：管理应用私有媒体文件（`mobile_media_{save,read_base64,delete}`、`mobile_storage_stats`），并注册自定义协议 `nmmedia://` 安全回显图片。
+  - `media_store.rs`：管理应用私有媒体文件（`mobile_media_{save,read_base64,delete}`、`mobile_storage_stats`），并注册自定义协议 `nmmedia://` 安全回显图片（iOS 使用异步协议响应 `nmmedia://localhost/<id>`）。
   - `config_store.rs`：在应用私有目录持久化 AI 密钥、Base URL 与模型配置，向前端仅返回脱敏摘要。
   - `ai_proxy.rs`：基于 `reqwest`（`rustls-tls`）提供 `mobile_ai_proxy_request` 与 `mobile_ai_test_connection`，避免 WebView CORS 与凭证外泄。
+- **iOS 26 原生 Liquid Glass 与文件导出**：
+  - 前端通过 `src/lib/native-chrome.ts` 与原生壳同步三态外观（`UIWindow.overrideUserInterfaceStyle`）及底部悬浮胶囊导航栏（`UIGlassEffect`）；当 `nativeGlass === "ios"` 时隐藏 Web `<MobileBottomNav>`，由原生胶囊接管并通过 `native-nav-select` 事件回传（保留设置页未保存拦截守卫），弹层打开或闪回输入区展开时自动隐藏胶囊并配合 `--nm-native-bottom-inset` 动态避让。
+  - iOS 备份导出通过原生 `UIDocumentPickerViewController` 保存 `.seecue` 文件，导入文件选择器在 iOS 端不限制 `accept` 属性以避免系统灰置自定义扩展名。
 - **前端本地路由**（`src/runtime/mobile/`）：
-  - `local-router.ts` 在进程内完整承接 `/api/*` 契约，直接复用 `src/db/repositories.ts`、`src/lib/ai/workflows.ts` 与 `src/lib/backup/{exporter,importer}.ts`。
-  - 配套适配：`tauri-sqlite.ts`、`tauri-media.ts`、`tauri-ai-fetch.ts`、`android-collector.ts`（含非移动环境的 `android-collector-stub.ts`）。
-- **移动端交互导航**：`src/components/AppShell.tsx` 在窄屏/Android 下提供 `概览 / 联系人 / 我 / 设置` 四标签底栏及推入式详情页（挂载 `window.__newMeetHandleBack` 配合系统返回键）。
+  - `local-router.ts` 在进程内完整承接 `/api/*` 契约，直接复用 `src/db/repositories.ts`、`src/lib/ai/workflows.ts` 与 `src/lib/backup/{exporter,importer}.ts`；`detectMobilePlatform()` 依次依据 `window.__NEWMEET_MOBILE_OS__`、`tauri:` 协议与 UA / `maxTouchPoints`（兼容 iPadOS 桌面模式）识别运行平台。
+  - 配套适配：`tauri-sqlite.ts`、`tauri-media.ts`、`tauri-ai-fetch.ts`、`mobile-collector.ts`。
+- **移动端交互导航**：`src/components/AppShell.tsx` 在窄屏及移动端下提供 `提词 / 联系人 / 我的 / 设置` 四标签底栏及推入式详情页（挂载 `window.__newMeetHandleBack` 配合系统返回键或手势）。
 
 ## 8. 异步 DB / Media / Config 解耦层
 
@@ -186,10 +191,10 @@
 - **按需升级可见窗口**：当命中登录墙、验证码或单条作品页挂起为 `waiting_for_user` 时，前端仅展示克制轻提醒；用户点击动作按钮后触发 `POST /api/social-collect/[jobId]/action`（`action: "open_visible"`），经 `escalateJobToVisible` 切换为可见窗口并保持持久化登录目录会话（锁冲突时按 `[150, 300, 600]ms` 退避重试）。
 - **调试排障入口**：新增 `POST /api/social-collect/browser/open-debug`（`openDebugBrowserWindow`），供「调试模式」开启时手动拉起可见窗口排查问题；日常界面默认隐藏运行日志，仅在 `debugMode` 开启后展示。
 
-### 9.2 Android 原生 WebView 采集插件
+### 9.2 Android / iOS 原生网页采集插件
 
-- 插件位于 `src-tauri/plugins/social-collector/`（标识 `com.newmeet.socialcollector`），负责短链解析（`resolve_url`）、受限媒体拉取（`fetch_media_image`）、原生 WebView 会话生命周期（`getStatus` / 启动 / 切可见 / Cookie 提取 / 清理会话）。
-- 页面结构化解析逻辑已抽离为纯 JS 共享模块 `src/lib/social/parsers/{common,douyin,xiaohongshu,weibo,index,types}.ts`，由 `src/runtime/mobile/android-collector.ts` 驱动并产出统一的 `SocialProfileCollection` 数据结构。
+- 插件位于 `src-tauri/plugins/social-collector/`（标识 `com.newmeet.socialcollector`），负责短链解析（`resolve_url`）、受限媒体拉取（`fetch_media_image`）、原生网页会话生命周期（`getStatus` / 启动 / 切可见 / Cookie 提取 / 清理会话）以及备份文件保存（Android SAF / iOS `UIDocumentPickerViewController`）。iOS 端采用 Swift 原生插件驱动 `WKWebView`，并使用 `WKWebsiteDataStore(forIdentifier:)` 与主界面 WebView 隔离登录会话；同时承接外观同步（`set_appearance`）与 iOS 26 原生底部胶囊同步（`sync_native_chrome`）。
+- 页面结构化解析逻辑已抽离为纯 JS 共享模块 `src/lib/social/parsers/{common,douyin,xiaohongshu,weibo,index,types}.ts`，由 `src/runtime/mobile/mobile-collector.ts`（`MobileSocialCollector`）驱动并产出统一的 `SocialProfileCollection` 数据结构。
 
 ## 10. 便携 `.newmeet` 备份与迁移引擎
 

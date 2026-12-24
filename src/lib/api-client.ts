@@ -22,9 +22,19 @@ interface MobileRuntimeBridge {
 declare global {
   interface Window {
     __NEWMEET_DESKTOP__?: boolean;
+    __NEWMEET_MOBILE_OS__?: "android" | "ios";
+    __NEWMEET_NATIVE_SHELL__?: {
+      platform: "macos" | "windows" | "ios" | "android" | "web";
+      nativeGlass: "macos" | "ios" | "none";
+      osMajor: number;
+    };
     __TAURI_INTERNALS__?: unknown;
   }
   var __newMeetMobileApiBridge: MobileRuntimeBridge | undefined;
+}
+
+export function isMobilePlatform(platform?: RuntimePlatform | null): boolean {
+  return platform === "android" || platform === "ios";
 }
 
 export function registerMobileApiHandler(

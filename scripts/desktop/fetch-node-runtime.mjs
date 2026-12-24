@@ -13,6 +13,8 @@ const MIN_NODE_MAJOR = 22;
 const MIN_NODE_MINOR = 5;
 const NODE_LTS_INDEX_URL = "https://nodejs.org/dist/index.json";
 
+let cachedNodeVersionPromise = null;
+
 function parseNodeVersion(raw) {
   const cleaned = String(raw ?? "").trim().replace(/^v/, "");
   const match = cleaned.match(/^(\d+)\.(\d+)\.(\d+)/);
@@ -32,37 +34,139 @@ function isNodeVersionSupported(versionInfo) {
   return versionInfo.minor >= MIN_NODE_MINOR;
 }
 
-function detectTargetTriple() {
-  if (process.platform === "win32" && process.arch === "x64") {
-    return { triple: "x86_64-pc-windows-msvc", ext: ".exe", distPlatform: "win-x64", archive: "zip" };
+function parseArchArg(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--arch") {
+      const next = argv[i + 1];
+      if (!next) {
+        throw new Error("--arch requires a value: arm64 | x64 | universal");
+      }
+      return next.trim().toLowerCase();
+    }
+    if (arg.startsWith("--arch=")) {
+      return arg.slice("--arch=".length).trim().toLowerCase();
+    }
   }
-  if (process.platform === "win32" && process.arch === "arm64") {
-    return { triple: "aarch64-pc-windows-msvc", ext: ".exe", distPlatform: "win-arm64", archive: "zip" };
-  }
-  if (process.platform === "darwin" && process.arch === "arm64") {
-    return { triple: "aarch64-apple-darwin", ext: "", distPlatform: "darwin-arm64", archive: "tar.gz" };
-  }
-  if (process.platform === "darwin" && process.arch === "x64") {
-    return { triple: "x86_64-apple-darwin", ext: "", distPlatform: "darwin-x64", archive: "tar.gz" };
-  }
-  if (process.platform === "linux" && process.arch === "x64") {
-    return { triple: "x86_64-unknown-linux-gnu", ext: "", distPlatform: "linux-x64", archive: "tar.xz" };
-  }
-  if (process.platform === "linux" && process.arch === "arm64") {
-    return { triple: "aarch64-unknown-linux-gnu", ext: "", distPlatform: "linux-arm64", archive: "tar.xz" };
-  }
-  throw new Error(`Unsupported platform/arch for desktop Node runtime: ${process.platform}/${process.arch}`);
+  return process.arch;
 }
 
-function verifyBinary(binPath) {
+function resolveTargetTriple(arch) {
+  if (arch !== "arm64" && arch !== "x64") {
+    throw new Error(`Unsupported target arch: ${arch} (expected arm64 or x64)`);
+  }
+  if (process.platform === "win32" && arch === "x64") {
+    return { arch, triple: "x86_64-pc-windows-msvc", ext: ".exe", distPlatform: "win-x64", archive: "zip" };
+  }
+  if (process.platform === "win32" && arch === "arm64") {
+    return { arch, triple: "aarch64-pc-windows-msvc", ext: ".exe", distPlatform: "win-arm64", archive: "zip" };
+  }
+  if (process.platform === "darwin" && arch === "arm64") {
+    return { arch, triple: "aarch64-apple-darwin", ext: "", distPlatform: "darwin-arm64", archive: "tar.gz" };
+  }
+  if (process.platform === "darwin" && arch === "x64") {
+    return { arch, triple: "x86_64-apple-darwin", ext: "", distPlatform: "darwin-x64", archive: "tar.gz" };
+  }
+  if (process.platform === "linux" && arch === "x64") {
+    return { arch, triple: "x86_64-unknown-linux-gnu", ext: "", distPlatform: "linux-x64", archive: "tar.xz" };
+  }
+  if (process.platform === "linux" && arch === "arm64") {
+    return { arch, triple: "aarch64-unknown-linux-gnu", ext: "", distPlatform: "linux-arm64", archive: "tar.xz" };
+  }
+  throw new Error(`Unsupported platform/arch for desktop Node runtime: ${process.platform}/${arch}`);
+}
+
+function ensureExecutableMode(binPath) {
+  if (process.platform !== "win32" && fs.existsSync(binPath)) {
+    fs.chmodSync(binPath, 0o755);
+  }
+}
+
+function ensureMacCodesign(binPath) {
+  if (process.platform !== "darwin") return;
+  const verify = spawnSync("codesign", ["-v", binPath], {
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  if (verify.status === 0) {
+    console.log(`[fetch-node] Existing macOS code signature is valid: ${path.basename(binPath)}`);
+    return;
+  }
+  console.log(`[fetch-node] Applying ad-hoc macOS signature to ${path.basename(binPath)} ...`);
+  const sign = spawnSync("codesign", ["--force", "--sign", "-", binPath], {
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  if (sign.status !== 0) {
+    throw new Error(
+      `codesign failed for ${binPath}: ${sign.stderr || sign.stdout || sign.error?.message || sign.status}`
+    );
+  }
+}
+
+function verifyMachOArch(binPath, expectedArch) {
   if (!fs.existsSync(binPath)) return { ok: false, reason: "missing" };
+  const result = spawnSync("file", ["-b", binPath], {
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  if (result.status !== 0) {
+    return {
+      ok: false,
+      reason: `file command failed: ${result.stderr || result.error?.message || result.status}`,
+    };
+  }
+  const desc = String(result.stdout ?? "").trim();
+  if (expectedArch === "universal") {
+    const ok =
+      /Mach-O\s+universal\s+binary/i.test(desc) &&
+      /\barm64\b/i.test(desc) &&
+      /\bx86_64\b/i.test(desc);
+    return ok
+      ? { ok: true, desc }
+      : { ok: false, reason: `unexpected universal Mach-O descriptor: ${desc}` };
+  }
+  const archToken = expectedArch === "arm64" ? /\barm64\b/i : /\bx86_64\b/i;
+  if (!/\bMach-O\b/i.test(desc) || !archToken.test(desc)) {
+    return { ok: false, reason: `expected Mach-O ${expectedArch}, got: ${desc}` };
+  }
+  return { ok: true, desc };
+}
+
+function verifyBinary(binPath, targetArch) {
+  if (!fs.existsSync(binPath)) return { ok: false, reason: "missing" };
+
+  if (targetArch === "universal") {
+    const archCheck = verifyMachOArch(binPath, "universal");
+    return archCheck.ok
+      ? { ok: true, version: "universal", desc: archCheck.desc }
+      : archCheck;
+  }
+
+  if (targetArch !== process.arch) {
+    if (process.platform === "darwin") {
+      const archCheck = verifyMachOArch(binPath, targetArch);
+      return archCheck.ok
+        ? { ok: true, version: `cross-${targetArch}`, desc: archCheck.desc }
+        : archCheck;
+    }
+    const stat = fs.statSync(binPath);
+    if (stat.size < 1024 * 1024) {
+      return { ok: false, reason: `cross-arch binary looks too small (${stat.size} bytes)` };
+    }
+    return { ok: true, version: `cross-${targetArch}` };
+  }
+
   const result = spawnSync(binPath, ["-v"], {
     encoding: "utf8",
     windowsHide: true,
     timeout: 15000,
   });
   if (result.status !== 0) {
-    return { ok: false, reason: `exit ${result.status ?? "unknown"}: ${result.stderr || result.error?.message || ""}` };
+    return {
+      ok: false,
+      reason: `exit ${result.status ?? "unknown"}: ${result.stderr || result.error?.message || ""}`,
+    };
   }
   const parsed = parseNodeVersion(result.stdout);
   if (!isNodeVersionSupported(parsed)) {
@@ -102,22 +206,30 @@ async function fetchWithTimeout(url, timeoutMs = 60000) {
   }
 }
 
-async function downloadOfficialNode(target, destPath) {
-  console.log(`[fetch-node] Querying Node.js 22 LTS metadata from ${NODE_LTS_INDEX_URL} ...`);
-  const indexRes = await fetchWithTimeout(NODE_LTS_INDEX_URL, 20000);
-  const releases = await indexRes.json();
-  if (!Array.isArray(releases)) {
-    throw new Error("Unexpected index.json format from nodejs.org");
+async function resolveNodeLtsVersion() {
+  if (!cachedNodeVersionPromise) {
+    cachedNodeVersionPromise = (async () => {
+      console.log(`[fetch-node] Querying Node.js 22 LTS metadata from ${NODE_LTS_INDEX_URL} ...`);
+      const indexRes = await fetchWithTimeout(NODE_LTS_INDEX_URL, 20000);
+      const releases = await indexRes.json();
+      if (!Array.isArray(releases)) {
+        throw new Error("Unexpected index.json format from nodejs.org");
+      }
+      const candidate = releases.find((item) => {
+        const parsed = parseNodeVersion(item?.version);
+        return parsed && parsed.major === 22 && parsed.minor >= MIN_NODE_MINOR && Boolean(item.lts);
+      });
+      if (!candidate?.version) {
+        throw new Error("Could not find a Node.js 22 LTS (>= 22.5) release in nodejs.org index");
+      }
+      return candidate.version;
+    })();
   }
-  const candidate = releases.find((item) => {
-    const parsed = parseNodeVersion(item?.version);
-    return parsed && parsed.major === 22 && parsed.minor >= MIN_NODE_MINOR && Boolean(item.lts);
-  });
-  if (!candidate?.version) {
-    throw new Error("Could not find a Node.js 22 LTS (>= 22.5) release in nodejs.org index");
-  }
+  return cachedNodeVersionPromise;
+}
 
-  const version = candidate.version;
+async function downloadOfficialNode(target, destPath) {
+  const version = await resolveNodeLtsVersion();
   const archiveName = `node-${version}-${target.distPlatform}.${target.archive}`;
   const baseUrl = `https://nodejs.org/dist/${version}`;
   const archiveUrl = `${baseUrl}/${archiveName}`;
@@ -181,10 +293,11 @@ async function downloadOfficialNode(target, destPath) {
         throw new Error(`Extracted node binary not found at ${extractedBin}`);
       }
       fs.copyFileSync(extractedBin, destPath);
-      fs.chmodSync(destPath, 0o755);
+      ensureExecutableMode(destPath);
+      ensureMacCodesign(destPath);
     }
 
-    const check = verifyBinary(destPath);
+    const check = verifyBinary(destPath, target.arch);
     if (!check.ok) {
       throw new Error(`Downloaded binary failed verification: ${check.reason}`);
     }
@@ -194,7 +307,12 @@ async function downloadOfficialNode(target, destPath) {
   }
 }
 
-function copyLocalNode(destPath) {
+function copyLocalNode(destPath, targetArch) {
+  if (targetArch !== process.arch) {
+    throw new Error(
+      `--use-local cannot be used when target arch (${targetArch}) differs from host arch (${process.arch}).`
+    );
+  }
   const localVersion = parseNodeVersion(process.versions.node);
   if (!isNodeVersionSupported(localVersion)) {
     throw new Error(
@@ -205,43 +323,112 @@ function copyLocalNode(destPath) {
     throw new Error(`Unsupported local Node.js arch: ${process.arch}`);
   }
   fs.copyFileSync(process.execPath, destPath);
-  if (process.platform !== "win32") {
-    fs.chmodSync(destPath, 0o755);
-  }
-  const check = verifyBinary(destPath);
+  ensureExecutableMode(destPath);
+  ensureMacCodesign(destPath);
+  const check = verifyBinary(destPath, targetArch);
   if (!check.ok) {
     throw new Error(`Copied local node binary failed verification: ${check.reason}`);
   }
   return { source: `local process.execPath (${process.execPath})`, version: check.version };
 }
 
-async function main() {
-  const useLocal = process.argv.includes("--use-local");
-  const target = detectTargetTriple();
+async function ensureSingleArch(arch, { useLocal }) {
+  const target = resolveTargetTriple(arch);
   const destPath = path.join(BINARIES_DIR, `newmeet-node-${target.triple}${target.ext}`);
-  fs.mkdirSync(BINARIES_DIR, { recursive: true });
+  const isCrossArch = arch !== process.arch;
 
-  const existing = verifyBinary(destPath);
+  const existing = verifyBinary(destPath, arch);
   if (existing.ok) {
-    console.log(`[fetch-node] Already present: ${destPath} (Node v${existing.version}), skipping.`);
-    return;
+    ensureExecutableMode(destPath);
+    ensureMacCodesign(destPath);
+    console.log(`[fetch-node] Already present: ${destPath} (${existing.version}), skipping.`);
+    return destPath;
   }
 
   let outcome;
   if (useLocal) {
-    outcome = copyLocalNode(destPath);
+    if (isCrossArch) {
+      throw new Error(
+        `Refusing --use-local for cross-arch target ${arch} (host is ${process.arch}).`
+      );
+    }
+    outcome = copyLocalNode(destPath, arch);
   } else {
     try {
       outcome = await downloadOfficialNode(target, destPath);
     } catch (err) {
-      console.warn(`[fetch-node] Official download failed (${err instanceof Error ? err.message : err}). Falling back to local Node.js.`);
-      outcome = copyLocalNode(destPath);
+      if (isCrossArch) {
+        throw new Error(
+          `Official download failed for cross-arch target ${arch} (${err instanceof Error ? err.message : err}). Local fallback is disabled for cross-arch builds.`
+        );
+      }
+      console.warn(
+        `[fetch-node] Official download failed (${err instanceof Error ? err.message : err}). Falling back to local Node.js.`
+      );
+      outcome = copyLocalNode(destPath, arch);
     }
   }
 
   const stat = fs.statSync(destPath);
   const mb = (stat.size / (1024 * 1024)).toFixed(1);
-  console.log(`[fetch-node] Ready: ${destPath} (${mb} MB, Node v${outcome.version}, source: ${outcome.source}).`);
+  console.log(
+    `[fetch-node] Ready: ${destPath} (${mb} MB, ${outcome.version}, source: ${outcome.source}).`
+  );
+  return destPath;
+}
+
+async function buildUniversalBinary({ useLocal }) {
+  if (process.platform !== "darwin") {
+    throw new Error("--arch universal is only supported on macOS (darwin).");
+  }
+  const destPath = path.join(BINARIES_DIR, "newmeet-node-universal-apple-darwin");
+  const existing = verifyBinary(destPath, "universal");
+  if (existing.ok) {
+    ensureExecutableMode(destPath);
+    ensureMacCodesign(destPath);
+    console.log(`[fetch-node] Already present: ${destPath} (${existing.desc}), skipping.`);
+    return;
+  }
+
+  const arm64Path = await ensureSingleArch("arm64", { useLocal: false });
+  const x64Path = await ensureSingleArch("x64", { useLocal: false });
+  if (useLocal) {
+    console.warn("[fetch-node] Ignoring --use-local for --arch universal so both slices match official builds.");
+  }
+
+  console.log(`[fetch-node] Merging arm64 + x64 via lipo into ${destPath} ...`);
+  const lipoRes = spawnSync("lipo", ["-create", arm64Path, x64Path, "-output", destPath], {
+    encoding: "utf8",
+    timeout: 60000,
+  });
+  if (lipoRes.status !== 0) {
+    throw new Error(
+      `lipo failed: ${lipoRes.stderr || lipoRes.stdout || lipoRes.error?.message || lipoRes.status}`
+    );
+  }
+  ensureExecutableMode(destPath);
+  ensureMacCodesign(destPath);
+
+  const check = verifyBinary(destPath, "universal");
+  if (!check.ok) {
+    throw new Error(`Universal binary failed verification: ${check.reason}`);
+  }
+  const stat = fs.statSync(destPath);
+  const mb = (stat.size / (1024 * 1024)).toFixed(1);
+  console.log(`[fetch-node] Ready: ${destPath} (${mb} MB, ${check.desc}).`);
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const useLocal = argv.includes("--use-local");
+  const arch = parseArchArg(argv);
+  fs.mkdirSync(BINARIES_DIR, { recursive: true });
+
+  if (arch === "universal") {
+    await buildUniversalBinary({ useLocal });
+    return;
+  }
+  await ensureSingleArch(arch, { useLocal });
 }
 
 main().catch((err) => {

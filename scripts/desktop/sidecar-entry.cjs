@@ -530,12 +530,17 @@ async function main() {
         }
         // Single-use nonce: invalidate immediately upon first valid exchange
         bootstrapNonce = null;
-        res.writeHead(302, {
-          "Set-Cookie": `${SESSION_COOKIE_NAME}=${sessionToken}; HttpOnly; SameSite=Strict; Path=/`,
+        // Return 200 HTML instead of 302 so macOS WKWebView persists the HttpOnly
+        // cookie before issuing a true same-origin navigation to "/".
+        const html =
+          '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>SeeCue</title><style>html,body{margin:0;height:100%;background:#faf8f5}@media(prefers-color-scheme:dark){html,body{background:#161412}}</style><noscript><meta http-equiv="refresh" content="0;url=/"></noscript></head><body><script>window.location.replace("/");</script></body></html>';
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Set-Cookie": `${SESSION_COOKIE_NAME}=${sessionToken}; HttpOnly; SameSite=Lax; Path=/`,
           "Cache-Control": "no-store",
-          Location: "/",
+          "Content-Length": Buffer.byteLength(html),
         });
-        res.end();
+        res.end(html);
         return;
       }
 

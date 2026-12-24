@@ -15,6 +15,10 @@ Default permissions for the NewMeet social-collector plugin
 - `allow-stop-session`
 - `allow-clear-session`
 - `allow-save-backup-file`
+- `allow-set-appearance`
+- `allow-sync-native-chrome`
+- `allow-register-listener`
+- `allow-remove-listener`
 
 ## Permission Table
 
@@ -184,6 +188,58 @@ Denies the open_visible command without any pre-configured scope.
 <tr>
 <td>
 
+`social-collector:allow-register-listener`
+
+</td>
+<td>
+
+Enables the register_listener command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:deny-register-listener`
+
+</td>
+<td>
+
+Denies the register_listener command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:allow-remove-listener`
+
+</td>
+<td>
+
+Enables the remove_listener command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:deny-remove-listener`
+
+</td>
+<td>
+
+Denies the remove_listener command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `social-collector:allow-resolve-url`
 
 </td>
@@ -236,6 +292,32 @@ Denies the save_backup_file command without any pre-configured scope.
 <tr>
 <td>
 
+`social-collector:allow-set-appearance`
+
+</td>
+<td>
+
+Enables the set_appearance command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:deny-set-appearance`
+
+</td>
+<td>
+
+Denies the set_appearance command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `social-collector:allow-start-session`
 
 </td>
@@ -281,6 +363,32 @@ Enables the stop_session command without any pre-configured scope.
 <td>
 
 Denies the stop_session command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:allow-sync-native-chrome`
+
+</td>
+<td>
+
+Enables the sync_native_chrome command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:deny-sync-native-chrome`
+
+</td>
+<td>
+
+Denies the sync_native_chrome command without any pre-configured scope.
 
 </td>
 </tr>

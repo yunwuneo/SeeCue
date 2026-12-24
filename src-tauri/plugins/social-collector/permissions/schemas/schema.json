@@ -367,6 +367,30 @@
           "markdownDescription": "Denies the open_visible command without any pre-configured scope."
         },
         {
+          "description": "Enables the register_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-register-listener",
+          "markdownDescription": "Enables the register_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the register_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-register-listener",
+          "markdownDescription": "Denies the register_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the remove_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-remove-listener",
+          "markdownDescription": "Enables the remove_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the remove_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-remove-listener",
+          "markdownDescription": "Denies the remove_listener command without any pre-configured scope."
+        },
+        {
           "description": "Enables the resolve_url command without any pre-configured scope.",
           "type": "string",
           "const": "allow-resolve-url",
@@ -389,6 +413,18 @@
           "type": "string",
           "const": "deny-save-backup-file",
           "markdownDescription": "Denies the save_backup_file command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_appearance command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-appearance",
+          "markdownDescription": "Enables the set_appearance command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_appearance command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-appearance",
+          "markdownDescription": "Denies the set_appearance command without any pre-configured scope."
         },
         {
           "description": "Enables the start_session command without any pre-configured scope.",
@@ -415,6 +451,18 @@
           "markdownDescription": "Denies the stop_session command without any pre-configured scope."
         },
         {
+          "description": "Enables the sync_native_chrome command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-sync-native-chrome",
+          "markdownDescription": "Enables the sync_native_chrome command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_native_chrome command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-sync-native-chrome",
+          "markdownDescription": "Denies the sync_native_chrome command without any pre-configured scope."
+        },
+        {
           "description": "Enables the trigger_capture command without any pre-configured scope.",
           "type": "string",
           "const": "allow-trigger-capture",
@@ -427,10 +475,10 @@
           "markdownDescription": "Denies the trigger_capture command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the NewMeet social-collector plugin\n#### This default permission set includes:\n\n- `allow-resolve-url`\n- `allow-fetch-media-image`\n- `allow-get-status`\n- `allow-start-session`\n- `allow-open-visible`\n- `allow-hide-visible`\n- `allow-trigger-capture`\n- `allow-get-cookies`\n- `allow-stop-session`\n- `allow-clear-session`\n- `allow-save-backup-file`",
+          "description": "Default permissions for the NewMeet social-collector plugin\n#### This default permission set includes:\n\n- `allow-resolve-url`\n- `allow-fetch-media-image`\n- `allow-get-status`\n- `allow-start-session`\n- `allow-open-visible`\n- `allow-hide-visible`\n- `allow-trigger-capture`\n- `allow-get-cookies`\n- `allow-stop-session`\n- `allow-clear-session`\n- `allow-save-backup-file`\n- `allow-set-appearance`\n- `allow-sync-native-chrome`\n- `allow-register-listener`\n- `allow-remove-listener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the NewMeet social-collector plugin\n#### This default permission set includes:\n\n- `allow-resolve-url`\n- `allow-fetch-media-image`\n- `allow-get-status`\n- `allow-start-session`\n- `allow-open-visible`\n- `allow-hide-visible`\n- `allow-trigger-capture`\n- `allow-get-cookies`\n- `allow-stop-session`\n- `allow-clear-session`\n- `allow-save-backup-file`"
+          "markdownDescription": "Default permissions for the NewMeet social-collector plugin\n#### This default permission set includes:\n\n- `allow-resolve-url`\n- `allow-fetch-media-image`\n- `allow-get-status`\n- `allow-start-session`\n- `allow-open-visible`\n- `allow-hide-visible`\n- `allow-trigger-capture`\n- `allow-get-cookies`\n- `allow-stop-session`\n- `allow-clear-session`\n- `allow-save-backup-file`\n- `allow-set-appearance`\n- `allow-sync-native-chrome`\n- `allow-register-listener`\n- `allow-remove-listener`"
         }
       ]
     }

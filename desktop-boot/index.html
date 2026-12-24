@@ -57,6 +57,12 @@
         -webkit-font-smoothing: antialiased;
       }
 
+      /* Keep the boot splash strictly opaque even when native glass is enabled. */
+      html[data-native-glass="macos"],
+      html[data-native-glass="macos"] body {
+        background: var(--canvas);
+      }
+
       .boot-shell {
         display: flex;
         flex-direction: column;

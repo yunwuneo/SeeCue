@@ -96,6 +96,9 @@ function copyTreeDereferenced(
   if (stat.isFile()) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(realSrc, dest);
+    if (process.platform !== "win32") {
+      fs.chmodSync(dest, stat.mode & 0o777);
+    }
   }
 }
 
@@ -210,11 +213,33 @@ function ensurePlaywrightCore() {
   }
 }
 
+function parseArchArg(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--arch") {
+      const next = argv[i + 1];
+      if (!next) {
+        throw new Error("--arch requires a value: arm64 | x64 | universal");
+      }
+      return next.trim();
+    }
+    if (arg.startsWith("--arch=")) {
+      return arg.slice("--arch=".length).trim();
+    }
+  }
+  return null;
+}
+
 function main() {
   // 1. Ensure bundled Node.js runtime exists
+  const argv = process.argv.slice(2);
   const fetchArgs = [path.join(__dirname, "fetch-node-runtime.mjs")];
-  if (process.argv.includes("--use-local")) {
+  if (argv.includes("--use-local")) {
     fetchArgs.push("--use-local");
+  }
+  const arch = parseArchArg(argv);
+  if (arch) {
+    fetchArgs.push("--arch", arch);
   }
   runStep("Fetching Node.js runtime", process.execPath, fetchArgs);
 

@@ -583,7 +583,7 @@ export interface SocialBrowserRuntimeStatus {
   browserName?: string;
   executablePath?: string;
   webviewVersion?: string | null;
-  source?: "env" | "chrome" | "edge" | "playwright" | "android_webview";
+  source?: "env" | "chrome" | "edge" | "chromium" | "playwright" | "android_webview" | "ios_wkwebview";
   dataDir: string;
   browserRunning: boolean;
   windowVisible: boolean;

@@ -211,40 +211,77 @@ fn is_safe_asset_id(id: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-fn empty_response(status: StatusCode, body: &str) -> Response<Vec<u8>> {
-    Response::builder()
+fn allowed_cors_origin(request: &Request<Vec<u8>>) -> Option<&str> {
+    let origin = request.headers().get(header::ORIGIN)?.to_str().ok()?;
+    match origin {
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost" => Some(origin),
+        "http://localhost:1420" | "http://127.0.0.1:1420" if cfg!(debug_assertions) => Some(origin),
+        _ => None,
+    }
+}
+
+fn empty_response(status: StatusCode, body: &str, cors_origin: Option<&str>) -> Response<Vec<u8>> {
+    let body_bytes = body.as_bytes().to_vec();
+    let mut builder = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .body(body.as_bytes().to_vec())
+        .header(header::CONTENT_LENGTH, body_bytes.len().to_string())
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if let Some(origin) = cors_origin {
+        builder = builder
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+            .header(header::VARY, "Origin");
+    }
+    builder
+        .body(body_bytes)
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
 pub fn handle_nmmedia_request(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let cors_origin = allowed_cors_origin(request);
     let raw_path = request.uri().path().trim_matches('/');
     if !is_safe_asset_id(raw_path) {
-        return empty_response(StatusCode::BAD_REQUEST, "Invalid media asset id");
+        return empty_response(StatusCode::BAD_REQUEST, "Invalid media asset id", cors_origin);
     }
 
     let Some(state) = app.try_state::<MobileState>() else {
-        return empty_response(StatusCode::INTERNAL_SERVER_ERROR, "Mobile state unavailable");
+        return empty_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Mobile state unavailable",
+            cors_origin,
+        );
     };
 
     let file_path = match state.sqlite.get_media_file_path(raw_path) {
         Ok(Some(p)) => p,
-        Ok(None) => return empty_response(StatusCode::NOT_FOUND, "Media asset not found"),
-        Err(_) => return empty_response(StatusCode::INTERNAL_SERVER_ERROR, "Media lookup failed"),
+        Ok(None) => return empty_response(StatusCode::NOT_FOUND, "Media asset not found", cors_origin),
+        Err(_) => {
+            return empty_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Media lookup failed",
+                cors_origin,
+            );
+        }
     };
 
     match state.media.read_bytes(&file_path) {
-        Ok((bytes, mime)) => Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-            .header(header::CACHE_CONTROL, "private, max-age=3600")
-            .body(bytes)
-            .unwrap_or_else(|_| empty_response(StatusCode::INTERNAL_SERVER_ERROR, "Response error")),
-        Err(_) => empty_response(StatusCode::NOT_FOUND, "Media file not found"),
+        Ok((bytes, mime)) => {
+            let mut builder = Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::CONTENT_LENGTH, bytes.len().to_string())
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                .header(header::CACHE_CONTROL, "private, max-age=3600");
+            if let Some(origin) = cors_origin {
+                builder = builder
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+                    .header(header::VARY, "Origin");
+            }
+            builder.body(bytes).unwrap_or_else(|_| {
+                empty_response(StatusCode::INTERNAL_SERVER_ERROR, "Response error", cors_origin)
+            })
+        }
+        Err(_) => empty_response(StatusCode::NOT_FOUND, "Media file not found", cors_origin),
     }
 }
 

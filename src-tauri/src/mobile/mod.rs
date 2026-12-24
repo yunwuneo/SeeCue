@@ -43,11 +43,20 @@ fn is_allowed_mobile_navigation(url: &Url) -> bool {
     false
 }
 
+#[cfg(target_os = "ios")]
+const MOBILE_OS_INIT_SCRIPT: &str = r#"(function(){window.__NEWMEET_MOBILE_OS__="ios";if(document.documentElement){document.documentElement.dataset.platform="ios";}else{document.addEventListener("DOMContentLoaded",function(){if(document.documentElement){document.documentElement.dataset.platform="ios";}},{once:true});}})();"#;
+#[cfg(target_os = "android")]
+const MOBILE_OS_INIT_SCRIPT: &str = r#"(function(){window.__NEWMEET_MOBILE_OS__="android";if(document.documentElement){document.documentElement.dataset.platform="android";}else{document.addEventListener("DOMContentLoaded",function(){if(document.documentElement){document.documentElement.dataset.platform="android";}},{once:true});}})();"#;
+
 pub fn configure_builder(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
         .plugin(tauri_plugin_social_collector::init())
-        .register_uri_scheme_protocol("nmmedia", |ctx, request| {
-            media_store::handle_nmmedia_request(ctx.app_handle(), &request)
+        .register_asynchronous_uri_scheme_protocol("nmmedia", |ctx, request, responder| {
+            let app_handle = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let response = media_store::handle_nmmedia_request(&app_handle, &request);
+                responder.respond(response);
+            });
         })
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
@@ -76,6 +85,7 @@ pub fn configure_builder(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
                 WebviewUrl::App("index.html".into()),
             )
             .title("SeeCue")
+            .initialization_script(MOBILE_OS_INIT_SCRIPT)
             .on_navigation(move |url| {
                 let allowed = is_allowed_mobile_navigation(url);
                 if !allowed && (url.scheme() == "http" || url.scheme() == "https") {

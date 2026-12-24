@@ -8,6 +8,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Url};
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
@@ -100,8 +104,52 @@ impl Drop for WindowsJob {
     }
 }
 
-#[cfg(not(windows))]
-struct WindowsJob;
+#[cfg(unix)]
+struct UnixProcessGroup {
+    pgid: libc::pid_t,
+}
+
+#[cfg(unix)]
+impl UnixProcessGroup {
+    fn terminate_and_wait(&self, child: &mut Child) {
+        if let Ok(None) = child.try_wait() {
+            if self.pgid > 0 {
+                unsafe {
+                    libc::killpg(self.pgid, libc::SIGTERM);
+                }
+            } else {
+                let _ = child.kill();
+            }
+
+            let deadline = Instant::now() + Duration::from_millis(700);
+            while Instant::now() < deadline {
+                match child.try_wait() {
+                    Ok(Some(_)) => return,
+                    Ok(None) => std::thread::sleep(Duration::from_millis(40)),
+                    Err(_) => break,
+                }
+            }
+
+            if let Ok(None) = child.try_wait() {
+                if self.pgid > 0 {
+                    unsafe {
+                        libc::killpg(self.pgid, libc::SIGKILL);
+                    }
+                } else {
+                    let _ = child.kill();
+                }
+            }
+            let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(windows)]
+type SidecarProcessGuard = WindowsJob;
+#[cfg(unix)]
+type SidecarProcessGuard = UnixProcessGroup;
+#[cfg(not(any(windows, unix)))]
+struct SidecarProcessGuard;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,15 +159,32 @@ pub struct DesktopBootStatus {
     pub last_error: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShutdownPhase {
+    Running,
+    ShuttingDown,
+    ReadyToExit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitDecision {
+    /// Transitioned from Running -> ShuttingDown; caller must prevent exit and start shutdown.
+    StartShutdown,
+    /// Already ShuttingDown; caller must still prevent exit without spawning a duplicate shutdown.
+    WaitForShutdown,
+    /// ReadyToExit; caller may let the exit proceed.
+    AllowExit,
+}
+
 struct SidecarInner {
     port: Option<u16>,
     token: Option<String>,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     #[allow(dead_code)]
-    job: Option<WindowsJob>,
+    job: Option<SidecarProcessGuard>,
     starting: bool,
-    exiting: bool,
+    phase: ShutdownPhase,
     last_error: Option<String>,
 }
 
@@ -132,7 +197,7 @@ impl Default for SidecarInner {
             stdin: None,
             job: None,
             starting: false,
-            exiting: false,
+            phase: ShutdownPhase::Running,
             last_error: None,
         }
     }
@@ -144,13 +209,26 @@ pub struct SidecarState {
 }
 
 impl SidecarState {
-    pub fn begin_exit_shutdown(&self) -> bool {
+    pub fn request_exit(&self) -> ExitDecision {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if inner.exiting {
-            return false;
+        match inner.phase {
+            ShutdownPhase::Running => {
+                inner.phase = ShutdownPhase::ShuttingDown;
+                ExitDecision::StartShutdown
+            }
+            ShutdownPhase::ShuttingDown => ExitDecision::WaitForShutdown,
+            ShutdownPhase::ReadyToExit => ExitDecision::AllowExit,
         }
-        inner.exiting = true;
-        true
+    }
+
+    pub fn mark_ready_to_exit(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.phase = ShutdownPhase::ReadyToExit;
+    }
+
+    pub fn is_shutting_down(&self) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.phase != ShutdownPhase::Running
     }
 
     pub fn bound_port(&self) -> Option<u16> {
@@ -169,7 +247,7 @@ impl SidecarState {
 
     pub fn is_busy_or_exiting(&self) -> bool {
         let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        inner.starting || inner.exiting
+        inner.starting || inner.phase != ShutdownPhase::Running
     }
 }
 
@@ -431,6 +509,19 @@ fn spawn_and_boot(app: &AppHandle) -> Result<(u16, String), String> {
     );
     let env_file = strip_windows_verbatim_prefix(data_dir.join("config.env"));
     let node_bin = strip_windows_verbatim_prefix(resolve_node_binary()?);
+
+    #[cfg(unix)]
+    if let Ok(meta) = std::fs::metadata(&node_bin) {
+        let mode = meta.permissions().mode();
+        if mode & 0o111 == 0 {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            if let Err(err) = std::fs::set_permissions(&node_bin, perms) {
+                eprintln!("[newmeet-sidecar] Failed to chmod +x on {}: {err}", node_bin.display());
+            }
+        }
+    }
+
     let (server_dir, entry_script) = resolve_sidecar_entry(app)?;
     let server_dir = strip_windows_verbatim_prefix(server_dir);
     let entry_script = strip_windows_verbatim_prefix(entry_script);
@@ -461,13 +552,15 @@ fn spawn_and_boot(app: &AppHandle) -> Result<(u16, String), String> {
 
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(unix)]
+    cmd.process_group(0);
 
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("启动内置 Node 服务失败：{e}"))?;
 
     #[cfg(windows)]
-    let job = {
+    let job: Option<SidecarProcessGuard> = {
         let j = WindowsJob::create_kill_on_close()?;
         if let Err(err) = j.assign_pid(child.id()) {
             let _ = child.kill();
@@ -476,15 +569,46 @@ fn spawn_and_boot(app: &AppHandle) -> Result<(u16, String), String> {
         }
         Some(j)
     };
-    #[cfg(not(windows))]
-    let job: Option<WindowsJob> = None;
+    #[cfg(unix)]
+    let job: Option<SidecarProcessGuard> = Some(UnixProcessGroup {
+        pgid: child.id() as libc::pid_t,
+    });
+    #[cfg(not(any(windows, unix)))]
+    let job: Option<SidecarProcessGuard> = None;
 
     let stdin = child.stdin.take();
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "无法读取本地服务输出".to_string())?;
+    let stdout = match child.stdout.take() {
+        Some(s) => s,
+        None => {
+            drop(stdin);
+            terminate_child_with_guard(&mut child, job.as_ref());
+            drop(job);
+            return Err("无法读取本地服务输出".to_string());
+        }
+    };
     let stderr = child.stderr.take();
+
+    // Register spawned child & process guard immediately so shutdown can terminate
+    // the entire process group even if the window closes during startup.
+    let aborted_on_spawn = {
+        let state = app.state::<SidecarState>();
+        let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if inner.phase != ShutdownPhase::Running {
+            Some((child, stdin, job))
+        } else {
+            inner.child = Some(child);
+            inner.stdin = stdin;
+            inner.job = job;
+            None
+        }
+    };
+
+    if let Some((mut child, stdin, job)) = aborted_on_spawn {
+        drop(stdin);
+        terminate_child_with_guard(&mut child, job.as_ref());
+        drop(job);
+        return Err("应用正在退出，已取消启动本地服务".to_string());
+    }
 
     // Forward stderr lines to debug log so pipe buffer never blocks
     let stderr_tail = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
@@ -535,8 +659,7 @@ fn spawn_and_boot(app: &AppHandle) -> Result<(u16, String), String> {
     let port = match port_res {
         Ok(Ok(p)) => p,
         Ok(Err(err)) => {
-            let _ = child.kill();
-            let _ = child.wait();
+            take_and_terminate_registered_sidecar(app);
             let detail = stderr_tail
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
@@ -548,38 +671,35 @@ fn spawn_and_boot(app: &AppHandle) -> Result<(u16, String), String> {
             });
         }
         Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
+            take_and_terminate_registered_sidecar(app);
             return Err("启动本地服务超时（30s）".to_string());
         }
     };
 
+    if app.state::<SidecarState>().is_shutting_down() {
+        take_and_terminate_registered_sidecar(app);
+        return Err("应用正在退出，已取消启动本地服务".to_string());
+    }
+
     if let Err(err) = probe_health(port, &token) {
-        let _ = child.kill();
-        let _ = child.wait();
+        take_and_terminate_registered_sidecar(app);
         return Err(err);
     }
 
-    let aborted_resources = {
+    let should_abort = {
         let state = app.state::<SidecarState>();
         let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if inner.exiting {
-            Some((child, stdin, job))
+        if inner.phase != ShutdownPhase::Running {
+            true
         } else {
             inner.port = Some(port);
             inner.token = Some(token);
-            inner.child = Some(child);
-            inner.stdin = stdin;
-            inner.job = job;
-            None
+            false
         }
     };
 
-    if let Some((mut child, stdin, job)) = aborted_resources {
-        drop(stdin);
-        let _ = child.kill();
-        let _ = child.wait();
-        drop(job);
+    if should_abort {
+        take_and_terminate_registered_sidecar(app);
         return Err("应用正在退出，已取消启动本地服务".to_string());
     }
 
@@ -590,7 +710,7 @@ pub fn start_sidecar_blocking(app: &AppHandle) {
     {
         let state = app.state::<SidecarState>();
         let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if inner.starting || inner.exiting {
+        if inner.starting || inner.phase != ShutdownPhase::Running {
             return;
         }
         inner.starting = true;
@@ -599,10 +719,15 @@ pub fn start_sidecar_blocking(app: &AppHandle) {
 
     let result = spawn_and_boot(app);
 
-    {
+    let is_shutting_down = {
         let state = app.state::<SidecarState>();
         let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.starting = false;
+        inner.phase != ShutdownPhase::Running
+    };
+
+    if is_shutting_down {
+        return;
     }
 
     match result {
@@ -623,6 +748,43 @@ pub fn start_sidecar_blocking(app: &AppHandle) {
         }
         Err(err) => {
             emit_sidecar_error(app, err);
+        }
+    }
+}
+
+fn take_and_terminate_registered_sidecar(app: &AppHandle) {
+    let (child, stdin, job) = {
+        let state = app.state::<SidecarState>();
+        let mut inner = state.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.port = None;
+        inner.token = None;
+        (inner.child.take(), inner.stdin.take(), inner.job.take())
+    };
+    drop(stdin);
+    if let Some(mut proc_child) = child {
+        terminate_child_with_guard(&mut proc_child, job.as_ref());
+    }
+    drop(job);
+}
+
+fn terminate_child_with_guard(child: &mut Child, guard: Option<&SidecarProcessGuard>) {
+    #[cfg(unix)]
+    {
+        if let Some(pg) = guard {
+            pg.terminate_and_wait(child);
+            return;
+        }
+        if let Ok(None) = child.try_wait() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = guard;
+        if let Ok(None) = child.try_wait() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
@@ -657,7 +819,7 @@ pub fn shutdown_sidecar_blocking(app: &AppHandle) {
     drop(stdin);
 
     if let Some(ref mut proc_child) = child {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_millis(2500);
         while Instant::now() < deadline {
             match proc_child.try_wait() {
                 Ok(Some(_)) => break,
@@ -666,8 +828,8 @@ pub fn shutdown_sidecar_blocking(app: &AppHandle) {
             }
         }
         if let Ok(None) = proc_child.try_wait() {
-            let _ = proc_child.kill();
-            let _ = proc_child.wait();
+            // Signal the process group BEFORE child.wait() to prevent PGID reuse races on Unix.
+            terminate_child_with_guard(proc_child, job.as_ref());
         }
     }
 

@@ -8,9 +8,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
     "externalBin": ["binaries/newmeet-node"],
     "resources": ["resources/server"],
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

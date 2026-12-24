@@ -8,7 +8,7 @@
     />
     <title>SeeCue · 读懂 TA，顺口回</title>
     <script>
-      (function(){var m="system";try{var s=localStorage.getItem("newmeet:theme");if(s==="light"||s==="dark"||s==="system")m=s;}catch(e){}try{var d=m==="dark"||(m==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=d?"dark":"light";var el=document.documentElement;el.classList.toggle("dark",d);el.style.colorScheme=r;el.dataset.themeMode=m;}catch(e){}})();
+      (function(){var m="system";try{var s=localStorage.getItem("newmeet:theme");if(s==="light"||s==="dark"||s==="system")m=s;}catch(e){}try{var d=m==="dark"||(m==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=d?"dark":"light";var el=document.documentElement;el.classList.toggle("dark",d);el.style.colorScheme=r;el.dataset.themeMode=m;}catch(e){}try{var ti=window.__TAURI_INTERNALS__;if(ti&&typeof ti.invoke==="function"){var ns=window.__NEWMEET_NATIVE_SHELL__;var ua=(navigator&&navigator.userAgent)||"";var isIos=window.__NEWMEET_MOBILE_OS__==="ios"||(ns&&ns.platform==="ios")||/iPhone|iPad|iPod/i.test(ua);if(isIos){var p=ti.invoke("plugin:social-collector|set_appearance",{request:{mode:m}});if(p&&typeof p.catch==="function")p.catch(function(){});}}}catch(e){}})();
     </script>
   </head>
   <body class="h-screen supports-[height:100dvh]:h-dvh w-screen overflow-hidden bg-canvas text-fg antialiased selection:bg-accent/25 selection:text-fg">

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeftRight, Trash2, Upload, X } from "lucide-react";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, isMobileLocalRuntime } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
 import { OPEN_SETTINGS_EVENT } from "@/lib/settings-nav";
@@ -82,6 +82,15 @@ export function ContactMemoryView({
 }: ContactMemoryViewProps) {
   const [activeTab, setActiveTab] = useState<MemoryTab>("lessons");
   const [lessonFilter, setLessonFilter] = useState<LessonFilter>("all");
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    setIsMobile(
+      isMobileLocalRuntime() ||
+        (typeof window !== "undefined" &&
+          window.matchMedia("(pointer: coarse)").matches)
+    );
+  }, []);
 
   // Detail drawers (store IDs so data stays fresh across refreshes)
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
@@ -714,7 +723,11 @@ export function ContactMemoryView({
                   // ignore clipboard image read/compression errors
                 }
               }}
-              placeholder={`粘贴刚聊完的记录，或直接 Ctrl/⌘ + V 粘贴聊天截图：\n${contact.nickname}: 今天加班到九点，好想吃寿喜锅\n我: 辛苦了\n${contact.nickname}: 周六下午有空可以早点去`}
+              placeholder={
+                isMobile
+                  ? `粘贴刚聊完的记录，或点下方添加聊天截图：\n${contact.nickname}: 今天加班到九点，好想吃寿喜锅\n我: 辛苦了\n${contact.nickname}: 周六下午有空可以早点去`
+                  : `粘贴刚聊完的记录，或直接 Ctrl/⌘ + V 粘贴聊天截图：\n${contact.nickname}: 今天加班到九点，好想吃寿喜锅\n我: 辛苦了\n${contact.nickname}: 周六下午有空可以早点去`
+              }
               className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
             />
             <ImageDropStrip

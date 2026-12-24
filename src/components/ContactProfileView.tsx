@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Plus, Trash2, Undo2, X } from "lucide-react";
-import { apiFetch, resolveMediaAssetUrl } from "@/lib/api-client";
+import {
+  apiFetch,
+  isMobileLocalRuntime,
+  isMobilePlatform,
+  resolveMediaAssetUrl,
+} from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
 import { OPEN_SETTINGS_EVENT } from "@/lib/settings-nav";
@@ -168,6 +173,17 @@ export function ContactProfileView({
   );
   const [hypothesisFilter, setHypothesisFilter] =
     useState<HypothesisFilter>("all");
+  const [isMobileClient, setIsMobileClient] = useState(false);
+
+  useEffect(() => {
+    setIsMobileClient(
+      isMobileLocalRuntime() ||
+        (typeof window !== "undefined" &&
+          window.matchMedia("(pointer: coarse)").matches)
+    );
+  }, []);
+
+  const isMobile = isMobilePlatform(runtimePlatform) || isMobileClient;
 
   // Overlays
   const [intakeDrawerOpen, setIntakeDrawerOpen] = useState(false);
@@ -583,7 +599,7 @@ export function ContactProfileView({
       (busyOtherContact && RUNNING_JOB_STATUSES.has(busyOtherContact.status))
   );
   const showBrowserPill =
-    runtimePlatform !== "android" &&
+    !isMobilePlatform(runtimePlatform) &&
     (debugMode || Boolean(browser && !browser.available) || Boolean(busyOtherContact));
 
   const handleColdStart = async () => {
@@ -1346,7 +1362,11 @@ export function ContactProfileView({
                     // ignore clipboard image read/compression errors
                   }
                 }}
-                placeholder="粘贴朋友圈文案、主页简介，或直接 Ctrl/⌘ + V 贴截图"
+                placeholder={
+                  isMobile
+                    ? "粘贴朋友圈文案、主页简介，或点下方添加截图"
+                    : "粘贴朋友圈文案、主页简介，或直接 Ctrl/⌘ + V 贴截图"
+                }
                 className="w-full rounded-md border border-line bg-canvas px-3 py-2.5 text-[13px] max-md:text-base leading-relaxed text-fg placeholder:text-fg-subtle focus:border-accent/60 focus:outline-none"
               />
 

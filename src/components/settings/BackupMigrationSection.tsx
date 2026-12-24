@@ -2,7 +2,12 @@
 
 import { useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Download, Loader2, Upload } from "lucide-react";
-import { apiFetch, getClientRuntimePlatform, isMobileLocalRuntime } from "@/lib/api-client";
+import {
+  apiFetch,
+  getClientRuntimePlatform,
+  isMobileLocalRuntime,
+  isMobilePlatform,
+} from "@/lib/api-client";
 import { bytesToBase64 } from "@/lib/bytes";
 import { Button, ConfirmModal, Modal } from "@/components/ui";
 import type { BackupInspectResult, RuntimePlatform } from "@/types/domain";
@@ -62,7 +67,8 @@ export function BackupMigrationSection({
 }: BackupMigrationSectionProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const effectivePlatform = runtimePlatform ?? getClientRuntimePlatform();
-  const isAndroidRuntime = effectivePlatform === "android" || isMobileLocalRuntime();
+  const isMobileRuntime =
+    isMobilePlatform(effectivePlatform) || isMobileLocalRuntime();
 
   // Export state
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -97,7 +103,7 @@ export function BackupMigrationSection({
       }
       const blob = await res.blob();
       const filename = formatExportFilename();
-      if (isAndroidRuntime) {
+      if (isMobileRuntime) {
         const buffer = await blob.arrayBuffer();
         const dataBase64 = bytesToBase64(new Uint8Array(buffer));
         const tauriInvoke = (
@@ -292,7 +298,13 @@ export function BackupMigrationSection({
       <input
         ref={fileInputRef}
         type="file"
-        accept={isAndroidRuntime ? "*/*" : ".seecue,.newmeet,.zip"}
+        accept={
+          effectivePlatform === "ios"
+            ? undefined
+            : isMobileRuntime
+              ? "*/*"
+              : ".seecue,.newmeet,.zip"
+        }
         className="sr-only"
         onChange={(e) => void handleFileChange(e)}
       />

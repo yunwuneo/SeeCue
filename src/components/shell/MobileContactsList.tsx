@@ -66,7 +66,7 @@ export function MobileContactsList({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto pb-[calc(1rem+var(--nm-native-bottom-inset))]">
         {filteredContacts.length === 0 ? (
           <div className="px-6 py-16 text-center text-xs text-fg-subtle">
             {contacts.length === 0 ? "还没有建档，也可以直接在「提词」里闪回" : "没找到对应的联系人"}
