@@ -3,7 +3,7 @@
  * Safe for both Node.js (`node:sqlite`) and future Vite / Tauri SQLite bundles.
  */
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS self_profiles (
@@ -170,6 +170,7 @@ END;`,
   sections_json        TEXT NOT NULL,
   summary_json         TEXT,
   visual_insights_json TEXT,
+  archive_digest_json  TEXT,
   screenshot_asset_id  TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
   status               TEXT NOT NULL DEFAULT 'collected',
   created_at           INTEGER NOT NULL,

@@ -26,16 +26,21 @@ import type {
   SocialSectionStatus,
 } from "@/types/domain";
 import { getSocialAdapter } from "./adapters";
-import { CollectAbortedError } from "./adapters/common";
+import { CollectAbortedError, DEFAULT_MAX_ITEMS_PER_SECTION } from "./adapters/common";
 import {
   createInitialAdapterStore,
   type EphemeralItemMedia,
   type SocialAdapterContext,
   type SocialPlatformAdapter,
+  type SocialWaitForUserResult,
 } from "./adapters/types";
 import { captureSelectedSocialMedia } from "./media-capture";
 import { selectSocialItemsForDeepDive } from "./media-selector";
-import { isAllowedPlatformUrl, SOCIAL_PLATFORM_META } from "./url-client";
+import {
+  detectSinglePostHint,
+  isAllowedPlatformUrl,
+  SOCIAL_PLATFORM_META,
+} from "./url-client";
 import { resolveAndNormalizeSocialUrl } from "./url-server";
 
 const IDLE_CLOSE_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
@@ -49,21 +54,59 @@ const RUNNING_STATUSES = new Set([
 ]);
 
 const ESCALATE_LOCK_RETRY_DELAYS_MS = [250, 500, 1000, 1500];
+const DEESCALATE_LOCK_RETRY_DELAYS_MS = [300, 600, 1000, 1500, 2000];
+const COMPACT_VISIBLE_WINDOW_ARGS = ["--app=about:blank", "--window-size=1080,760"];
+const NORMAL_VISIBLE_WINDOW_ARGS = ["--window-size=1180,820"];
+
+type BrowserTransitionMode = "none" | "to_visible" | "to_headless";
+
+type SocialWaitForUserActionInternal =
+  | {
+      action: "resume";
+      trigger: "user_resume" | "window_closed";
+      deescalated: boolean;
+    }
+  | {
+      action: "finish_early";
+      trigger: "finish_early";
+      deescalated: boolean;
+    }
+  | {
+      action: "capture_current";
+      trigger: "capture_current";
+      deescalated: false;
+    }
+  | {
+      action: "cancel";
+      trigger: "cancel";
+      deescalated: false;
+    };
+
+const CANCEL_WAIT_RESULT: SocialWaitForUserActionInternal = {
+  action: "cancel",
+  trigger: "cancel",
+  deescalated: false,
+};
 
 interface InternalSocialCollectJob {
   state: SocialCollectJobState;
   abortController: AbortController;
+  finishEarlyController: AbortController;
   deepDiveAbortController?: AbortController;
-  waitResolver: ((action: "resume" | "capture_current" | "cancel") => void) | null;
+  waitResolver: ((result: SocialWaitForUserActionInternal) => void) | null;
   adapter: SocialPlatformAdapter | null;
   adapterCtx: SocialAdapterContext | null;
   detachAdapter: (() => void) | null;
   detachGuard: (() => Promise<void>) | null;
+  detachPopupListener: (() => void) | null;
   detachListeners: (() => void) | null;
   forceVisible: boolean;
+  isDebugMode: boolean;
   cancelRequested: boolean;
   captureRequested: boolean;
+  finishEarlyRequested: boolean;
   skipDeepDiveRequested: boolean;
+  lastVisitedProfileUrl: string | null;
   disallowedHostError: string | null;
 }
 
@@ -71,8 +114,8 @@ interface CollectorGlobalState {
   context: BrowserContext | null;
   page: Page | null;
   headless: boolean;
-  escalating: boolean;
-  escalatingPromise: Promise<void> | null;
+  transitioning: BrowserTransitionMode;
+  transitionPromise: Promise<void> | null;
   executablePath: string | null;
   dataDir: string | null;
   activeJobId: string | null;
@@ -96,8 +139,8 @@ function getCollectorState(): CollectorGlobalState {
       context: null,
       page: null,
       headless: true,
-      escalating: false,
-      escalatingPromise: null,
+      transitioning: "none",
+      transitionPromise: null,
       executablePath: null,
       dataDir: null,
       activeJobId: null,
@@ -115,8 +158,8 @@ function getCollectorState(): CollectorGlobalState {
     if (s.closingPromise === undefined) s.closingPromise = null;
     if (s.dataDir === undefined) s.dataDir = null;
     if (s.headless === undefined) s.headless = true;
-    if (s.escalating === undefined) s.escalating = false;
-    if (s.escalatingPromise === undefined) s.escalatingPromise = null;
+    if (s.transitioning === undefined) s.transitioning = "none";
+    if (s.transitionPromise === undefined) s.transitionPromise = null;
     if (!s.contextCloseListeners) s.contextCloseListeners = new WeakMap();
     if (!s.pageCloseListeners) s.pageCloseListeners = new WeakMap();
   }
@@ -137,7 +180,14 @@ function cloneJobState(state: SocialCollectJobState): SocialCollectJobState {
     ...(state.mediaCaptureProgress
       ? { mediaCaptureProgress: { ...state.mediaCaptureProgress } }
       : {}),
-    ...(state.snapshot ? { snapshot: state.snapshot } : {}),
+    ...(state.snapshotMeta
+      ? {
+          snapshotMeta: {
+            ...state.snapshotMeta,
+            sectionCounts: { ...state.snapshotMeta.sectionCounts },
+          },
+        }
+      : {}),
   };
 }
 
@@ -548,13 +598,140 @@ class CaptureCurrentSignal extends Error {
 
 function wakeWaiter(
   job: InternalSocialCollectJob,
-  action: "resume" | "capture_current" | "cancel"
+  result: SocialWaitForUserActionInternal | "cancel"
 ): void {
   if (job.waitResolver) {
     const resolver = job.waitResolver;
     job.waitResolver = null;
-    resolver(action);
+    resolver(result === "cancel" ? CANCEL_WAIT_RESULT : result);
   }
+}
+
+function isLoginOrVerifyUrl(url: string): boolean {
+  return /login|passport\.weibo|login\.sina|verifycenter|captcha|baxia|sec\.douyin/i.test(
+    url
+  );
+}
+
+function isWeiboHomepageUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.pathname === "/" || parsed.pathname === "";
+  } catch {
+    return false;
+  }
+}
+
+function isForbiddenDouyinSelfUrl(
+  url: string,
+  ownerType: SocialCollectOwnerType
+): boolean {
+  return ownerType !== "self" && /\/user\/self(?:\/|\?|#|$)/i.test(url);
+}
+
+function isValidDiscoveredProfileUrl(
+  url: string,
+  platform: SocialCollectJobState["platform"],
+  ownerType: SocialCollectOwnerType
+): boolean {
+  if (!url || !isAllowedPlatformUrl(url, platform)) return false;
+  if (isLoginOrVerifyUrl(url)) return false;
+  if (detectSinglePostHint(url, platform)) return false;
+  if (platform === "douyin") {
+    if (isForbiddenDouyinSelfUrl(url, ownerType)) return false;
+    try {
+      const p = new URL(url).pathname;
+      return /^\/user\/[^/]+/i.test(p);
+    } catch {
+      return false;
+    }
+  }
+  if (platform === "xiaohongshu") {
+    try {
+      const p = new URL(url).pathname;
+      return /^\/user\/profile\/[a-f0-9]+/i.test(p);
+    } catch {
+      return false;
+    }
+  }
+  // weibo
+  if (isWeiboHomepageUrl(url)) return false;
+  try {
+    const p = new URL(url).pathname.toLowerCase();
+    if (
+      /^\/(?:mygroups|hot|tv|newlogin|login|visitor|search|fav|like|at|comment|chat|message)(?:\/|$)/i.test(
+        p
+      )
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isSafeDeescalateUrl(
+  url: string | undefined | null,
+  platform: SocialCollectJobState["platform"],
+  ownerType: SocialCollectOwnerType
+): url is string {
+  if (!url || !isAllowedPlatformUrl(url, platform)) return false;
+  if (isLoginOrVerifyUrl(url)) return false;
+  if (platform === "weibo" && isWeiboHomepageUrl(url)) return false;
+  if (platform === "douyin" && isForbiddenDouyinSelfUrl(url, ownerType)) return false;
+  return true;
+}
+
+function resolveDeescalateTargetUrl(job: InternalSocialCollectJob): string {
+  const { platform, ownerType, waitReason } = job.state;
+  if (waitReason === "single_post") {
+    const profileCandidate = [
+      job.lastVisitedProfileUrl,
+      job.state.currentUrl,
+    ].find((url): url is string =>
+      Boolean(url && isValidDiscoveredProfileUrl(url, platform, ownerType))
+    );
+    if (profileCandidate) {
+      job.state.resolvedUrl = profileCandidate;
+      if (job.adapterCtx) {
+        job.adapterCtx.resolvedUrl = profileCandidate;
+      }
+      return profileCandidate;
+    }
+  }
+
+  const orderedCandidates = [
+    job.state.resolvedUrl,
+    job.lastVisitedProfileUrl,
+    job.state.currentUrl,
+    job.state.inputUrl,
+  ];
+  const safe = orderedCandidates.find((url) =>
+    isSafeDeescalateUrl(url, platform, ownerType)
+  );
+  if (safe) return safe;
+
+  if (job.state.resolvedUrl && isAllowedPlatformUrl(job.state.resolvedUrl, platform)) {
+    return job.state.resolvedUrl;
+  }
+  return job.state.inputUrl;
+}
+
+function isCompactAppWindowSupported(
+  browserStatus: SocialBrowserRuntimeStatus
+): boolean {
+  if (
+    browserStatus.source === "chrome" ||
+    browserStatus.source === "edge" ||
+    browserStatus.source === "playwright"
+  ) {
+    return true;
+  }
+  const target = browserStatus.executablePath
+    ? path.basename(browserStatus.executablePath)
+    : browserStatus.browserName || "";
+  return /chrome|msedge|chromium|brave/i.test(target);
 }
 
 function finalizeActiveJobIfMatches(jobId: string): void {
@@ -615,7 +792,7 @@ function sleep(ms: number): Promise<void> {
 
 function abortActiveJobOnPageClose(): void {
   const state = getCollectorState();
-  if (state.escalating) return;
+  if (state.transitioning !== "none") return;
   const activeId = state.activeJobId;
   if (!activeId) return;
   const job = state.jobs[activeId];
@@ -628,7 +805,7 @@ function abortActiveJobOnPageClose(): void {
 
 function handleUnexpectedWindowClose(): void {
   const state = getCollectorState();
-  if (state.escalating) return;
+  if (state.transitioning !== "none") return;
   const closingByUs = state.closing;
   const activeId = state.activeJobId;
   state.context = null;
@@ -648,16 +825,87 @@ function handleUnexpectedWindowClose(): void {
   finalizeJobOnClose(job, closingByUs);
 }
 
+function handleVisibleWindowClose(
+  source: "context" | "page",
+  closedContext?: BrowserContext,
+  closedPage?: Page
+): void {
+  const state = getCollectorState();
+  if (state.transitioning !== "none") return;
+
+  if (source === "context" && closedContext && state.context !== closedContext) {
+    return;
+  }
+
+  let wasMainPage = false;
+  if (source === "page") {
+    wasMainPage = Boolean(closedPage && state.page === closedPage);
+    if (!wasMainPage) {
+      const remaining =
+        state.context?.pages().filter((p) => !p.isClosed()) || [];
+      if (remaining.length > 0) {
+        return;
+      }
+    }
+  }
+
+  const activeId = state.activeJobId;
+  const job = activeId ? state.jobs[activeId] : null;
+  if (
+    job &&
+    job.state.status === "waiting_for_user" &&
+    !state.headless &&
+    !state.closing &&
+    !job.cancelRequested &&
+    !job.forceVisible &&
+    !job.isDebugMode &&
+    Boolean(job.waitResolver)
+  ) {
+    // Synchronously claim transition lock so the paired context/page close event is deduplicated
+    const contextToClose = closedContext ?? state.context;
+    state.transitioning = "to_headless";
+    state.context = null;
+    state.page = null;
+    state.headless = true;
+    job.state.windowVisible = false;
+    job.state.browserMode = "headless";
+    job.state.browserTransition = "to_headless";
+    job.state.waitRetryNotice = undefined;
+    job.state.updatedAt = Date.now();
+    appendJobLog(job, "info", "检测到授权窗口已关闭，正在切回后台并检查登录状态…");
+    void deescalateJobToHeadless(job, "window_closed", contextToClose);
+    return;
+  }
+
+  if (source === "page" && wasMainPage) {
+    state.page = null;
+    if (state.activeJobId) {
+      abortActiveJobOnPageClose();
+    }
+    return;
+  }
+
+  handleUnexpectedWindowClose();
+}
+
 async function launchPersistentContextWithOptions(params: {
   launchDataDir: string;
   executablePath: string;
   headless: boolean;
+  args?: string[];
+  viewport?: { width: number; height: number } | null;
   retryLockDelaysMs?: readonly number[];
   allowTargetClosedRetry?: boolean;
 }): Promise<BrowserContext> {
   const { chromium } = await import("playwright-core");
   const delays = params.retryLockDelaysMs ?? [];
   const lockOpts = { allowTargetClosed: Boolean(params.allowTargetClosedRetry) };
+  const resolvedViewport =
+    params.viewport !== undefined
+      ? params.viewport
+      : params.headless
+        ? { width: 1280, height: 860 }
+        : null;
 
   let lastErr: unknown;
   for (let attempt = 0; attempt <= delays.length; attempt++) {
@@ -665,7 +913,8 @@ async function launchPersistentContextWithOptions(params: {
       return await chromium.launchPersistentContext(params.launchDataDir, {
         executablePath: params.executablePath,
         headless: params.headless,
-        viewport: { width: 1280, height: 860 },
+        ...(params.args && params.args.length > 0 ? { args: params.args } : {}),
+        viewport: resolvedViewport,
         locale: "zh-CN",
         timezoneId: "Asia/Shanghai",
         handleSIGINT: false,
@@ -796,11 +1045,7 @@ function attachWindowCloseListeners(context: BrowserContext, page: Page): void {
     context.off("close", prevCtxListener);
   }
   const onContextClose = () => {
-    const currentState = getCollectorState();
-    if (currentState.escalating) return;
-    if (currentState.context === context) {
-      handleUnexpectedWindowClose();
-    }
+    handleVisibleWindowClose("context", context, undefined);
   };
   context.on("close", onContextClose);
   state.contextCloseListeners.set(context, onContextClose);
@@ -810,21 +1055,7 @@ function attachWindowCloseListeners(context: BrowserContext, page: Page): void {
     page.off("close", prevPageListener);
   }
   const onPageClose = () => {
-    const currentState = getCollectorState();
-    if (currentState.escalating) return;
-    const wasMainPage = currentState.page === page;
-    if (wasMainPage) {
-      currentState.page = null;
-    }
-    if (wasMainPage && currentState.activeJobId) {
-      abortActiveJobOnPageClose();
-    } else if (currentState.activeJobId) {
-      const remaining =
-        currentState.context?.pages().filter((p) => !p.isClosed()) || [];
-      if (remaining.length === 0) {
-        handleUnexpectedWindowClose();
-      }
-    }
+    handleVisibleWindowClose("page", context, page);
   };
   page.on("close", onPageClose);
   state.pageCloseListeners.set(page, onPageClose);
@@ -832,8 +1063,10 @@ function attachWindowCloseListeners(context: BrowserContext, page: Page): void {
 
 async function attachMainFrameGuard(
   page: Page,
-  job: InternalSocialCollectJob
+  job: InternalSocialCollectJob,
+  options?: { isPopup?: boolean }
 ): Promise<() => Promise<void>> {
+  const isPopup = Boolean(options?.isPopup);
   const triggerDisallowed = (url: string, reason: string) => {
     if (job.disallowedHostError) return;
     job.disallowedHostError = reason;
@@ -869,8 +1102,16 @@ async function attachMainFrameGuard(
     const url = frame.url();
     if (!url || url === "about:blank") return;
 
-    job.state.currentUrl = url;
-    job.state.updatedAt = Date.now();
+    if (
+      isValidDiscoveredProfileUrl(url, job.state.platform, job.state.ownerType)
+    ) {
+      job.lastVisitedProfileUrl = url;
+      job.state.currentUrl = url;
+      job.state.updatedAt = Date.now();
+    } else if (!isPopup) {
+      job.state.currentUrl = url;
+      job.state.updatedAt = Date.now();
+    }
 
     if (!isAllowedPlatformUrl(url, job.state.platform)) {
       const label = SOCIAL_PLATFORM_META[job.state.platform].label;
@@ -899,6 +1140,71 @@ async function attachMainFrameGuard(
     detached = true;
     page.off("framenavigated", onFrameNavigated);
     await page.unroute("**/*", routeHandler).catch(() => {});
+  };
+}
+
+function attachPopupTracker(
+  context: BrowserContext,
+  primaryPage: Page,
+  job: InternalSocialCollectJob
+): () => void {
+  const popupCleanups = new Set<() => void>();
+  let disposed = false;
+
+  const onPopupPage = (popupPage: Page) => {
+    if (disposed || popupPage === primaryPage) return;
+
+    let guardDetach: (() => Promise<void>) | null = null;
+    void attachMainFrameGuard(popupPage, job, { isPopup: true })
+      .then((fn) => {
+        if (disposed) {
+          void fn().catch(() => {});
+          return;
+        }
+        guardDetach = fn;
+      })
+      .catch(() => {});
+
+    const onPopupNavigated = (frame: Frame) => {
+      if (disposed || job.abortController.signal.aborted) return;
+      if (frame !== popupPage.mainFrame()) return;
+      const url = frame.url();
+      if (!url || url === "about:blank") return;
+      if (
+        isValidDiscoveredProfileUrl(url, job.state.platform, job.state.ownerType)
+      ) {
+        job.lastVisitedProfileUrl = url;
+        job.state.currentUrl = url;
+        job.state.updatedAt = Date.now();
+      }
+    };
+
+    const cleanupOne = () => {
+      popupPage.off("framenavigated", onPopupNavigated);
+      popupPage.off("close", cleanupOne);
+      if (guardDetach) {
+        const fn = guardDetach;
+        guardDetach = null;
+        void fn().catch(() => {});
+      }
+      popupCleanups.delete(cleanupOne);
+    };
+
+    popupPage.on("framenavigated", onPopupNavigated);
+    popupPage.once("close", cleanupOne);
+    popupCleanups.add(cleanupOne);
+  };
+
+  context.on("page", onPopupPage);
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    context.off("page", onPopupPage);
+    for (const fn of Array.from(popupCleanups)) {
+      fn();
+    }
+    popupCleanups.clear();
   };
 }
 
@@ -1020,6 +1326,7 @@ export type StartSocialCollectInput =
       selectedIndex?: number;
       sections?: Partial<Record<SocialSectionKey, boolean>>;
       forceVisible?: boolean;
+      maxItemsPerSection?: number | null;
     }
   | {
       ownerType: "self";
@@ -1029,6 +1336,7 @@ export type StartSocialCollectInput =
       selectedIndex?: number;
       sections?: Partial<Record<SocialSectionKey, boolean>>;
       forceVisible?: boolean;
+      maxItemsPerSection?: number | null;
     };
 
 export async function startSocialCollectJob(
@@ -1045,6 +1353,10 @@ export async function startSocialCollectJob(
     input.ownerType === "self"
       ? (input.ownerLabel?.trim() || "我的画像")
       : input.contactNickname;
+  const maxItemsPerSection: number | null =
+    input.maxItemsPerSection === undefined
+      ? DEFAULT_MAX_ITEMS_PER_SECTION
+      : input.maxItemsPerSection;
 
   // SYNCHRONOUS concurrency lock BEFORE any await to prevent race conditions
   if (state.closingPromise) {
@@ -1054,10 +1366,10 @@ export async function startSocialCollectJob(
       "browser_closing"
     );
   }
-  if (state.escalating || state.escalatingPromise) {
+  if (state.transitioning !== "none" || state.transitionPromise) {
     throw new AppHttpError(
       409,
-      "内建浏览器正在切换可见窗口，请稍候再试。",
+      "内建浏览器正在切换窗口模式，请稍候再试。",
       "browser_escalating"
     );
   }
@@ -1115,6 +1427,8 @@ export async function startSocialCollectJob(
       phase: "launching",
       browserMode: "headless",
       windowVisible: false,
+      maxItemsPerSection,
+      finishEarlyRequested: false,
       sectionProgress: {
         posts: { status: requestedSections.posts ? "pending" : "skipped", count: 0 },
         recommends: {
@@ -1132,16 +1446,21 @@ export async function startSocialCollectJob(
       updatedAt: now,
     },
     abortController: new AbortController(),
+    finishEarlyController: new AbortController(),
     waitResolver: null,
     adapter: null,
     adapterCtx: null,
     detachAdapter: null,
     detachGuard: null,
+    detachPopupListener: null,
     detachListeners: null,
     forceVisible: false,
+    isDebugMode: false,
     cancelRequested: false,
     captureRequested: false,
+    finishEarlyRequested: false,
     skipDeepDiveRequested: false,
+    lastVisitedProfileUrl: null,
     disallowedHostError: null,
   };
 
@@ -1221,6 +1540,7 @@ export async function startSocialCollectJob(
     }
   }
   const { debugMode } = await getUiPreferences();
+  job.isDebugMode = debugMode;
   const initialHeadless = !(debugMode && input.forceVisible === true);
   job.forceVisible = !initialHeadless;
   job.state.browserMode = initialHeadless ? "headless" : "visible";
@@ -1245,6 +1565,11 @@ export async function startSocialCollectJob(
 
 function bindJobDetachListeners(job: InternalSocialCollectJob): void {
   job.detachListeners = () => {
+    try {
+      job.detachPopupListener?.();
+    } catch {
+      // Ignore popup detach errors
+    }
     try {
       job.detachAdapter?.();
     } catch {
@@ -1276,7 +1601,7 @@ async function runCollectJobInBackground(
       throw new CollectAbortedError();
     }
 
-    const { page: initialPage } = await ensureBrowserContextAndPage(
+    const { context: initialContext, page: initialPage } = await ensureBrowserContextAndPage(
       browserStatus,
       job.abortController.signal,
       { headless: !job.forceVisible }
@@ -1297,7 +1622,14 @@ async function runCollectJobInBackground(
       inputUrl: job.state.inputUrl,
       resolvedUrl: job.state.resolvedUrl || job.state.inputUrl,
       requestedSections: { ...job.state.requestedSections },
+      maxItemsPerSection:
+        job.state.maxItemsPerSection === undefined
+          ? DEFAULT_MAX_ITEMS_PER_SECTION
+          : job.state.maxItemsPerSection,
       signal: job.abortController.signal,
+      finishEarlySignal: job.finishEarlyController.signal,
+      isFinishEarlyRequested: () => job.finishEarlyRequested,
+      isRestoringNavigation: false,
       store,
       log: (level: SocialCollectLogEntry["level"], text: string) => {
         appendJobLog(job, level, text);
@@ -1310,6 +1642,7 @@ async function runCollectJobInBackground(
         job.state.waitReason = undefined;
         job.state.waitMessage = undefined;
         job.state.waitUrl = undefined;
+        job.state.waitRetryNotice = undefined;
         job.state.updatedAt = Date.now();
       },
       setSectionProgress: (
@@ -1330,10 +1663,18 @@ async function runCollectJobInBackground(
       },
       waitForUser: async (
         reason: SocialCollectWaitReason,
-        message: string
-      ): Promise<"resume"> => {
+        message: string,
+        options?: { retryNotice?: string }
+      ): Promise<SocialWaitForUserResult> => {
         if (job.abortController.signal.aborted || job.cancelRequested) {
           throw new CollectAbortedError();
+        }
+        if (job.finishEarlyRequested) {
+          return {
+            action: "finish_early",
+            trigger: "finish_early",
+            deescalated: false,
+          };
         }
 
         const currentState = getCollectorState();
@@ -1351,7 +1692,7 @@ async function runCollectJobInBackground(
 
         // Synchronously mount waitResolver and abort listener BEFORE publishing waiting_for_user
         let onAbort: (() => void) | null = null;
-        const waitPromise = new Promise<"resume" | "capture_current" | "cancel">(
+        const waitPromise = new Promise<SocialWaitForUserActionInternal>(
           (resolve) => {
             job.waitResolver = resolve;
             onAbort = () => {
@@ -1366,19 +1707,24 @@ async function runCollectJobInBackground(
         job.state.status = "waiting_for_user";
         job.state.waitReason = reason;
         job.state.waitMessage = message;
+        job.state.waitRetryNotice = options?.retryNotice;
         job.state.waitUrl = currentUrl;
         job.state.currentUrl = currentUrl;
         syncJobBrowserMode(job);
-        appendJobLog(job, "warn", message);
+        appendJobLog(
+          job,
+          "warn",
+          options?.retryNotice ? `${message}（${options.retryNotice}）` : message
+        );
 
         // Only bring browser window to front when already visible (never pop open headless mode automatically)
         if (!currentState.headless && activePage && !activePage.isClosed()) {
           void activePage.bringToFront().catch(() => {});
         }
 
-        let action: "resume" | "capture_current" | "cancel";
+        let waitResult: SocialWaitForUserActionInternal;
         try {
-          action = await waitPromise;
+          waitResult = await waitPromise;
         } finally {
           if (onAbort) {
             job.abortController.signal.removeEventListener("abort", onAbort);
@@ -1389,30 +1735,50 @@ async function runCollectJobInBackground(
         job.state.waitReason = undefined;
         job.state.waitMessage = undefined;
         job.state.waitUrl = undefined;
+        job.state.waitRetryNotice = undefined;
         syncJobBrowserMode(job);
         if (
-          action === "cancel" ||
+          waitResult.action === "cancel" ||
           job.abortController.signal.aborted ||
           job.cancelRequested
         ) {
           throw new CollectAbortedError();
         }
-        if (action === "capture_current") {
+        if (waitResult.action === "capture_current") {
           job.captureRequested = true;
           job.state.status = "collecting";
           appendJobLog(job, "info", "用户选择立即抓取当前页面内容");
           throw new CaptureCurrentSignal();
         }
+        if (waitResult.action === "finish_early") {
+          job.state.status = "collecting";
+          return {
+            action: "finish_early",
+            trigger: "finish_early",
+            deescalated: waitResult.deescalated,
+          };
+        }
         job.state.status = "collecting";
-        appendJobLog(job, "info", "用户已确认处理完成，继续采集…");
-        return "resume";
+        appendJobLog(
+          job,
+          "info",
+          waitResult.trigger === "window_closed"
+            ? "授权窗口已关闭，正在后台自动检查页面状态…"
+            : "用户已确认处理完成，继续采集…"
+        );
+        return {
+          action: "resume",
+          trigger: waitResult.trigger,
+          deescalated: waitResult.deescalated,
+        };
       },
     };
 
     job.adapter = adapter;
     job.adapterCtx = adapterCtx;
 
-    // IMPORTANT: Attach frame route/navigation guard & passive JSON listeners BEFORE page.goto()
+    // IMPORTANT: Attach popup tracker, frame route/navigation guard & passive JSON listeners BEFORE page.goto()
+    job.detachPopupListener = attachPopupTracker(initialContext, initialPage, job);
     job.detachGuard = await attachMainFrameGuard(initialPage, job);
     job.detachAdapter = adapter.attachListeners(adapterCtx);
     bindJobDetachListeners(job);
@@ -1674,19 +2040,42 @@ async function runCollectJobInBackground(
         : "partial",
     });
 
+    const sectionCounts: Record<SocialSectionKey, number> = {
+      posts: snapshot.sections.posts.items.length,
+      recommends: snapshot.sections.recommends.items.length,
+      likes: snapshot.sections.likes.items.length,
+      favorites: snapshot.sections.favorites.items.length,
+    };
+    const totalItems =
+      sectionCounts.posts +
+      sectionCounts.recommends +
+      sectionCounts.likes +
+      sectionCounts.favorites;
     job.state.snapshotId = snapshot.id;
-    job.state.snapshot = snapshot;
+    job.state.snapshotMeta = {
+      id: snapshot.id,
+      platform: snapshot.platform,
+      ...(snapshot.profile.nickname ? { nickname: snapshot.profile.nickname } : {}),
+      sectionCounts,
+      totalItems,
+      status: snapshot.status,
+      ...(job.finishEarlyRequested ? { finishedEarly: true } : {}),
+    };
+    if (job.finishEarlyRequested) {
+      job.state.finishedEarly = true;
+    }
+    job.state.snapshot = undefined;
     job.state.status = "completed";
     job.state.finishedAt = Date.now();
     job.state.updatedAt = Date.now();
     const recommendsLogPart =
       snapshot.platform === "douyin"
-        ? `，推荐 ${snapshot.sections.recommends.items.length} 条`
+        ? `，推荐 ${sectionCounts.recommends} 条`
         : "";
     appendJobLog(
       job,
       "info",
-      `采集完成并已保存快照（作品/笔记 ${snapshot.sections.posts.items.length} 条${recommendsLogPart}，喜欢/赞 ${snapshot.sections.likes.items.length} 条，收藏 ${snapshot.sections.favorites.items.length} 条）`
+      `${job.finishEarlyRequested ? "已提前结束并保存快照" : "采集完成并已保存快照"}（作品/笔记 ${sectionCounts.posts} 条${recommendsLogPart}，喜欢/赞 ${sectionCounts.likes} 条，收藏 ${sectionCounts.favorites} 条）`
     );
   } catch (err) {
     // If window close handler already finalized job state, don't overwrite it
@@ -1736,6 +2125,11 @@ async function runCollectJobInBackground(
   } finally {
     ephemeralMedia.clear();
     try {
+      job.detachPopupListener?.();
+    } catch {
+      // Ignore
+    }
+    try {
       job.detachAdapter?.();
     } catch {
       // Ignore
@@ -1745,6 +2139,7 @@ async function runCollectJobInBackground(
     } catch {
       // Ignore
     }
+    job.detachPopupListener = null;
     job.detachAdapter = null;
     job.detachGuard = null;
     job.detachListeners = null;
@@ -1754,15 +2149,14 @@ async function runCollectJobInBackground(
 
     // Automatically close visible browser after job finishes when debug mode is disabled,
     // so cookies persist on disk and the next collection runs silently in headless mode.
-    if (!state.headless && state.context && !state.escalating) {
-      try {
-        const { debugMode } = await getUiPreferences();
-        if (!debugMode && !state.activeJobId && !state.headless && state.context) {
-          await closeSocialBrowser().catch(() => {});
-        }
-      } catch {
-        // Ignore preference read errors during cleanup
-      }
+    if (
+      !state.headless &&
+      state.context &&
+      state.transitioning === "none" &&
+      !job.isDebugMode &&
+      !state.activeJobId
+    ) {
+      await closeSocialBrowser().catch(() => {});
     }
     syncJobBrowserMode(job);
   }
@@ -1780,10 +2174,10 @@ async function escalateJobToVisible(
       "browser_closing"
     );
   }
-  if (state.escalating || state.escalatingPromise) {
+  if (state.transitioning !== "none" || state.transitionPromise) {
     throw new AppHttpError(
       409,
-      "内建浏览器正在切换可见窗口，请稍候重试。",
+      "内建浏览器正在切换窗口模式，请稍候重试。",
       "browser_escalating"
     );
   }
@@ -1795,10 +2189,6 @@ async function escalateJobToVisible(
       void activePage.bringToFront().catch(() => {});
     }
     syncJobBrowserMode(job);
-    return cloneJobState(job.state);
-  }
-
-  if (state.escalating || state.escalatingPromise) {
     return cloneJobState(job.state);
   }
 
@@ -1833,24 +2223,44 @@ async function escalateJobToVisible(
   const isJobAborted = () =>
     job.cancelRequested || job.abortController.signal.aborted;
 
-  let resolveEscalating!: () => void;
-  const escalatingPromise = new Promise<void>((resolve) => {
-    resolveEscalating = resolve;
+  let resolveTransition!: () => void;
+  const transitionPromise = new Promise<void>((resolve) => {
+    resolveTransition = resolve;
   });
 
-  state.escalating = true;
-  state.escalatingPromise = escalatingPromise;
+  state.transitioning = "to_visible";
+  state.transitionPromise = transitionPromise;
   job.state.escalatingToVisible = true;
+  job.state.browserTransition = "to_visible";
   job.state.updatedAt = Date.now();
   appendJobLog(job, "info", "正在切换为可见浏览器窗口以便完成登录或验证…");
 
   let newContext: BrowserContext | null = null;
   let newPage: Page | null = null;
   let detachedNewListeners = false;
+  let transitionReleased = false;
+
+  const releaseLock = () => {
+    if (transitionReleased) return;
+    transitionReleased = true;
+    job.state.escalatingToVisible = false;
+    job.state.browserTransition = undefined;
+    state.transitioning = "none";
+    if (state.transitionPromise === transitionPromise) {
+      state.transitionPromise = null;
+    }
+    resolveTransition();
+  };
 
   const cleanupNewContext = async () => {
     if (!detachedNewListeners) {
       detachedNewListeners = true;
+      try {
+        job.detachPopupListener?.();
+      } catch {
+        // Ignore
+      }
+      job.detachPopupListener = null;
       try {
         job.detachAdapter?.();
       } catch {
@@ -1883,6 +2293,12 @@ async function escalateJobToVisible(
   try {
     // 1. Detach old listeners from headless page
     try {
+      job.detachPopupListener?.();
+    } catch {
+      // Ignore
+    }
+    job.detachPopupListener = null;
+    try {
       job.detachAdapter?.();
     } catch {
       // Ignore
@@ -1908,22 +2324,64 @@ async function escalateJobToVisible(
       return cloneJobState(job.state);
     }
 
-    // 3. Relaunch persistent context in visible mode with lock backoff retry
+    // 3. Relaunch persistent context in visible mode (compact app window for Chromium whitelist)
     const launchDataDir = getSocialBrowserDataDir();
-    newContext = await launchPersistentContextWithOptions({
-      launchDataDir,
-      executablePath: exeCheck.realPath,
-      headless: false,
-      retryLockDelaysMs: ESCALATE_LOCK_RETRY_DELAYS_MS,
-      allowTargetClosedRetry: true,
-    });
+    const useCompactWindow =
+      !job.isDebugMode &&
+      !job.forceVisible &&
+      isCompactAppWindowSupported(browserStatus);
+    const launchArgs = useCompactWindow
+      ? COMPACT_VISIBLE_WINDOW_ARGS
+      : NORMAL_VISIBLE_WINDOW_ARGS;
+
+    try {
+      newContext = await launchPersistentContextWithOptions({
+        launchDataDir,
+        executablePath: exeCheck.realPath,
+        headless: false,
+        args: launchArgs,
+        viewport: null,
+        retryLockDelaysMs: ESCALATE_LOCK_RETRY_DELAYS_MS,
+        allowTargetClosedRetry: true,
+      });
+    } catch (launchErr) {
+      const isLockErr =
+        (launchErr instanceof AppHttpError && launchErr.code === "profile_locked") ||
+        isProfileLockError(launchErr, { allowTargetClosed: true });
+      if (useCompactWindow && !isLockErr && !isJobAborted()) {
+        appendJobLog(job, "warn", "精简授权窗口启动失败，正在回退为普通可见窗口…");
+        newContext = await launchPersistentContextWithOptions({
+          launchDataDir,
+          executablePath: exeCheck.realPath,
+          headless: false,
+          args: NORMAL_VISIBLE_WINDOW_ARGS,
+          viewport: null,
+          retryLockDelaysMs: ESCALATE_LOCK_RETRY_DELAYS_MS,
+          allowTargetClosedRetry: true,
+        });
+      } else {
+        throw launchErr;
+      }
+    }
 
     if (isJobAborted()) {
       await cleanupNewContext();
       return cloneJobState(job.state);
     }
 
-    newPage = newContext.pages()[0] || (await newContext.newPage());
+    const openPages = newContext.pages().filter((p) => !p.isClosed());
+    if (openPages.length > 1) {
+      const preferred =
+        openPages.find((p) => p.url() && p.url() !== "about:blank") || openPages[0];
+      newPage = preferred;
+      for (const p of openPages) {
+        if (p !== preferred && (!p.url() || p.url() === "about:blank")) {
+          await p.close().catch(() => {});
+        }
+      }
+    } else {
+      newPage = openPages[0] || (await newContext.newPage());
+    }
     if (isJobAborted()) {
       await cleanupNewContext();
       return cloneJobState(job.state);
@@ -1939,8 +2397,9 @@ async function escalateJobToVisible(
       job.adapterCtx.page = newPage;
     }
 
-    // 4. Re-attach window close listeners, frame guard, and adapter listeners BEFORE navigating
+    // 4. Re-attach window close listeners, popup tracker, frame guard, and adapter listeners BEFORE navigating
     attachWindowCloseListeners(newContext, newPage);
+    job.detachPopupListener = attachPopupTracker(newContext, newPage, job);
     job.detachGuard = await attachMainFrameGuard(newPage, job);
     if (isJobAborted()) {
       await cleanupNewContext();
@@ -1978,6 +2437,7 @@ async function escalateJobToVisible(
     job.state.browserMode = "visible";
     job.state.windowVisible = true;
     job.state.escalatingToVisible = false;
+    job.state.browserTransition = undefined;
     job.state.currentUrl = finalUrl;
     job.state.waitUrl = finalUrl;
     job.state.updatedAt = Date.now();
@@ -1986,6 +2446,23 @@ async function escalateJobToVisible(
       "info",
       "已打开可见浏览器窗口，请在弹出窗口完成登录或验证后点击“我已处理好，继续采集”"
     );
+
+    releaseLock();
+
+    if (!isJobAborted() && job.finishEarlyRequested && job.waitResolver) {
+      job.state.waitReason = undefined;
+      job.state.waitMessage = undefined;
+      job.state.waitUrl = undefined;
+      job.state.waitRetryNotice = undefined;
+      job.state.status = "collecting";
+      job.state.updatedAt = Date.now();
+      wakeWaiter(job, {
+        action: "finish_early",
+        trigger: "finish_early",
+        deescalated: false,
+      });
+    }
+
     return cloneJobState(job.state);
   } catch (err) {
     if (isJobAborted()) {
@@ -1997,6 +2474,7 @@ async function escalateJobToVisible(
     const errMsg =
       err instanceof Error ? err.message : "切换可见浏览器窗口失败";
     job.state.escalatingToVisible = false;
+    job.state.browserTransition = undefined;
     job.state.browserMode = state.context && !state.headless ? "visible" : "headless";
     job.state.windowVisible = Boolean(state.context && !state.headless);
     job.state.errorCode =
@@ -2011,6 +2489,7 @@ async function escalateJobToVisible(
       job.state.waitReason = undefined;
       job.state.waitMessage = undefined;
       job.state.waitUrl = undefined;
+      job.state.waitRetryNotice = undefined;
       job.state.finishedAt = Date.now();
       job.abortController.abort("escalate_failed");
       wakeWaiter(job, "cancel");
@@ -2021,18 +2500,331 @@ async function escalateJobToVisible(
     }
     throw new AppHttpError(500, errMsg, "escalate_failed");
   } finally {
-    job.state.escalatingToVisible = false;
-    state.escalating = false;
-    if (state.escalatingPromise === escalatingPromise) {
-      state.escalatingPromise = null;
+    releaseLock();
+  }
+}
+
+async function deescalateJobToHeadless(
+  job: InternalSocialCollectJob,
+  trigger: "user_resume" | "window_closed",
+  contextToClose?: BrowserContext | null
+): Promise<void> {
+  const state = getCollectorState();
+
+  const browserStatus = detectSocialBrowser();
+  if (!browserStatus.available || !browserStatus.executablePath) {
+    const err = new AppHttpError(
+      400,
+      browserStatus.hint || "未探测到可用的本地浏览器",
+      "browser_unavailable"
+    );
+    if (trigger === "user_resume") throw err;
+    state.transitioning = "none";
+    job.state.browserTransition = undefined;
+    job.state.status = "failed";
+    job.state.errorCode = "deescalate_failed";
+    job.state.errorMessage = err.message;
+    job.state.waitReason = undefined;
+    job.state.waitMessage = undefined;
+    job.state.waitUrl = undefined;
+    job.state.waitRetryNotice = undefined;
+    job.state.finishedAt = Date.now();
+    job.abortController.abort("deescalate_failed");
+    wakeWaiter(job, "cancel");
+    return;
+  }
+
+  const exeCheck = validateBrowserExecutablePath(browserStatus.executablePath);
+  if (!exeCheck.ok) {
+    const err = new AppHttpError(400, exeCheck.error, "invalid_browser_executable");
+    if (trigger === "user_resume") throw err;
+    state.transitioning = "none";
+    job.state.browserTransition = undefined;
+    job.state.status = "failed";
+    job.state.errorCode = "deescalate_failed";
+    job.state.errorMessage = err.message;
+    job.state.waitReason = undefined;
+    job.state.waitMessage = undefined;
+    job.state.waitUrl = undefined;
+    job.state.waitRetryNotice = undefined;
+    job.state.finishedAt = Date.now();
+    job.abortController.abort("deescalate_failed");
+    wakeWaiter(job, "cancel");
+    return;
+  }
+
+  const targetUrl = resolveDeescalateTargetUrl(job);
+  const isJobAborted = () =>
+    job.cancelRequested || job.abortController.signal.aborted;
+
+  let resolveTransition!: () => void;
+  const transitionPromise = new Promise<void>((resolve) => {
+    resolveTransition = resolve;
+  });
+
+  state.transitioning = "to_headless";
+  state.transitionPromise = transitionPromise;
+  job.state.browserTransition = "to_headless";
+  job.state.waitRetryNotice = undefined;
+  job.state.updatedAt = Date.now();
+  if (trigger === "user_resume") {
+    appendJobLog(job, "info", "正在关闭可见窗口并切回后台继续采集…");
+  }
+
+  let newContext: BrowserContext | null = null;
+  let newPage: Page | null = null;
+  let detachedNewListeners = false;
+  let transitionReleased = false;
+
+  const releaseLock = () => {
+    if (transitionReleased) return;
+    transitionReleased = true;
+    job.state.browserTransition = undefined;
+    state.transitioning = "none";
+    if (state.transitionPromise === transitionPromise) {
+      state.transitionPromise = null;
     }
-    resolveEscalating();
+    resolveTransition();
+  };
+
+  const cleanupNewContext = async () => {
+    if (!detachedNewListeners) {
+      detachedNewListeners = true;
+      try {
+        job.detachPopupListener?.();
+      } catch {
+        // Ignore
+      }
+      job.detachPopupListener = null;
+      try {
+        job.detachAdapter?.();
+      } catch {
+        // Ignore
+      }
+      job.detachAdapter = null;
+      try {
+        await job.detachGuard?.();
+      } catch {
+        // Ignore
+      }
+      job.detachGuard = null;
+      job.detachListeners = null;
+    }
+    if (newContext) {
+      const toClose = newContext;
+      newContext = null;
+      newPage = null;
+      if (state.context === toClose) {
+        state.context = null;
+        state.page = null;
+        state.headless = true;
+        state.executablePath = null;
+        state.dataDir = null;
+      }
+      await toClose.close().catch(() => {});
+    }
+  };
+
+  try {
+    // 1. Detach old listeners (adapter / guard / popup listener)
+    try {
+      job.detachPopupListener?.();
+    } catch {
+      // Ignore
+    }
+    job.detachPopupListener = null;
+    try {
+      job.detachAdapter?.();
+    } catch {
+      // Ignore
+    }
+    job.detachAdapter = null;
+    try {
+      await job.detachGuard?.();
+    } catch {
+      // Ignore
+    }
+    job.detachGuard = null;
+    job.detachListeners = null;
+
+    // 2. Close old visible context (if not already closed)
+    const oldContext = contextToClose ?? state.context;
+    state.context = null;
+    state.page = null;
+    state.headless = true;
+    job.state.windowVisible = false;
+    job.state.browserMode = "headless";
+    if (oldContext) {
+      await oldContext.close().catch(() => {});
+    }
+
+    if (isJobAborted()) {
+      releaseLock();
+      return;
+    }
+
+    // 3. Relaunch persistent context in headless mode (1280x860 viewport) with lock retry backoff
+    const launchDataDir = getSocialBrowserDataDir();
+    newContext = await launchPersistentContextWithOptions({
+      launchDataDir,
+      executablePath: exeCheck.realPath,
+      headless: true,
+      viewport: { width: 1280, height: 860 },
+      retryLockDelaysMs: DEESCALATE_LOCK_RETRY_DELAYS_MS,
+      allowTargetClosedRetry: true,
+    });
+
+    if (isJobAborted()) {
+      await cleanupNewContext();
+      releaseLock();
+      return;
+    }
+
+    newPage = newContext.pages()[0] || (await newContext.newPage());
+    if (isJobAborted()) {
+      await cleanupNewContext();
+      releaseLock();
+      return;
+    }
+
+    state.context = newContext;
+    state.page = newPage;
+    state.headless = true;
+    state.executablePath = exeCheck.realPath;
+    state.dataDir = launchDataDir;
+
+    // 4. Reuse original adapterCtx, swap in new headless page
+    if (job.adapterCtx) {
+      job.adapterCtx.page = newPage;
+    }
+
+    // 5. Re-attach close listeners, frame guard, and adapter listeners BEFORE navigating
+    attachWindowCloseListeners(newContext, newPage);
+    job.detachGuard = await attachMainFrameGuard(newPage, job);
+    if (isJobAborted()) {
+      await cleanupNewContext();
+      releaseLock();
+      return;
+    }
+    if (job.adapter && job.adapterCtx) {
+      job.detachAdapter = job.adapter.attachListeners(job.adapterCtx);
+    }
+    bindJobDetachListeners(job);
+
+    // 6. Reload target URL while shielding Douyin phase_aware listeners
+    if (job.adapterCtx) {
+      job.adapterCtx.isRestoringNavigation = true;
+    }
+    try {
+      await newPage.goto(targetUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: 30000,
+      });
+    } finally {
+      if (job.adapterCtx) {
+        job.adapterCtx.isRestoringNavigation = false;
+      }
+    }
+
+    if (isJobAborted()) {
+      await cleanupNewContext();
+      releaseLock();
+      return;
+    }
+
+    let finalUrl = targetUrl;
+    try {
+      const liveUrl = newPage.url();
+      if (liveUrl && liveUrl !== "about:blank") {
+        finalUrl = liveUrl;
+      }
+    } catch {
+      // Ignore
+    }
+
+    job.state.currentUrl = finalUrl;
+    job.state.windowVisible = false;
+    job.state.browserMode = "headless";
+    job.state.browserTransition = undefined;
+    job.state.updatedAt = Date.now();
+
+    // 7. Release transition lock BEFORE waking waiter so subsequent waitForUser / open_visible works cleanly
+    releaseLock();
+
+    // 8. Wake waiter last (synchronously update state so POST /action never returns stale waiting_for_user)
+    job.state.waitReason = undefined;
+    job.state.waitMessage = undefined;
+    job.state.waitUrl = undefined;
+    job.state.waitRetryNotice = undefined;
+    job.state.status = "collecting";
+    job.state.updatedAt = Date.now();
+    if (job.finishEarlyRequested) {
+      wakeWaiter(job, {
+        action: "finish_early",
+        trigger: "finish_early",
+        deescalated: true,
+      });
+    } else {
+      wakeWaiter(job, {
+        action: "resume",
+        trigger,
+        deescalated: true,
+      });
+    }
+  } catch (err) {
+    if (isJobAborted()) {
+      await cleanupNewContext();
+      releaseLock();
+      return;
+    }
+
+    await cleanupNewContext();
+    const isLocked =
+      (err instanceof AppHttpError && err.code === "profile_locked") ||
+      isProfileLockError(err, { allowTargetClosed: true });
+    const errCode = isLocked ? "profile_locked" : "deescalate_failed";
+    const errMsg =
+      err instanceof Error ? err.message : "切回后台浏览器模式失败";
+
+    job.state.windowVisible = false;
+    job.state.browserMode = "headless";
+    job.state.browserTransition = undefined;
+    job.state.errorCode = errCode;
+    job.state.errorMessage = errMsg;
+    job.state.updatedAt = Date.now();
+    appendJobLog(job, "error", `切回后台浏览器失败：${errMsg}`);
+
+    if (RUNNING_STATUSES.has(job.state.status)) {
+      job.state.status = "failed";
+      job.state.waitReason = undefined;
+      job.state.waitMessage = undefined;
+      job.state.waitUrl = undefined;
+      job.state.waitRetryNotice = undefined;
+      job.state.finishedAt = Date.now();
+      job.abortController.abort(errCode);
+      wakeWaiter(job, "cancel");
+    }
+
+    releaseLock();
+
+    if (trigger === "user_resume") {
+      if (err instanceof AppHttpError) throw err;
+      throw new AppHttpError(500, errMsg, errCode);
+    }
+  } finally {
+    releaseLock();
   }
 }
 
 export async function performJobAction(
   jobId: string,
-  action: "open_visible" | "resume" | "capture_current" | "cancel" | "skip_deep_dive",
+  action:
+    | "open_visible"
+    | "resume"
+    | "capture_current"
+    | "finish_early"
+    | "cancel"
+    | "skip_deep_dive",
   ownerId: string,
   ownerType?: SocialCollectOwnerType
 ): Promise<SocialCollectJobState> {
@@ -2074,6 +2866,43 @@ export async function performJobAction(
     return cloneJobState(job.state);
   }
 
+  if (action === "finish_early") {
+    if (!RUNNING_STATUSES.has(job.state.status)) {
+      return cloneJobState(job.state);
+    }
+    if (
+      job.state.phase === "selecting_media" ||
+      job.state.phase === "capturing_media"
+    ) {
+      return cloneJobState(job.state);
+    }
+    if (!job.finishEarlyRequested) {
+      job.finishEarlyRequested = true;
+      job.state.finishEarlyRequested = true;
+      job.state.updatedAt = Date.now();
+      job.finishEarlyController.abort("finish_early");
+      appendJobLog(job, "info", "用户选择提前结束采集，正在收尾当前已获取内容…");
+    }
+    if (
+      job.state.status === "waiting_for_user" &&
+      job.waitResolver &&
+      state.transitioning === "none"
+    ) {
+      job.state.waitReason = undefined;
+      job.state.waitMessage = undefined;
+      job.state.waitUrl = undefined;
+      job.state.waitRetryNotice = undefined;
+      job.state.status = "collecting";
+      job.state.updatedAt = Date.now();
+      wakeWaiter(job, {
+        action: "finish_early",
+        trigger: "finish_early",
+        deescalated: false,
+      });
+    }
+    return cloneJobState(job.state);
+  }
+
   if (action === "cancel") {
     if (!RUNNING_STATUSES.has(job.state.status)) {
       return cloneJobState(job.state);
@@ -2091,6 +2920,8 @@ export async function performJobAction(
     job.state.waitReason = undefined;
     job.state.waitMessage = undefined;
     job.state.waitUrl = undefined;
+    job.state.waitRetryNotice = undefined;
+    job.state.browserTransition = undefined;
     job.state.errorCode = "cancelled";
     job.state.errorMessage = "采集任务已取消";
     job.state.finishedAt = Date.now();
@@ -2100,10 +2931,10 @@ export async function performJobAction(
     return cloneJobState(job.state);
   }
 
-  if (state.escalating || state.escalatingPromise) {
+  if (state.transitioning !== "none" || state.transitionPromise) {
     throw new AppHttpError(
       409,
-      "内建浏览器正在切换可见窗口，请稍候再试。",
+      "内建浏览器正在切换窗口模式，请稍候再试。",
       "browser_escalating"
     );
   }
@@ -2115,13 +2946,38 @@ export async function performJobAction(
     );
   }
 
-  // Synchronously transition state before waking the waiter
+  if (action === "resume") {
+    if (!state.headless && !job.forceVisible && !job.isDebugMode) {
+      await deescalateJobToHeadless(job, "user_resume");
+      return cloneJobState(job.state);
+    }
+    // Debug mode or already headless: wake directly without toggling browser mode
+    job.state.waitReason = undefined;
+    job.state.waitMessage = undefined;
+    job.state.waitUrl = undefined;
+    job.state.waitRetryNotice = undefined;
+    job.state.status = "collecting";
+    job.state.updatedAt = Date.now();
+    wakeWaiter(job, {
+      action: "resume",
+      trigger: "user_resume",
+      deescalated: false,
+    });
+    return cloneJobState(job.state);
+  }
+
+  // capture_current: NEVER deescalate, capture directly on current visible page
   job.state.waitReason = undefined;
   job.state.waitMessage = undefined;
   job.state.waitUrl = undefined;
+  job.state.waitRetryNotice = undefined;
   job.state.status = "collecting";
   job.state.updatedAt = Date.now();
-  wakeWaiter(job, action);
+  wakeWaiter(job, {
+    action: "capture_current",
+    trigger: "capture_current",
+    deescalated: false,
+  });
   return cloneJobState(job.state);
 }
 
@@ -2159,10 +3015,10 @@ export async function openDebugBrowserWindow(url?: string): Promise<{
       "browser_closing"
     );
   }
-  if (state.escalating || state.escalatingPromise) {
+  if (state.transitioning !== "none" || state.transitionPromise) {
     throw new AppHttpError(
       409,
-      "内建浏览器正在切换可见窗口，请稍候重试。",
+      "内建浏览器正在切换窗口模式，请稍候重试。",
       "browser_escalating"
     );
   }
@@ -2218,9 +3074,9 @@ export async function closeSocialBrowser(): Promise<{
   const state = getCollectorState();
   clearIdleTimer();
 
-  if (state.escalatingPromise) {
+  if (state.transitionPromise) {
     try {
-      await state.escalatingPromise;
+      await state.transitionPromise;
     } catch {
       // Proceed to close whatever context remains
     }

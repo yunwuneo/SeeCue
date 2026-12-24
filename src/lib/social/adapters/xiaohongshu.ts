@@ -15,6 +15,7 @@ import {
   formatCountText,
   formatTimestamp,
   isTerminalSectionStatus,
+  MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED,
   mergeProfileInfo,
   normalizeText,
   parseCountNumber,
@@ -24,6 +25,7 @@ import {
   sleepAbortable,
   smoothScrollCollect,
   throwIfAborted,
+  updateSectionPagination,
 } from "./common";
 import type {
   EphemeralItemMedia,
@@ -31,8 +33,11 @@ import type {
   SocialPlatformAdapter,
 } from "./types";
 
+const MAX_WAIT_ROUNDS = 10;
+
 interface XhsJobState {
   targetUserId: string | null;
+  flushPendingResponses: ((timeoutMs?: number) => Promise<void>) | null;
 }
 
 const jobStates = new WeakMap<SocialAdapterContext, XhsJobState>();
@@ -54,6 +59,7 @@ function getJobState(ctx: SocialAdapterContext): XhsJobState {
   if (!state) {
     state = {
       targetUserId: extractXhsUserIdFromUrl(ctx.resolvedUrl),
+      flushPendingResponses: null,
     };
     jobStates.set(ctx, state);
   }
@@ -109,16 +115,25 @@ function normalizeXhsCoverUrl(coverRaw: unknown): string | undefined {
   return undefined;
 }
 
-function parseXhsNotes(
+function parseXhsNotesPage(
   raw: unknown,
   ephemeralOut?: Map<string, EphemeralItemMedia>
-): SocialSectionItem[] {
-  if (!raw || typeof raw !== "object") return [];
+): { items: SocialSectionItem[]; hasMore: boolean | null; isEmptyList: boolean } {
+  if (!raw || typeof raw !== "object") {
+    return { items: [], hasMore: null, isEmptyList: false };
+  }
   const obj = raw as Record<string, unknown>;
   const data =
     obj.data && typeof obj.data === "object"
       ? (obj.data as Record<string, unknown>)
       : obj;
+  const rawHasMore = data.has_more;
+  const hasMore =
+    rawHasMore === false || rawHasMore === 0
+      ? false
+      : rawHasMore === true || rawHasMore === 1
+        ? true
+        : null;
   const notes = Array.isArray(data.notes) ? data.notes : [];
   const items: SocialSectionItem[] = [];
 
@@ -190,7 +205,7 @@ function parseXhsNotes(
     });
   }
 
-  return items;
+  return { items, hasMore, isEmptyList: notes.length === 0 };
 }
 
 async function extractXhsProfileFromDom(ctx: SocialAdapterContext): Promise<void> {
@@ -264,9 +279,13 @@ async function detectXhsSectionPrivacy(
   }
 }
 
-async function extractXhsNoteCardsDom(idPrefix: string, page: SocialAdapterContext["page"]): Promise<SocialSectionItem[]> {
+async function extractXhsNoteCardsDom(
+  idPrefix: string,
+  page: SocialAdapterContext["page"],
+  maxItems: number = MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED
+): Promise<SocialSectionItem[]> {
   try {
-    const raw = await page.evaluate(() => {
+    const raw = await page.evaluate((limit) => {
       const cards = Array.from(
         document.querySelectorAll("section.note-item, .note-item, [class*='note-item']")
       );
@@ -290,10 +309,10 @@ async function extractXhsNoteCardsDom(idPrefix: string, page: SocialAdapterConte
           likesText,
           url: anchor?.href || undefined,
         });
-        if (out.length >= 20) break;
+        if (out.length >= limit) break;
       }
       return out;
-    });
+    }, maxItems);
     return raw.map((item, idx) => ({
       id: `${idPrefix}_${idx + 1}`,
       ...(item.title ? { title: item.title } : {}),
@@ -307,11 +326,49 @@ async function extractXhsNoteCardsDom(idPrefix: string, page: SocialAdapterConte
   }
 }
 
+async function handleXhsSectionCaptcha(
+  ctx: SocialAdapterContext,
+  jobState: XhsJobState,
+  label: string,
+  tabPatterns: RegExp[]
+): Promise<"resolved" | "finish_early" | "exhausted"> {
+  let retryNotice: string | undefined;
+  let round = 0;
+  let signals = await detectCommonPageSignals(ctx.page);
+  while (signals.hasCaptcha && !ctx.isFinishEarlyRequested() && round < MAX_WAIT_ROUNDS) {
+    round++;
+    const res = await ctx.waitForUser(
+      "captcha",
+      `采集小红书「${label}」时触发验证，请在浏览器窗口完成后点击“我已处理，继续”。`,
+      retryNotice ? { retryNotice } : undefined
+    );
+    if (res.action === "finish_early") return "finish_early";
+    await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+    await jobState.flushPendingResponses?.(1500);
+    if (res.deescalated) {
+      await clickSemanticTab(ctx.page, tabPatterns);
+      await sleepAbortable(randomBetween(1000, 1500), ctx.signal, ctx.finishEarlySignal);
+    }
+    signals = await detectCommonPageSignals(ctx.page);
+    if (signals.hasCaptcha && !ctx.isFinishEarlyRequested()) {
+      retryNotice =
+        res.trigger === "window_closed"
+          ? "还没检测到验证通过，可以重新打开窗口继续验证。"
+          : "还没检测到验证通过，请完成验证后再继续。";
+    } else {
+      retryNotice = undefined;
+    }
+  }
+  if (ctx.isFinishEarlyRequested()) return "finish_early";
+  return signals.hasCaptcha ? "exhausted" : "resolved";
+}
+
 async function collectXhsSection(
   ctx: SocialAdapterContext,
   key: SocialSectionKey
 ): Promise<void> {
   throwIfAborted(ctx.signal);
+  const jobState = getJobState(ctx);
 
   if (key === "recommends") {
     setSectionStatus(ctx, "recommends", "unsupported", "小红书不支持「推荐」板块");
@@ -322,6 +379,16 @@ async function collectXhsSection(
 
   if (!ctx.requestedSections[key]) {
     setSectionStatus(ctx, key, "skipped", "未勾选采集");
+    return;
+  }
+
+  if (ctx.isFinishEarlyRequested()) {
+    if (
+      ctx.store.sections[key].items.length === 0 &&
+      !isTerminalSectionStatus(ctx.store.sections[key].status)
+    ) {
+      setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+    }
     return;
   }
 
@@ -346,15 +413,29 @@ async function collectXhsSection(
     return;
   }
 
-  await sleepAbortable(randomBetween(1200, 1800), ctx.signal);
+  await sleepAbortable(randomBetween(1200, 1800), ctx.signal, ctx.finishEarlySignal);
 
-  const signals = await detectCommonPageSignals(ctx.page);
-  if (signals.hasCaptcha) {
-    await ctx.waitForUser(
-      "captcha",
-      `采集小红书「${label}」时触发验证，请在浏览器窗口完成后点击“我已处理，继续”。`
-    );
-    await sleepAbortable(1000, ctx.signal);
+  if (ctx.isFinishEarlyRequested()) {
+    await jobState.flushPendingResponses?.(1200);
+    const earlyCount = ctx.store.sections[key].items.length;
+    if (earlyCount > 0) {
+      setSectionStatus(ctx, key, "partial", `已采集 ${earlyCount} 条${label}（已提前结束）`);
+    } else {
+      setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+    }
+    return;
+  }
+
+  const initialCaptcha = await handleXhsSectionCaptcha(ctx, jobState, label, tabPatterns);
+  if (initialCaptcha === "finish_early") {
+    await jobState.flushPendingResponses?.(1200);
+    const earlyCount = ctx.store.sections[key].items.length;
+    if (earlyCount > 0) {
+      setSectionStatus(ctx, key, "partial", `已采集 ${earlyCount} 条${label}（已提前结束）`);
+    } else {
+      setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+    }
+    return;
   }
 
   if (await detectXhsSectionPrivacy(ctx.page, label)) {
@@ -365,15 +446,44 @@ async function collectXhsSection(
     }
   }
 
-  await smoothScrollCollect(
-    ctx.page,
+  const scrollRes = await smoothScrollCollect(
+    () => ctx.page,
     ctx.signal,
-    () => ctx.store.sections[key].items.length
+    () => ctx.store.sections[key].items.length,
+    {
+      targetCount: ctx.maxItemsPerSection,
+      finishEarlySignal: ctx.finishEarlySignal,
+      getPagination: () => ctx.store.pagination[key],
+      flushPending: (ms) => jobState.flushPendingResponses?.(ms) ?? Promise.resolve(),
+      onProgressHint: (msg) => ctx.log("info", msg),
+      onCaptchaDetected: async () => {
+        const capRes = await handleXhsSectionCaptcha(ctx, jobState, label, tabPatterns);
+        return capRes !== "resolved";
+      },
+    }
   );
+
+  if (scrollRes.stoppedReason === "finish_early" || ctx.isFinishEarlyRequested()) {
+    await jobState.flushPendingResponses?.(1200);
+    const earlyCount = ctx.store.sections[key].items.length;
+    if (earlyCount > 0) {
+      setSectionStatus(ctx, key, "partial", `已采集 ${earlyCount} 条${label}（已提前结束）`);
+      ctx.log("info", `小红书「${label}」已提前结束，保留 ${earlyCount} 条`);
+    } else {
+      setSectionStatus(ctx, key, "skipped", "提前结束，未采集此板块");
+    }
+    return;
+  }
+
+  await jobState.flushPendingResponses?.(1500);
 
   // DOM card fallback (reads list card title/likes only, never opens note details)
   if (ctx.store.sections[key].items.length === 0) {
-    const domCards = await extractXhsNoteCardsDom(`xhs_${key}`, ctx.page);
+    const domCards = await extractXhsNoteCardsDom(
+      `xhs_${key}`,
+      ctx.page,
+      ctx.maxItemsPerSection ?? MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED
+    );
     if (domCards.length > 0) {
       appendSectionItems(ctx, key, domCards);
     }
@@ -397,7 +507,7 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
 
   attachListeners(ctx) {
     const jobState = getJobState(ctx);
-    return registerSafeJsonListeners(
+    const cleanup = registerSafeJsonListeners(
       ctx.page,
       ctx.signal,
       [
@@ -406,7 +516,11 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
           onJson: (url, data) => {
             if (!ctx.requestedSections.posts) return;
             if (!isMatchingXhsApiUser(url, jobState.targetUserId, ctx.page.url())) return;
-            const items = parseXhsNotes(data, ctx.ephemeralMedia);
+            const { items, hasMore, isEmptyList } = parseXhsNotesPage(data, ctx.ephemeralMedia);
+            updateSectionPagination(ctx, "posts", {
+              hasMore,
+              emptyPage: isEmptyList || items.length === 0,
+            });
             if (items.length > 0) {
               const added = appendSectionItems(ctx, "posts", items);
               if (added > 0 && !isTerminalSectionStatus(ctx.store.sections.posts.status)) {
@@ -425,7 +539,11 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
           onJson: (url, data) => {
             if (!ctx.requestedSections.favorites) return;
             if (!isMatchingXhsApiUser(url, jobState.targetUserId, ctx.page.url())) return;
-            const items = parseXhsNotes(data, ctx.ephemeralMedia);
+            const { items, hasMore, isEmptyList } = parseXhsNotesPage(data, ctx.ephemeralMedia);
+            updateSectionPagination(ctx, "favorites", {
+              hasMore,
+              emptyPage: isEmptyList || items.length === 0,
+            });
             if (items.length > 0) {
               const added = appendSectionItems(ctx, "favorites", items);
               if (
@@ -445,7 +563,11 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
           onJson: (url, data) => {
             if (!ctx.requestedSections.likes) return;
             if (!isMatchingXhsApiUser(url, jobState.targetUserId, ctx.page.url())) return;
-            const items = parseXhsNotes(data, ctx.ephemeralMedia);
+            const { items, hasMore, isEmptyList } = parseXhsNotesPage(data, ctx.ephemeralMedia);
+            updateSectionPagination(ctx, "likes", {
+              hasMore,
+              emptyPage: isEmptyList || items.length === 0,
+            });
             if (items.length > 0) {
               const added = appendSectionItems(ctx, "likes", items);
               if (added > 0 && !isTerminalSectionStatus(ctx.store.sections.likes.status)) {
@@ -460,6 +582,11 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
       ],
       ctx.log
     );
+    jobState.flushPendingResponses = cleanup.flushPending;
+    return () => {
+      jobState.flushPendingResponses = null;
+      cleanup();
+    };
   },
 
   async collect(ctx) {
@@ -479,6 +606,17 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
     }
     ctx.updatePageInfo({ currentUrl: ctx.page.url() });
 
+    const syncCurrentProfileUrl = () => {
+      if (isAllowedPlatformUrl(ctx.page.url(), "xiaohongshu")) {
+        ctx.resolvedUrl = ctx.page.url();
+        const uid = extractXhsUserIdFromUrl(ctx.page.url());
+        if (!jobState.targetUserId && uid) {
+          jobState.targetUserId = uid;
+        }
+      }
+      ctx.updatePageInfo({ currentUrl: ctx.page.url() });
+    };
+
     // Single note link handling
     if (detectSinglePostHint(ctx.page.url(), "xiaohongshu")) {
       ctx.log("info", "检测到单篇小红书笔记页面，尝试定位作者主页");
@@ -497,53 +635,108 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
           waitUntil: "domcontentloaded",
           timeout: 30000,
         });
-        await sleepAbortable(randomBetween(1400, 2000), ctx.signal);
-        if (isAllowedPlatformUrl(ctx.page.url(), "xiaohongshu")) {
-          ctx.resolvedUrl = ctx.page.url();
-          const uid = extractXhsUserIdFromUrl(ctx.page.url());
-          if (!jobState.targetUserId && uid) {
-            jobState.targetUserId = uid;
-          }
-        }
-        ctx.updatePageInfo({ currentUrl: ctx.page.url() });
+        await sleepAbortable(randomBetween(1400, 2000), ctx.signal, ctx.finishEarlySignal);
+        syncCurrentProfileUrl();
       } else {
-        await ctx.waitForUser(
-          "single_post",
-          "当前是单篇小红书笔记页，请在浏览器窗口手动点击作者头像进入主页后，再点击“我已处理，继续”。"
-        );
-        if (isAllowedPlatformUrl(ctx.page.url(), "xiaohongshu")) {
-          ctx.resolvedUrl = ctx.page.url();
-          const uid = extractXhsUserIdFromUrl(ctx.page.url());
-          if (!jobState.targetUserId && uid) {
-            jobState.targetUserId = uid;
+        let singleRound = 0;
+        let singleRetryNotice: string | undefined;
+        while (
+          detectSinglePostHint(ctx.page.url(), "xiaohongshu") &&
+          !ctx.isFinishEarlyRequested() &&
+          singleRound < MAX_WAIT_ROUNDS
+        ) {
+          singleRound++;
+          const res = await ctx.waitForUser(
+            "single_post",
+            "当前是单篇小红书笔记页，请在浏览器窗口手动点击作者头像进入主页后，再点击“我已处理，继续”。",
+            singleRetryNotice ? { retryNotice: singleRetryNotice } : undefined
+          );
+          if (res.action === "finish_early") break;
+          await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+          await jobState.flushPendingResponses?.(1500);
+          syncCurrentProfileUrl();
+          await extractXhsProfileFromDom(ctx);
+          if (
+            detectSinglePostHint(ctx.page.url(), "xiaohongshu") &&
+            !ctx.isFinishEarlyRequested()
+          ) {
+            singleRetryNotice =
+              res.trigger === "window_closed"
+                ? "还没检测到进入作者主页，可以重新打开窗口点进作者头像。"
+                : "当前仍是单篇笔记页，请点击作者头像进入主页后再继续。";
+          } else {
+            singleRetryNotice = undefined;
           }
         }
       }
     }
 
     let signals = await detectCommonPageSignals(ctx.page);
-    if (signals.hasCaptcha) {
-      await ctx.waitForUser(
+    let captchaRound = 0;
+    let captchaRetryNotice: string | undefined;
+    while (
+      signals.hasCaptcha &&
+      !ctx.isFinishEarlyRequested() &&
+      captchaRound < MAX_WAIT_ROUNDS
+    ) {
+      captchaRound++;
+      const res = await ctx.waitForUser(
         "captcha",
-        "小红书触发了安全验证，请在弹出的浏览器窗口完成后点击“我已处理，继续”。"
+        "小红书触发了安全验证，请在弹出的浏览器窗口完成后点击“我已处理，继续”。",
+        captchaRetryNotice ? { retryNotice: captchaRetryNotice } : undefined
       );
-      await sleepAbortable(1200, ctx.signal);
+      if (res.action === "finish_early") break;
+      await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+      await jobState.flushPendingResponses?.(1500);
+      syncCurrentProfileUrl();
       signals = await detectCommonPageSignals(ctx.page);
+      if (signals.hasCaptcha && !ctx.isFinishEarlyRequested()) {
+        captchaRetryNotice =
+          res.trigger === "window_closed"
+            ? "还没检测到验证通过，可以重新打开窗口继续验证。"
+            : "还没检测到验证通过，请完成验证后再继续。";
+      } else {
+        captchaRetryNotice = undefined;
+      }
     }
 
     await extractXhsProfileFromDom(ctx);
-    const hasProfile = Boolean(ctx.store.profile.nickname || ctx.store.profile.handle);
-
-    if (
-      signals.hasLoginWall &&
-      !hasProfile &&
-      ctx.store.sections.posts.items.length === 0
-    ) {
-      await ctx.waitForUser(
-        "login",
-        "小红书提示需要登录查看主页，请在浏览器窗口扫码登录后点击“我已处理，继续”。"
+    const needsLoginWait = () => {
+      const hasProfile = Boolean(ctx.store.profile.nickname || ctx.store.profile.handle);
+      return (
+        signals.hasLoginWall &&
+        !hasProfile &&
+        ctx.store.sections.posts.items.length === 0
       );
-      await sleepAbortable(1400, ctx.signal);
+    };
+
+    let loginRound = 0;
+    let loginRetryNotice: string | undefined;
+    while (
+      needsLoginWait() &&
+      !ctx.isFinishEarlyRequested() &&
+      loginRound < MAX_WAIT_ROUNDS
+    ) {
+      loginRound++;
+      const res = await ctx.waitForUser(
+        "login",
+        "小红书提示需要登录查看主页，请在浏览器窗口扫码登录后点击“我已处理，继续”。",
+        loginRetryNotice ? { retryNotice: loginRetryNotice } : undefined
+      );
+      if (res.action === "finish_early") break;
+      await sleepAbortable(1800, ctx.signal, ctx.finishEarlySignal);
+      await jobState.flushPendingResponses?.(1500);
+      syncCurrentProfileUrl();
+      signals = await detectCommonPageSignals(ctx.page);
+      await extractXhsProfileFromDom(ctx);
+      if (needsLoginWait() && !ctx.isFinishEarlyRequested()) {
+        loginRetryNotice =
+          res.trigger === "window_closed"
+            ? "还没检测到登录完成，可以重新打开窗口继续登录。"
+            : "还没检测到登录完成，请确认已登录后再继续。";
+      } else {
+        loginRetryNotice = undefined;
+      }
     }
 
     ctx.setPhase("profile");
@@ -573,7 +766,11 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
   async captureCurrent(ctx) {
     await extractXhsProfileFromDom(ctx);
     if (ctx.store.sections.posts.items.length === 0) {
-      const cards = await extractXhsNoteCardsDom("xhs_cap", ctx.page);
+      const cards = await extractXhsNoteCardsDom(
+        "xhs_cap",
+        ctx.page,
+        ctx.maxItemsPerSection ?? MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED
+      );
       if (cards.length > 0) {
         appendSectionItems(ctx, "posts", cards);
         setSectionStatus(ctx, "posts", "partial", `手动抓取当前页 ${cards.length} 条`);
@@ -582,7 +779,7 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
           ctx.page,
           ["section.note-item", ".note-item"],
           "xhs_cap_g",
-          undefined,
+          ctx.maxItemsPerSection,
           ctx.platform
         );
         if (generic.length > 0) {

@@ -30,7 +30,7 @@ const BuildSelfSocialSchema = z.object({
       favorites: z.boolean().optional(),
     })
     .optional(),
-  excludedItemIds: z.array(z.string()).max(200).optional(),
+  excludedItemIds: z.array(z.string().max(120)).max(50_000).optional(),
 });
 
 export async function POST(request: Request) {
@@ -114,7 +114,7 @@ export async function POST(request: Request) {
         excludedItemIds,
       });
 
-    const fusionDraft = await distillSelfProfileFromSocial({
+    const { archiveDigestStats, ...fusionDraft } = await distillSelfProfileFromSocial({
       currentProfile,
       snapshot,
       filteredSections,
@@ -142,6 +142,7 @@ export async function POST(request: Request) {
       includedSections,
       selfFusion: fusionDraft,
       visualAnalysisStats,
+      ...(archiveDigestStats ? { archiveDigestStats } : {}),
     };
 
     const updatedSnapshot =
@@ -152,6 +153,7 @@ export async function POST(request: Request) {
       snapshot: updatedSnapshot,
       fusionDraft,
       visualAnalysisStats,
+      archiveDigestStats,
     });
   } catch (err) {
     return handleApiError(err);

@@ -1,5 +1,7 @@
 /// Exact mirror of `src/db/schema-sql.ts` (all 13 tables, indexes, FTS5 trigram
 /// virtual table, triggers, and default `self_profiles` seed).
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+
 pub const SCHEMA_DDL_STATEMENTS: &[&str] = &[
     r#"CREATE TABLE IF NOT EXISTS self_profiles (
   id              TEXT PRIMARY KEY,
@@ -165,6 +167,7 @@ END;"#,
   sections_json        TEXT NOT NULL,
   summary_json         TEXT,
   visual_insights_json TEXT,
+  archive_digest_json  TEXT,
   screenshot_asset_id  TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
   status               TEXT NOT NULL DEFAULT 'collected',
   created_at           INTEGER NOT NULL,

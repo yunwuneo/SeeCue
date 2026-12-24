@@ -31,7 +31,7 @@ const BuildSocialProfileSchema = z.object({
       favorites: z.boolean().default(true),
     })
     .optional(),
-  excludedItemIds: z.array(z.string()).max(200).optional(),
+  excludedItemIds: z.array(z.string().max(120)).max(50_000).optional(),
   supplementaryNote: z.string().max(4000).optional(),
   replaceExistingForSnapshot: z.boolean().default(false),
 });
@@ -183,6 +183,8 @@ export async function POST(
       visualInsights,
       supplementaryNote,
       existingTraitKeys,
+      snapshotId: snapshot.id,
+      archiveDigestCache: snapshot.archiveDigestCache,
     });
 
     const selectedTraits = extracted.traits.slice(0, 8);
@@ -223,6 +225,7 @@ export async function POST(
         supplementaryNote,
         summaryKind: "contact_cold_start",
         visualAnalysisStats,
+        archiveDigestStats: extracted.archiveDigestStats,
       });
     } catch (txErr) {
       if (txErr instanceof Error && txErr.message === "snapshot_not_found") {
@@ -238,6 +241,7 @@ export async function POST(
       personaCautionNote: extracted.personaCautionNote,
       suggestedIcebreakers: extracted.suggestedIcebreakers,
       visualAnalysisStats,
+      archiveDigestStats: extracted.archiveDigestStats,
     });
   } catch (err) {
     return handleApiError(err);

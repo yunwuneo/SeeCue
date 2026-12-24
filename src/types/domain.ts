@@ -449,6 +449,43 @@ export interface SocialProfileCollection {
   sections: Record<SocialSectionKey, SocialSectionResult>;
 }
 
+export interface SocialArchiveBatchDigest {
+  periodLabel: string;
+  recurringThemes: string[];
+  interestSignals: string[];
+  aestheticAndTone: string;
+  notableChangesOrContrast: string;
+  representativeEvidence: Array<{
+    itemId: string;
+    quote: string;
+  }>;
+}
+
+export interface CachedSocialArchiveBatchDigest {
+  cacheKey: string;
+  section: SocialSectionKey;
+  model: string;
+  itemCount: number;
+  createdAt: number;
+  digest: SocialArchiveBatchDigest;
+}
+
+export interface SocialArchiveDigestCache {
+  version: 1;
+  entries: Record<string, CachedSocialArchiveBatchDigest>;
+}
+
+export interface SocialArchiveDigestStats {
+  mode: "direct" | "tiered_map_reduce";
+  totalItems: number;
+  recentFocusCount: number;
+  archiveItemCount: number;
+  sampledArchiveCount: number;
+  batchCount: number;
+  cachedBatchCount: number;
+  failedBatchCount: number;
+}
+
 export interface SocialSnapshotSummary {
   summaryKind?: "contact_cold_start" | "self_merge";
   personaCautionNote: string;
@@ -463,6 +500,7 @@ export interface SocialSnapshotSummary {
   supplementaryNote?: string;
   selfFusion?: SelfSocialFusionDraft;
   visualAnalysisStats?: VisualAnalysisStats;
+  archiveDigestStats?: SocialArchiveDigestStats;
 }
 
 export interface SocialSnapshotRecord {
@@ -477,6 +515,7 @@ export interface SocialSnapshotRecord {
   sections: Record<SocialSectionKey, SocialSectionResult>;
   summary: SocialSnapshotSummary | null;
   visualInsights: Record<string, CachedSocialItemVisualInsight>;
+  archiveDigestCache?: SocialArchiveDigestCache | null;
   status: "collected" | "partial" | "built";
   createdAt: number;
   updatedAt: number;
@@ -542,9 +581,14 @@ export interface SocialCollectJobState {
   browserMode: "headless" | "visible";
   windowVisible: boolean;
   escalatingToVisible?: boolean;
+  browserTransition?: "to_visible" | "to_headless";
+  maxItemsPerSection?: number | null;
+  finishEarlyRequested?: boolean;
+  finishedEarly?: boolean;
   waitUrl?: string;
   waitReason?: SocialCollectWaitReason;
   waitMessage?: string;
+  waitRetryNotice?: string;
   currentUrl?: string;
   pageHint?: string;
   sectionProgress: Record<SocialSectionKey, SocialCollectSectionProgress>;
@@ -560,6 +604,15 @@ export interface SocialCollectJobState {
   };
   logs: SocialCollectLogEntry[];
   snapshotId?: string;
+  snapshotMeta?: {
+    id: string;
+    platform: SocialPlatform;
+    nickname?: string;
+    sectionCounts: Record<SocialSectionKey, number>;
+    totalItems: number;
+    status: SocialSnapshotRecord["status"];
+    finishedEarly?: boolean;
+  };
   snapshot?: SocialSnapshotRecord;
   errorCode?: string;
   errorMessage?: string;

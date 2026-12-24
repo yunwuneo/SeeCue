@@ -108,7 +108,7 @@ export function SocialSnapshotHistory({
         type="button"
         aria-expanded={panelOpen}
         onClick={() => setPanelOpen((v) => !v)}
-        className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs text-fg-muted transition-colors hover:bg-hover-subtle hover:text-fg-secondary"
+        className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs text-fg-muted transition-colors hover:bg-hover-subtle hover:text-fg-secondary max-md:min-h-9"
       >
         <span className="inline-flex items-center gap-2 font-medium tabular-nums">
           <History className="h-3.5 w-3.5 text-fg-subtle" strokeWidth={1.75} />
@@ -156,7 +156,7 @@ export function SocialSnapshotHistory({
                       if (!hasExpandableDetail) return;
                       setExpandedRowId((prev) => (prev === snap.id ? null : snap.id));
                     }}
-                    className={`flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left ${
+                    className={`flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left max-md:min-h-9 ${
                       hasExpandableDetail ? "cursor-pointer" : "cursor-default"
                     }`}
                   >
@@ -173,7 +173,7 @@ export function SocialSnapshotHistory({
                     <span className="truncate font-medium text-fg">
                       {displayName}
                     </span>
-                    <span className="text-[11px] text-fg-subtle">
+                    <span className="text-[11px] tabular-nums text-fg-subtle">
                       {summarizeSections(snap)}
                     </span>
                     {deepDiveItems.length > 0 && (
@@ -223,7 +223,7 @@ export function SocialSnapshotHistory({
                   <div className="flex flex-wrap items-center gap-1.5">
                     {!isSelf && isBuilt && (
                       <label
-                        className="mr-1 inline-flex cursor-pointer items-center gap-1 text-[10px] text-fg-subtle"
+                        className="mr-1 inline-flex cursor-pointer items-center gap-1 text-[10px] text-fg-subtle max-md:min-h-9"
                         title="重新生成时是否替换这次之前生成的待验证印象"
                       >
                         <input
@@ -243,7 +243,7 @@ export function SocialSnapshotHistory({
                     <button
                       type="button"
                       onClick={() => onViewSnapshot(snap)}
-                      className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2 py-1 text-[11px] text-fg-secondary transition-colors hover:border-accent/45 hover:text-fg"
+                      className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2 py-1 text-[11px] text-fg-secondary transition-colors hover:border-accent/45 hover:text-fg max-md:min-h-9"
                     >
                       <Eye className="h-3 w-3" strokeWidth={1.75} />
                       查看整理内容
@@ -252,7 +252,7 @@ export function SocialSnapshotHistory({
                       type="button"
                       disabled={anyRebuilding}
                       onClick={() => onRebuildSnapshot(snap, replaceExisting)}
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors disabled:opacity-45 ${
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors disabled:opacity-45 max-md:min-h-9 ${
                         isSelf
                           ? "border-accent/35 bg-accent/10 text-accent-fg hover:bg-accent/20"
                           : "border-warning-border bg-warning-bg text-warning-fg hover:opacity-85"
@@ -270,7 +270,7 @@ export function SocialSnapshotHistory({
                       onClick={() =>
                         onRecollectUrl(snap.resolvedUrl || snap.sourceUrl)
                       }
-                      className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2 py-1 text-[11px] text-fg-muted transition-colors hover:border-line-strong hover:text-fg"
+                      className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2 py-1 text-[11px] text-fg-muted transition-colors hover:border-line-strong hover:text-fg max-md:min-h-9"
                     >
                       <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
                       填入此链接
@@ -338,7 +338,7 @@ export function SocialSnapshotHistory({
                           <button
                             type="button"
                             onClick={() => onOpenSelfFusion(snap)}
-                            className="shrink-0 rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 font-medium text-accent-fg transition-colors hover:bg-accent/25"
+                            className="shrink-0 rounded-md border border-accent/40 bg-accent/15 px-2.5 py-1 font-medium text-accent-fg transition-colors hover:bg-accent/25 max-md:min-h-9"
                           >
                             查看风格合并建议
                           </button>

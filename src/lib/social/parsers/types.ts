@@ -78,6 +78,7 @@ export interface ParseSocialCaptureOptions {
   ownerType?: SocialCollectOwnerType;
   selfSecUid?: string | null;
   selfUid?: string | null;
+  maxItemsPerSection?: number | null;
 }
 
 export interface ParsedSocialCaptureResult {

@@ -29,6 +29,7 @@ const SelfSocialCollectSchema = z
       ])
       .optional(),
     forceVisible: z.boolean().optional(),
+    maxItemsPerSection: z.union([z.number().int().min(1).safe(), z.null()]).optional(),
   })
   .refine((data) => Boolean(data.url?.trim() || data.inputText?.trim()), {
     message: "请粘贴你的社交媒体主页链接（如抖音、小红书或微博主页）",
@@ -98,6 +99,7 @@ export async function POST(request: Request) {
       selectedIndex: parsed.selectedIndex,
       sections,
       forceVisible: parsed.forceVisible,
+      maxItemsPerSection: parsed.maxItemsPerSection,
     });
 
     return NextResponse.json({ job }, { status: 202 });
