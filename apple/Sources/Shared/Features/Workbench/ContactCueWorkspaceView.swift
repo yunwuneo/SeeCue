@@ -1,0 +1,650 @@
+import SwiftUI
+
+/// 联系人对话工作台视图：
+/// - iOS：NavigationStack Push 页（隐藏底栏），顶栏阶段 Menu + 档案 + `...` 菜单，顶栏下 3 分段 Picker，底部输入或右下角「接着聊」液态玻璃胶囊。
+/// - macOS：左右双栏工作台（左 348pt 输入栏 + 1px 竖分割线 + 右可滚动结果画布），Unified toolbar。
+public struct ContactCueWorkspaceView: View {
+    @Bindable public var store: AppStore
+    public let contactId: String
+
+    @State private var activeMode: SimulationMode = .coach
+    @State private var coachDraft = CueCoachDraft()
+    @State private var sandboxDraft = CueSandboxDraft()
+    @State private var postmortemDraft = CuePostmortemDraft()
+    @State private var errorMessage: String?
+    @State private var showDeleteConfirm = false
+    @State private var showCompactComposerSheet = false
+    @State private var showLocalQuickKeySheet = false
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(store: AppStore, contactId: String) {
+        self.store = store
+        self.contactId = contactId
+    }
+
+    private var bundle: ContactBundle? {
+        store.bundle(for: contactId)
+    }
+
+    private var contactSummary: ContactSummary? {
+        store.contacts.first { $0.id == contactId }
+    }
+
+    private var nickname: String {
+        bundle?.contact.nickname ?? contactSummary?.nickname ?? "联系人"
+    }
+
+    private var relationshipStage: RelationshipStage {
+        bundle?.contact.relationshipStage ?? contactSummary?.relationshipStage ?? .initial
+    }
+
+    private var proposalsCount: Int {
+        if let bundle {
+            return bundle.proposals.filter { $0.status == .pending }.count
+        }
+        return contactSummary?.pendingProposalsCount ?? 0
+    }
+
+    private var traitsCount: Int {
+        bundle?.traits.count ?? ((contactSummary?.verifiedTraitsCount ?? 0) + (contactSummary?.hypothesisTraitsCount ?? 0))
+    }
+
+    private var factsCount: Int {
+        bundle?.facts.filter { $0.isActive }.count ?? (contactSummary?.factsCount ?? 0)
+    }
+
+    private var lessons: [EpisodicLessonRecord] {
+        bundle?.lessons ?? []
+    }
+
+    private var isRunning: Bool {
+        store.runningContactSimIds.contains(contactId)
+    }
+
+    private var activeSimulation: SimulationRecord? {
+        if let pinned = store.activeSimulationByContact[contactId],
+           pinned.mode == activeMode {
+            return pinned
+        }
+        return bundle?.simulations.first(where: { $0.mode == activeMode })
+    }
+
+    private var contextHint: String {
+        if traitsCount > 0 || lessons.count > 0 || factsCount > 0 {
+            return "带上了 \(traitsCount) 条印象 · \(lessons.count) 条经验 · \(factsCount) 件小事"
+        }
+        return "还没记 TA 的习惯 · 点此记几条"
+    }
+
+    private var stageBinding: Binding<RelationshipStage> {
+        Binding(
+            get: { relationshipStage },
+            set: { newStage in
+                Task {
+                    await store.updateContactStage(contactId: contactId, stage: newStage)
+                }
+            }
+        )
+    }
+
+    public var body: some View {
+        Group {
+            #if os(macOS)
+            macOSWorkspace
+            #else
+            iOSWorkspace
+            #endif
+        }
+        .background(SeeCueColor.canvas)
+        .task(id: contactId) {
+            await store.loadContactBundle(contactId: contactId)
+            if let pinned = store.activeSimulationByContact[contactId] {
+                activeMode = pinned.mode
+            }
+        }
+        .onChange(of: store.activeSimulationByContact[contactId]?.id) { _, _ in
+            if let pinned = store.activeSimulationByContact[contactId] {
+                activeMode = pinned.mode
+            }
+        }
+        .confirmationDialog(
+            "确认删除「\(nickname)」？",
+            isPresented: $showDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("删除联系人", role: .destructive) {
+                Task {
+                    await store.deleteContact(id: contactId)
+                    #if os(iOS)
+                    dismiss()
+                    #endif
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("TA 的印象、记忆和提词记录会一并清除，无法撤销。")
+        }
+        #if os(iOS)
+        .sheet(isPresented: $showCompactComposerSheet) {
+            NavigationStack {
+                composerPanel(style: .sheet)
+                    .background(SeeCueColor.canvas)
+                    .navigationTitle(activeMode.displayName)
+                    .inlineNavigationTitle()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("收起") {
+                                showCompactComposerSheet = false
+                            }
+                        }
+                    }
+            }
+            .sheet(isPresented: $showLocalQuickKeySheet) {
+                QuickKeySheet(store: store)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(SeeCueColor.canvas)
+        }
+        #endif
+    }
+
+    // MARK: - iOS Layout
+
+    #if os(iOS)
+    private var iOSWorkspace: some View {
+        VStack(spacing: 0) {
+            Picker("选择模式", selection: $activeMode.animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22))) {
+                ForEach(SimulationMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .onChange(of: activeMode) { _, _ in
+                errorMessage = nil
+            }
+
+            HairlineDivider()
+
+            Group {
+                if isRunning {
+                    CueLoadingView(stages: activeLoadingStages)
+                        .transition(.opacity)
+                } else if let sim = activeSimulation {
+                    VStack(spacing: 0) {
+                        resultScrollCanvas(for: sim)
+                            .overlay(alignment: .bottomTrailing) {
+                                FollowUpGlassCapsule(title: "接着聊") {
+                                    showCompactComposerSheet = true
+                                }
+                                .padding(.trailing, 18)
+                                .padding(.bottom, 14)
+                                .transition(.scale(scale: 0.92).combined(with: .opacity))
+                            }
+                        FeedbackStripView(selectedFeedback: sim.userFeedback) { next in
+                            let toggled: SimulationFeedback? = (sim.userFeedback == next) ? nil : next
+                            Task {
+                                await store.submitSimulationFeedback(
+                                    simulationId: sim.id,
+                                    contactId: contactId,
+                                    optionIdx: sim.selectedOptionIdx,
+                                    feedback: toggled,
+                                    note: sim.feedbackNote
+                                )
+                            }
+                        }
+                    }
+                    .transition(SeeCueMotion.swapTransition(reduceMotion))
+                } else {
+                    composerPanel(style: .sidebar)
+                        .id(activeMode)
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: isRunning)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: activeSimulation?.id)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22), value: activeMode)
+        }
+        .navigationTitle(nickname)
+        .inlineNavigationTitle()
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                stageMenuButton
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                archiveToolbarButton
+                moreMenuButton
+            }
+        }
+    }
+    #endif
+
+    // MARK: - macOS Layout
+
+    #if os(macOS)
+    private var macOSWorkspace: some View {
+        HStack(spacing: 0) {
+            composerPanel(style: .sidebar)
+                .frame(width: store.showRelationArchive ? 296 : 340)
+                .frame(maxHeight: .infinity)
+                .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22), value: store.showRelationArchive)
+
+            HairlineDivider(axis: .vertical)
+
+            Group {
+                if isRunning {
+                    CueLoadingView(stages: activeLoadingStages)
+                        .transition(.opacity)
+                } else if let sim = activeSimulation {
+                    VStack(spacing: 0) {
+                        resultMetaHeader(sim)
+                        HairlineDivider()
+                        resultScrollCanvas(for: sim)
+                        FeedbackStripView(selectedFeedback: sim.userFeedback) { next in
+                            let toggled: SimulationFeedback? = (sim.userFeedback == next) ? nil : next
+                            Task {
+                                await store.submitSimulationFeedback(
+                                    simulationId: sim.id,
+                                    contactId: contactId,
+                                    optionIdx: sim.selectedOptionIdx,
+                                    feedback: toggled,
+                                    note: sim.feedbackNote
+                                )
+                            }
+                        }
+                    }
+                    .transition(SeeCueMotion.swapTransition(reduceMotion))
+                } else {
+                    emptyResultPlaceholder
+                        .id(activeMode)
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: isRunning)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: activeSimulation?.id)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22), value: activeMode)
+        }
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                stageMenuButton
+            }
+            ToolbarItem(placement: .principal) {
+                Picker("选择模式", selection: $activeMode.animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22))) {
+                    ForEach(SimulationMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 280)
+                .onChange(of: activeMode) { _, _ in
+                    errorMessage = nil
+                }
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                archiveToolbarButton
+                moreMenuButton
+            }
+        }
+    }
+    #endif
+
+    // MARK: - Shared Toolbar Controls
+
+    private var stageMenuButton: some View {
+        Menu {
+            ForEach(RelationshipStage.allCases) { item in
+                Button {
+                    Task {
+                        await store.updateContactStage(contactId: contactId, stage: item)
+                    }
+                } label: {
+                    Label {
+                        VStack(alignment: .leading) {
+                            Text(item.displayName)
+                            Text(item.subtitle)
+                        }
+                    } icon: {
+                        Image(systemName: item == relationshipStage ? "checkmark" : item.symbolName)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(nickname)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SeeCueColor.fg)
+                    .lineLimit(1)
+                Text(relationshipStage.displayName)
+                    .font(.caption)
+                    .foregroundStyle(SeeCueColor.fgMuted)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(SeeCueColor.surface2, in: Capsule())
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+            }
+        }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        #endif
+    }
+
+    private var archiveToolbarButton: some View {
+        Button {
+            store.relationArchiveInitialTab = 0
+            store.showRelationArchive = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "person.text.rectangle")
+                    .font(.system(size: 13))
+                #if os(macOS)
+                Text("TA 的档案")
+                    .font(.caption.weight(.medium))
+                #endif
+                if proposalsCount > 0 {
+                    Text("\(proposalsCount)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(SeeCueColor.warning)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(SeeCueColor.warningSoft, in: Capsule())
+                }
+            }
+        }
+        .accessibilityLabel("TA 的档案")
+    }
+
+    private var moreMenuButton: some View {
+        Menu {
+            Button {
+                store.relationArchiveInitialTab = 2
+                store.showRelationArchive = true
+            } label: {
+                Label("提词记录", systemImage: "clock.arrow.circlepath")
+            }
+
+            if let sim = activeSimulation {
+                Button {
+                    fillBack(sim)
+                } label: {
+                    Label("填回输入框", systemImage: "arrow.uturn.backward")
+                }
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                showDeleteConfirm = true
+            } label: {
+                Label("删除联系人", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 15, weight: .semibold))
+        }
+        .accessibilityLabel("更多操作")
+    }
+
+    // MARK: - Subviews
+
+    private func composerPanel(style: CueComposerPanel.Style) -> some View {
+        CueComposerPanel(
+            style: style,
+            mode: activeMode,
+            isQuickCue: false,
+            stage: stageBinding,
+            coachDraft: $coachDraft,
+            sandboxDraft: $sandboxDraft,
+            postmortemDraft: $postmortemDraft,
+            isRunning: isRunning,
+            errorMessage: errorMessage,
+            contextHint: contextHint,
+            onContextHintTap: {
+                store.relationArchiveInitialTab = 0
+                store.showRelationArchive = true
+            },
+            onSubmit: {
+                Task { await runSimulation() }
+            }
+        )
+    }
+
+    private func resultMetaHeader(_ sim: SimulationRecord) -> some View {
+        HStack(spacing: 8) {
+            Text(sim.mode.displayName)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(SeeCueColor.fgSecondary)
+            Text("·")
+                .font(.caption)
+                .foregroundStyle(SeeCueColor.fgSubtle)
+            Text(CueCopy.formatShortDateTime(sim.createdAt))
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(SeeCueColor.fgSubtle)
+            Spacer()
+            Button {
+                fillBack(sim)
+            } label: {
+                Label("填回输入框", systemImage: "arrow.uturn.backward")
+                    .font(.caption)
+                    .foregroundStyle(SeeCueColor.fgMuted)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 9)
+        .background(SeeCueColor.canvas)
+    }
+
+    private func resultScrollCanvas(for sim: SimulationRecord) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                switch sim.outputJson {
+                case .coach(let output):
+                    CoachResultView(
+                        output: output,
+                        onTestDraft: { option in
+                            sandboxDraft = CueSandboxDraft(
+                                draft: option.messages.joined(separator: "\n"),
+                                background: sim.inputContext,
+                                worry: sim.userGoal ?? "",
+                                images: [],
+                                originSimId: sim.id,
+                                originLabel: option.riskLabel
+                            )
+                            activeMode = .sandbox
+                            errorMessage = nil
+                            #if os(iOS)
+                            showCompactComposerSheet = true
+                            #endif
+                        },
+                        onCopied: { _ in
+                            store.showToast("已复制这句回复", tone: .success)
+                        }
+                    )
+                case .sandbox(let output):
+                    SandboxResultView(
+                        output: output,
+                        onRetestRewrite: { lines in
+                            let parsed = CueCopy.parseSandboxInputContext(sim.inputContext)
+                            sandboxDraft.draft = lines.joined(separator: "\n")
+                            if !parsed.chatContext.isEmpty {
+                                sandboxDraft.background = parsed.chatContext
+                            }
+                            sandboxDraft.worry = sim.userGoal ?? ""
+                            activeMode = .sandbox
+                            errorMessage = nil
+                            #if os(iOS)
+                            showCompactComposerSheet = true
+                            #endif
+                        },
+                        onCopied: { _ in
+                            store.showToast("已复制改写内容", tone: .success)
+                        }
+                    )
+                case .postmortem(let output):
+                    PostmortemResultView(
+                        contactId: contactId,
+                        output: output,
+                        lessons: lessons,
+                        onSaveLesson: { suggested in
+                            await store.saveLessonFromPostmortem(contactId: contactId, suggested: suggested)
+                        },
+                        onDeleteLesson: { lessonId in
+                            await store.deleteEpisodicLesson(contactId: contactId, lessonId: lessonId)
+                        },
+                        onCopied: { _ in
+                            store.showToast("已复制备选说法", tone: .success)
+                        }
+                    )
+                }
+            }
+            .frame(maxWidth: 700, alignment: .leading)
+            .padding(.horizontal, 22)
+            .padding(.top, 22)
+            .padding(.bottom, 76)
+            .frame(maxWidth: .infinity)
+        }
+        .background(SeeCueColor.canvas)
+    }
+
+    private var emptyResultPlaceholder: some View {
+        VStack(spacing: 10) {
+            SeeCueCatHeadView(mood: .idle, size: 42)
+            Text(
+                activeMode == .coach
+                    ? "贴一句 TA 刚发的话"
+                    : (activeMode == .sandbox ? "把打算发的话先贴过来" : "贴一段对话，找清情绪转折")
+            )
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(SeeCueColor.fgSecondary)
+
+            Text(activeMode.subtitle)
+                .font(.caption)
+                .foregroundStyle(SeeCueColor.fgSubtle)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 280)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(32)
+    }
+
+    private var activeLoadingStages: [String] {
+        let hasImages: Bool = switch activeMode {
+        case .coach: !coachDraft.images.isEmpty
+        case .sandbox: !sandboxDraft.images.isEmpty
+        case .postmortem: !postmortemDraft.images.isEmpty
+        }
+        return CueCopy.loadingStages(mode: activeMode, hasImages: hasImages)
+    }
+
+    // MARK: - Actions
+
+    private func runSimulation() async {
+        errorMessage = nil
+        let modeAtSubmit = activeMode
+        let request: ContactSimulationRequest
+
+        switch modeAtSubmit {
+        case .coach:
+            request = ContactSimulationRequest(
+                contactId: contactId,
+                mode: .coach,
+                inputContext: coachDraft.context,
+                userGoal: coachDraft.goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : coachDraft.goal,
+                imageDataList: coachDraft.images
+            )
+        case .sandbox:
+            request = ContactSimulationRequest(
+                contactId: contactId,
+                mode: .sandbox,
+                inputContext: sandboxDraft.background,
+                draftMessage: sandboxDraft.draft,
+                userGoal: sandboxDraft.worry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : sandboxDraft.worry,
+                imageDataList: sandboxDraft.images
+            )
+        case .postmortem:
+            request = ContactSimulationRequest(
+                contactId: contactId,
+                mode: .postmortem,
+                inputContext: postmortemDraft.context,
+                userGoal: postmortemDraft.focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : postmortemDraft.focus,
+                imageDataList: postmortemDraft.images
+            )
+        }
+
+        if store.needsAIKey {
+            errorMessage = "请先填写 AI 钥匙后再试"
+            #if os(iOS)
+            if showCompactComposerSheet {
+                showLocalQuickKeySheet = true
+            } else {
+                store.showQuickKeySheet = true
+            }
+            #else
+            store.showQuickKeySheet = true
+            #endif
+            return
+        }
+
+        #if os(iOS)
+        let launchedFromCompactSheet = showCompactComposerSheet
+        showCompactComposerSheet = false
+        #endif
+
+        do {
+            _ = try await store.runContactSimulation(request: request)
+            switch modeAtSubmit {
+            case .coach: coachDraft.images = []
+            case .sandbox: sandboxDraft.images = []
+            case .postmortem: postmortemDraft.images = []
+            }
+        } catch let appError as AppError {
+            errorMessage = appError.errorDescription
+            #if os(iOS)
+            if launchedFromCompactSheet && !appError.isConfigurationIssue {
+                showCompactComposerSheet = true
+            }
+            #endif
+        } catch {
+            errorMessage = error.localizedDescription
+            #if os(iOS)
+            if launchedFromCompactSheet {
+                showCompactComposerSheet = true
+            }
+            #endif
+        }
+    }
+
+    private func fillBack(_ sim: SimulationRecord) {
+        errorMessage = nil
+        switch sim.mode {
+        case .coach:
+            coachDraft.context = sim.inputContext
+            coachDraft.goal = sim.userGoal ?? ""
+            activeMode = .coach
+        case .sandbox:
+            let parsed = CueCopy.parseSandboxInputContext(sim.inputContext)
+            sandboxDraft.draft = parsed.draftMessage
+            sandboxDraft.background = parsed.chatContext
+            sandboxDraft.worry = sim.userGoal ?? ""
+            activeMode = .sandbox
+        case .postmortem:
+            postmortemDraft.context = sim.inputContext
+            postmortemDraft.focus = sim.userGoal ?? ""
+            activeMode = .postmortem
+        }
+        #if os(iOS)
+        showCompactComposerSheet = true
+        #endif
+    }
+}

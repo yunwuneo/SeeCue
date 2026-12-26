@@ -1,0 +1,268 @@
+import SwiftUI
+
+// MARK: - Native User Guide View
+
+public struct GuideNativeView: View {
+    @Bindable var store: AppStore
+
+    struct GuideSectionItem: Identifiable {
+        let id: String
+        let group: String
+        let title: String
+        let summary: String
+        let diagram: DiagramKind?
+        let diagramCaption: String?
+        let steps: [(String, String)]
+        let tips: [String]
+    }
+
+    enum DiagramKind {
+        case quickLoop
+        case workbenchModes
+        case profileEvolution
+        case memoryLoop
+        case privacyBoundary
+    }
+
+    private let sections: [GuideSectionItem] = [
+        GuideSectionItem(
+            id: "quick-start",
+            group: "开始使用",
+            title: "打开就能用，先来一次「闪回」",
+            summary: "贴一段聊天，读懂 TA 的潜台词，拿到贴合你口吻的回复；常聊的人顺手存进档案，越聊越懂你们。",
+            diagram: .quickLoop,
+            diagramCaption: "贴图或贴字 → 读懂潜台词 → 3 档顺口回 → 想长期记再存进档案。",
+            steps: [
+                ("闪回提词：贴进来就能回", "打开第一屏直接粘贴文字或截图，几秒钟看懂 TA 的潜台词和语气温度，并拿到 3 档可直接发的耳返回复。"),
+                ("想长期跟进，顺手收进联系人", "在结果里点「归给已有联系人」或「新建 TA 并保存」，以后续聊会自动带上背景。"),
+                ("补一下「我的」说话风格", "写几句你平时的聊天习惯，或者贴几段原话，建议就会越来越像你自己。"),
+            ],
+            tips: ["所有聊天记录、截图和笔记都只留在你自己的设备里，没有云端账号。"]
+        ),
+        GuideSectionItem(
+            id: "self-style",
+            group: "开始使用",
+            title: "教会它你的说话方式",
+            summary: "打开「我的」页面，不用面对空白文本框：可以直接填社交主页或贴截图一键分析，也能 30 秒点选标签快速捏出你的说话习惯。",
+            diagram: nil,
+            diagramCaption: nil,
+            steps: [
+                ("填社交主页或贴截图自动学", "贴入小红书 / 微博 / 抖音主页或几张聊天截图，自动挑出你的生活兴趣、口头禅和句长节奏，勾选后再合入。"),
+                ("30 秒点选标签快速定口吻", "没填 AI 钥匙也没关系，点选发消息长短、表情浓度、说话底色、常用口头禅与不想说的雷区，一点就生效。"),
+                ("按需展开文字细调与原话示例", "想调得更细时再点开「展开文字细调」，或者记几句觉得聊得自然的高光原话，建议就会越来越像你自己。"),
+            ],
+            tips: ["私聊很随性、动态偏文艺也没关系，回复会优先贴合你的私聊习惯。"]
+        ),
+        GuideSectionItem(
+            id: "workbench",
+            group: "日常用法",
+            title: "三种聊天场景",
+            summary: "进入联系人后，顶栏直切「帮我回」「发前看看」「聊后复盘」。",
+            diagram: .workbenchModes,
+            diagramCaption: "收到消息选帮我回，怕发错选发前看看，聊完想复盘选聊后复盘。",
+            steps: [
+                ("帮我回", "看清潜台词与情绪温度，给你 3 档不同分寸的回复建议。"),
+                ("发前看看", "发前先排雷，模拟 TA 在不同心情下的反应并标出风险点。"),
+                ("聊后复盘", "找出情绪拐点，沉淀以后用得上的避坑与有效经验。"),
+            ],
+            tips: ["截图尽量保留完整上下几句，对语气的判断会稳很多。"]
+        ),
+        GuideSectionItem(
+            id: "contact-profile",
+            group: "日常用法",
+            title: "右上角「TA 的档案」一站管全",
+            summary: "聊天主屏保持清爽；点开「TA 的档案」抽屉，统一管理「印象」「记忆」和「提词记录」。",
+            diagram: .profileEvolution,
+            diagramCaption: "读 TA 主页得来的只是「待验证猜想」，核对后由你标为「已实锤」或「已推翻」。",
+            steps: [
+                ("左滑右滑快核对", "印象列表中右滑「实锤」、左滑「推翻」或删除，单手就能整理。"),
+                ("登录验证交给你亲手完成", "遇到登录墙时才打开应用内网页，绝不绕过验证或收集密码。"),
+            ],
+            tips: ["发现明显的误判，果断标成「已推翻」或删掉，后面的建议反而更准。"]
+        ),
+        GuideSectionItem(
+            id: "memory",
+            group: "日常用法",
+            title: "记忆与越聊越懂",
+            summary: "导入刚聊完的天，自动整理避坑经验、记住的小事和新印象变化提醒。",
+            diagram: .memoryLoop,
+            diagramCaption: "导入聊天 → 自动整理经验与小事 → 反哺下次提词。",
+            steps: [
+                ("导入记录并预览气泡", "认反了你和 TA，点「互换双方」即可立刻纠正。"),
+                ("变化先提醒再确认", "有新旧冲突时绝不擅自改乱档案，等你确认后才会更新。"),
+            ],
+            tips: ["记住的小事支持本机全文搜索，想开话题随手一查。"]
+        ),
+        GuideSectionItem(
+            id: "privacy",
+            group: "设置与隐私",
+            title: "隐私边界与换设备备份",
+            summary: "所有数据只留在当前设备；导出 .seecue 数据包可离线搬家，也兼容导入旧版 .newmeet 包。",
+            diagram: .privacyBoundary,
+            diagramCaption: "只有主动分析、读主页或手动导出时，数据才会离开本机。",
+            steps: [
+                ("AI 钥匙永不导出", "密钥仅存本机钥匙串，导出包中绝不包含钥匙与平台登录态。"),
+                ("恢复前自动留底", "导入备份替换现有数据前，会自动保存一份安全备份。"),
+            ],
+            tips: ["导出的 .seecue 文件含私密聊天记录，请妥善离线保管。"]
+        ),
+    ]
+
+    public init(store: AppStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
+                ForEach(sections) { section in
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(section.group)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(SeeCueColor.accent)
+                        Text(section.title)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(SeeCueColor.fg)
+                        Text(section.summary)
+                            .font(.subheadline)
+                            .foregroundStyle(SeeCueColor.fgSecondary)
+
+                        if let diagram = section.diagram {
+                            GuideVectorDiagram(kind: diagram)
+                            if let caption = section.diagramCaption {
+                                Text(caption)
+                                    .font(.caption)
+                                    .foregroundStyle(SeeCueColor.fgSubtle)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(section.steps.enumerated()), id: \.offset) { idx, step in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Text("\(idx + 1)")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(SeeCueColor.onAccent)
+                                        .monospacedDigit()
+                                        .frame(width: 18, height: 18)
+                                        .background(SeeCueColor.accent, in: Circle())
+                                        .padding(.top, 2)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(step.0)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(SeeCueColor.fg)
+                                        Text(step.1)
+                                            .font(.footnote)
+                                            .foregroundStyle(SeeCueColor.fgMuted)
+                                    }
+                                }
+                            }
+                        }
+
+                        ForEach(section.tips, id: \.self) { tip in
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: "lightbulb")
+                                    .font(.caption)
+                                    .foregroundStyle(SeeCueColor.warning)
+                                    .padding(.top, 2)
+                                Text(tip)
+                                    .font(.caption)
+                                    .foregroundStyle(SeeCueColor.fgMuted)
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(SeeCueColor.line, lineWidth: 1)
+                    )
+                }
+
+                Button {
+                    store.showOnboardingSheet = true
+                } label: {
+                    Label("重看新手引导", systemImage: "sparkles")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glass)
+            }
+            .padding(16)
+        }
+        .background(SeeCueColor.canvas)
+        .navigationTitle("使用文档")
+        .inlineNavigationTitle()
+    }
+}
+
+private struct GuideVectorDiagram: View {
+    let kind: GuideNativeView.DiagramKind
+
+    var body: some View {
+        HStack(spacing: 6) {
+            switch kind {
+            case .quickLoop:
+                node("贴图 / 字", icon: "doc.on.clipboard")
+                arrow
+                node("读潜台词", icon: "ear")
+                arrow
+                node("3 档回复", icon: "bubble.left.and.text.bubble.right")
+            case .workbenchModes:
+                node("帮我回", icon: "ear")
+                node("发前看看", icon: "paperplane.circle")
+                node("聊后复盘", icon: "clock.arrow.circlepath")
+            case .profileEvolution:
+                node("待验证", icon: "questionmark.circle", isDashed: true)
+                arrow
+                node("聊天核对", icon: "bubble.left.and.bubble.right")
+                arrow
+                node("实锤 / 推翻", icon: "checkmark.seal.fill")
+            case .memoryLoop:
+                node("导入聊天", icon: "tray.and.arrow.down")
+                arrow
+                node("经验 / 小事", icon: "heart.text.square")
+                arrow
+                node("反哺提词", icon: "sparkles")
+            case .privacyBoundary:
+                node("本机存储", icon: "lock.shield")
+                arrow
+                node("主动请求", icon: "arrow.up.right")
+                arrow
+                node("自选 AI", icon: "server.rack")
+            }
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity)
+        .background(SeeCueColor.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func node(_ title: String, icon: String, isDashed: Bool = false) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(SeeCueColor.accent)
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(SeeCueColor.fg)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
+        .background(SeeCueColor.canvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    isDashed ? SeeCueColor.warning.opacity(0.6) : SeeCueColor.line,
+                    style: isDashed ? StrokeStyle(lineWidth: 1, dash: [4, 3]) : StrokeStyle(lineWidth: 1)
+                )
+        )
+    }
+
+    private var arrow: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(SeeCueColor.fgSubtle)
+    }
+}

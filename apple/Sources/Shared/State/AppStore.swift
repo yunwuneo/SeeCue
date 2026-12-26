@@ -1,0 +1,878 @@
+import Foundation
+import Observation
+import SwiftUI
+
+/// 学习自我风格的素材来源模式（共享于 AppStore / SelfProfileView / SelfStyleLearnerSheet）。
+public enum SelfStyleSourceMode: String, CaseIterable, Identifiable, Sendable {
+    case socialLink = "读社交主页"
+    case screenshots = "选聊天截图"
+    case text = "贴聊天原话"
+
+    public var id: String { rawValue }
+}
+
+/// SeeCue 全局单向数据流状态仓库。
+@Observable
+@MainActor
+public final class AppStore {
+    private static let selfProfileCustomizedKey = "self_profile_customized"
+
+    // MARK: - Navigation
+
+    public enum MainTab: String, CaseIterable, Hashable, Sendable {
+        case cue
+        case contacts
+        case selfProfile
+        case settings
+    }
+
+    public var activeTab: MainTab = .cue
+    public var isBootstrapped: Bool = false
+    public var themePreference: ThemePreference = .system
+    /// iOS 跨 Tab 跳转目标联系人 ID（消费后立即置空，避免返回列表后死循环重进）。
+    public var pendingPushContactId: String?
+
+    public var preferredColorScheme: ColorScheme? {
+        switch themePreference {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    // MARK: - Core Business State
+
+    public var aiConfig: AIConfiguration
+    public var aiStatus: AIRuntimeStatus
+    public var deepDivePolicy: SocialDeepDivePolicy
+
+    public var contacts: [ContactSummary] = []
+    public var selectedContactId: String?
+    public var activeBundles: [String: ContactBundle] = [:]
+
+    public var selfProfile: SelfProfileRecord
+    public var styleSamples: [StyleSampleRecord] = []
+    public var selfSnapshots: [SocialSnapshotRecord] = []
+    public private(set) var hasMarkedSelfProfileCustomized: Bool = false
+    public var selfProfileExternalSyncToken: Int = 0
+
+    public var quickCueResult: QuickCueResult?
+    public var lastQuickCueRequest: QuickCueRequest?
+    public var isRunningQuickCue: Bool = false
+
+    public var runningContactSimIds: Set<String> = []
+    public var activeSimulationByContact: [String: SimulationRecord] = [:]
+
+    public var toast: GlassToastMessage?
+    public var toastUndoHandler: (() -> Void)?
+
+    // MARK: - Global Sheet Presentation State
+
+    public var showQuickKeySheet: Bool = false
+    public var showNewContactSheet: Bool = false
+    public var showSaveQuickCueSheet: Bool = false
+    public var showStyleLearnerSheet: Bool = false
+    public var styleLearnerInitialMode: SelfStyleSourceMode = .socialLink
+    public var showRelationArchive: Bool = false
+    /// 0 印象 / 1 记忆 / 2 提词记录
+    public var relationArchiveInitialTab: Int = 0
+    public var showOnboardingSheet: Bool = false
+    public var openQuickKeyAfterOnboardingDismiss: Bool = false
+    public var pendingImportBackupURL: URL?
+
+    // MARK: - Services
+
+    public let repository: any DatabaseRepositoryProtocol
+    public let mediaStore: any MediaStoreProtocol
+    public let backupService: any BackupServiceProtocol
+    public let secretStore: any SecretStoreProtocol
+    public let configStore: any AIConfigStoreProtocol
+    public let aiService: any AIWorkflowServiceProtocol
+    public let socialCollector: any SocialCollectorServiceProtocol
+
+    // MARK: - Private Tasks
+
+    private var toastDismissTask: Task<Void, Never>?
+
+    // MARK: - Init
+
+    public init(
+        repository: any DatabaseRepositoryProtocol,
+        mediaStore: any MediaStoreProtocol,
+        backupService: any BackupServiceProtocol,
+        secretStore: any SecretStoreProtocol,
+        configStore: any AIConfigStoreProtocol,
+        aiService: any AIWorkflowServiceProtocol,
+        socialCollector: any SocialCollectorServiceProtocol,
+        initialConfig: AIConfiguration = .default,
+        initialStatus: AIRuntimeStatus = AIRuntimeStatus(
+            deepseekConfigured: false,
+            visionConfigured: false,
+            sameOriginVisionFallback: true
+        ),
+        initialDeepDivePolicy: SocialDeepDivePolicy = .default,
+        initialSelfProfile: SelfProfileRecord = SelfProfileRecord()
+    ) {
+        self.repository = repository
+        self.mediaStore = mediaStore
+        self.backupService = backupService
+        self.secretStore = secretStore
+        self.configStore = configStore
+        self.aiService = aiService
+        self.socialCollector = socialCollector
+        self.aiConfig = initialConfig
+        self.aiStatus = initialStatus
+        self.deepDivePolicy = initialDeepDivePolicy
+        self.selfProfile = initialSelfProfile
+    }
+
+    // MARK: - Computed Properties
+
+    public var totalPendingProposalsCount: Int {
+        contacts.reduce(0) { $0 + $1.pendingProposalsCount }
+    }
+
+    public var needsAIKey: Bool {
+        !aiStatus.deepseekConfigured
+    }
+
+    /// 是否已完成过个人风格定制（手动保存、点选保存、风格融合、有原话/主页快照、或相对默认种子有改动）。
+    public var isSelfProfileCustomized: Bool {
+        hasMarkedSelfProfileCustomized
+            || !selfSnapshots.isEmpty
+            || ContextAssembler.hasSelfLifeProfileContent(selfProfile.lifeProfile)
+            || ContextAssembler.isSelfStyleCustomized(profile: selfProfile, samplesCount: styleSamples.count)
+    }
+
+    public func presentStyleLearner(mode: SelfStyleSourceMode = .socialLink) {
+        styleLearnerInitialMode = mode
+        showStyleLearnerSheet = true
+    }
+
+    public func openContactWorkspace(_ contactId: String) async {
+        selectedContactId = contactId
+        pendingPushContactId = contactId
+        activeTab = .contacts
+        await loadContactBundle(contactId: contactId)
+    }
+
+    public func bundle(for contactId: String) -> ContactBundle? {
+        activeBundles[contactId]
+    }
+
+    // MARK: - Lifecycle & Loading
+
+    public func bootstrap() async {
+        await refreshAll()
+        isBootstrapped = true
+    }
+
+    public func refreshAll() async {
+        do {
+            async let configTask = configStore.loadConfiguration()
+            async let statusTask = configStore.computeRuntimeStatus()
+            async let policyTask = configStore.loadDeepDivePolicy()
+            async let themeTask = configStore.loadThemePreference()
+            async let contactsTask = repository.listContacts()
+            async let profileTask = repository.fetchSelfProfile()
+            async let customizedTask = repository.fetchAppSetting(key: Self.selfProfileCustomizedKey)
+
+            let (loadedConfig, loadedStatus, loadedPolicy, loadedTheme, loadedContacts, loadedProfile, customizedRaw) = try await (
+                configTask,
+                statusTask,
+                policyTask,
+                themeTask,
+                contactsTask,
+                profileTask,
+                customizedTask
+            )
+
+            let loadedSnapshots = (try? await repository.listSocialSnapshots(ownerType: .selfProfile, ownerId: loadedProfile.id)) ?? []
+
+            aiConfig = loadedConfig
+            aiStatus = loadedStatus
+            deepDivePolicy = loadedPolicy
+            themePreference = loadedTheme
+            contacts = loadedContacts
+            selfProfile = loadedProfile
+            selfSnapshots = loadedSnapshots
+            hasMarkedSelfProfileCustomized = (customizedRaw?.trimmingCharacters(in: .whitespacesAndNewlines) == "true")
+
+            styleSamples = (try? await repository.fetchStyleSamples(profileId: loadedProfile.id)) ?? []
+
+            if let currentId = selectedContactId {
+                if loadedContacts.contains(where: { $0.id == currentId }) {
+                    await loadContactBundle(contactId: currentId, force: true)
+                } else {
+                    selectedContactId = nil
+                }
+            }
+        } catch {
+            showToast(errorMessage(error, fallback: "读取本地数据失败，请重试"), tone: .error)
+        }
+    }
+
+    /// 备份恢复完成后清空旧缓存并全面刷新配置与数据。
+    public func reloadAfterBackupRestore() async {
+        activeBundles.removeAll()
+        activeSimulationByContact.removeAll()
+        runningContactSimIds.removeAll()
+        pendingPushContactId = nil
+        await refreshAll()
+        selfProfileExternalSyncToken += 1
+    }
+
+    public func loadContactBundle(contactId: String, force: Bool = false) async {
+        if !force && activeBundles[contactId] != nil {
+            return
+        }
+        do {
+            let bundle = try await repository.fetchContactBundle(contactId: contactId)
+            activeBundles[contactId] = bundle
+
+            if let activeSim = activeSimulationByContact[contactId],
+               let updatedSim = bundle.simulations.first(where: { $0.id == activeSim.id }) {
+                activeSimulationByContact[contactId] = updatedSim
+            } else if activeSimulationByContact[contactId] == nil,
+                      let first = bundle.simulations.first {
+                activeSimulationByContact[contactId] = first
+            }
+
+            if let idx = contacts.firstIndex(where: { $0.id == contactId }) {
+                let pending = bundle.proposals.filter { $0.status == .pending }.count
+                let verified = bundle.traits.filter { $0.status == .verified }.count
+                let hypothesis = bundle.traits.filter { $0.status == .hypothesis }.count
+                let activeFacts = bundle.facts.filter { $0.isActive }.count
+                contacts[idx] = ContactSummary(
+                    id: bundle.contact.id,
+                    nickname: bundle.contact.nickname,
+                    avatarAssetId: bundle.contact.avatarAssetId,
+                    relationshipStage: bundle.contact.relationshipStage,
+                    currentGoal: bundle.contact.currentGoal,
+                    summaryNote: bundle.contact.summaryNote,
+                    updatedAt: bundle.contact.updatedAt,
+                    pendingProposalsCount: pending,
+                    verifiedTraitsCount: verified,
+                    hypothesisTraitsCount: hypothesis,
+                    factsCount: activeFacts,
+                    sessionsCount: bundle.sessions.count
+                )
+            }
+        } catch {
+            showToast(errorMessage(error, fallback: "加载联系人档案失败"), tone: .error)
+        }
+    }
+
+    public func selectContact(_ id: String?) async {
+        selectedContactId = id
+        if let id {
+            await loadContactBundle(contactId: id)
+        }
+    }
+
+    // MARK: - Contacts
+
+    @discardableResult
+    public func createContact(
+        nickname: String,
+        stage: RelationshipStage,
+        goal: String?,
+        note: String?
+    ) async throws -> ContactRecord {
+        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw AppError.invalidInput("请先填写对方昵称")
+        }
+        let created = try await repository.createContact(
+            nickname: trimmed,
+            relationshipStage: stage,
+            currentGoal: goal?.nilIfBlank,
+            summaryNote: note?.nilIfBlank,
+            avatarAssetId: nil
+        )
+        contacts = (try? await repository.listContacts()) ?? contacts
+        await loadContactBundle(contactId: created.id, force: true)
+        return created
+    }
+
+    public func updateContactStage(
+        contactId: String,
+        stage: RelationshipStage,
+        goal: String? = nil
+    ) async {
+        do {
+            let updated = try await repository.updateContactStage(
+                id: contactId,
+                stage: stage,
+                currentGoal: goal
+            )
+            if var bundle = activeBundles[contactId] {
+                bundle.contact = updated
+                activeBundles[contactId] = bundle
+            }
+            if let idx = contacts.firstIndex(where: { $0.id == contactId }) {
+                contacts[idx].relationshipStage = updated.relationshipStage
+                contacts[idx].currentGoal = updated.currentGoal
+                contacts[idx].updatedAt = updated.updatedAt
+            }
+            PlatformHaptics.selection()
+            showToast("关系阶段已更新为「\(stage.displayName)」", tone: .success)
+        } catch {
+            showToast(errorMessage(error, fallback: "更新关系阶段失败"), tone: .error)
+        }
+    }
+
+    public func deleteContact(id: String) async {
+        do {
+            try await repository.deleteContact(id: id)
+            activeBundles.removeValue(forKey: id)
+            activeSimulationByContact.removeValue(forKey: id)
+            runningContactSimIds.remove(id)
+            contacts.removeAll { $0.id == id }
+            if selectedContactId == id {
+                selectedContactId = nil
+            }
+            PlatformHaptics.warning()
+            showToast("已删除联系人", tone: .info)
+        } catch {
+            showToast(errorMessage(error, fallback: "删除联系人失败"), tone: .error)
+        }
+    }
+
+    // MARK: - Quick Cue
+
+    @discardableResult
+    public func runQuickCue(request: QuickCueRequest) async throws -> QuickCueResult {
+        if needsAIKey {
+            showQuickKeySheet = true
+            throw AppError.aiNotConfigured("请先填写 AI 钥匙后再试")
+        }
+        isRunningQuickCue = true
+        lastQuickCueRequest = request
+        defer { isRunningQuickCue = false }
+
+        let result = try await aiService.runQuickCue(request)
+        quickCueResult = result
+        PlatformHaptics.success()
+        return result
+    }
+
+    public func resetQuickCue() {
+        quickCueResult = nil
+        lastQuickCueRequest = nil
+    }
+
+    public func attributeQuickCue(
+        toContactId contactId: String,
+        request: QuickCueRequest,
+        result: QuickCueResult
+    ) async throws {
+        let savedContext: String
+        if let parsed = result.parsedTranscript?.nilIfBlank {
+            savedContext = result.resolvedInputContext.isEmpty ? parsed : result.resolvedInputContext
+        } else {
+            savedContext = result.resolvedInputContext.isEmpty ? request.inputContext : result.resolvedInputContext
+        }
+
+        let simRecord = SimulationRecord(
+            contactId: contactId,
+            mode: result.mode,
+            stageSnapshot: result.stageSnapshot.rawValue,
+            userGoal: result.userGoal ?? request.userGoal?.nilIfBlank,
+            inputContext: savedContext,
+            outputJson: result.output,
+            createdAt: result.generatedAt
+        )
+        let saved = try await repository.saveSimulation(simRecord)
+        activeSimulationByContact[contactId] = saved
+        contacts = (try? await repository.listContacts()) ?? contacts
+        await loadContactBundle(contactId: contactId, force: true)
+
+        quickCueResult = nil
+        lastQuickCueRequest = nil
+        showSaveQuickCueSheet = false
+        selectedContactId = contactId
+        pendingPushContactId = contactId
+        activeTab = .contacts
+
+        let nickname = contacts.first(where: { $0.id == contactId })?.nickname ?? "TA"
+        PlatformHaptics.success()
+        showToast("已保存到「\(nickname)」的提词记录", tone: .success)
+    }
+
+    // MARK: - Contact Simulations
+
+    @discardableResult
+    public func runContactSimulation(request: ContactSimulationRequest) async throws -> SimulationRecord {
+        if needsAIKey {
+            showQuickKeySheet = true
+            throw AppError.aiNotConfigured("请先填写 AI 钥匙后再试")
+        }
+        let contactId = request.contactId
+        runningContactSimIds.insert(contactId)
+        defer { runningContactSimIds.remove(contactId) }
+
+        let saved = try await aiService.runContactSimulation(request)
+        activeSimulationByContact[contactId] = saved
+        if var bundle = activeBundles[contactId] {
+            bundle.simulations.removeAll { $0.id == saved.id }
+            bundle.simulations.insert(saved, at: 0)
+            activeBundles[contactId] = bundle
+        }
+        await loadContactBundle(contactId: contactId, force: true)
+        PlatformHaptics.success()
+        return saved
+    }
+
+    public func selectSimulation(_ record: SimulationRecord, for contactId: String) {
+        activeSimulationByContact[contactId] = record
+    }
+
+    public func submitSimulationFeedback(
+        simulationId: String,
+        contactId: String,
+        optionIdx: Int?,
+        feedback: SimulationFeedback?,
+        note: String?
+    ) async {
+        do {
+            let updated = try await repository.updateSimulationFeedback(
+                id: simulationId,
+                selectedOptionIdx: optionIdx,
+                feedback: feedback,
+                note: note
+            )
+            if var bundle = activeBundles[contactId],
+               let idx = bundle.simulations.firstIndex(where: { $0.id == simulationId }) {
+                bundle.simulations[idx] = updated
+                activeBundles[contactId] = bundle
+            }
+            if activeSimulationByContact[contactId]?.id == simulationId {
+                activeSimulationByContact[contactId] = updated
+            }
+            PlatformHaptics.selection()
+            if let feedback {
+                showToast("已记下反馈：\(feedback.displayName)", tone: .success)
+            }
+        } catch {
+            showToast(errorMessage(error, fallback: "反馈没存上，稍后再试"), tone: .error)
+        }
+    }
+
+    // MARK: - Self Profile & Style Samples
+
+    public func saveSelfProfile(_ profile: SelfProfileRecord, markCustomized: Bool = true) async throws {
+        var mutable = profile
+        mutable.updatedAt = .nowUnixMilliseconds()
+        let saved = try await repository.saveSelfProfile(mutable)
+        selfProfile = saved
+        if markCustomized {
+            hasMarkedSelfProfileCustomized = true
+            try? await repository.saveAppSetting(key: Self.selfProfileCustomizedKey, valueJSON: "true")
+        }
+        PlatformHaptics.success()
+        showToast("已保存你的说话风格", tone: .success)
+    }
+
+    public func markSelfProfileCustomized() async {
+        hasMarkedSelfProfileCustomized = true
+        try? await repository.saveAppSetting(key: Self.selfProfileCustomizedKey, valueJSON: "true")
+    }
+
+    public func addStyleSample(_ sample: StyleSampleRecord) async throws {
+        let created = try await repository.createStyleSample(sample)
+        styleSamples.insert(created, at: 0)
+        PlatformHaptics.success()
+    }
+
+    public func deleteStyleSample(id: String) async {
+        do {
+            try await repository.deleteStyleSample(id: id)
+            styleSamples.removeAll { $0.id == id }
+            showToast("已移除这条语料", tone: .info)
+        } catch {
+            showToast(errorMessage(error, fallback: "移除语料失败"), tone: .error)
+        }
+    }
+
+    /// 原子合入自我风格融合结果，并在 5 秒 Toast 中提供「撤销」一键恢复旧画像与删除新增语料。
+    public func applySelfStyleMerge(
+        updatedProfile: SelfProfileRecord,
+        newSamples: [StyleSampleRecord],
+        snapshotId: String?,
+        summary: SocialSnapshotSummary?
+    ) async throws {
+        let previousProfile = self.selfProfile
+        let addedSampleIds = newSamples.map(\.id)
+
+        let savedProfile = try await repository.mergeSelfStyleSnapshot(
+            profile: updatedProfile,
+            newSamples: newSamples,
+            snapshotId: snapshotId,
+            summary: summary
+        )
+        self.selfProfile = savedProfile
+        self.hasMarkedSelfProfileCustomized = true
+        self.selfProfileExternalSyncToken += 1
+        try? await repository.saveAppSetting(key: Self.selfProfileCustomizedKey, valueJSON: "true")
+        self.styleSamples = (try? await repository.fetchStyleSamples(profileId: savedProfile.id)) ?? styleSamples
+        self.selfSnapshots = (try? await repository.listSocialSnapshots(ownerType: .selfProfile, ownerId: savedProfile.id)) ?? selfSnapshots
+
+        PlatformHaptics.success()
+        showToast(
+            "已融合到你的风格档案",
+            tone: .success,
+            undoTitle: "撤销",
+            onUndo: { [weak self] in
+                guard let self else { return }
+                Task { @MainActor in
+                    do {
+                        let restored = try await self.repository.saveSelfProfile(previousProfile)
+                        for sampleId in addedSampleIds {
+                            try? await self.repository.deleteStyleSample(id: sampleId)
+                        }
+                        self.selfProfile = restored
+                        self.selfProfileExternalSyncToken += 1
+                        self.styleSamples = (try? await self.repository.fetchStyleSamples(profileId: restored.id)) ?? []
+                        self.selfSnapshots = (try? await self.repository.listSocialSnapshots(ownerType: .selfProfile, ownerId: restored.id)) ?? self.selfSnapshots
+                        self.showToast("已撤销本次风格融合", tone: .info)
+                    } catch {
+                        self.showToast(self.errorMessage(error, fallback: "撤销失败，请手动核对"), tone: .error)
+                    }
+                }
+            }
+        )
+    }
+
+    // MARK: - Traits & Proposals
+
+    public func updateTraitStatus(contactId: String, traitId: String, status: TraitStatus) async {
+        do {
+            let nextConfidence: ConfidenceLevel? = status == .verified ? .high : nil
+            let updated = try await repository.updateTraitStatus(
+                id: traitId,
+                status: status,
+                confidence: nextConfidence
+            )
+            if var bundle = activeBundles[contactId],
+               let idx = bundle.traits.firstIndex(where: { $0.id == traitId }) {
+                bundle.traits[idx] = updated
+                activeBundles[contactId] = bundle
+            }
+            await refreshContactSummary(contactId: contactId)
+            PlatformHaptics.selection()
+        } catch {
+            showToast(errorMessage(error, fallback: "更新印象状态失败"), tone: .error)
+        }
+    }
+
+    public func addManualTrait(
+        contactId: String,
+        category: TraitCategory,
+        key: String,
+        value: String,
+        evidence: String?
+    ) async throws {
+        let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedVal = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty, !trimmedVal.isEmpty else {
+            throw AppError.invalidInput("请填写印象关键词和具体描述")
+        }
+        let trait = ContactTraitRecord(
+            contactId: contactId,
+            category: category,
+            traitKey: trimmedKey,
+            traitValue: trimmedVal,
+            sourceType: .userManual,
+            confidence: .high,
+            status: .verified,
+            evidenceRef: evidence?.nilIfBlank
+        )
+        _ = try await repository.upsertTrait(trait)
+        await loadContactBundle(contactId: contactId, force: true)
+        PlatformHaptics.success()
+        showToast("已记下这条印象", tone: .success)
+    }
+
+    public func deleteTrait(contactId: String, traitId: String) async {
+        do {
+            try await repository.deleteTrait(id: traitId)
+            if var bundle = activeBundles[contactId] {
+                bundle.traits.removeAll { $0.id == traitId }
+                activeBundles[contactId] = bundle
+            }
+            await refreshContactSummary(contactId: contactId)
+            showToast("已删除这条印象", tone: .info)
+        } catch {
+            showToast(errorMessage(error, fallback: "删除印象失败"), tone: .error)
+        }
+    }
+
+    public func acceptProposal(contactId: String, proposalId: String) async {
+        do {
+            _ = try await repository.acceptProposal(id: proposalId)
+            await loadContactBundle(contactId: contactId, force: true)
+            PlatformHaptics.success()
+            showToast("已采纳到 TA 的印象", tone: .success)
+        } catch {
+            showToast(errorMessage(error, fallback: "采纳提案失败"), tone: .error)
+        }
+    }
+
+    public func rejectProposal(contactId: String, proposalId: String) async {
+        do {
+            try await repository.rejectProposal(id: proposalId)
+            await loadContactBundle(contactId: contactId, force: true)
+            showToast("已忽略这条提案", tone: .info)
+        } catch {
+            showToast(errorMessage(error, fallback: "忽略提案失败"), tone: .error)
+        }
+    }
+
+    // MARK: - Memory Facts, Lessons & Sessions
+
+    public func deleteMemoryFact(contactId: String, factId: String) async {
+        do {
+            try await repository.deleteMemoryFact(id: factId)
+            if var bundle = activeBundles[contactId] {
+                bundle.facts.removeAll { $0.id == factId }
+                activeBundles[contactId] = bundle
+            }
+            await refreshContactSummary(contactId: contactId)
+            showToast("已删除这条记忆", tone: .info)
+        } catch {
+            showToast(errorMessage(error, fallback: "删除记忆失败"), tone: .error)
+        }
+    }
+
+    public func saveLessonFromPostmortem(contactId: String, suggested: SuggestedLesson) async {
+        do {
+            let lesson = EpisodicLessonRecord(
+                contactId: contactId,
+                polarity: suggested.polarity,
+                scenarioTag: suggested.scenarioTag,
+                triggerAction: suggested.triggerAction,
+                targetReaction: suggested.targetReaction,
+                actionableRule: suggested.actionableRule
+            )
+            let saved = try await repository.upsertEpisodicLesson(lesson)
+            if var bundle = activeBundles[contactId] {
+                if !bundle.lessons.contains(where: { $0.id == saved.id }) {
+                    bundle.lessons.insert(saved, at: 0)
+                }
+                activeBundles[contactId] = bundle
+            }
+            PlatformHaptics.success()
+            showToast("已记住这条经验", tone: .success)
+        } catch {
+            showToast(errorMessage(error, fallback: "没记住这条经验，稍后再试"), tone: .error)
+        }
+    }
+
+    public func deleteEpisodicLesson(contactId: String, lessonId: String) async {
+        do {
+            try await repository.deleteEpisodicLesson(id: lessonId)
+            if var bundle = activeBundles[contactId] {
+                bundle.lessons.removeAll { $0.id == lessonId }
+                activeBundles[contactId] = bundle
+            }
+            showToast("已撤回这条经验", tone: .info)
+        } catch {
+            showToast(errorMessage(error, fallback: "撤回经验失败"), tone: .error)
+        }
+    }
+
+    public func deleteChatSession(contactId: String, sessionId: String) async {
+        do {
+            try await repository.deleteChatSession(id: sessionId)
+            if var bundle = activeBundles[contactId] {
+                bundle.sessions.removeAll { $0.id == sessionId }
+                activeBundles[contactId] = bundle
+            }
+            await refreshContactSummary(contactId: contactId)
+            showToast("已删除对话记录", tone: .info)
+        } catch {
+            showToast(errorMessage(error, fallback: "删除对话记录失败"), tone: .error)
+        }
+    }
+
+    // MARK: - Settings & AI Connection
+
+    public func saveAISettings(
+        config: AIConfiguration,
+        deepseekKey: String?,
+        visionKey: String?,
+        clearDeepseekKey: Bool = false,
+        clearVisionKey: Bool = false
+    ) async throws {
+        let oldMainURL = aiConfig.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? LocalAIConfigStore.defaultBaseURL
+            : aiConfig.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newMainURL = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? LocalAIConfigStore.defaultBaseURL
+            : config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let trimmedDeepseek = deepseekKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let willClearDeepseek = clearDeepseekKey || (trimmedDeepseek != nil && trimmedDeepseek!.isEmpty)
+        let hasNewDeepseek = !(trimmedDeepseek ?? "").isEmpty
+
+        if !LocalAIConfigStore.isSameOriginURL(oldMainURL, newMainURL)
+            && !hasNewDeepseek
+            && !willClearDeepseek {
+            let hasExistingDeepseekKey = (try? await secretStore.hasSecret(for: .deepseekApiKey)) == true
+            if hasExistingDeepseekKey {
+                throw AppError.invalidInput("更换主服务域名时，请重新输入新服务的 API Key 或先清除旧钥匙，防止原钥匙发往第三方")
+            }
+        }
+
+        let oldVisionRaw = aiConfig.visionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newVisionRaw = config.visionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let oldEffectiveVisionURL = oldVisionRaw.isEmpty ? oldMainURL : oldVisionRaw
+        let newEffectiveVisionURL = newVisionRaw.isEmpty ? newMainURL : newVisionRaw
+
+        let trimmedVision = visionKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let willClearVision = clearVisionKey || (trimmedVision != nil && trimmedVision!.isEmpty)
+        let hasNewVision = !(trimmedVision ?? "").isEmpty
+
+        if !LocalAIConfigStore.isSameOriginURL(oldEffectiveVisionURL, newEffectiveVisionURL)
+            && !hasNewVision
+            && !willClearVision {
+            let hasExistingVisionKey = (try? await secretStore.hasSecret(for: .visionApiKey)) == true
+            if hasExistingVisionKey {
+                throw AppError.invalidInput("更换看图服务域名时，请重新输入新服务的看图 API Key 或先清除旧钥匙，防止原钥匙发往第三方")
+            }
+        }
+
+        if clearDeepseekKey {
+            try await secretStore.deleteSecret(for: .deepseekApiKey)
+        } else if let trimmedDeepseek {
+            if trimmedDeepseek.isEmpty {
+                try await secretStore.deleteSecret(for: .deepseekApiKey)
+            } else {
+                try await secretStore.saveSecret(trimmedDeepseek, for: .deepseekApiKey)
+            }
+        }
+
+        if clearVisionKey {
+            try await secretStore.deleteSecret(for: .visionApiKey)
+        } else if let trimmedVision {
+            if trimmedVision.isEmpty {
+                try await secretStore.deleteSecret(for: .visionApiKey)
+            } else {
+                try await secretStore.saveSecret(trimmedVision, for: .visionApiKey)
+            }
+        }
+
+        try await configStore.saveConfiguration(config)
+        aiConfig = config
+        aiStatus = try await configStore.computeRuntimeStatus()
+        PlatformHaptics.success()
+        showToast("已保存 AI 连接设置", tone: .success)
+    }
+
+    public func deleteAISecret(for key: SecretKey) async throws {
+        try await secretStore.deleteSecret(for: key)
+        aiStatus = try await configStore.computeRuntimeStatus()
+        PlatformHaptics.selection()
+        showToast(key == .deepseekApiKey ? "已清除主 API Key" : "已清除看图 API Key", tone: .info)
+    }
+
+    public func testAIConnection(target: ConnectionTestTarget) async throws -> ConnectionTestResult {
+        try await aiService.testConnection(target: target)
+    }
+
+    public func setTheme(_ pref: ThemePreference) async {
+        themePreference = pref
+        do {
+            try await configStore.saveThemePreference(pref)
+        } catch {
+            showToast(errorMessage(error, fallback: "外观偏好保存失败"), tone: .error)
+        }
+    }
+
+    public func saveDeepDivePolicy(_ policy: SocialDeepDivePolicy) async {
+        deepDivePolicy = policy
+        do {
+            try await configStore.saveDeepDivePolicy(policy)
+            PlatformHaptics.success()
+            showToast("已保存主页读取策略", tone: .success)
+        } catch {
+            showToast(errorMessage(error, fallback: "保存策略失败"), tone: .error)
+        }
+    }
+
+    // MARK: - Incoming File Import (.newmeet / .seecue)
+
+    public func handleIncomingFileURL(_ url: URL) {
+        let ext = url.pathExtension.lowercased()
+        guard ext == "newmeet" || ext == "seecue" else {
+            showToast("暂不支持该文件格式，请选择 .seecue 或 .newmeet 备份包", tone: .warning)
+            return
+        }
+        pendingImportBackupURL = url
+        activeTab = .settings
+    }
+
+    // MARK: - Toast HUD
+
+    public func showToast(
+        _ text: String,
+        tone: ToastTone = .info,
+        undoTitle: String? = nil,
+        onUndo: (() -> Void)? = nil
+    ) {
+        toastDismissTask?.cancel()
+        toastUndoHandler = onUndo
+        let message = GlassToastMessage(text: text, tone: tone, undoTitle: undoTitle)
+        withAnimation(.snappy(duration: 0.26)) {
+            toast = message
+        }
+        let duration: Duration = onUndo != nil ? .seconds(5) : .seconds(2.8)
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            if self?.toast?.id == message.id {
+                self?.dismissToast()
+            }
+        }
+    }
+
+    public func dismissToast() {
+        toastDismissTask?.cancel()
+        toastDismissTask = nil
+        withAnimation(.snappy(duration: 0.22)) {
+            toast = nil
+            toastUndoHandler = nil
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func refreshContactSummary(contactId: String) async {
+        if let updated = try? await repository.listContacts() {
+            contacts = updated
+        } else if let bundle = activeBundles[contactId],
+                  let idx = contacts.firstIndex(where: { $0.id == contactId }) {
+            contacts[idx].pendingProposalsCount = bundle.proposals.filter { $0.status == .pending }.count
+            contacts[idx].verifiedTraitsCount = bundle.traits.filter { $0.status == .verified }.count
+            contacts[idx].hypothesisTraitsCount = bundle.traits.filter { $0.status == .hypothesis }.count
+            contacts[idx].factsCount = bundle.facts.filter { $0.isActive }.count
+            contacts[idx].sessionsCount = bundle.sessions.count
+        }
+    }
+
+    private func errorMessage(_ error: Error, fallback: String) -> String {
+        if let appError = error as? AppError, let description = appError.errorDescription {
+            return description
+        }
+        let desc = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        return desc.isEmpty ? fallback : desc
+    }
+}
+
+private extension String {
+    var nilIfBlank: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}

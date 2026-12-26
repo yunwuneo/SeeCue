@@ -1,0 +1,992 @@
+import SwiftUI
+
+// MARK: - Relation Archive View (TA 的档案)
+
+public enum ArchiveSectionTab: String, CaseIterable, Identifiable, Hashable {
+    case traits = "印象"
+    case memory = "记忆"
+    case simulations = "提词记录"
+
+    public var id: String { rawValue }
+
+    public static func from(index: Int) -> ArchiveSectionTab {
+        switch index {
+        case 1: return .memory
+        case 2: return .simulations
+        default: return .traits
+        }
+    }
+}
+
+public struct RelationArchiveView: View {
+    @Bindable var store: AppStore
+    public let contactId: String
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    enum TraitFilter: String, CaseIterable, Identifiable {
+        case all = "全部"
+        case verified = "已实锤"
+        case hypothesis = "待验证"
+        case contradicted = "已推翻"
+
+        var id: String { rawValue }
+    }
+
+    enum MemorySubTab: String, CaseIterable, Identifiable {
+        case lessons = "经验"
+        case facts = "小事"
+        case sessions = "聊天"
+
+        var id: String { rawValue }
+    }
+
+    enum SimulationFilter: String, CaseIterable, Identifiable {
+        case all = "全部"
+        case coach = "帮我回"
+        case sandbox = "发前看看"
+        case postmortem = "聊后复盘"
+
+        var id: String { rawValue }
+    }
+
+    @State private var activeTab: ArchiveSectionTab
+    @State private var traitFilter: TraitFilter = .all
+    @State private var memorySubTab: MemorySubTab = .lessons
+    @State private var memoryQuery = ""
+    @State private var searchedFacts: [MemoryFactRecord]?
+    @State private var simFilter: SimulationFilter = .all
+
+    @State private var showProposalReview = false
+    @State private var showImportTargetSheet = false
+    @State private var showAddTraitSheet = false
+    @State private var showChatImportSheet = false
+
+    public init(store: AppStore, contactId: String, initialTab: ArchiveSectionTab = .traits) {
+        self.store = store
+        self.contactId = contactId
+        self._activeTab = State(initialValue: initialTab)
+    }
+
+    private var bundle: ContactBundle? {
+        store.activeBundles[contactId]
+    }
+
+    private var pendingProposals: [ProfileChangeProposalRecord] {
+        (bundle?.proposals ?? []).filter { $0.status == .pending }
+    }
+
+    private var filteredTraits: [ContactTraitRecord] {
+        let all = (bundle?.traits ?? []).filter { $0.status != .archived }
+        switch traitFilter {
+        case .all: return all
+        case .verified: return all.filter { $0.status == .verified }
+        case .hypothesis: return all.filter { $0.status == .hypothesis }
+        case .contradicted: return all.filter { $0.status == .contradicted }
+        }
+    }
+
+    private var displayedFacts: [MemoryFactRecord] {
+        if let searchedFacts, !memoryQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return searchedFacts
+        }
+        return (bundle?.facts ?? []).filter(\.isActive)
+    }
+
+    private var filteredSimulations: [SimulationRecord] {
+        let all = bundle?.simulations ?? []
+        switch simFilter {
+        case .all: return all
+        case .coach: return all.filter { $0.mode == .coach }
+        case .sandbox: return all.filter { $0.mode == .sandbox }
+        case .postmortem: return all.filter { $0.mode == .postmortem }
+        }
+    }
+
+    public var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                #if os(macOS)
+                macOSInspectorHeader
+                #endif
+
+                Picker("档案分区", selection: $activeTab.animation(SeeCueMotion.snappy(reduceMotion, duration: 0.24))) {
+                    ForEach(ArchiveSectionTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
+
+                HairlineDivider()
+
+                Group {
+                    switch activeTab {
+                    case .traits:
+                        traitsSectionView
+                    case .memory:
+                        memorySectionView
+                    case .simulations:
+                        simulationsSectionView
+                    }
+                }
+                .transition(SeeCueMotion.swapTransition(reduceMotion))
+                .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.25), value: activeTab)
+            }
+            .background(SeeCueColor.canvas)
+            #if os(iOS)
+            .navigationTitle(bundle.map { "\($0.contact.nickname) 的档案" } ?? "TA 的档案")
+            .inlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                if activeTab == .traits {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            showAddTraitSheet = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("手动添加印象")
+                    }
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("读 TA 主页") {
+                            showImportTargetSheet = true
+                        }
+                        .buttonStyle(.glassProminent)
+                    }
+                } else if activeTab == .memory {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("导入聊天") {
+                            showChatImportSheet = true
+                        }
+                        .buttonStyle(.glassProminent)
+                    }
+                }
+            }
+            #endif
+            .onChange(of: store.relationArchiveInitialTab) { _, idx in
+                activeTab = ArchiveSectionTab.from(index: idx)
+            }
+            .onChange(of: contactId) { _, _ in
+                memoryQuery = ""
+                searchedFacts = nil
+            }
+            .task(id: contactId) {
+                await store.loadContactBundle(contactId: contactId, force: false)
+            }
+            .task(id: memoryQuery) {
+                await performFactSearch()
+            }
+            .sheet(isPresented: $showProposalReview) {
+                ProposalReviewSheet(store: store, contactId: contactId)
+            }
+            .sheet(isPresented: $showImportTargetSheet) {
+                TargetMaterialImportSheet(store: store, contactId: contactId)
+            }
+            .sheet(isPresented: $showAddTraitSheet) {
+                AddManualTraitSheet(store: store, contactId: contactId)
+            }
+            .sheet(isPresented: $showChatImportSheet) {
+                ChatImportSheet(store: store, contactId: contactId)
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(SeeCueColor.canvas)
+        #endif
+    }
+
+    #if os(macOS)
+    private var macOSInspectorHeader: some View {
+        HStack(spacing: 8) {
+            Text(bundle.map { "\($0.contact.nickname) 的档案" } ?? "TA 的档案")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(SeeCueColor.fg)
+                .lineLimit(1)
+
+            Spacer(minLength: 6)
+
+            switch activeTab {
+            case .traits:
+                Button {
+                    showAddTraitSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.glass)
+                .accessibilityLabel("手动添加印象")
+
+                Button("读 TA 主页") {
+                    showImportTargetSheet = true
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.small)
+            case .memory:
+                Button("导入聊天") {
+                    showChatImportSheet = true
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.small)
+            case .simulations:
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 2)
+    }
+    #endif
+
+    // MARK: - Traits Tab
+
+    private var traitsSectionView: some View {
+        List {
+            if !pendingProposals.isEmpty {
+                Section {
+                    Button {
+                        showProposalReview = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "tray.full.fill")
+                                .foregroundStyle(SeeCueColor.warning)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("有 \(pendingProposals.count) 条新印象变化待你确认")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(SeeCueColor.fg)
+                                    .contentTransition(.numericText())
+                                Text("点此查看前后差异并选择采纳或忽略")
+                                    .font(.caption)
+                                    .foregroundStyle(SeeCueColor.fgMuted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SeeCueColor.fgSubtle)
+                        }
+                        .padding(12)
+                        .background(SeeCueColor.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(SeeCueColor.warning.opacity(0.35), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(TraitFilter.allCases) { filter in
+                            let selected = traitFilter == filter
+                            Button {
+                                withAnimation(.snappy(duration: 0.22)) {
+                                    traitFilter = filter
+                                }
+                            } label: {
+                                Text(filter.rawValue)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(selected ? SeeCueColor.onAccent : SeeCueColor.fgSecondary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? SeeCueColor.accent : SeeCueColor.surface2, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+
+            if filteredTraits.isEmpty {
+                Section {
+                    ContentUnavailableView {
+                        Label("还没有相关印象", systemImage: "person.text.rectangle")
+                    } description: {
+                        Text("点右上角「读 TA 主页」整理初始猜想，或点 + 手动记一条。")
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    ForEach(filteredTraits) { trait in
+                        NavigationLink {
+                            TraitDetailView(store: store, contactId: contactId, trait: trait)
+                        } label: {
+                            traitRow(trait)
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(SeeCueColor.line)
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                            if trait.status != .verified {
+                                Button {
+                                    Task {
+                                        await store.updateTraitStatus(contactId: contactId, traitId: trait.id, status: .verified)
+                                        PlatformHaptics.success()
+                                    }
+                                } label: {
+                                    Label("实锤", systemImage: "checkmark.seal.fill")
+                                }
+                                .tint(SeeCueColor.success)
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                Task {
+                                    await store.deleteTrait(contactId: contactId, traitId: trait.id)
+                                }
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+
+                            if trait.status != .contradicted {
+                                Button {
+                                    Task {
+                                        await store.updateTraitStatus(contactId: contactId, traitId: trait.id, status: .contradicted)
+                                    }
+                                } label: {
+                                    Label("推翻", systemImage: "xmark.circle")
+                                }
+                                .tint(SeeCueColor.warning)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .warmPaperCanvas()
+    }
+
+    private func traitRow(_ trait: ContactTraitRecord) -> some View {
+        let isHypothesis = trait.status == .hypothesis
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(trait.traitKey)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(trait.status == .contradicted ? SeeCueColor.fgMuted : SeeCueColor.fg)
+                    .strikethrough(trait.status == .contradicted)
+
+                Text(trait.category.displayName)
+                    .font(.caption2)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+
+                Spacer()
+
+                statusBadge(for: trait.status)
+            }
+
+            Text(trait.traitValue)
+                .font(.footnote)
+                .foregroundStyle(trait.status == .contradicted ? SeeCueColor.fgSubtle : SeeCueColor.fgSecondary)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            isHypothesis ? SeeCueColor.surface.opacity(0.6) : SeeCueColor.surface,
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    isHypothesis ? SeeCueColor.warning.opacity(0.55) : SeeCueColor.line,
+                    style: isHypothesis ? StrokeStyle(lineWidth: 1, dash: [5, 4]) : StrokeStyle(lineWidth: 1)
+                )
+        )
+    }
+
+    private func statusBadge(for status: TraitStatus) -> some View {
+        let color: Color = {
+            switch status {
+            case .verified: return SeeCueColor.success
+            case .hypothesis: return SeeCueColor.warning
+            case .contradicted: return SeeCueColor.danger
+            case .archived: return SeeCueColor.fgMuted
+            }
+        }()
+        return Text(status.displayName)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+
+    // MARK: - Memory Tab
+
+    private var memorySectionView: some View {
+        VStack(spacing: 0) {
+            Picker("记忆分类", selection: $memorySubTab.animation(.snappy(duration: 0.22))) {
+                ForEach(MemorySubTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+
+            if memorySubTab == .facts {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.footnote)
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                    TextField("搜索记住的小事…", text: $memoryQuery)
+                        .font(.subheadline)
+                        .foregroundStyle(SeeCueColor.fg)
+                    if !memoryQuery.isEmpty {
+                        Button {
+                            memoryQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(SeeCueColor.fgSubtle)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(SeeCueColor.line, lineWidth: 1))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
+
+            List {
+                switch memorySubTab {
+                case .lessons:
+                    lessonsListContent
+                case .facts:
+                    factsListContent
+                case .sessions:
+                    sessionsListContent
+                }
+            }
+            .listStyle(.plain)
+            .warmPaperCanvas()
+        }
+    }
+
+    @ViewBuilder
+    private var lessonsListContent: some View {
+        let lessons = bundle?.lessons ?? []
+        if lessons.isEmpty {
+            ContentUnavailableView("还没有避坑或有效经验", systemImage: "lightbulb", description: Text("在「聊后复盘」或导入聊天后会自动沉淀。"))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        } else {
+            ForEach(lessons) { lesson in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(lesson.polarity.displayName)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(lesson.polarity == .positive ? SeeCueColor.success : SeeCueColor.danger)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background((lesson.polarity == .positive ? SeeCueColor.success : SeeCueColor.danger).opacity(0.12), in: Capsule())
+                        Text(lesson.scenarioTag)
+                            .font(.caption2)
+                            .foregroundStyle(SeeCueColor.fgMuted)
+                        Spacer()
+                    }
+                    Text(lesson.actionableRule)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(SeeCueColor.fg)
+                    Text("因为：\(lesson.triggerAction) → \(lesson.targetReaction)")
+                        .font(.caption)
+                        .foregroundStyle(SeeCueColor.fgMuted)
+                }
+                .padding(.vertical, 6)
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(SeeCueColor.line)
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        Task { await store.deleteEpisodicLesson(contactId: contactId, lessonId: lesson.id) }
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var factsListContent: some View {
+        if displayedFacts.isEmpty {
+            ContentUnavailableView(
+                memoryQuery.isEmpty ? "还没有记住的小事" : "没有找到匹配的小事",
+                systemImage: "heart.text.square",
+                description: Text(memoryQuery.isEmpty ? "导入聊天记录后会自动整理 TA 提过的喜好与行程。" : "试试换个关键词")
+            )
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        } else {
+            ForEach(displayedFacts) { fact in
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: fact.category.symbolName)
+                        .font(.footnote)
+                        .foregroundStyle(SeeCueColor.accent)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(fact.factText)
+                            .font(.subheadline)
+                            .foregroundStyle(SeeCueColor.fg)
+                        HStack(spacing: 8) {
+                            Text(fact.category.displayName)
+                                .font(.caption2)
+                                .foregroundStyle(SeeCueColor.fgSubtle)
+                            Text(ContactsFormatters.relativeTime(from: fact.createdAt))
+                                .font(.caption2)
+                                .foregroundStyle(SeeCueColor.fgSubtle)
+                                .monospacedDigit()
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(SeeCueColor.line)
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        Task {
+                            await store.deleteMemoryFact(contactId: contactId, factId: fact.id)
+                            await performFactSearch()
+                        }
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sessionsListContent: some View {
+        let sessions = bundle?.sessions ?? []
+        if sessions.isEmpty {
+            ContentUnavailableView("还没有聊过的记录", systemImage: "bubble.left.and.bubble.right", description: Text("点右上角「导入聊天」粘贴文字或截图。"))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        } else {
+            ForEach(sessions) { session in
+                NavigationLink {
+                    ChatSessionDetailView(store: store, session: session)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(session.title?.isEmpty == false ? (session.title ?? "") : "聊天记录")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(SeeCueColor.fg)
+                            Spacer()
+                            if let count = session.messageCount {
+                                Text("\(count) 条")
+                                    .font(.caption2)
+                                    .foregroundStyle(SeeCueColor.fgSubtle)
+                                    .monospacedDigit()
+                            }
+                        }
+                        if let summary = session.summary, !summary.isEmpty {
+                            Text(summary)
+                                .font(.caption)
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                                .lineLimit(2)
+                        }
+                        Text(ContactsFormatters.shortDateTime(from: session.createdAt))
+                            .font(.caption2)
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+                            .monospacedDigit()
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(SeeCueColor.line)
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        Task { await store.deleteChatSession(contactId: contactId, sessionId: session.id) }
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Simulations Tab
+
+    private var simulationsSectionView: some View {
+        List {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(SimulationFilter.allCases) { filter in
+                            let selected = simFilter == filter
+                            Button {
+                                withAnimation(.snappy(duration: 0.22)) {
+                                    simFilter = filter
+                                }
+                            } label: {
+                                Text(filter.rawValue)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(selected ? SeeCueColor.onAccent : SeeCueColor.fgSecondary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(selected ? SeeCueColor.accent : SeeCueColor.surface2, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+
+            if filteredSimulations.isEmpty {
+                ContentUnavailableView("还没有提词记录", systemImage: "clock.arrow.circlepath", description: Text("在对话工作台发起分析后会自动留在这里。"))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            } else {
+                ForEach(filteredSimulations) { sim in
+                    Button {
+                        store.selectSimulation(sim, for: contactId)
+                        #if os(iOS)
+                        dismiss()
+                        #endif
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 8) {
+                                Label(sim.mode.displayName, systemImage: sim.mode.symbolName)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(SeeCueColor.accentFg)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(SeeCueColor.accentSoft, in: Capsule())
+                                Spacer()
+                                Text(ContactsFormatters.shortDateTime(from: sim.createdAt))
+                                    .font(.caption2)
+                                    .foregroundStyle(SeeCueColor.fgSubtle)
+                                    .monospacedDigit()
+                            }
+                            Text(sim.inputContext)
+                                .font(.subheadline)
+                                .foregroundStyle(SeeCueColor.fg)
+                                .lineLimit(2)
+                            if let feedback = sim.userFeedback {
+                                Text(feedback.displayName)
+                                    .font(.caption2)
+                                    .foregroundStyle(SeeCueColor.fgMuted)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(SeeCueColor.line)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .warmPaperCanvas()
+    }
+
+    // MARK: - Search
+
+    private func performFactSearch() async {
+        let trimmed = memoryQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            searchedFacts = nil
+            return
+        }
+        do {
+            let results = try await store.repository.searchMemoryFacts(contactId: contactId, query: trimmed, limit: 40)
+            searchedFacts = results
+        } catch {
+            searchedFacts = (bundle?.facts ?? []).filter { $0.factText.localizedCaseInsensitiveContains(trimmed) }
+        }
+    }
+}
+
+// MARK: - Trait Detail View
+
+struct TraitDetailView: View {
+    @Bindable var store: AppStore
+    let contactId: String
+    let trait: ContactTraitRecord
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showDeleteConfirm = false
+
+    var body: some View {
+        Form {
+            Section("印象内容") {
+                LabeledContent("维度", value: trait.category.displayName)
+                LabeledContent("关键词", value: trait.traitKey)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("具体描述")
+                        .font(.caption)
+                        .foregroundStyle(SeeCueColor.fgMuted)
+                    Text(trait.traitValue)
+                        .font(.body)
+                        .foregroundStyle(SeeCueColor.fg)
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(SeeCueColor.line)
+
+            Section("来源与把握") {
+                LabeledContent("当前状态", value: trait.status.displayName)
+                LabeledContent("信息来源", value: trait.sourceType.displayName)
+                LabeledContent("把握程度", value: trait.confidence.displayName)
+                if let evidence = trait.evidenceRef, !evidence.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("线索依据")
+                            .font(.caption)
+                            .foregroundStyle(SeeCueColor.fgMuted)
+                        Text(evidence)
+                            .font(.footnote)
+                            .foregroundStyle(SeeCueColor.fgSecondary)
+                    }
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(SeeCueColor.line)
+
+            Section("核对状态") {
+                HStack(spacing: 10) {
+                    if trait.status != .verified {
+                        Button {
+                            Task {
+                                await store.updateTraitStatus(contactId: contactId, traitId: trait.id, status: .verified)
+                                PlatformHaptics.success()
+                                dismiss()
+                            }
+                        } label: {
+                            Label("标为已实锤", systemImage: "checkmark.seal.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glassProminent)
+                    }
+
+                    if trait.status != .contradicted {
+                        Button {
+                            Task {
+                                await store.updateTraitStatus(contactId: contactId, traitId: trait.id, status: .contradicted)
+                                dismiss()
+                            }
+                        } label: {
+                            Label("标为已推翻", systemImage: "xmark.circle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glass)
+                    }
+                }
+
+                Button(role: .destructive) {
+                    showDeleteConfirm = true
+                } label: {
+                    Label("删除这条印象", systemImage: "trash")
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(SeeCueColor.line)
+        }
+        .formStyle(.grouped)
+        .warmPaperCanvas()
+        .navigationTitle("印象详情")
+        .inlineNavigationTitle()
+        .confirmationDialog("删除这条印象？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                Task {
+                    await store.deleteTrait(contactId: contactId, traitId: trait.id)
+                    dismiss()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+}
+
+// MARK: - Add Manual Trait Sheet
+
+struct AddManualTraitSheet: View {
+    @Bindable var store: AppStore
+    let contactId: String
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var category: TraitCategory = .interest
+    @State private var traitKey = ""
+    @State private var traitValue = ""
+    @State private var evidence = ""
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+    @FocusState private var isKeyFocused: Bool
+
+    private var canSave: Bool {
+        !traitKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !traitValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !isSaving
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("维度", selection: $category) {
+                        ForEach(TraitCategory.allCases) { item in
+                            Label(item.displayName, systemImage: item.symbolName).tag(item)
+                        }
+                    }
+                    .tint(SeeCueColor.accent)
+
+                    TextField("标签", text: $traitKey, prompt: Text("简短标签（如：咖啡偏好）"))
+                        .focused($isKeyFocused)
+
+                    TextField("描述", text: $traitValue, prompt: Text("具体描述（如：只喝手冲浅烘，不加奶）"), axis: .vertical)
+                        .lineLimit(2...4)
+
+                    TextField("来源", text: $evidence, prompt: Text("线索来源（选填）"), axis: .vertical)
+                        .lineLimit(1...3)
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(SeeCueColor.line)
+
+                if let errorMessage, !errorMessage.isEmpty {
+                    Section {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(SeeCueColor.danger)
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            }
+            .formStyle(.grouped)
+            .warmPaperCanvas()
+            .navigationTitle("手动添加印象")
+            .inlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        Task { await save() }
+                    }
+                    .buttonStyle(.glassProminent)
+                    .disabled(!canSave)
+                }
+            }
+            .onAppear { isKeyFocused = true }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(SeeCueColor.canvas)
+        #else
+        .frame(width: 440, height: 340)
+        #endif
+    }
+
+    private func save() async {
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+        do {
+            let trimmedEvidence = evidence.trimmingCharacters(in: .whitespacesAndNewlines)
+            try await store.addManualTrait(
+                contactId: contactId,
+                category: category,
+                key: traitKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                value: traitValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                evidence: trimmedEvidence.isEmpty ? nil : trimmedEvidence
+            )
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+            PlatformHaptics.warning()
+        }
+    }
+}
+
+// MARK: - Chat Session Detail View
+
+struct ChatSessionDetailView: View {
+    @Bindable var store: AppStore
+    let session: ChatSessionRecord
+
+    @State private var messages: [ChatMessageRecord] = []
+    @State private var isLoading = true
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 10) {
+                if isLoading {
+                    ProgressView()
+                        .padding(.top, 40)
+                } else if messages.isEmpty {
+                    ContentUnavailableView("暂无对话消息", systemImage: "bubble.left")
+                        .padding(.top, 40)
+                } else {
+                    ForEach(messages) { message in
+                        bubbleRow(message)
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(SeeCueColor.canvas)
+        .navigationTitle(session.title?.isEmpty == false ? (session.title ?? "") : "聊天详情")
+        .inlineNavigationTitle()
+        .task {
+            isLoading = true
+            defer { isLoading = false }
+            messages = (try? await store.repository.fetchChatMessages(sessionId: session.id)) ?? []
+        }
+    }
+
+    @ViewBuilder
+    private func bubbleRow(_ message: ChatMessageRecord) -> some View {
+        if message.sender == .system {
+            Text(message.content)
+                .font(.caption2)
+                .foregroundStyle(SeeCueColor.fgSubtle)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(SeeCueColor.surface2, in: Capsule())
+                .frame(maxWidth: .infinity)
+        } else {
+            HStack {
+                if message.sender == .me { Spacer(minLength: 48) }
+
+                VStack(alignment: message.sender == .me ? .trailing : .leading, spacing: 3) {
+                    Text(message.content)
+                        .font(.subheadline)
+                        .foregroundStyle(message.sender == .me ? SeeCueColor.onAccent : SeeCueColor.fg)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(
+                            message.sender == .me ? SeeCueColor.accent : SeeCueColor.bubbleOtherBg,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                    if let quoted = message.quotedContent, !quoted.isEmpty {
+                        Text("引用：\(quoted)")
+                            .font(.caption2)
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+                    }
+                }
+
+                if message.sender != .me { Spacer(minLength: 48) }
+            }
+        }
+    }
+}

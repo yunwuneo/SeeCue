@@ -215,3 +215,22 @@
 - **ZIP 防护**：限制总归档体积（`500 MB`）、解压总大小（`1 GB`）、条目数上限（`5000`）、压缩比阈值（`100:1`，超过 `1024 B` 检查）、manifest（`2 MB`）、database（`100 MB`）与单媒体文件（`50 MB`）；拦截路径穿越（zip-slip）、未知条目、重复条目及篡改校验和。
 - **内容与版本校验**：媒体文件同时核验允许扩展名（`jpg/jpeg/png/webp/gif`）与二进制魔数；`schemaVersion` 高于当前客户端时返回 `409 newer_version` 阻止降级损坏。
 - **原子恢复与 `VACUUM INTO`**：恢复前在 `data/backups/` 自动执行 `VACUUM INTO 'pre-restore-<timestamp>.db'`（Android 对应 `mobile_db_pre_restore_backup`）并保留最近 `3` 份；随后在单事务内按逆序清空、正序插入并重建/校验外键一致性，失败自动回滚。
+
+## 11. Apple 原生双端架构（iOS 26 / macOS 26 Pure SwiftUI + Liquid Glass，`apple/`）
+
+在原有 Web/Windows（Next.js + `node:sqlite`）与 Android/iOS Tauri 跨端工程之外，`apple/` 目录提供了面向 **iOS 26.0+** 与 **macOS 26.0+** 的 **100% 纯原生 Swift（SwiftUI + Liquid Glass）** 双端客户端工程（`SeeCue-iOS` / `SeeCue-macOS`，Bundle ID `cn.neo7.seecue`，由 XcodeGen `apple/project.yml` 生成 `apple/SeeCue.xcodeproj`）：
+
+- **零第三方 SwiftPM 依赖**：仅链接系统 `libsqlite3.tbd` 与 `libcompression.tbd`，数据目录统一位于 `Application Support/cn.neo7.seecue/` 并标记 `isExcludedFromBackup = true`。
+- **目录结构与模块分层**（46 个 Swift 源文件）：
+  - `apple/Sources/Shared/Core/`：`AppError`、`AppPaths`、`DomainModels`、`ServiceProtocols`。
+  - `apple/Sources/Shared/Database/`：`SchemaSQL`（严格对齐 `src/db/schema-sql.ts` 的 `CURRENT_SCHEMA_VERSION = 3`、13 张用户表与 FTS5 虚拟表）、`SQLiteDatabase`、`Repositories`、`MediaStore`。
+  - `apple/Sources/Shared/AI/`：`SecretStore`（系统钥匙串）、`AIConfigStore`、`OpenAIClient`、`ContextAssembler`、`AIWorkflows`。
+  - `apple/Sources/Shared/Backup/`：`ZipArchive`（基于 `libcompression.tbd`）、`BackupService`（导出/预检/恢复 `.seecue` 数据包，兼容 Web/Windows/Android 的 `.newmeet` 格式，含 SHA-256 校验且绝不导出 API 钥匙）。
+  - `apple/Sources/Shared/Design/`：`ThemeTokens`、`GlassComponents`、`PlatformBridge`、`SeeCueCatView`。
+  - `apple/Sources/Shared/State/`：`AppStore`（`@Observable` 全局状态与全局 Sheet 协调）。
+  - `apple/Sources/Shared/Features/`：纯原生 SwiftUI 业务模块（`QuickCue/`、`Contacts/`、`SelfProfile/`、`Settings/`、`Workbench/`）。
+  - `apple/Sources/Shared/Social/`：`SocialURLParser`、`SocialCollectorService`、`SocialLoginCollectorSheet`（**全工程唯一引入 `WebKit` / `WKWebView` 的模块**，使用隔离的 `WKWebsiteDataStore` 仅在按需登录提取社媒主页 Sheet 中挂载；其余所有业务视图、弹窗、设置与风格学习器均为 0% WebView）。
+  - `apple/Sources/iOS/SeeCueiOSApp.swift`：iOS 26 原生 `TabView`（4 个 Tab 各自拥有且仅有 1 层 `NavigationStack`，使用 `.tabBarMinimizeBehavior(.never)`），全局 Sheet 统一挂载于 `iOSRootTabView` 根部。
+  - `apple/Sources/macOS/SeeCuemacOSApp.swift`：`NavigationSplitView` + `.inspector` 档案侧栏，`detail` 区各页面均维持 1 层 `NavigationStack`，全局 Sheet 统一挂载于 `MacRootSplitView` 根部；支持 `⌘K`（闪回提词）、`⌘N`（新建联系人）、`⌘]`（切换档案）、`⌘S`（广播 `.seeCueSaveRequested` 触发当前页保存）与 `⌘,`（设置）快捷键。
+- **跨端数据互通**：与 Web/Windows（Next.js + `node:sqlite`）和 Android（Tauri + `rusqlite`）共享同一套 SQLite Schema v3（13 表 + FTS5）及 `.seecue`/`.newmeet` SHA-256 便携备份格式，可双向无缝迁移。
+- **便捷脚本**（`package.json`）：`pnpm apple:gen`、`pnpm apple:macos:build`、`pnpm apple:ios:sim`、`pnpm apple:ios:device`。
