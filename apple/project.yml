@@ -1,0 +1,165 @@
+name: SeeCue
+options:
+  bundleIdPrefix: cn.neo7
+  deploymentTarget:
+    iOS: "26.0"
+    macOS: "26.0"
+  developmentLanguage: zh-Hans
+  createIntermediateGroups: true
+  xcodeVersion: "26.0"
+
+settings:
+  base:
+    PRODUCT_NAME: SeeCue
+    PRODUCT_BUNDLE_IDENTIFIER: cn.neo7.seecue
+    DEVELOPMENT_TEAM: FQ6BA9L999
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    CLANG_ENABLE_MODULES: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    DEAD_CODE_STRIPPING: YES
+    STRING_CATALOG_GENERATE_SYMBOLS: YES
+
+targets:
+  SeeCue-iOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources/Shared
+      - path: Sources/iOS
+      - path: Resources/Assets.xcassets
+    dependencies:
+      - sdk: libsqlite3.tbd
+      - sdk: libcompression.tbd
+    settings:
+      base:
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Apple Development"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    info:
+      path: Resources/Info-iOS.plist
+      properties:
+        CFBundleDisplayName: SeeCue
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: 用于拍摄照片或截图，帮助你整理联系人印象和沟通素材。所有图片仅保存在本机。
+        NSPhotoLibraryUsageDescription: 用于从相册选取聊天或社交主页截图进行解析。所有图片仅在分析时发往你配置的 AI 服务，不会上传至其他服务器。
+        LSSupportsOpeningDocumentsInPlace: false
+        UISupportsDocumentBrowser: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            weibo.cn:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+            weibo.com:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+            t.cn:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+            sinaimg.cn:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: SeeCue 备份文件
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - com.newmeet.backup
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.newmeet.backup
+            UTTypeDescription: SeeCue 备份文件
+            UTTypeConformsTo:
+              - public.zip-archive
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - seecue
+                - newmeet
+    scheme:
+      testTargets: []
+
+  SeeCue-macOS:
+    type: application
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources/Shared
+      - path: Sources/macOS
+      - path: Resources/Assets.xcassets
+    dependencies:
+      - sdk: libsqlite3.tbd
+      - sdk: libcompression.tbd
+    entitlements:
+      path: Resources/SeeCue-macOS.entitlements
+      properties:
+        com.apple.security.app-sandbox: false
+    settings:
+      base:
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: NO
+        COMBINE_HIDPI_IMAGES: YES
+    info:
+      path: Resources/Info-macOS.plist
+      properties:
+        CFBundleDisplayName: SeeCue
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSApplicationCategoryType: public.app-category.social-networking
+        NSCameraUsageDescription: 用于拍摄照片或截图，帮助你整理联系人印象和沟通素材。所有图片仅保存在本机。
+        NSPhotoLibraryUsageDescription: 用于从相册选取聊天或社交主页截图进行解析。所有图片仅在分析时发往你配置的 AI 服务，不会上传至其他服务器。
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            weibo.cn:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+            weibo.com:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+            t.cn:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+            sinaimg.cn:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: SeeCue 备份文件
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - com.newmeet.backup
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.newmeet.backup
+            UTTypeDescription: SeeCue 备份文件
+            UTTypeConformsTo:
+              - public.zip-archive
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - seecue
+                - newmeet
+    scheme:
+      testTargets: []

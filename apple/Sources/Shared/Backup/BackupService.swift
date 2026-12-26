@@ -1,0 +1,454 @@
+import Foundation
+
+/// 便携 `.seecue` 备份与跨端迁移服务（100% 兼容 Web/Windows/Android `.newmeet` 格式）。
+/// 严禁导出任何 API 钥匙或本地凭证。
+public final class LocalBackupService: BackupServiceProtocol, Sendable {
+    public static let formatVersion = 1
+
+    public let database: SQLiteDatabase
+    public let repository: SQLiteRepository
+    public let mediaStore: LocalMediaStore
+    public let appPaths: AppPaths
+    public let appVersion: String
+
+    private static var currentSourcePlatform: RuntimePlatform {
+        #if os(iOS)
+        return .ios
+        #elseif os(macOS)
+        return .desktop
+        #else
+        return .desktop
+        #endif
+    }
+
+    public init(
+        database: SQLiteDatabase,
+        repository: SQLiteRepository,
+        mediaStore: LocalMediaStore,
+        appPaths: AppPaths,
+        appVersion: String = "0.1.0"
+    ) {
+        self.database = database
+        self.repository = repository
+        self.mediaStore = mediaStore
+        self.appPaths = appPaths
+        self.appVersion = appVersion
+    }
+
+    // MARK: - Internal Dump Schema
+
+    private struct BackupDatabaseDump: Codable, Sendable {
+        let formatVersion: Int
+        let schemaVersion: Int
+        let tables: [String: [[String: BackupJSONValue]]]
+    }
+
+    private struct VerifiedPackage {
+        let manifest: BackupManifest
+        let dump: BackupDatabaseDump
+        let mediaFiles: [String: (data: Data, detected: DetectedRasterImage)]
+        let warnings: [String]
+    }
+
+    private struct ManifestVersionProbe: Decodable {
+        let schemaVersion: Int?
+        let formatVersion: Int?
+    }
+
+    // MARK: - BackupServiceProtocol
+
+    public func exportBackup(includeMedia: Bool) async throws -> URL {
+        // 1. 导出全部 13 张表快照（app_settings 仅含安全白名单键，不含 API Key）
+        var tables = try await repository.exportAllTablesForBackup()
+
+        // 2. 如需含媒体，读取文件、校验位图魔数并重映射为可移植路径 `media/<sha16>.<ext>`
+        var zipEntries: [ZipArchive.WriteEntry] = []
+        var mediaChecksums: [String: String] = [:]
+        var packedMediaPaths = Set<String>()
+        var totalMediaBytes: Int64 = 0
+
+        if includeMedia, var mediaRows = tables["media_assets"] {
+            for idx in mediaRows.indices {
+                guard let originalPath = mediaRows[idx]["file_path"]?.stringValue,
+                      !originalPath.isEmpty else {
+                    continue
+                }
+                guard let bytes = try? await mediaStore.readImageData(relativePath: originalPath),
+                      let detected = LocalMediaStore.detectSafeRasterMagic(bytes) else {
+                    continue
+                }
+                let sha256 = LocalMediaStore.sha256Hex(of: bytes)
+                let entryPath = "media/\(sha256.prefix(16)).\(detected.fileExtension)"
+
+                if packedMediaPaths.insert(entryPath).inserted {
+                    zipEntries.append(ZipArchive.WriteEntry(path: entryPath, data: bytes, method: .store))
+                    mediaChecksums[entryPath] = sha256
+                    totalMediaBytes += Int64(bytes.count)
+                }
+
+                mediaRows[idx]["file_path"] = .string(entryPath)
+            }
+            tables["media_assets"] = mediaRows
+        }
+
+        // 3. 序列化 database.json 并计算 SHA-256
+        let dump = BackupDatabaseDump(
+            formatVersion: Self.formatVersion,
+            schemaVersion: SchemaSQL.currentSchemaVersion,
+            tables: tables
+        )
+        let dbEncoder = JSONEncoder()
+        let databaseData: Data
+        do {
+            databaseData = try dbEncoder.encode(dump)
+        } catch {
+            throw AppError.backupExportFailed("序列化数据库内容失败：\(error.localizedDescription)")
+        }
+        let databaseSha256 = LocalMediaStore.sha256Hex(of: databaseData)
+
+        // 4. 构建并序列化 manifest.json
+        let counts = Self.computeCounts(for: tables)
+        let now = Date()
+        let manifest = BackupManifest(
+            formatVersion: Self.formatVersion,
+            schemaVersion: SchemaSQL.currentSchemaVersion,
+            appVersion: appVersion,
+            sourcePlatform: Self.currentSourcePlatform,
+            exportedAt: Self.iso8601String(from: now),
+            includeMediaAssets: includeMedia,
+            counts: counts,
+            totalMediaBytes: totalMediaBytes,
+            mediaCount: packedMediaPaths.count,
+            databaseSha256: databaseSha256,
+            mediaChecksums: mediaChecksums
+        )
+
+        let manifestEncoder = JSONEncoder()
+        manifestEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let manifestData: Data
+        do {
+            manifestData = try manifestEncoder.encode(manifest)
+        } catch {
+            throw AppError.backupExportFailed("序列化备份清单失败：\(error.localizedDescription)")
+        }
+
+        // 5. 写入 ZIP：manifest.json / database.json 用 Deflate，media/* 用 Store
+        var allEntries: [ZipArchive.WriteEntry] = [
+            ZipArchive.WriteEntry(path: "manifest.json", data: manifestData, method: .deflate),
+            ZipArchive.WriteEntry(path: "database.json", data: databaseData, method: .deflate),
+        ]
+        allEntries.append(contentsOf: zipEntries)
+
+        let archiveData = try ZipArchive.createArchive(entries: allEntries, date: now)
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let fileName = "seecue-backup-\(formatter.string(from: now)).seecue"
+        let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName, isDirectory: false)
+
+        do {
+            try archiveData.write(to: outputURL, options: [.atomic])
+        } catch {
+            throw AppError.backupExportFailed("写入备份文件失败：\(error.localizedDescription)")
+        }
+
+        return outputURL
+    }
+
+    public func inspectBackup(at url: URL) async throws -> BackupInspectSummary {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let verified = try verifyPackage(at: url)
+        let existingCounts = try await repository.readBackupTableCounts()
+        return BackupInspectSummary(
+            valid: true,
+            manifest: verified.manifest,
+            errors: [],
+            warnings: verified.warnings,
+            existingCounts: existingCounts
+        )
+    }
+
+    public func importBackup(from url: URL) async throws -> BackupImportResult {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        // 1. 写入前全量校验（ZIP 结构 / CRC32 / SHA-256 / 魔数 / Schema）
+        let verified = try verifyPackage(at: url)
+
+        // 2. 恢复前自动执行 SQLite `VACUUM INTO` 安全备份（保留最新 3 份）
+        let safetyBackupURL = try await database.createPreRestoreBackup(
+            in: appPaths.backupsDirectory,
+            keepLatest: 3
+        )
+
+        // 3. 先落盘已校验的媒体文件（内容寻址去重，不会覆盖已有有效文件）
+        var restoredPathByEntry: [String: String] = [:]
+        var restoredPathByBasename: [String: String] = [:]
+        var restoredMediaCount = 0
+
+        for (entryPath, payload) in verified.mediaFiles {
+            let saved = try await mediaStore.saveImage(
+                data: payload.data,
+                preferredExtension: payload.detected.fileExtension
+            )
+            restoredPathByEntry[entryPath] = saved.relativePath
+            let baseName = String(entryPath.dropFirst("media/".count)).lowercased()
+            restoredPathByBasename[baseName] = saved.relativePath
+            restoredMediaCount += 1
+        }
+
+        // 4. 重写 media_assets.file_path 为本机相对路径
+        var tablesToRestore = verified.dump.tables
+        var missingMediaCount = 0
+        if var mediaRows = tablesToRestore["media_assets"] {
+            for idx in mediaRows.indices {
+                let rawPath = mediaRows[idx]["file_path"]?.stringValue ?? ""
+                let normalizedEntry = ZipArchive.normalizeMediaEntryPath(rawPath)
+                let baseName = Self.extractSafeMediaBasename(rawPath)
+
+                if let entry = normalizedEntry, let mapped = restoredPathByEntry[entry] {
+                    mediaRows[idx]["file_path"] = .string(mapped)
+                } else if let base = baseName, let mapped = restoredPathByBasename[base] {
+                    mediaRows[idx]["file_path"] = .string(mapped)
+                } else {
+                    missingMediaCount += 1
+                    mediaRows[idx]["file_path"] = .string(baseName.map { "uploads/\($0)" } ?? "")
+                }
+            }
+            tablesToRestore["media_assets"] = mediaRows
+        }
+
+        // 5. 单同步事务内原子替换全部 13 张表并重建 FTS5 全文索引
+        try await repository.restoreAllTablesAtomically(tablesToRestore)
+
+        let counts = Self.computeCounts(for: tablesToRestore)
+        return BackupImportResult(
+            ok: true,
+            importedAt: Self.iso8601String(from: Date()),
+            mode: "replace",
+            manifest: verified.manifest,
+            counts: counts,
+            restoredMediaCount: restoredMediaCount,
+            missingMediaCount: missingMediaCount,
+            safetyBackupPath: safetyBackupURL.path,
+            warnings: verified.warnings
+        )
+    }
+
+    // MARK: - Verification
+
+    private func verifyPackage(at url: URL) throws -> VerifiedPackage {
+        let extracted = try ZipArchive.extractBackupEntries(from: url)
+
+        // 1. 提前探测版本，避免新版本备份触发泛化解析错误
+        if let probe = try? JSONDecoder().decode(ManifestVersionProbe.self, from: extracted.manifestData) {
+            if let schemaVersion = probe.schemaVersion, schemaVersion > SchemaSQL.currentSchemaVersion {
+                throw AppError.backupUnsupportedVersion(
+                    found: schemaVersion,
+                    supported: SchemaSQL.currentSchemaVersion
+                )
+            }
+            if let formatVersion = probe.formatVersion, formatVersion != Self.formatVersion {
+                throw AppError.backupCorrupted("不支持的备份包格式版本：v\(formatVersion)")
+            }
+        }
+
+        let manifest: BackupManifest
+        do {
+            manifest = try JSONDecoder().decode(BackupManifest.self, from: extracted.manifestData)
+        } catch {
+            throw AppError.backupCorrupted("manifest.json 清单格式无效")
+        }
+
+        guard manifest.formatVersion == Self.formatVersion else {
+            throw AppError.backupCorrupted("不支持的备份包格式版本：v\(manifest.formatVersion)")
+        }
+        guard manifest.schemaVersion >= 1 else {
+            throw AppError.backupCorrupted("manifest.json 的 schemaVersion 无效")
+        }
+        guard manifest.schemaVersion <= SchemaSQL.currentSchemaVersion else {
+            throw AppError.backupUnsupportedVersion(
+                found: manifest.schemaVersion,
+                supported: SchemaSQL.currentSchemaVersion
+            )
+        }
+
+        // 2. 校验 database.json SHA-256
+        let actualDBSha = LocalMediaStore.sha256Hex(of: extracted.databaseData)
+        guard actualDBSha == manifest.databaseSha256.lowercased() else {
+            throw AppError.backupChecksumMismatch("database.json 校验未通过，文件可能已损坏")
+        }
+
+        // 3. 校验媒体条目清单、SHA-256 与位图魔数
+        var normalizedChecksums: [String: String] = [:]
+        for (rawKey, rawSha) in manifest.mediaChecksums {
+            guard let normalizedKey = ZipArchive.normalizeMediaEntryPath(rawKey) else {
+                throw AppError.backupCorrupted("manifest.json 包含非法媒体条目路径：\(rawKey)")
+            }
+            guard normalizedChecksums[normalizedKey] == nil else {
+                throw AppError.backupCorrupted("manifest.json 包含重复媒体校验项：\(normalizedKey)")
+            }
+            let lowerSha = rawSha.lowercased()
+            guard lowerSha.count == 64,
+                  lowerSha.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) else {
+                throw AppError.backupCorrupted("manifest.json 包含无效的 SHA-256 摘要：\(normalizedKey)")
+            }
+            normalizedChecksums[normalizedKey] = lowerSha
+        }
+
+        guard extracted.mediaFiles.count == normalizedChecksums.count else {
+            throw AppError.backupChecksumMismatch(
+                "媒体文件数量（\(extracted.mediaFiles.count)）与清单（\(normalizedChecksums.count)）不一致"
+            )
+        }
+
+        var verifiedMedia: [String: (data: Data, detected: DetectedRasterImage)] = [:]
+        for (entryPath, bytes) in extracted.mediaFiles {
+            guard let expectedSha = normalizedChecksums[entryPath] else {
+                throw AppError.backupChecksumMismatch("发现未在清单中登记的媒体文件：\(entryPath)")
+            }
+            let actualSha = LocalMediaStore.sha256Hex(of: bytes)
+            guard actualSha == expectedSha else {
+                throw AppError.backupChecksumMismatch("媒体文件校验失败：\(entryPath)")
+            }
+            guard let detected = LocalMediaStore.detectSafeRasterMagic(bytes) else {
+                throw AppError.backupCorrupted("媒体文件不是受支持的位图格式：\(entryPath)")
+            }
+            let ext = entryPath.split(separator: ".").last.map(String.init) ?? ""
+            guard LocalMediaStore.isExtensionCompatible(ext, with: detected) else {
+                throw AppError.backupCorrupted("媒体文件扩展名与实际格式不符：\(entryPath)")
+            }
+            verifiedMedia[entryPath] = (bytes, detected)
+        }
+
+        // 4. 解析并校验 database.json
+        let dump: BackupDatabaseDump
+        do {
+            dump = try JSONDecoder().decode(BackupDatabaseDump.self, from: extracted.databaseData)
+        } catch {
+            throw AppError.backupCorrupted("database.json 结构无效")
+        }
+
+        guard dump.formatVersion == Self.formatVersion else {
+            throw AppError.backupCorrupted("database.json 格式版本不匹配")
+        }
+        guard dump.schemaVersion <= SchemaSQL.currentSchemaVersion else {
+            throw AppError.backupUnsupportedVersion(
+                found: dump.schemaVersion,
+                supported: SchemaSQL.currentSchemaVersion
+            )
+        }
+        guard dump.schemaVersion == manifest.schemaVersion else {
+            throw AppError.backupCorrupted("manifest.json 与 database.json 的 schemaVersion 不一致")
+        }
+
+        for table in SchemaSQL.backupTablesInOrder where dump.tables[table] == nil {
+            throw AppError.backupCorrupted("database.json 缺少必需数据表：\(table)")
+        }
+
+        // 校验 app_settings 白名单及 social_snapshots owner_type 约束
+        let allowlist = Set(SchemaSQL.backupAppSettingsAllowlist)
+        for row in dump.tables["app_settings"] ?? [] {
+            guard let key = row["key"]?.stringValue, allowlist.contains(key) else {
+                throw AppError.backupCorrupted("备份包包含不允许恢复的设置项")
+            }
+        }
+        for row in dump.tables["social_snapshots"] ?? [] {
+            let ownerType = row["owner_type"]?.stringValue ?? "contact"
+            let contactId = row["contact_id"] ?? .null
+            let selfProfileId = row["self_profile_id"] ?? .null
+            if ownerType == "contact" {
+                guard case .string(let cid) = contactId, !cid.isEmpty, selfProfileId == .null else {
+                    throw AppError.backupCorrupted("social_snapshots 记录的 contact 归属关系无效")
+                }
+            } else if ownerType == "self" {
+                guard contactId == .null, case .string(let sid) = selfProfileId, !sid.isEmpty else {
+                    throw AppError.backupCorrupted("social_snapshots 记录的 self 归属关系无效")
+                }
+            } else {
+                throw AppError.backupCorrupted("social_snapshots 包含未知 owner_type：\(ownerType)")
+            }
+        }
+
+        // 5. 生成非阻断警告信息
+        var warnings: [String] = []
+        let mediaAssets = dump.tables["media_assets"] ?? []
+        if !manifest.includeMediaAssets && !mediaAssets.isEmpty {
+            warnings.append("此备份包未包含图片/视频帧文件（共 \(mediaAssets.count) 条媒体记录仅保留元信息）。")
+        } else if !mediaAssets.isEmpty {
+            var missingCount = 0
+            for row in mediaAssets {
+                let rawPath = row["file_path"]?.stringValue ?? ""
+                let normalized = ZipArchive.normalizeMediaEntryPath(rawPath)
+                let baseName = Self.extractSafeMediaBasename(rawPath)
+                let found = (normalized.map { verifiedMedia[$0] != nil } ?? false)
+                    || (baseName.map { verifiedMedia["media/\($0)"] != nil } ?? false)
+                if !found {
+                    missingCount += 1
+                }
+            }
+            if missingCount > 0 {
+                warnings.append("有 \(missingCount) 条媒体记录在备份包中缺少对应图片文件。")
+            }
+        }
+
+        return VerifiedPackage(
+            manifest: manifest,
+            dump: dump,
+            mediaFiles: verifiedMedia,
+            warnings: warnings
+        )
+    }
+
+    // MARK: - Helpers
+
+    private static func computeCounts(for tables: [String: [[String: BackupJSONValue]]]) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for table in SchemaSQL.backupTablesInOrder {
+            counts[table] = tables[table]?.count ?? 0
+        }
+        counts["records"] =
+            (counts["chat_sessions"] ?? 0)
+            + (counts["chat_messages"] ?? 0)
+            + (counts["memory_facts"] ?? 0)
+            + (counts["episodic_lessons"] ?? 0)
+            + (counts["profile_change_proposals"] ?? 0)
+            + (counts["simulations"] ?? 0)
+            + (counts["social_snapshots"] ?? 0)
+        return counts
+    }
+
+    private static func extractSafeMediaBasename(_ rawPath: String) -> String? {
+        guard !rawPath.isEmpty else { return nil }
+        let normalized = rawPath.replacingOccurrences(of: "\\", with: "/")
+        guard !normalized.contains(".."), !normalized.contains("\0") else { return nil }
+        guard let last = normalized.split(separator: "/").last else { return nil }
+        let lower = String(last).lowercased()
+        guard let dotIdx = lower.lastIndex(of: ".") else { return nil }
+        let hashPart = String(lower[..<dotIdx])
+        let extPart = String(lower[lower.index(after: dotIdx)...])
+        guard (16...64).contains(hashPart.count),
+              hashPart.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }),
+              ["jpg", "jpeg", "png", "webp", "gif"].contains(extPart) else {
+            return nil
+        }
+        return lower
+    }
+
+    private static func iso8601String(from date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+}

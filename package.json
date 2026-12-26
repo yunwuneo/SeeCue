@@ -23,7 +23,11 @@
     "mobile:ios:init": "tauri ios init --config src-tauri/tauri.mobile.conf.json",
     "mobile:ios:dev": "tauri ios dev --config src-tauri/tauri.mobile.conf.json",
     "mobile:ios:build:sim": "pnpm mobile:build && node scripts/ios/build-sim.mjs",
-    "mobile:ios:build:release": "pnpm mobile:build && tauri ios build --config src-tauri/tauri.mobile.conf.json --target aarch64"
+    "mobile:ios:build:release": "pnpm mobile:build && tauri ios build --config src-tauri/tauri.mobile.conf.json --target aarch64",
+    "apple:gen": "cd apple && xcodegen generate",
+    "apple:macos:build": "xcodebuild -project apple/SeeCue.xcodeproj -scheme SeeCue-macOS -configuration Debug -destination 'platform=macOS' -derivedDataPath apple/DerivedData CODE_SIGNING_ALLOWED=NO build",
+    "apple:ios:sim": "xcodebuild -project apple/SeeCue.xcodeproj -scheme SeeCue-iOS -configuration Debug -sdk iphonesimulator -derivedDataPath apple/DerivedData CODE_SIGNING_ALLOWED=NO build",
+    "apple:ios:device": "xcodebuild -project apple/SeeCue.xcodeproj -scheme SeeCue-iOS -configuration Debug -sdk iphoneos -derivedDataPath apple/DerivedData -allowProvisioningUpdates build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

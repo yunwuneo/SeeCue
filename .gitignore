@@ -21,6 +21,12 @@ src-tauri/plugins/*/.tauri/
 src-tauri/plugins/*/ios/.build/
 dist-mobile/
 
+# Apple native build outputs
+apple/DerivedData/
+apple/build/
+apple/*.xcodeproj/xcuserdata/
+apple/*.xcodeproj/project.xcworkspace/xcuserdata/
+
 # Environment variables
 .env
 .env.local
