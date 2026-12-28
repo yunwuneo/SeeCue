@@ -8,6 +8,20 @@ import UIKit
 import AppKit
 #endif
 
+/// 传给 `SocialLoginCollectorSheet` 的单次弹出参数（配合 `.sheet(item:)` 使用，避免双 `@State` 竞态导致空白弹窗）。
+public struct SocialCollectorPresentation: Identifiable {
+    public let id = UUID()
+    public let url: URL
+    public let platform: SocialPlatform
+    public let options: SocialCollectOptions
+
+    public init(url: URL, platform: SocialPlatform, options: SocialCollectOptions) {
+        self.url = url
+        self.platform = platform
+        self.options = options
+    }
+}
+
 /// 全应用唯一按需创建的隔离社媒登录与主页提取 Sheet。
 /// 顶部采用纯原生 SwiftUI OS 26 Liquid Glass 工具栏（左「取消」、中平台名与进度、右「立即提取当前页」`.buttonStyle(.glassProminent)`）。
 public struct SocialLoginCollectorSheet: View {
@@ -45,6 +59,7 @@ public struct SocialLoginCollectorSheet: View {
         NavigationStack {
             ZStack(alignment: .bottom) {
                 IsolatedCollectorWebView(controller: controller)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea(edges: .bottom)
 
                 if let banner = controller.statusBanner {
@@ -65,6 +80,8 @@ public struct SocialLoginCollectorSheet: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SeeCueColor.canvas)
             .animation(reduceMotion ? .easeInOut(duration: 0.14) : .snappy(duration: 0.24), value: controller.statusBanner)
             .navigationTitle(platform.displayName)
             #if os(iOS)
@@ -73,6 +90,7 @@ public struct SocialLoginCollectorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") {
+                        controller.teardown()
                         onCancel()
                     }
                 }
@@ -123,10 +141,16 @@ public struct SocialLoginCollectorSheet: View {
                         }
                     }
                     .buttonStyle(.glassProminent)
-                    .disabled(controller.isExtracting)
+                    .disabled(controller.isExtracting || controller.hasCompleted)
                 }
             }
         }
+        #if os(iOS)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(SeeCueColor.canvas)
+        .interactiveDismissDisabled(true)
+        #endif
         #if os(macOS)
         .frame(minWidth: 760, idealWidth: 880, minHeight: 580, idealHeight: 680)
         #endif
@@ -177,6 +201,8 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
 
     private static let messageHandlerName = "scCollector"
     private static let maxBufferedAPIResponses = 40
+    private static let maxProcessTerminationReloads = 2
+    private static let processTerminationWindowSeconds: TimeInterval = 60
 
     let initialURL: URL
     let platform: SocialPlatform
@@ -187,12 +213,18 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
     @Published var isLoading: Bool = true
     @Published var estimatedProgress: Double = 0.0
     @Published var isExtracting: Bool = false
+    @Published var hasCompleted: Bool = false
     @Published var capturedAPICount: Int = 0
     @Published var statusBanner: StatusBanner?
 
     private weak var webView: WKWebView?
     private let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
     private var apiResponses: [CapturedAPIResponse] = []
+    private var rewrittenTargets: Set<String> = []
+    private var rewriteCount: Int = 0
+    private var isTornDown: Bool = false
+    private var processTerminationTimestamps: [Date] = []
+    private var isRecoveringFromTermination: Bool = false
     private var progressObservation: NSKeyValueObservation?
     private var titleObservation: NSKeyValueObservation?
     private var urlObservation: NSKeyValueObservation?
@@ -225,12 +257,26 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         configuration.allowsInlineMediaPlayback = true
         #endif
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        configuration.defaultWebpagePreferences.preferredContentMode = .desktop
 
-        let wv = WKWebView(frame: .zero, configuration: configuration)
-        wv.navigationDelegate = self
-        wv.allowsBackForwardNavigationGestures = true
         #if os(iOS)
+        let initialFrame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        #elseif os(macOS)
+        let initialFrame = CGRect(x: 0, y: 0, width: 880, height: 640)
+        #endif
+        let wv = WKWebView(frame: initialFrame, configuration: configuration)
+        wv.customUserAgent = SocialURLParser.desktopSafariUserAgent
+        wv.navigationDelegate = self
+        #if os(iOS)
+        wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        wv.isOpaque = true
+        wv.backgroundColor = .systemBackground
+        wv.scrollView.backgroundColor = .systemBackground
+        wv.allowsBackForwardNavigationGestures = false
         wv.scrollView.keyboardDismissMode = .interactive
+        #elseif os(macOS)
+        wv.autoresizingMask = [.width, .height]
+        wv.allowsBackForwardNavigationGestures = true
         #endif
 
         progressObservation = wv.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
@@ -260,8 +306,9 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
 
         self.webView = wv
 
-        if SocialURLParser.isAllowedNavigationURL(initialURL, platform: platform) {
-            let request = URLRequest(url: initialURL)
+        let normalizedInitial = SocialURLParser.normalizeDesktopProfileURL(initialURL, platform: platform)
+        if SocialURLParser.isAllowedNavigationURL(normalizedInitial, platform: platform) {
+            let request = URLRequest(url: normalizedInitial)
             wv.load(request)
         } else {
             statusBanner = StatusBanner(text: "该链接不在支持的安全域名范围内，已阻止加载。", isError: true)
@@ -271,6 +318,7 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
     }
 
     func teardown() {
+        isTornDown = true
         progressObservation?.invalidate()
         titleObservation?.invalidate()
         urlObservation?.invalidate()
@@ -282,6 +330,7 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
     // MARK: - Extract Current Page
 
     func extractCurrentPage() async -> SocialCollectedPayload? {
+        guard !isExtracting, !hasCompleted, !isTornDown else { return nil }
         guard let webView else {
             statusBanner = StatusBanner(text: "页面尚未准备就绪，请稍后再试。", isError: true)
             return nil
@@ -294,6 +343,7 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         let script = Self.buildCaptureScript(platform: platform.rawValue)
         do {
             let rawResult = try await webView.evaluateJavaScript(script)
+            guard !isTornDown, !hasCompleted else { return nil }
             guard let jsonString = rawResult as? String,
                   let data = jsonString.data(using: .utf8),
                   let domPayload = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -317,6 +367,7 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
                 return nil
             }
 
+            hasCompleted = true
             return parsed
         } catch {
             statusBanner = StatusBanner(
@@ -377,26 +428,118 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
 
         // 处理 target="_blank" 等新窗口点击：仅在白名单内时于当前页打开
         if navigationAction.targetFrame == nil {
-            if SocialURLParser.isAllowedNavigationURL(url, platform: platform) {
-                webView.load(navigationAction.request)
+            let isGet = (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET"
+            let normalized = SocialURLParser.normalizeDesktopProfileURL(url, platform: platform)
+            let isEndpointRewrite = normalized.scheme?.lowercased() != url.scheme?.lowercased()
+                || normalized.host?.lowercased() != url.host?.lowercased()
+                || normalized.path != url.path
+            let loadTarget: URL?
+            if isGet,
+               isEndpointRewrite,
+               SocialURLParser.isAllowedNavigationURL(normalized, platform: platform),
+               rewriteCount < 5,
+               !rewrittenTargets.contains(normalized.absoluteString) {
+                rewrittenTargets.insert(normalized.absoluteString)
+                rewriteCount += 1
+                loadTarget = normalized
+            } else if SocialURLParser.isAllowedNavigationURL(url, platform: platform) {
+                loadTarget = url
+            } else {
+                loadTarget = nil
             }
             decisionHandler(.cancel)
+            if let loadTarget {
+                DispatchQueue.main.async { [weak self] in
+                    self?.webView?.load(URLRequest(url: loadTarget))
+                }
+            }
             return
         }
 
         if navigationAction.targetFrame?.isMainFrame == true {
             if !SocialURLParser.isAllowedNavigationURL(url, platform: platform) {
+                let blockedHost = url.host ?? url.absoluteString
+                statusBanner = StatusBanner(
+                    text: "已拦截非白名单域名跳转：\(blockedHost)",
+                    isError: true
+                )
                 decisionHandler(.cancel)
                 return
+            }
+            if (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET" {
+                let normalized = SocialURLParser.normalizeDesktopProfileURL(url, platform: platform)
+                let isEndpointRewrite = normalized.scheme?.lowercased() != url.scheme?.lowercased()
+                    || normalized.host?.lowercased() != url.host?.lowercased()
+                    || normalized.path != url.path
+                if isEndpointRewrite,
+                   SocialURLParser.isAllowedNavigationURL(normalized, platform: platform),
+                   rewriteCount < 5,
+                   !rewrittenTargets.contains(normalized.absoluteString) {
+                    rewrittenTargets.insert(normalized.absoluteString)
+                    rewriteCount += 1
+                    decisionHandler(.cancel)
+                    DispatchQueue.main.async { [weak self] in
+                        self?.webView?.load(URLRequest(url: normalized))
+                    }
+                    return
+                }
             }
         }
         decisionHandler(.allow)
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if statusBanner?.isError == true {
+            statusBanner = nil
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if isRecoveringFromTermination {
+            isRecoveringFromTermination = false
+            if statusBanner?.isError == false {
+                statusBanner = nil
+            }
+        }
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let nsError = error as NSError
         if nsError.code == NSURLErrorCancelled { return }
-        statusBanner = StatusBanner(text: "页面加载失败，请检查网络后重试。", isError: true)
+        statusBanner = StatusBanner(text: "页面加载失败（\(nsError.localizedDescription)），请检查网络后重试。", isError: true)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        let nsError = error as NSError
+        if nsError.code == NSURLErrorCancelled { return }
+        statusBanner = StatusBanner(text: "页面加载中断（\(nsError.localizedDescription)），请重试。", isError: true)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard !isTornDown else { return }
+        let now = Date()
+        processTerminationTimestamps = processTerminationTimestamps.filter {
+            now.timeIntervalSince($0) < Self.processTerminationWindowSeconds
+        }
+        guard processTerminationTimestamps.count < Self.maxProcessTerminationReloads else {
+            isRecoveringFromTermination = false
+            statusBanner = StatusBanner(
+                text: "网页渲染进程反复中断，已停止自动刷新，请关闭后重试。",
+                isError: true
+            )
+            return
+        }
+        processTerminationTimestamps.append(now)
+        isRecoveringFromTermination = true
+        statusBanner = StatusBanner(text: "网页渲染进程意外中断，正在自动刷新…", isError: false)
+        if webView.url != nil {
+            webView.reload()
+        } else {
+            let normalizedInitial = SocialURLParser.normalizeDesktopProfileURL(initialURL, platform: platform)
+            if SocialURLParser.isAllowedNavigationURL(normalizedInitial, platform: platform) {
+                webView.load(URLRequest(url: normalizedInitial))
+            }
+        }
     }
 
     // MARK: - Unified Parser (API + SSR + DOM)

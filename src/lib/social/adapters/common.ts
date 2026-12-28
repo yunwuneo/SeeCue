@@ -10,7 +10,11 @@ import type {
   SocialSectionKey,
   SocialSectionStatus,
 } from "@/types/domain";
-import { isAllowedPlatformUrl } from "../url-client";
+import {
+  isAllowedPlatformUrl,
+  isAuthOrChallengeSocialUrl,
+  normalizePlatformProfileUrl,
+} from "../url-client";
 import type {
   SafeJsonListenerCleanup,
   SafeJsonListenerEntry,
@@ -59,6 +63,49 @@ export const DEFAULT_MAX_ITEMS_PER_SECTION = 60;
 export const MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED = 500;
 export const DEFAULT_MAX_ITEM_TEXT = 240;
 export const DEFAULT_MAX_ITEM_TITLE = 120;
+
+const normalizedLandingTargets = new WeakMap<SocialAdapterContext, Set<string>>();
+
+/**
+ * When a short link resolves via client-side JS redirect inside the browser to a
+ * mobile / share H5 URL (e.g. iesdouyin.com/share/user/..., m.weibo.cn/...,
+ * m.xiaohongshu.com/...), redirect once to its canonical desktop counterpart.
+ */
+export async function normalizeLandedProfilePage(
+  ctx: SocialAdapterContext
+): Promise<void> {
+  const currentUrl = ctx.page.url();
+  if (!currentUrl || currentUrl === "about:blank") return;
+  if (isAuthOrChallengeSocialUrl(currentUrl, ctx.platform)) return;
+  if (!isAllowedPlatformUrl(currentUrl, ctx.platform)) return;
+
+  const normalized = normalizePlatformProfileUrl(currentUrl, ctx.platform);
+  if (
+    !normalized ||
+    normalized === currentUrl ||
+    isAuthOrChallengeSocialUrl(normalized, ctx.platform) ||
+    !isAllowedPlatformUrl(normalized, ctx.platform)
+  ) {
+    return;
+  }
+
+  let seen = normalizedLandingTargets.get(ctx);
+  if (!seen) {
+    seen = new Set<string>();
+    normalizedLandingTargets.set(ctx, seen);
+  }
+  if (seen.has(normalized)) return;
+  seen.add(normalized);
+
+  ctx.log("info", "检测到移动端或分享落地页，已自动切换至桌面版主页");
+  await ctx.page.goto(normalized, {
+    waitUntil: "domcontentloaded",
+    timeout: 30000,
+  });
+  await sleepAbortable(randomBetween(1200, 1800), ctx.signal, ctx.finishEarlySignal);
+  ctx.resolvedUrl = normalized;
+  ctx.updatePageInfo({ currentUrl: ctx.page.url() });
+}
 
 export const BOTTOM_END_TEXT_RE =
   /暂时没有更多了|已经到底|没有更多内容|仅展示半年内微博|没有更多了/;

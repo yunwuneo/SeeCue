@@ -57,6 +57,8 @@ private struct ActiveSession {
     let nonce: String
     let allowedHosts: [String]
     var windowVisible: Bool
+    var rewrittenTargets: Set<String> = []
+    var rewriteCount: Int = 0
 }
 
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
@@ -78,6 +80,7 @@ public final class SocialCollectorPlugin: Plugin {
     private static let collectorStoreUUID = UUID(uuidString: "7B3E2A91-4C8F-4E21-9A5D-1F6C8B0E24A3")!
     private static let scriptHandlerName = "nmCollector"
     private static let maxBridgePayloadUTF16Length = 2 * 1024 * 1024
+    private static let desktopSafariUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
 
     private static let canonicalPlatformHosts: [String: [String]] = [
         "douyin": ["douyin.com", "iesdouyin.com", "v.douyin.com"],
@@ -260,9 +263,12 @@ public final class SocialCollectorPlugin: Plugin {
                     return
                 }
 
-                guard self.isAllowedUrl(args.url, platform: platform, allowedHosts: allowedHosts),
-                      let startURL = URL(string: args.url)
-                else {
+                guard let rawStartURL = URL(string: args.url) else {
+                    invoke.reject("Blocked non-allowlisted start URL")
+                    return
+                }
+                let startURL = self.normalizeDesktopProfileURL(rawStartURL, platform: platform, allowedHosts: allowedHosts) ?? rawStartURL
+                guard self.isAllowedUrl(startURL.absoluteString, platform: platform, allowedHosts: allowedHosts) else {
                     invoke.reject("Blocked non-allowlisted start URL")
                     return
                 }
@@ -793,6 +799,7 @@ public final class SocialCollectorPlugin: Plugin {
         config.allowsInlineMediaPlayback = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.defaultWebpagePreferences.preferredContentMode = .desktop
 
         let controller = WKUserContentController()
         let weakHandler = WeakScriptMessageHandler(delegate: self)
@@ -809,6 +816,7 @@ public final class SocialCollectorPlugin: Plugin {
         config.userContentController = controller
 
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.customUserAgent = Self.desktopSafariUserAgent
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.scrollView.contentInsetAdjustmentBehavior = .automatic
@@ -1085,6 +1093,300 @@ public final class SocialCollectorPlugin: Plugin {
         return allowedHosts.contains { allowed in
             host == allowed || host.hasSuffix(".\(allowed)")
         }
+    }
+
+    private static func hostMatchesAny(_ host: String, domains: [String]) -> Bool {
+        let clean = normalizeHost(host)
+        return domains.contains { clean == $0 || clean.hasSuffix(".\($0)") }
+    }
+
+    private static func isAuthOrChallengeURL(_ url: URL) -> Bool {
+        let host = url.host.map(normalizeHost) ?? ""
+        if host.hasPrefix("passport.")
+            || host.hasPrefix("login.")
+            || host.hasPrefix("sso.")
+            || host == "sec.douyin.com"
+            || host.hasSuffix(".sec.douyin.com")
+            || host.hasPrefix("verify.")
+        {
+            return true
+        }
+        let authSegments: Set<String> = [
+            "visitor",
+            "login",
+            "newlogin",
+            "passport",
+            "captcha",
+            "verifycenter",
+            "website-login",
+        ]
+        return url.path.split(separator: "/").contains { authSegments.contains($0.lowercased()) }
+    }
+
+    private static func isSafeProfileId(_ value: String?) -> Bool {
+        guard let value, !value.isEmpty, value.lowercased() != "self" else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 0x30 && scalar.value <= 0x39)
+                || (scalar.value >= 0x41 && scalar.value <= 0x5A)
+                || (scalar.value >= 0x61 && scalar.value <= 0x7A)
+                || scalar == "_"
+                || scalar == "-"
+        }
+    }
+
+    private static func isDigitsMin(_ value: String?, minLen: Int) -> Bool {
+        guard let value, value.count >= minLen else { return false }
+        return value.unicodeScalars.allSatisfy { $0.value >= 0x30 && $0.value <= 0x39 }
+    }
+
+    private static func isHexNonEmpty(_ value: String?) -> Bool {
+        guard let value, !value.isEmpty else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 0x30 && scalar.value <= 0x39)
+                || (scalar.value >= 0x41 && scalar.value <= 0x46)
+                || (scalar.value >= 0x61 && scalar.value <= 0x66)
+        }
+    }
+
+    private func upgradeToHTTPS(_ url: URL) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "http"
+        else {
+            return url
+        }
+        components.scheme = "https"
+        return components.url ?? url
+    }
+
+    private func normalizeDesktopProfileURL(
+        _ url: URL,
+        platform: String,
+        allowedHosts: [String]
+    ) -> URL? {
+        let abs = url.absoluteString
+        if abs.contains("\\") { return nil }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.user == nil,
+              components.password == nil,
+              components.port == nil,
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let rawHost = components.host
+        else {
+            return nil
+        }
+        let host = Self.normalizeHost(rawHost)
+        if host.isEmpty || host.hasSuffix(".") { return nil }
+        if Self.isAuthOrChallengeURL(url) {
+            return isAllowedUrl(abs, platform: platform, allowedHosts: allowedHosts) ? url : nil
+        }
+
+        let path = url.path
+        let pathLower = path.lowercased()
+        let segs = path.split(separator: "/").map(String.init)
+        let plat = platform.lowercased()
+
+        let candidate: URL
+        switch plat {
+        case "douyin":
+            guard Self.hostMatchesAny(host, domains: ["douyin.com", "iesdouyin.com", "v.douyin.com"]) else {
+                return nil
+            }
+            let upgraded = upgradeToHTTPS(url)
+            if Self.hostMatchesAny(host, domains: ["iesdouyin.com"]),
+               segs.count == 3,
+               segs[0].lowercased() == "share",
+               !segs[2].isEmpty,
+               segs[2].allSatisfy({ $0.isASCII && $0.isNumber })
+            {
+                let kind = segs[1].lowercased()
+                if kind == "video", let mapped = URL(string: "https://www.douyin.com/video/\(segs[2])") {
+                    return isAllowedUrl(mapped.absoluteString, platform: platform, allowedHosts: allowedHosts) ? mapped : nil
+                }
+                if (kind == "note" || kind == "slides"),
+                   let mapped = URL(string: "https://www.douyin.com/note/\(segs[2])")
+                {
+                    return isAllowedUrl(mapped.absoluteString, platform: platform, allowedHosts: allowedHosts) ? mapped : nil
+                }
+            }
+
+            let hasModalId = components.queryItems?.contains { $0.name == "modal_id" } ?? false
+            if hasModalId
+                || pathLower.contains("/video/")
+                || pathLower.contains("/note/")
+                || pathLower.contains("/slides/")
+                || pathLower.contains("/share/video/")
+                || pathLower.contains("/share/note/")
+                || pathLower.contains("/aweme/")
+                || pathLower.contains("/api/")
+            {
+                candidate = upgraded
+            } else {
+                var rewritten: URL?
+                if Self.hostMatchesAny(host, domains: ["douyin.com", "iesdouyin.com"]),
+                   let range = path.range(of: "/share/user/", options: .caseInsensitive)
+                {
+                    let after = path[range.upperBound...]
+                    let id = String(after.split(separator: "/").first ?? "")
+                    if Self.isSafeProfileId(id) {
+                        rewritten = URL(string: "https://www.douyin.com/user/\(id)")
+                    }
+                }
+                if rewritten == nil,
+                   Self.hostMatchesAny(host, domains: ["iesdouyin.com"])
+                   || host == "m.douyin.com"
+                   || pathLower.hasPrefix("/share/user")
+                   || pathLower.hasPrefix("/share/profile")
+                {
+                    let secUid = components.queryItems?.first(where: { $0.name == "sec_uid" || $0.name == "sec_user_id" })?.value
+                    if Self.isSafeProfileId(secUid), let secUid {
+                        rewritten = URL(string: "https://www.douyin.com/user/\(secUid)")
+                    }
+                }
+                candidate = rewritten ?? upgraded
+            }
+
+        case "weibo":
+            guard Self.hostMatchesAny(host, domains: allowedHosts) else { return nil }
+            let isSinglePost: Bool = {
+                if pathLower.contains("/detail/") || pathLower.contains("/status/") {
+                    return true
+                }
+                if segs.count >= 2,
+                   segs[0].allSatisfy({ $0.isASCII && $0.isNumber }),
+                   segs[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
+                {
+                    let sub = segs[1].lowercased()
+                    return !["profile", "fans", "follow", "home", "info"].contains(sub)
+                }
+                return false
+            }()
+            if isSinglePost {
+                candidate = Self.hostMatchesAny(host, domains: ["weibo.com"]) ? upgradeToHTTPS(url) : url
+            } else if Self.hostMatchesAny(host, domains: ["m.weibo.cn", "weibo.cn"]),
+                      !Self.hostMatchesAny(host, domains: ["passport.weibo.cn"])
+            {
+                var rewritten: URL?
+                if segs.count == 2,
+                   segs[0].lowercased() == "u" || segs[0].lowercased() == "profile",
+                   Self.isDigitsMin(segs[1], minLen: 5)
+                {
+                    rewritten = URL(string: "https://weibo.com/u/\(segs[1])")
+                } else if segs.count == 2 || segs.count == 3,
+                          segs[0].lowercased() == "p",
+                          segs.count == 2 || ["home", "weibo", "album", "info"].contains(segs[2].lowercased())
+                {
+                    let pid = segs[1]
+                    let uid: String?
+                    if pid.hasPrefix("100505") {
+                        uid = String(pid.dropFirst(6))
+                    } else if pid.hasPrefix("107603") {
+                        uid = String(pid.dropFirst(6))
+                    } else {
+                        uid = nil
+                    }
+                    if Self.isDigitsMin(uid, minLen: 5), let uid {
+                        rewritten = URL(string: "https://weibo.com/u/\(uid)")
+                    }
+                } else if segs.count == 2,
+                          segs[0].lowercased() == "p",
+                          segs[1].lowercased() == "index",
+                          let cid = components.queryItems?.first(where: { $0.name.lowercased() == "containerid" })?.value
+                {
+                    let rest: String?
+                    if cid.hasPrefix("100505") {
+                        rest = String(cid.dropFirst(6))
+                    } else if cid.hasPrefix("107603") {
+                        rest = String(cid.dropFirst(6))
+                    } else {
+                        rest = nil
+                    }
+                    if let rest {
+                        let digits = String(rest.prefix { $0.isASCII && $0.isNumber })
+                        let tail = rest.dropFirst(digits.count)
+                        if digits.count >= 5 && (tail.isEmpty || tail.hasPrefix("_") || tail.hasPrefix("-")) {
+                            rewritten = URL(string: "https://weibo.com/u/\(digits)")
+                        }
+                    }
+                } else if host == "weibo.cn", segs.count == 1, Self.isDigitsMin(segs[0], minLen: 5) {
+                    rewritten = URL(string: "https://weibo.com/u/\(segs[0])")
+                } else if segs.count == 2, segs[0].lowercased() == "n" {
+                    let seg = segs[1]
+                    let segLower = seg.lowercased()
+                    if !seg.isEmpty
+                        && !seg.contains("/")
+                        && !seg.contains("\\")
+                        && !seg.contains("@")
+                        && !seg.contains("?")
+                        && !seg.contains("#")
+                        && !seg.contains("..")
+                        && !segLower.contains("%2e")
+                        && !segLower.contains("%40")
+                        && !segLower.contains("%2f")
+                        && !segLower.contains("%5c")
+                    {
+                        var c = URLComponents()
+                        c.scheme = "https"
+                        c.host = "weibo.com"
+                        c.path = "/n/\(seg)"
+                        rewritten = c.url
+                    }
+                }
+                candidate = rewritten ?? url
+            } else {
+                candidate = Self.hostMatchesAny(host, domains: ["weibo.com"]) ? upgradeToHTTPS(url) : url
+            }
+
+        case "xiaohongshu":
+            guard Self.hostMatchesAny(host, domains: ["xiaohongshu.com", "xhslink.com"]) else {
+                return nil
+            }
+            let upgraded = upgradeToHTTPS(url)
+            if pathLower.contains("/explore/")
+                || pathLower.contains("/discovery/item/")
+                || pathLower.contains("/search_result/")
+            {
+                candidate = upgraded
+            } else {
+                let isMobileOrBare = host == "m.xiaohongshu.com" || host == "xiaohongshu.com"
+                let isXhs = Self.hostMatchesAny(host, domains: ["xiaohongshu.com"])
+                let isH5 = path.hasPrefix("/h5/user/profile/")
+                let hexId: String?
+                if path.hasPrefix("/h5/user/profile/") {
+                    hexId = String(path.dropFirst("/h5/user/profile/".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                } else if path.hasPrefix("/user/profile/") {
+                    hexId = String(path.dropFirst("/user/profile/".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                } else {
+                    hexId = nil
+                }
+                if let hexId,
+                   !hexId.contains("/"),
+                   Self.isHexNonEmpty(hexId),
+                   isMobileOrBare || (isXhs && isH5),
+                   var comp = URLComponents(url: upgraded, resolvingAgainstBaseURL: false)
+                {
+                    comp.scheme = "https"
+                    comp.host = "www.xiaohongshu.com"
+                    comp.path = "/user/profile/\(hexId)"
+                    comp.fragment = nil
+                    if let items = comp.percentEncodedQueryItems {
+                        let kept = items.filter { item in
+                            let lower = (item.name.removingPercentEncoding ?? item.name).lowercased()
+                            return !lower.hasPrefix("utm_") && lower != "xhsshare"
+                        }
+                        comp.percentEncodedQueryItems = kept.isEmpty ? nil : kept
+                    }
+                    candidate = comp.url ?? upgraded
+                } else {
+                    candidate = upgraded
+                }
+            }
+
+        default:
+            return nil
+        }
+
+        return isAllowedUrl(candidate.absoluteString, platform: platform, allowedHosts: allowedHosts) ? candidate : nil
     }
 
     private static func cookieDomainMatches(cookieDomain: String, requestHost: String) -> Bool {
@@ -1472,12 +1774,44 @@ extension SocialCollectorPlugin: WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.allow)
             return
         }
-        if isAllowedUrl(abs, platform: session.platform, allowedHosts: session.allowedHosts) {
-            decisionHandler(.allow)
-        } else {
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "http" || scheme == "https" else {
             // Never launch external apps or custom schemes (snssdk1128://, xhsdiscover://, sinaweibo://, itms-apps://, etc.)
             decisionHandler(.cancel)
+            return
         }
+
+        let isMainOrNew = navigationAction.targetFrame == nil || navigationAction.targetFrame?.isMainFrame == true
+        let isGet = (navigationAction.request.httpMethod ?? "GET").uppercased() == "GET"
+        if isMainOrNew && isGet,
+           let normalized = normalizeDesktopProfileURL(url, platform: session.platform, allowedHosts: session.allowedHosts),
+           normalized.absoluteString != abs
+        {
+            if var mutableSession = activeSession,
+               mutableSession.nonce == session.nonce,
+               mutableSession.rewriteCount < 5,
+               !mutableSession.rewrittenTargets.contains(normalized.absoluteString)
+            {
+                mutableSession.rewrittenTargets.insert(normalized.absoluteString)
+                mutableSession.rewriteCount += 1
+                activeSession = mutableSession
+                let expectedNonce = session.nonce
+                decisionHandler(.cancel)
+                DispatchQueue.main.async { [weak self, weak webView] in
+                    guard let self, let webView,
+                          self.activeSession?.nonce == expectedNonce,
+                          self.collectorWebView === webView
+                    else { return }
+                    webView.load(URLRequest(url: normalized))
+                }
+                return
+            }
+        }
+        if !isAllowedUrl(abs, platform: session.platform, allowedHosts: session.allowedHosts) {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
     }
 
     public func webView(
@@ -1490,7 +1824,8 @@ extension SocialCollectorPlugin: WKNavigationDelegate, WKUIDelegate {
            let url = navigationAction.request.url,
            isAllowedUrl(url.absoluteString, platform: session.platform, allowedHosts: session.allowedHosts)
         {
-            webView.load(URLRequest(url: url))
+            let target = normalizeDesktopProfileURL(url, platform: session.platform, allowedHosts: session.allowedHosts) ?? url
+            webView.load(URLRequest(url: target))
         }
         return nil
     }

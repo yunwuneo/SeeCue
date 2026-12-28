@@ -344,6 +344,282 @@ export function detectSinglePostHint(
   return false;
 }
 
+const AUTH_OR_CHALLENGE_EXACT_HOSTS = [
+  "passport.weibo.com",
+  "passport.weibo.cn",
+  "login.sina.com.cn",
+  "passport.sina.com.cn",
+  "sso.douyin.com",
+  "sec.douyin.com",
+] as const;
+
+const AUTH_OR_CHALLENGE_PATH_RE =
+  /(?:^|\/)(?:visitor\/visitor|visitor|login|newlogin|passport|captcha|verifycenter|website-login)(?:\/|$)/i;
+
+function upgradeInsecurePlatformUrl(
+  urlString: string,
+  platform?: SocialPlatform
+): string {
+  let url: URL;
+  try {
+    url = new URL(urlString);
+  } catch {
+    return urlString;
+  }
+  if (url.protocol !== "http:") return urlString;
+  if (url.username || url.password || url.port !== "") return urlString;
+  if (isIpOrLocalHost(url.hostname)) return urlString;
+
+  const targetPlatform = platform ?? detectPlatformFromHost(url.hostname);
+  if (
+    targetPlatform !== "douyin" &&
+    targetPlatform !== "xiaohongshu" &&
+    !(targetPlatform === "weibo" && hostMatchesDomain(url.hostname, "weibo.com"))
+  ) {
+    return urlString;
+  }
+  if (!isAllowedNavigationHost(url.hostname, targetPlatform)) {
+    return urlString;
+  }
+  url.protocol = "https:";
+  return url.toString();
+}
+
+export function isAuthOrChallengeSocialUrl(
+  urlString: string,
+  _platform?: SocialPlatform
+): boolean {
+  let url: URL;
+  try {
+    url = new URL(urlString);
+  } catch {
+    return false;
+  }
+
+  const host = normalizeHostname(url.hostname);
+  if (!host) return false;
+
+  if (
+    AUTH_OR_CHALLENGE_EXACT_HOSTS.some((domain) => hostMatchesDomain(host, domain))
+  ) {
+    return true;
+  }
+  if (
+    host.startsWith("passport.") ||
+    host.startsWith("login.") ||
+    host.startsWith("sso.") ||
+    host.startsWith("verify.")
+  ) {
+    return true;
+  }
+
+  return AUTH_OR_CHALLENGE_PATH_RE.test(url.pathname);
+}
+
+export function isCanonicalDesktopProfileUrl(
+  urlString: string,
+  platform: SocialPlatform
+): boolean {
+  let url: URL;
+  try {
+    url = new URL(urlString);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:") return false;
+  if (url.username || url.password || url.port !== "") return false;
+  if (isIpOrLocalHost(url.hostname)) return false;
+  if (isAuthOrChallengeSocialUrl(urlString, platform)) return false;
+  if (detectSinglePostHint(urlString, platform)) return false;
+
+  const host = normalizeHostname(url.hostname);
+  if (platform === "douyin") {
+    if (host !== "www.douyin.com") return false;
+    const m = url.pathname.match(/^\/user\/([A-Za-z0-9_-]+)\/?$/);
+    return Boolean(m && m[1].toLowerCase() !== "self");
+  }
+  if (platform === "weibo") {
+    if (host !== "weibo.com") return false;
+    if (/^\/u\/\d{5,}\/?$/.test(url.pathname)) return true;
+    const nameMatch = url.pathname.match(/^\/n\/([^/?#\\@]+)\/?$/);
+    if (!nameMatch?.[1]) return false;
+    try {
+      const decoded = decodeURIComponent(nameMatch[1]);
+      return Boolean(decoded && !decoded.includes(".."));
+    } catch {
+      return false;
+    }
+  }
+  if (platform === "xiaohongshu") {
+    if (host !== "www.xiaohongshu.com") return false;
+    return /^\/user\/profile\/[a-f0-9]+\/?$/i.test(url.pathname);
+  }
+  return false;
+}
+
+export function normalizePlatformProfileUrl(
+  urlString: string,
+  platform: SocialPlatform
+): string {
+  const upgraded = upgradeInsecurePlatformUrl(urlString, platform);
+  let cleanedUrl: string;
+  try {
+    cleanedUrl = cleanSocialTrackingParams(upgraded, platform).cleanedUrl;
+  } catch {
+    return upgraded;
+  }
+
+  let url: URL;
+  try {
+    url = new URL(cleanedUrl);
+  } catch {
+    return cleanedUrl;
+  }
+
+  if (!isAllowedPlatformUrl(cleanedUrl, platform)) {
+    return cleanedUrl;
+  }
+
+  // Never rewrite login / visitor / challenge callbacks back to profile URLs
+  if (isAuthOrChallengeSocialUrl(cleanedUrl, platform)) {
+    return cleanedUrl;
+  }
+
+  const host = normalizeHostname(url.hostname);
+  let candidate = cleanedUrl;
+
+  if (platform === "douyin") {
+    if (hostMatchesDomain(host, "iesdouyin.com")) {
+      const shareVideoMatch = url.pathname.match(/^\/share\/video\/(\d+)\/?$/);
+      if (shareVideoMatch?.[1]) {
+        candidate = `https://www.douyin.com/video/${shareVideoMatch[1]}`;
+        return isAllowedPlatformUrl(candidate, platform) ? candidate : cleanedUrl;
+      }
+      const shareNoteMatch = url.pathname.match(
+        /^\/share\/(?:note|slides)\/(\d+)\/?$/
+      );
+      if (shareNoteMatch?.[1]) {
+        candidate = `https://www.douyin.com/note/${shareNoteMatch[1]}`;
+        return isAllowedPlatformUrl(candidate, platform) ? candidate : cleanedUrl;
+      }
+    }
+
+    if (
+      detectSinglePostHint(cleanedUrl, "douyin") ||
+      /^\/(?:aweme|api)(?:\/|$)/i.test(url.pathname)
+    ) {
+      return cleanedUrl;
+    }
+
+    // Rule A: /share/user/<sec_uid> on douyin.com or iesdouyin.com
+    if (
+      hostMatchesDomain(host, "douyin.com") ||
+      hostMatchesDomain(host, "iesdouyin.com")
+    ) {
+      const shareUserMatch = url.pathname.match(/\/share\/user\/([A-Za-z0-9_-]+)/);
+      if (shareUserMatch?.[1] && shareUserMatch[1].toLowerCase() !== "self") {
+        candidate = `https://www.douyin.com/user/${shareUserMatch[1]}`;
+        return isAllowedPlatformUrl(candidate, platform) ? candidate : cleanedUrl;
+      }
+    }
+
+    // Rule B: sec_uid / sec_user_id query param on mobile / share routes only
+    if (
+      hostMatchesDomain(host, "iesdouyin.com") ||
+      host === "m.douyin.com" ||
+      /^\/share\/(?:user|profile)(?:\/|$)/i.test(url.pathname)
+    ) {
+      const secUid = (
+        url.searchParams.get("sec_uid") ||
+        url.searchParams.get("sec_user_id") ||
+        ""
+      ).trim();
+      if (
+        secUid &&
+        /^[A-Za-z0-9_-]+$/.test(secUid) &&
+        secUid.toLowerCase() !== "self"
+      ) {
+        candidate = `https://www.douyin.com/user/${secUid}`;
+      }
+    }
+  } else if (platform === "weibo") {
+    if (detectSinglePostHint(cleanedUrl, "weibo")) {
+      return cleanedUrl;
+    }
+    if (
+      (hostMatchesDomain(host, "m.weibo.cn") ||
+        hostMatchesDomain(host, "weibo.cn")) &&
+      !hostMatchesDomain(host, "passport.weibo.cn")
+    ) {
+      const mobileUserMatch = url.pathname.match(/^\/(?:u|profile)\/(\d{5,})\/?$/);
+      if (mobileUserMatch?.[1]) {
+        candidate = `https://weibo.com/u/${mobileUserMatch[1]}`;
+      } else {
+        const containerPathMatch = url.pathname.match(
+          /^\/p\/(?:100505|107603)(\d{5,})(?:\/(?:home|weibo|album|info))?\/?$/i
+        );
+        if (containerPathMatch?.[1]) {
+          candidate = `https://weibo.com/u/${containerPathMatch[1]}`;
+        } else if (/^\/p\/index\/?$/i.test(url.pathname)) {
+          const containerId = url.searchParams.get("containerid")?.trim() || "";
+          const cm = containerId.match(/^(?:100505|107603)(\d{5,})/i);
+          if (cm?.[1]) {
+            candidate = `https://weibo.com/u/${cm[1]}`;
+          }
+        } else if (host === "weibo.cn") {
+          const rootUidMatch = url.pathname.match(/^\/(\d{5,})\/?$/);
+          if (rootUidMatch?.[1]) {
+            candidate = `https://weibo.com/u/${rootUidMatch[1]}`;
+          }
+        }
+
+        if (candidate === cleanedUrl) {
+          const nameMatch = url.pathname.match(/^\/n\/([^/?#\\@]+)\/?$/);
+          if (nameMatch?.[1]) {
+            try {
+              const decoded = decodeURIComponent(nameMatch[1]);
+              if (
+                decoded &&
+                !decoded.includes("..") &&
+                !decoded.includes("/") &&
+                !decoded.includes("\\") &&
+                !decoded.includes("@")
+              ) {
+                candidate = `https://weibo.com/n/${encodeURIComponent(decoded)}`;
+              }
+            } catch {
+              // Keep cleanedUrl on malformed percent encoding
+            }
+          }
+        }
+      }
+    }
+  } else if (platform === "xiaohongshu") {
+    if (detectSinglePostHint(cleanedUrl, "xiaohongshu")) {
+      return cleanedUrl;
+    }
+    const directMatch =
+      host === "m.xiaohongshu.com" || host === "xiaohongshu.com"
+        ? url.pathname.match(/^\/(?:h5\/)?user\/profile\/([a-f0-9]+)\/?$/i)
+        : null;
+    const h5SubdomainMatch =
+      !directMatch && hostMatchesDomain(host, "xiaohongshu.com")
+        ? url.pathname.match(/^\/h5\/user\/profile\/([a-f0-9]+)\/?$/i)
+        : null;
+    const uid = directMatch?.[1] || h5SubdomainMatch?.[1];
+    if (uid) {
+      const out = new URL(cleanedUrl);
+      out.protocol = "https:";
+      out.hostname = "www.xiaohongshu.com";
+      out.pathname = `/user/profile/${uid}`;
+      out.hash = "";
+      candidate = out.toString();
+    }
+  }
+
+  return isAllowedPlatformUrl(candidate, platform) ? candidate : cleanedUrl;
+}
+
 export function cleanSocialTrackingParams(
   urlString: string,
   platform: SocialPlatform
@@ -519,8 +795,9 @@ export function parseSocialInput(
     };
   }
 
+  const upgradedUrl = upgradeInsecurePlatformUrl(originalUrl, platform);
   const { cleanedUrl, removedCount } = cleanSocialTrackingParams(
-    originalUrl,
+    upgradedUrl,
     platform
   );
 

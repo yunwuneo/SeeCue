@@ -14,7 +14,12 @@ import {
   type MobileCapturedApiResponse,
   type MobileCapturedPayload,
 } from "@/lib/social/parsers";
-import { parseSocialInput, SOCIAL_PLATFORM_META } from "@/lib/social/url-client";
+import {
+  isAllowedPlatformUrl,
+  normalizePlatformProfileUrl,
+  parseSocialInput,
+  SOCIAL_PLATFORM_META,
+} from "@/lib/social/url-client";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
   SocialBrowserRuntimeStatus,
@@ -453,7 +458,11 @@ class MobileSocialCollector {
       );
     }
 
-    const { platform, originalUrl, cleanedUrl } = parsedInput.parsed;
+    const { platform, originalUrl } = parsedInput.parsed;
+    const cleanedUrl = normalizePlatformProfileUrl(
+      parsedInput.parsed.cleanedUrl,
+      platform
+    );
     const platformMeta = SOCIAL_PLATFORM_META[platform];
 
     const requestedSections: Record<SocialSectionKey, boolean> = {
@@ -563,10 +572,27 @@ class MobileSocialCollector {
         }
       );
       if (resolved?.resolvedUrl) {
-        ctx.resolvedUrl = resolved.resolvedUrl;
-        ctx.state.resolvedUrl = resolved.resolvedUrl;
-        ctx.captured.pageUrl = resolved.resolvedUrl;
-        appendLog(ctx.state, "info", `已解析目标主页地址：${resolved.finalHost}`);
+        const normalizedResolved = normalizePlatformProfileUrl(
+          resolved.resolvedUrl,
+          ctx.platform
+        );
+        if (!isAllowedPlatformUrl(normalizedResolved, ctx.platform)) {
+          throw createHttpError(
+            400,
+            `解析后的链接不属于${SOCIAL_PLATFORM_META[ctx.platform].label}允许的域名，已拦截`,
+            "invalid_url"
+          );
+        }
+        ctx.resolvedUrl = normalizedResolved;
+        ctx.state.resolvedUrl = normalizedResolved;
+        ctx.captured.pageUrl = normalizedResolved;
+        let displayHost = resolved.finalHost;
+        try {
+          displayHost = new URL(normalizedResolved).hostname;
+        } catch {
+          // Keep plugin finalHost fallback
+        }
+        appendLog(ctx.state, "info", `已解析目标主页地址：${displayHost}`);
       }
 
       if (ctx.cancelled) return;
@@ -1210,7 +1236,10 @@ class MobileSocialCollector {
       );
     }
     const platform: SocialPlatform = parsed.parsed.platform;
-    const targetUrl = parsed.parsed.cleanedUrl;
+    const targetUrl = normalizePlatformProfileUrl(
+      parsed.parsed.cleanedUrl,
+      platform
+    );
     const jobId = newEntityId("dbg");
     await invoke("plugin:social-collector|start_session", {
       request: {

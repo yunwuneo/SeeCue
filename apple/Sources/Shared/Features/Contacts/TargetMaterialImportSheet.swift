@@ -50,9 +50,19 @@ public struct TargetMaterialImportSheet: View {
     @State private var statusText = "正在读取并整理 TA 的初步印象…"
     @State private var errorMessage: String?
 
-    @State private var showCollectorSheet = false
-    @State private var showLocalQuickKeySheet = false
-    @State private var activeParsedLink: ParsedSocialLink?
+    private enum ActiveSheet: Identifiable {
+        case collector(SocialCollectorPresentation)
+        case quickKey
+
+        var id: String {
+            switch self {
+            case .collector(let item): return "collector-\(item.id.uuidString)"
+            case .quickKey: return "quickKey"
+            }
+        }
+    }
+
+    @State private var activeSheet: ActiveSheet?
     @State private var pendingSocialPayload: SocialCollectedPayload?
     @FocusState private var isCustomCountFocused: Bool
 
@@ -107,37 +117,40 @@ public struct TargetMaterialImportSheet: View {
                     .buttonStyle(.glassProminent)
                     .disabled(!canSubmit)
                 }
-                #if os(iOS)
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("完成") {
-                        isCustomCountFocused = false
+            #if os(iOS)
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完成") {
+                    isCustomCountFocused = false
+                }
+            }
+            #endif
+        }
+        }
+        .sheet(item: $activeSheet, onDismiss: {
+            if let payload = pendingSocialPayload {
+                pendingSocialPayload = nil
+                Task { await processSocialPayload(payload) }
+            }
+        }) { sheet in
+            switch sheet {
+            case .collector(let item):
+                SocialLoginCollectorSheet(
+                    initialURL: item.url,
+                    platform: item.platform,
+                    options: item.options,
+                    onCompleted: { payload in
+                        guard case .collector(let current) = activeSheet, current.id == item.id else { return }
+                        pendingSocialPayload = payload
+                        activeSheet = nil
+                    },
+                    onCancel: {
+                        pendingSocialPayload = nil
+                        activeSheet = nil
                     }
-                }
-                #endif
-            }
-            .sheet(isPresented: $showCollectorSheet, onDismiss: {
-                if let payload = pendingSocialPayload {
-                    pendingSocialPayload = nil
-                    Task { await processSocialPayload(payload) }
-                }
-            }) {
-                if let link = activeParsedLink, let url = URL(string: link.urlString) {
-                    SocialLoginCollectorSheet(
-                        initialURL: url,
-                        platform: link.platform,
-                        options: configuredOptions(),
-                        onCompleted: { payload in
-                            pendingSocialPayload = payload
-                            showCollectorSheet = false
-                        },
-                        onCancel: {
-                            showCollectorSheet = false
-                        }
-                    )
-                }
-            }
-            .sheet(isPresented: $showLocalQuickKeySheet) {
+                )
+                .id(item.id)
+            case .quickKey:
                 QuickKeySheet(store: store)
             }
         }
@@ -343,15 +356,28 @@ public struct TargetMaterialImportSheet: View {
     }
 
     private func handleSubmit() async {
+        guard activeSheet == nil, !isWorking else { return }
         errorMessage = nil
+        dismissKeyboard()
         if store.needsAIKey {
-            showLocalQuickKeySheet = true
+            activeSheet = .quickKey
             return
         }
         if activeTab == .socialLink {
             guard let link = parsedLink else { return }
-            activeParsedLink = link
-            showCollectorSheet = true
+            guard let url = URL(string: link.urlString) else {
+                errorMessage = "主页链接格式无效，请检查后重试。"
+                PlatformHaptics.warning()
+                return
+            }
+            pendingSocialPayload = nil
+            activeSheet = .collector(
+                SocialCollectorPresentation(
+                    url: url,
+                    platform: link.platform,
+                    options: configuredOptions()
+                )
+            )
             return
         }
 
@@ -378,9 +404,17 @@ public struct TargetMaterialImportSheet: View {
         }
     }
 
+    private func dismissKeyboard() {
+        isCustomCountFocused = false
+        #if os(iOS)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
+    }
+
     private func processSocialPayload(_ payload: SocialCollectedPayload) async {
+        guard !isWorking else { return }
         if store.needsAIKey {
-            showLocalQuickKeySheet = true
+            activeSheet = .quickKey
             return
         }
         isWorking = true

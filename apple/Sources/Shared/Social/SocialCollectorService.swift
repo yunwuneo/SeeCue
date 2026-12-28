@@ -138,7 +138,8 @@ public final class WebKitSocialCollectorService: SocialCollectorServiceProtocol,
 
                 if let asset = try? await downloadAndPersistImage(
                     from: remoteURL,
-                    contactId: contactId
+                    contactId: contactId,
+                    platform: payload.platform
                 ) {
                     var meta = section.items[idx].media ?? SocialItemMediaMeta(mediaType: .image)
                     meta.selectedForDeepDive = true
@@ -193,7 +194,9 @@ public final class WebKitSocialCollectorService: SocialCollectorServiceProtocol,
             .weibo: ["sub", "subp", "alc"],
             .douyin: ["sessionid", "sessionid_ss", "sid_tt", "uid_tt"],
         ]
-        let expectedDomains = SocialURLParser.allowedHosts(for: platform)
+        let expectedDomains: [String] = platform == .weibo
+            ? ["weibo.com", "passport.weibo.com"]
+            : SocialURLParser.allowedHosts(for: platform)
         let hints = authCookieHints[platform] ?? []
         guard !expectedDomains.isEmpty else { return false }
 
@@ -250,14 +253,18 @@ public final class WebKitSocialCollectorService: SocialCollectorServiceProtocol,
 
     private func downloadAndPersistImage(
         from url: URL,
-        contactId: String?
+        contactId: String?,
+        platform: SocialPlatform
     ) async throws -> MediaAssetRecord? {
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
         request.setValue(
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+            SocialURLParser.desktopSafariUserAgent,
             forHTTPHeaderField: "User-Agent"
         )
+        if let referer = SocialURLParser.platformReferer(for: platform) {
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+        }
         let (data, response) = try await imageSession.data(for: request)
         guard let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode),

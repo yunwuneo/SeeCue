@@ -18,6 +18,7 @@ import {
   isTerminalSectionStatus,
   MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED,
   mergeProfileInfo,
+  normalizeLandedProfilePage,
   normalizeText,
   parseCountNumber,
   randomBetween,
@@ -3613,6 +3614,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
       timeout: 30000,
     });
     await sleepAbortable(randomBetween(1600, 2400), ctx.signal);
+    await normalizeLandedProfilePage(ctx);
     syncTargetProfileUrl(ctx, ctx.page.url());
     ctx.updatePageInfo({ currentUrl: ctx.page.url() });
 

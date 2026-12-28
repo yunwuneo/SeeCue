@@ -22,9 +22,19 @@ public struct SelfStyleLearnerSheet: View {
     @State private var statusMessageIndex = 0
     @State private var errorMessage: String?
 
-    @State private var showCollectorSheet = false
-    @State private var showLocalQuickKeySheet = false
-    @State private var activeParsedLink: ParsedSocialLink?
+    private enum ActiveSheet: Identifiable {
+        case collector(SocialCollectorPresentation)
+        case quickKey
+
+        var id: String {
+            switch self {
+            case .collector(let item): return "collector-\(item.id.uuidString)"
+            case .quickKey: return "quickKey"
+            }
+        }
+    }
+
+    @State private var activeSheet: ActiveSheet?
     @State private var pendingSocialPayload: SocialCollectedPayload?
     @State private var activeSnapshotId: String?
 
@@ -114,29 +124,32 @@ public struct SelfStyleLearnerSheet: View {
                 }
             }
         }
-        .sheet(isPresented: $showCollectorSheet, onDismiss: {
+        .sheet(item: $activeSheet, onDismiss: {
             if let payload = pendingSocialPayload {
                 pendingSocialPayload = nil
                 Task { await processCollectedSocialPayload(payload) }
             }
-        }) {
-            if let link = activeParsedLink, let url = URL(string: link.urlString) {
+        }) { sheet in
+            switch sheet {
+            case .collector(let item):
                 SocialLoginCollectorSheet(
-                    initialURL: url,
-                    platform: link.platform,
-                    options: collectOptions,
+                    initialURL: item.url,
+                    platform: item.platform,
+                    options: item.options,
                     onCompleted: { payload in
+                        guard case .collector(let current) = activeSheet, current.id == item.id else { return }
                         pendingSocialPayload = payload
-                        showCollectorSheet = false
+                        activeSheet = nil
                     },
                     onCancel: {
-                        showCollectorSheet = false
+                        pendingSocialPayload = nil
+                        activeSheet = nil
                     }
                 )
+                .id(item.id)
+            case .quickKey:
+                QuickKeySheet(store: store)
             }
-        }
-        .sheet(isPresented: $showLocalQuickKeySheet) {
-            QuickKeySheet(store: store)
         }
         .onAppear {
             sourceMode = store.styleLearnerInitialMode
@@ -594,9 +607,11 @@ public struct SelfStyleLearnerSheet: View {
     // MARK: - Actions
 
     private func handleStartAction() async {
+        guard activeSheet == nil, !isAnalyzing else { return }
         errorMessage = nil
+        dismissKeyboard()
         if store.needsAIKey {
-            showLocalQuickKeySheet = true
+            activeSheet = .quickKey
             return
         }
         if sourceMode == .socialLink {
@@ -604,8 +619,19 @@ public struct SelfStyleLearnerSheet: View {
                 errorMessage = "没有识别出有效的主页链接，请粘贴小红书、抖音或微博主页链接。"
                 return
             }
-            activeParsedLink = link
-            showCollectorSheet = true
+            guard let url = URL(string: link.urlString) else {
+                errorMessage = "主页链接格式无效，请检查后重试。"
+                PlatformHaptics.warning()
+                return
+            }
+            pendingSocialPayload = nil
+            activeSheet = .collector(
+                SocialCollectorPresentation(
+                    url: url,
+                    platform: link.platform,
+                    options: collectOptions
+                )
+            )
             return
         }
 
@@ -626,9 +652,16 @@ public struct SelfStyleLearnerSheet: View {
         }
     }
 
+    private func dismissKeyboard() {
+        #if os(iOS)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
+    }
+
     private func processCollectedSocialPayload(_ payload: SocialCollectedPayload) async {
+        guard !isAnalyzing else { return }
         if store.needsAIKey {
-            showLocalQuickKeySheet = true
+            activeSheet = .quickKey
             return
         }
 

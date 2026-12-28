@@ -3,6 +3,17 @@ import Foundation
 /// 社交平台链接与分享口令安全解析器（忠实移植自 `src/lib/social/url-client.ts`）。
 /// 负责：提取真实 `https://` 主页链接、识别平台、清洗追踪参数、拦截非白名单/内网/唤端 scheme。
 public enum SocialURLParser {
+    public static let desktopSafariUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
+
+    public static func platformReferer(for platform: SocialPlatform) -> String? {
+        switch platform {
+        case .douyin: return "https://www.douyin.com/"
+        case .xiaohongshu: return "https://www.xiaohongshu.com/"
+        case .weibo: return "https://weibo.com/"
+        case .unknown: return nil
+        }
+    }
+
     public static let supportedPlatforms: [SocialPlatform] = [.douyin, .xiaohongshu, .weibo]
 
     public static func entryHosts(for platform: SocialPlatform) -> [String] {
@@ -90,7 +101,7 @@ public enum SocialURLParser {
                   let platform = detectPlatform(fromHost: host) else {
                 continue
             }
-            let cleaned = cleanTrackingParams(in: url, platform: platform)
+            let cleaned = normalizeDesktopProfileURL(url, platform: platform)
             return ParsedSocialLink(
                 platform: platform,
                 originalInput: input,
@@ -193,6 +204,235 @@ public enum SocialURLParser {
         return nil
     }
 
+    /// 校验链接是否属于登录、访客或验证页，避免误重写。
+    private static func isAuthOrChallengeURL(_ url: URL) -> Bool {
+        let host = url.host.map(normalizeHostname) ?? ""
+        if host.hasPrefix("passport.")
+            || host.hasPrefix("login.")
+            || host.hasPrefix("sso.")
+            || host == "sec.douyin.com"
+            || host.hasSuffix(".sec.douyin.com")
+            || host.hasPrefix("verify.") {
+            return true
+        }
+        let authSegments: Set<String> = [
+            "visitor",
+            "login",
+            "newlogin",
+            "passport",
+            "captcha",
+            "verifycenter",
+            "website-login",
+        ]
+        return url.path.split(separator: "/").contains { authSegments.contains($0.lowercased()) }
+    }
+
+    private static func isSafeProfileId(_ value: String?) -> Bool {
+        guard let value, !value.isEmpty, value.lowercased() != "self" else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 0x30 && scalar.value <= 0x39)
+                || (scalar.value >= 0x41 && scalar.value <= 0x5A)
+                || (scalar.value >= 0x61 && scalar.value <= 0x7A)
+                || scalar == "_"
+                || scalar == "-"
+        }
+    }
+
+    private static func isDigitsMin(_ value: String?, minLen: Int) -> Bool {
+        guard let value, value.count >= minLen else { return false }
+        return value.unicodeScalars.allSatisfy { $0.value >= 0x30 && $0.value <= 0x39 }
+    }
+
+    private static func isHexNonEmpty(_ value: String?) -> Bool {
+        guard let value, !value.isEmpty else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 0x30 && scalar.value <= 0x39)
+                || (scalar.value >= 0x41 && scalar.value <= 0x46)
+                || (scalar.value >= 0x61 && scalar.value <= 0x66)
+        }
+    }
+
+    private static func upgradeToHTTPS(_ url: URL) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "http" else {
+            return url
+        }
+        components.scheme = "https"
+        return components.url ?? url
+    }
+
+    /// 将移动端分享页/主页链接归一化为桌面版主页 URL，保留小红书 `xsec_token` 等受保护参数。
+    public static func normalizeDesktopProfileURL(_ url: URL, platform: SocialPlatform) -> URL {
+        let cleaned = cleanTrackingParams(in: url, platform: platform)
+        guard !isAuthOrChallengeURL(cleaned), let rawHost = cleaned.host else {
+            return cleaned
+        }
+        let host = normalizeHostname(rawHost)
+        let path = cleaned.path
+        let pathLower = path.lowercased()
+        let segs = path.split(separator: "/").map(String.init)
+        let components = URLComponents(url: cleaned, resolvingAgainstBaseURL: false)
+
+        let candidate: URL
+        switch platform {
+        case .douyin:
+            guard isAllowedHost(host, for: .douyin) else { return cleaned }
+            let upgraded = upgradeToHTTPS(cleaned)
+
+            if hostMatches(host, domain: "iesdouyin.com"),
+               segs.count == 3,
+               segs[0].lowercased() == "share",
+               !segs[2].isEmpty,
+               segs[2].allSatisfy({ $0.isASCII && $0.isNumber }) {
+                let kind = segs[1].lowercased()
+                if kind == "video", let mapped = URL(string: "https://www.douyin.com/video/\(segs[2])") {
+                    return isAllowedNavigationURL(mapped, platform: platform) ? mapped : cleaned
+                }
+                if (kind == "note" || kind == "slides"),
+                   let mapped = URL(string: "https://www.douyin.com/note/\(segs[2])") {
+                    return isAllowedNavigationURL(mapped, platform: platform) ? mapped : cleaned
+                }
+            }
+
+            if isSinglePostHint(upgraded, platform: .douyin)
+                || pathLower.contains("/aweme/")
+                || pathLower.contains("/api/") {
+                candidate = upgraded
+            } else {
+                var rewritten: URL?
+                if hostMatches(host, domain: "douyin.com") || hostMatches(host, domain: "iesdouyin.com"),
+                   let range = path.range(of: "/share/user/", options: .caseInsensitive) {
+                    let after = path[range.upperBound...]
+                    let id = String(after.split(separator: "/").first ?? "")
+                    if isSafeProfileId(id) {
+                        rewritten = URL(string: "https://www.douyin.com/user/\(id)")
+                    }
+                }
+                if rewritten == nil,
+                   hostMatches(host, domain: "iesdouyin.com")
+                   || host == "m.douyin.com"
+                   || pathLower.hasPrefix("/share/user")
+                   || pathLower.hasPrefix("/share/profile") {
+                    let secUid = components?.queryItems?.first(where: { $0.name == "sec_uid" || $0.name == "sec_user_id" })?.value
+                    if isSafeProfileId(secUid), let secUid {
+                        rewritten = URL(string: "https://www.douyin.com/user/\(secUid)")
+                    }
+                }
+                candidate = rewritten ?? upgraded
+            }
+
+        case .weibo:
+            guard isAllowedHost(host, for: .weibo) else { return cleaned }
+            if isSinglePostHint(cleaned, platform: .weibo) {
+                candidate = hostMatches(host, domain: "weibo.com") ? upgradeToHTTPS(cleaned) : cleaned
+            } else if (hostMatches(host, domain: "m.weibo.cn") || hostMatches(host, domain: "weibo.cn")),
+                      !hostMatches(host, domain: "passport.weibo.cn") {
+                var rewritten: URL?
+                if segs.count == 2,
+                   segs[0].lowercased() == "u" || segs[0].lowercased() == "profile",
+                   isDigitsMin(segs[1], minLen: 5) {
+                    rewritten = URL(string: "https://weibo.com/u/\(segs[1])")
+                } else if segs.count == 2 || segs.count == 3,
+                          segs[0].lowercased() == "p",
+                          segs.count == 2 || ["home", "weibo", "album", "info"].contains(segs[2].lowercased()) {
+                    let pid = segs[1]
+                    let uid: String?
+                    if pid.hasPrefix("100505") {
+                        uid = String(pid.dropFirst(6))
+                    } else if pid.hasPrefix("107603") {
+                        uid = String(pid.dropFirst(6))
+                    } else {
+                        uid = nil
+                    }
+                    if isDigitsMin(uid, minLen: 5), let uid {
+                        rewritten = URL(string: "https://weibo.com/u/\(uid)")
+                    }
+                } else if segs.count == 2,
+                          segs[0].lowercased() == "p",
+                          segs[1].lowercased() == "index",
+                          let cid = components?.queryItems?.first(where: { $0.name.lowercased() == "containerid" })?.value {
+                    let rest: String?
+                    if cid.hasPrefix("100505") {
+                        rest = String(cid.dropFirst(6))
+                    } else if cid.hasPrefix("107603") {
+                        rest = String(cid.dropFirst(6))
+                    } else {
+                        rest = nil
+                    }
+                    if let rest {
+                        let digits = String(rest.prefix { $0.isASCII && $0.isNumber })
+                        let tail = rest.dropFirst(digits.count)
+                        if digits.count >= 5 && (tail.isEmpty || tail.hasPrefix("_") || tail.hasPrefix("-")) {
+                            rewritten = URL(string: "https://weibo.com/u/\(digits)")
+                        }
+                    }
+                } else if host == "weibo.cn", segs.count == 1, isDigitsMin(segs[0], minLen: 5) {
+                    rewritten = URL(string: "https://weibo.com/u/\(segs[0])")
+                } else if segs.count == 2, segs[0].lowercased() == "n" {
+                    let seg = segs[1]
+                    let segLower = seg.lowercased()
+                    if !seg.isEmpty
+                        && !seg.contains("/")
+                        && !seg.contains("\\")
+                        && !seg.contains("@")
+                        && !seg.contains("?")
+                        && !seg.contains("#")
+                        && !seg.contains("..")
+                        && !segLower.contains("%2e")
+                        && !segLower.contains("%40")
+                        && !segLower.contains("%2f")
+                        && !segLower.contains("%5c") {
+                        var c = URLComponents()
+                        c.scheme = "https"
+                        c.host = "weibo.com"
+                        c.path = "/n/\(seg)"
+                        rewritten = c.url
+                    }
+                }
+                candidate = rewritten ?? cleaned
+            } else {
+                candidate = hostMatches(host, domain: "weibo.com") ? upgradeToHTTPS(cleaned) : cleaned
+            }
+
+        case .xiaohongshu:
+            guard isAllowedHost(host, for: .xiaohongshu) else { return cleaned }
+            let upgraded = upgradeToHTTPS(cleaned)
+            if isSinglePostHint(upgraded, platform: .xiaohongshu) {
+                candidate = upgraded
+            } else {
+                let isMobileOrBare = host == "m.xiaohongshu.com" || host == "xiaohongshu.com"
+                let isXhs = hostMatches(host, domain: "xiaohongshu.com")
+                let isH5 = path.hasPrefix("/h5/user/profile/")
+                let hexId: String?
+                if path.hasPrefix("/h5/user/profile/") {
+                    hexId = String(path.dropFirst("/h5/user/profile/".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                } else if path.hasPrefix("/user/profile/") {
+                    hexId = String(path.dropFirst("/user/profile/".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                } else {
+                    hexId = nil
+                }
+                if let hexId,
+                   !hexId.contains("/"),
+                   isHexNonEmpty(hexId),
+                   isMobileOrBare || (isXhs && isH5),
+                   var comp = URLComponents(url: upgraded, resolvingAgainstBaseURL: false) {
+                    comp.scheme = "https"
+                    comp.host = "www.xiaohongshu.com"
+                    comp.path = "/user/profile/\(hexId)"
+                    comp.fragment = nil
+                    candidate = comp.url ?? upgraded
+                } else {
+                    candidate = upgraded
+                }
+            }
+
+        case .unknown:
+            return cleaned
+        }
+
+        return isAllowedNavigationURL(candidate, platform: platform) ? candidate : url
+    }
+
     public static func isShortLink(_ url: URL, platform: SocialPlatform) -> Bool {
         guard let host = url.host else { return false }
         return entryHosts(for: platform).contains { hostMatches(host, domain: $0) }
@@ -280,13 +520,13 @@ public enum SocialURLParser {
 
     private static func cleanTrackingParams(in url: URL, platform: SocialPlatform) -> URL {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let items = components.queryItems,
+              let items = components.percentEncodedQueryItems,
               !items.isEmpty else {
             return url
         }
         let protected = protectedQueryParams[platform] ?? []
         let filtered = items.filter { item in
-            let name = item.name
+            let name = item.name.removingPercentEncoding ?? item.name
             let lower = name.lowercased()
             if protected.contains(name) || protected.contains(lower) {
                 return true
@@ -296,7 +536,7 @@ public enum SocialURLParser {
             }
             return !trackingParamExact.contains(lower)
         }
-        components.queryItems = filtered.isEmpty ? nil : filtered
+        components.percentEncodedQueryItems = filtered.isEmpty ? nil : filtered
         return components.url ?? url
     }
 
