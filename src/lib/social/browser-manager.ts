@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { BrowserContext, Frame, Page, Route } from "playwright-core";
+import type { BrowserContext, CDPSession, Frame, Page, Route } from "playwright-core";
 import { getSocialBrowserDataDir, resolveSocialBrowserDataDirPath } from "@/db";
 import {
   createSocialSnapshot,
@@ -39,6 +39,7 @@ import { selectSocialItemsForDeepDive } from "./media-selector";
 import {
   detectSinglePostHint,
   isAllowedPlatformUrl,
+  normalizePlatformProfileUrl,
   SOCIAL_PLATFORM_META,
 } from "./url-client";
 import { resolveAndNormalizeSocialUrl } from "./url-server";
@@ -683,6 +684,268 @@ function isSafeDeescalateUrl(
   return true;
 }
 
+interface UserAgentBrandVersion {
+  brand: string;
+  version: string;
+}
+
+interface HeadlessDesktopUaOverride {
+  userAgent: string;
+  platform?: string;
+  userAgentMetadata?: {
+    brands?: UserAgentBrandVersion[];
+    fullVersionList?: UserAgentBrandVersion[];
+    platform: string;
+    platformVersion: string;
+    architecture: string;
+    model: string;
+    mobile: boolean;
+    bitness?: string;
+    wow64?: boolean;
+  };
+}
+
+const pageCdpSessions = new WeakMap<Page, CDPSession>();
+const pageUaOverridePromises = new WeakMap<Page, Promise<void>>();
+const contextUaListeners = new WeakMap<BrowserContext, (page: Page) => void>();
+const contextUaOverrides = new WeakMap<BrowserContext, HeadlessDesktopUaOverride>();
+
+function applyHeadlessDesktopUaToPage(
+  context: BrowserContext,
+  page: Page,
+  overridePayload: HeadlessDesktopUaOverride
+): Promise<void> {
+  if (page.isClosed() || pageCdpSessions.has(page)) {
+    return Promise.resolve();
+  }
+  const inFlight = pageUaOverridePromises.get(page);
+  if (inFlight) {
+    return inFlight;
+  }
+  let task: Promise<void> | undefined;
+  task = (async () => {
+    try {
+      const cdp = await context.newCDPSession(page);
+      if (page.isClosed()) {
+        void cdp.detach().catch(() => {});
+        return;
+      }
+      await cdp.send("Emulation.setUserAgentOverride", overridePayload);
+      if (page.isClosed()) {
+        void cdp.detach().catch(() => {});
+        return;
+      }
+      pageCdpSessions.set(page, cdp);
+      page.once("close", () => {
+        pageCdpSessions.delete(page);
+        void cdp.detach().catch(() => {});
+      });
+    } catch {
+      const stale = pageCdpSessions.get(page);
+      if (stale) {
+        pageCdpSessions.delete(page);
+        void stale.detach().catch(() => {});
+      }
+    } finally {
+      if (task && pageUaOverridePromises.get(page) === task) {
+        pageUaOverridePromises.delete(page);
+      }
+    }
+  })();
+  pageUaOverridePromises.set(page, task);
+  return task;
+}
+
+async function sanitizeHeadlessDesktopUa(context: BrowserContext): Promise<void> {
+  const PROBE_URL = "https://localhost/__seecue_ua_probe__";
+  const initialPages = context.pages();
+  let probePage: Page | null = null;
+  let createdTempPage = false;
+
+  try {
+    // Navigate a dedicated probe page to a fulfilled HTTPS localhost URL so
+    // window.isSecureContext is true and Chromium populates real
+    // navigator.userAgentData / high-entropy Client Hints with zero network traffic.
+    probePage = await context.newPage();
+    createdTempPage = initialPages.length > 0;
+
+    const handleProbeRoute = (route: Route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><title>probe</title>",
+      });
+    await probePage.route(PROBE_URL, handleProbeRoute);
+    try {
+      await probePage.goto(PROBE_URL, { waitUntil: "domcontentloaded", timeout: 5000 });
+    } catch {
+      // Fallback to evaluating on current page if route navigation is blocked
+    } finally {
+      await probePage.unroute(PROBE_URL, handleProbeRoute).catch(() => {});
+    }
+
+    if (probePage.isClosed()) return;
+
+    const probed = await probePage.evaluate(async () => {
+      const nav = navigator as Navigator & {
+        userAgentData?: {
+          brands?: Array<{ brand: string; version: string }>;
+          mobile?: boolean;
+          platform?: string;
+          getHighEntropyValues?: (
+            hints: string[]
+          ) => Promise<{
+            fullVersionList?: Array<{ brand: string; version: string }>;
+            platformVersion?: string;
+            architecture?: string;
+            bitness?: string;
+            model?: string;
+            wow64?: boolean;
+          }>;
+        };
+      };
+      const userAgent = nav.userAgent || "";
+      const platform = nav.platform || "";
+      let uaData: {
+        brands: Array<{ brand: string; version: string }>;
+        mobile: boolean;
+        platform: string;
+        fullVersionList?: Array<{ brand: string; version: string }>;
+        platformVersion?: string;
+        architecture?: string;
+        bitness?: string;
+        model?: string;
+        wow64?: boolean;
+      } | null = null;
+
+      if (nav.userAgentData) {
+        uaData = {
+          brands: Array.isArray(nav.userAgentData.brands)
+            ? nav.userAgentData.brands.map((b) => ({
+                brand: String(b.brand || ""),
+                version: String(b.version || ""),
+              }))
+            : [],
+          mobile: Boolean(nav.userAgentData.mobile),
+          platform: String(nav.userAgentData.platform || ""),
+        };
+        if (typeof nav.userAgentData.getHighEntropyValues === "function") {
+          try {
+            const high = await nav.userAgentData.getHighEntropyValues([
+              "fullVersionList",
+              "platformVersion",
+              "architecture",
+              "bitness",
+              "model",
+              "wow64",
+            ]);
+            if (Array.isArray(high.fullVersionList)) {
+              uaData.fullVersionList = high.fullVersionList.map((b) => ({
+                brand: String(b.brand || ""),
+                version: String(b.version || ""),
+              }));
+            }
+            if (typeof high.platformVersion === "string") {
+              uaData.platformVersion = high.platformVersion;
+            }
+            if (typeof high.architecture === "string") {
+              uaData.architecture = high.architecture;
+            }
+            if (typeof high.bitness === "string") {
+              uaData.bitness = high.bitness;
+            }
+            if (typeof high.model === "string") {
+              uaData.model = high.model;
+            }
+            if (typeof high.wow64 === "boolean") {
+              uaData.wow64 = high.wow64;
+            }
+          } catch {
+            // Ignore high-entropy read failure on non-standard Chromium builds
+          }
+        }
+      }
+      return { userAgent, platform, uaData };
+    });
+
+    if (createdTempPage && probePage && !probePage.isClosed()) {
+      await probePage.close().catch(() => {});
+      probePage = null;
+    } else if (probePage && !probePage.isClosed()) {
+      await probePage.goto("about:blank").catch(() => {});
+    }
+
+    const hasHeadlessUa = /HeadlessChrome/i.test(probed.userAgent);
+    const hasHeadlessBrand =
+      Boolean(probed.uaData?.brands.some((b) => /HeadlessChrome/i.test(b.brand))) ||
+      Boolean(
+        probed.uaData?.fullVersionList?.some((b) => /HeadlessChrome/i.test(b.brand))
+      );
+
+    if (
+      (!hasHeadlessUa && !hasHeadlessBrand) ||
+      /\bMobile\b/i.test(probed.userAgent) ||
+      probed.uaData?.mobile
+    ) {
+      return;
+    }
+
+    const cleanUserAgent = probed.userAgent.replace(/HeadlessChrome\//g, "Chrome/");
+    const overridePayload: HeadlessDesktopUaOverride = {
+      userAgent: cleanUserAgent,
+      ...(probed.platform ? { platform: probed.platform } : {}),
+    };
+
+    if (probed.uaData && probed.uaData.brands.length > 0) {
+      const replaceBrand = (list: UserAgentBrandVersion[]): UserAgentBrandVersion[] =>
+        list.map((b) => ({
+          brand: /HeadlessChrome/i.test(b.brand) ? "Google Chrome" : b.brand,
+          version: b.version,
+        }));
+      const fullVersionList = probed.uaData.fullVersionList
+        ? replaceBrand(probed.uaData.fullVersionList)
+        : undefined;
+      overridePayload.userAgentMetadata = {
+        brands: replaceBrand(probed.uaData.brands),
+        ...(fullVersionList ? { fullVersionList } : {}),
+        platform: probed.uaData.platform,
+        platformVersion: probed.uaData.platformVersion ?? "",
+        architecture: probed.uaData.architecture ?? "",
+        model: "",
+        mobile: false,
+        ...(probed.uaData.bitness !== undefined
+          ? { bitness: probed.uaData.bitness }
+          : {}),
+        ...(probed.uaData.wow64 !== undefined
+          ? { wow64: probed.uaData.wow64 }
+          : {}),
+      };
+    }
+
+    contextUaOverrides.set(context, overridePayload);
+
+    for (const existingPage of context.pages()) {
+      await applyHeadlessDesktopUaToPage(context, existingPage, overridePayload);
+    }
+
+    if (!contextUaListeners.has(context)) {
+      const onNewPage = (newPage: Page) => {
+        void applyHeadlessDesktopUaToPage(context, newPage, overridePayload).catch(
+          () => {}
+        );
+      };
+      context.on("page", onNewPage);
+      contextUaListeners.set(context, onNewPage);
+    }
+  } catch {
+    // Non-fatal: keep default browser UA if CDP override fails
+  } finally {
+    if (createdTempPage && probePage && !probePage.isClosed()) {
+      await probePage.close().catch(() => {});
+    }
+  }
+}
+
 function resolveDeescalateTargetUrl(job: InternalSocialCollectJob): string {
   const { platform, ownerType, waitReason } = job.state;
   if (waitReason === "single_post") {
@@ -693,11 +956,12 @@ function resolveDeescalateTargetUrl(job: InternalSocialCollectJob): string {
       Boolean(url && isValidDiscoveredProfileUrl(url, platform, ownerType))
     );
     if (profileCandidate) {
-      job.state.resolvedUrl = profileCandidate;
+      const normalized = normalizePlatformProfileUrl(profileCandidate, platform);
+      job.state.resolvedUrl = normalized;
       if (job.adapterCtx) {
-        job.adapterCtx.resolvedUrl = profileCandidate;
+        job.adapterCtx.resolvedUrl = normalized;
       }
-      return profileCandidate;
+      return normalized;
     }
   }
 
@@ -710,12 +974,12 @@ function resolveDeescalateTargetUrl(job: InternalSocialCollectJob): string {
   const safe = orderedCandidates.find((url) =>
     isSafeDeescalateUrl(url, platform, ownerType)
   );
-  if (safe) return safe;
+  if (safe) return normalizePlatformProfileUrl(safe, platform);
 
   if (job.state.resolvedUrl && isAllowedPlatformUrl(job.state.resolvedUrl, platform)) {
-    return job.state.resolvedUrl;
+    return normalizePlatformProfileUrl(job.state.resolvedUrl, platform);
   }
-  return job.state.inputUrl;
+  return normalizePlatformProfileUrl(job.state.inputUrl, platform);
 }
 
 function isCompactAppWindowSupported(
@@ -910,7 +1174,7 @@ async function launchPersistentContextWithOptions(params: {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     try {
-      return await chromium.launchPersistentContext(params.launchDataDir, {
+      const context = await chromium.launchPersistentContext(params.launchDataDir, {
         executablePath: params.executablePath,
         headless: params.headless,
         ...(params.args && params.args.length > 0 ? { args: params.args } : {}),
@@ -921,6 +1185,10 @@ async function launchPersistentContextWithOptions(params: {
         handleSIGTERM: false,
         handleSIGHUP: false,
       });
+      if (params.headless) {
+        await sanitizeHeadlessDesktopUa(context);
+      }
+      return context;
     } catch (err) {
       lastErr = err;
       if (isProfileLockError(err, lockOpts) && attempt < delays.length) {
@@ -993,6 +1261,10 @@ async function ensureBrowserContextAndPage(
         return { context: state.context, page: reusable };
       }
       const newPage = await state.context.newPage();
+      const cachedOverride = contextUaOverrides.get(state.context);
+      if (cachedOverride) {
+        await applyHeadlessDesktopUaToPage(state.context, newPage, cachedOverride);
+      }
       state.page = newPage;
       attachWindowCloseListeners(state.context, newPage);
       return { context: state.context, page: newPage };
@@ -2211,7 +2483,7 @@ async function escalateJobToVisible(
     job.state.resolvedUrl,
     job.state.inputUrl,
   ];
-  const targetUrl =
+  const rawTargetUrl =
     targetCandidates.find(
       (candidate): candidate is string =>
         Boolean(candidate) &&
@@ -2219,6 +2491,10 @@ async function escalateJobToVisible(
     ) ||
     job.state.resolvedUrl ||
     job.state.inputUrl;
+  const targetUrl = normalizePlatformProfileUrl(
+    rawTargetUrl,
+    job.state.platform
+  );
 
   const isJobAborted = () =>
     job.cancelRequested || job.abortController.signal.aborted;

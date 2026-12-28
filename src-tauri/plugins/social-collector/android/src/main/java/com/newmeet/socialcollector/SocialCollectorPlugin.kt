@@ -32,6 +32,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ScriptHandler
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.tauri.annotation.ActivityCallback
@@ -87,7 +89,9 @@ private data class ActiveSession(
     val platform: String,
     val nonce: String,
     val allowedHosts: List<String>,
-    val windowVisible: Boolean = false
+    val windowVisible: Boolean = false,
+    val rewrittenTargets: MutableSet<String> = mutableSetOf(),
+    var rewriteCount: Int = 0
 )
 
 @TauriPlugin
@@ -249,7 +253,8 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
                     return@post
                 }
 
-                if (!isAllowedUrl(args.url, platform, allowed)) {
+                val normalizedStartUrl = normalizeDesktopProfileUrl(args.url, platform, allowed) ?: args.url
+                if (!isAllowedUrl(normalizedStartUrl, platform, allowed)) {
                     invoke.reject("Blocked non-allowlisted start URL")
                     return@post
                 }
@@ -298,7 +303,7 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
                     openVisibleInternal(defaultTitleForPlatform(platform))
                 }
 
-                wv.loadUrl(args.url)
+                wv.loadUrl(normalizedStartUrl)
 
                 val res = JSObject()
                 res.put("ok", true)
@@ -575,6 +580,50 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
 
+        val defaultUa = settings.userAgentString ?: ""
+        val chromeMatch = Regex("Chrome/(\\d+)(?:\\.(\\d+\\.\\d+\\.\\d+))?").find(defaultUa)
+        val major = chromeMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: "131"
+        val fullSuffix = chromeMatch?.groupValues?.getOrNull(2)?.takeIf { it.isNotEmpty() } ?: "0.0.0"
+        val fullVer = "$major.$fullSuffix"
+        val desktopUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
+        settings.userAgentString = desktopUa
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            try {
+                val brands = listOf(
+                    UserAgentMetadata.BrandVersion.Builder()
+                        .setBrand("Not(A:Brand")
+                        .setMajorVersion("99")
+                        .setFullVersion("99.0.0.0")
+                        .build(),
+                    UserAgentMetadata.BrandVersion.Builder()
+                        .setBrand("Chromium")
+                        .setMajorVersion(major)
+                        .setFullVersion(fullVer)
+                        .build(),
+                    UserAgentMetadata.BrandVersion.Builder()
+                        .setBrand("Google Chrome")
+                        .setMajorVersion(major)
+                        .setFullVersion(fullVer)
+                        .build()
+                )
+                val metadata = UserAgentMetadata.Builder()
+                    .setBrandVersionList(brands)
+                    .setFullVersion(fullVer)
+                    .setPlatform("Windows")
+                    .setPlatformVersion("10.0.0")
+                    .setArchitecture("x86")
+                    .setBitness(64)
+                    .setModel("")
+                    .setMobile(false)
+                    .setWow64(false)
+                    .build()
+                WebSettingsCompat.setUserAgentMetadata(settings, metadata)
+            } catch (_: Throwable) {
+                // ignore if WebView build rejects metadata override
+            }
+        }
+
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(wv, true)
@@ -600,6 +649,24 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
                 request: WebResourceRequest?
             ): Boolean {
                 val uri = request?.url ?: return true
+                if (request.isForMainFrame && request.method.equals("GET", ignoreCase = true)) {
+                    val currentUrl = uri.toString()
+                    val normalized = normalizeDesktopProfileUrl(currentUrl, platform, allowedHosts)
+                    if (normalized != null && normalized != currentUrl) {
+                        val s = activeSession
+                        if (s != null && s.nonce == nonce && s.rewriteCount < 5 && s.rewrittenTargets.add(normalized)) {
+                            s.rewriteCount += 1
+                            view?.let { targetView ->
+                                targetView.post {
+                                    if (activeSession?.nonce == nonce && collectorWebView === targetView) {
+                                        targetView.loadUrl(normalized)
+                                    }
+                                }
+                            }
+                            return true
+                        }
+                    }
+                }
                 return !isAllowedUri(uri, platform, allowedHosts)
             }
 
@@ -927,6 +994,268 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
         return allowedHosts.any { allowed ->
             host == allowed || host.endsWith(".$allowed")
         }
+    }
+
+    private fun hostMatchesAny(host: String, domains: List<String>): Boolean {
+        val clean = normalizeHost(host)
+        return domains.any { base -> clean == base || clean.endsWith(".$base") }
+    }
+
+    private fun isAuthOrChallengeUri(uri: Uri): Boolean {
+        val host = uri.host?.let { normalizeHost(it) } ?: ""
+        if (host.startsWith("passport.") ||
+            host.startsWith("login.") ||
+            host.startsWith("sso.") ||
+            host == "sec.douyin.com" ||
+            host.endsWith(".sec.douyin.com") ||
+            host.startsWith("verify.")
+        ) {
+            return true
+        }
+        val authSegments = setOf(
+            "visitor",
+            "login",
+            "newlogin",
+            "passport",
+            "captcha",
+            "verifycenter",
+            "website-login"
+        )
+        return (uri.path ?: "")
+            .split('/')
+            .any { seg -> seg.isNotEmpty() && seg.lowercase(Locale.ROOT) in authSegments }
+    }
+
+    private fun isSafeProfileId(value: String?): Boolean {
+        if (value.isNullOrEmpty()) return false
+        if (value.equals("self", ignoreCase = true)) return false
+        return value.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-' }
+    }
+
+    private fun isDigitsMin(value: String?, minLen: Int): Boolean {
+        if (value == null || value.length < minLen) return false
+        return value.all { it in '0'..'9' }
+    }
+
+    private fun isHexNonEmpty(value: String?): Boolean {
+        if (value.isNullOrEmpty()) return false
+        return value.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    }
+
+    private fun normalizeDesktopProfileUrl(
+        rawUrl: String,
+        platform: String,
+        allowedHosts: List<String>
+    ): String? {
+        if (rawUrl.contains('\\')) return null
+        val uri = try {
+            Uri.parse(rawUrl.trim())
+        } catch (_: Throwable) {
+            return null
+        }
+        if (!uri.userInfo.isNullOrEmpty() || uri.port != -1) return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.let { normalizeHost(it) } ?: return null
+        if (host.isEmpty() || host.endsWith(".")) return null
+        if (isAuthOrChallengeUri(uri)) {
+            return if (isAllowedUri(uri, platform, allowedHosts)) rawUrl else null
+        }
+
+        val path = uri.path ?: ""
+        val pathLower = path.lowercase(Locale.ROOT)
+        val segs = path.split('/').filter { it.isNotEmpty() }
+
+        val candidate: String = when (platform.lowercase(Locale.ROOT)) {
+            "douyin" -> {
+                if (!hostMatchesAny(host, listOf("douyin.com", "iesdouyin.com", "v.douyin.com"))) {
+                    return null
+                }
+                val upgraded = if (scheme == "http") {
+                    uri.buildUpon().scheme("https").build().toString()
+                } else {
+                    uri.toString()
+                }
+
+                if (hostMatchesAny(host, listOf("iesdouyin.com")) &&
+                    segs.size == 3 &&
+                    segs[0].equals("share", ignoreCase = true) &&
+                    segs[2].isNotEmpty() &&
+                    segs[2].all { it in '0'..'9' }
+                ) {
+                    val kind = segs[1].lowercase(Locale.ROOT)
+                    if (kind == "video") {
+                        return "https://www.douyin.com/video/${segs[2]}".takeIf {
+                            isAllowedUrl(it, platform, allowedHosts)
+                        }
+                    } else if (kind == "note" || kind == "slides") {
+                        return "https://www.douyin.com/note/${segs[2]}".takeIf {
+                            isAllowedUrl(it, platform, allowedHosts)
+                        }
+                    }
+                }
+
+                val hasModalId = uri.getQueryParameter("modal_id") != null
+                if (hasModalId ||
+                    pathLower.contains("/video/") ||
+                    pathLower.contains("/note/") ||
+                    pathLower.contains("/slides/") ||
+                    pathLower.contains("/share/video/") ||
+                    pathLower.contains("/share/note/") ||
+                    pathLower.contains("/aweme/") ||
+                    pathLower.contains("/api/")
+                ) {
+                    upgraded
+                } else {
+                    var rewritten: String? = null
+                    if (hostMatchesAny(host, listOf("douyin.com", "iesdouyin.com"))) {
+                        val idx = path.indexOf("/share/user/", ignoreCase = true)
+                        if (idx >= 0) {
+                            val id = path.substring(idx + "/share/user/".length).substringBefore('/')
+                            if (isSafeProfileId(id)) {
+                                rewritten = "https://www.douyin.com/user/$id"
+                            }
+                        }
+                    }
+                    if (rewritten == null && (
+                        hostMatchesAny(host, listOf("iesdouyin.com")) ||
+                            host == "m.douyin.com" ||
+                            pathLower.startsWith("/share/user") ||
+                            pathLower.startsWith("/share/profile")
+                        )
+                    ) {
+                        val secUid = uri.getQueryParameter("sec_uid") ?: uri.getQueryParameter("sec_user_id")
+                        if (isSafeProfileId(secUid)) {
+                            rewritten = "https://www.douyin.com/user/$secUid"
+                        }
+                    }
+                    rewritten ?: upgraded
+                }
+            }
+            "weibo" -> {
+                if (!hostMatchesAny(host, allowedHosts)) return null
+                val isSinglePost = pathLower.contains("/detail/") ||
+                    pathLower.contains("/status/") ||
+                    (segs.size >= 2 &&
+                        segs[0].all { it in '0'..'9' } &&
+                        segs[1].all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' } &&
+                        segs[1].lowercase(Locale.ROOT) !in setOf("profile", "fans", "follow", "home", "info"))
+                if (isSinglePost) {
+                    if (hostMatchesAny(host, listOf("weibo.com")) && scheme == "http") {
+                        uri.buildUpon().scheme("https").build().toString()
+                    } else {
+                        uri.toString()
+                    }
+                } else if (hostMatchesAny(host, listOf("m.weibo.cn", "weibo.cn")) &&
+                    !hostMatchesAny(host, listOf("passport.weibo.cn"))
+                ) {
+                    var rewritten: String? = null
+                    if (segs.size == 2 &&
+                        (segs[0].equals("u", ignoreCase = true) || segs[0].equals("profile", ignoreCase = true)) &&
+                        isDigitsMin(segs[1], 5)
+                    ) {
+                        rewritten = "https://weibo.com/u/${segs[1]}"
+                    } else if ((segs.size == 2 || segs.size == 3) &&
+                        segs[0].equals("p", ignoreCase = true) &&
+                        (segs.size == 2 || segs[2].lowercase(Locale.ROOT) in setOf("home", "weibo", "album", "info"))
+                    ) {
+                        val pid = segs[1]
+                        val uid = when {
+                            pid.startsWith("100505") -> pid.removePrefix("100505")
+                            pid.startsWith("107603") -> pid.removePrefix("107603")
+                            else -> null
+                        }
+                        if (isDigitsMin(uid, 5)) {
+                            rewritten = "https://weibo.com/u/$uid"
+                        }
+                    } else if (segs.size == 2 &&
+                        segs[0].equals("p", ignoreCase = true) &&
+                        segs[1].equals("index", ignoreCase = true)
+                    ) {
+                        val cid = uri.getQueryParameter("containerid") ?: ""
+                        val rest = when {
+                            cid.startsWith("100505") -> cid.removePrefix("100505")
+                            cid.startsWith("107603") -> cid.removePrefix("107603")
+                            else -> null
+                        }
+                        if (rest != null) {
+                            val digits = rest.takeWhile { it in '0'..'9' }
+                            val tail = rest.substring(digits.length)
+                            if (digits.length >= 5 && (tail.isEmpty() || tail.startsWith("_") || tail.startsWith("-"))) {
+                                rewritten = "https://weibo.com/u/$digits"
+                            }
+                        }
+                    } else if (host == "weibo.cn" && segs.size == 1 && isDigitsMin(segs[0], 5)) {
+                        rewritten = "https://weibo.com/u/${segs[0]}"
+                    } else if (segs.size == 2 && segs[0].equals("n", ignoreCase = true)) {
+                        val seg = segs[1]
+                        val segLower = seg.lowercase(Locale.ROOT)
+                        if (seg.isNotEmpty() &&
+                            !seg.contains('/') &&
+                            !seg.contains('\\') &&
+                            !seg.contains('@') &&
+                            !seg.contains('?') &&
+                            !seg.contains('#') &&
+                            !seg.contains("..") &&
+                            !segLower.contains("%2e") &&
+                            !segLower.contains("%40") &&
+                            !segLower.contains("%2f") &&
+                            !segLower.contains("%5c")
+                        ) {
+                            rewritten = "https://weibo.com/n/${Uri.encode(seg)}"
+                        }
+                    }
+                    rewritten ?: uri.toString()
+                } else if (hostMatchesAny(host, listOf("weibo.com")) && scheme == "http") {
+                    uri.buildUpon().scheme("https").build().toString()
+                } else {
+                    uri.toString()
+                }
+            }
+            "xiaohongshu" -> {
+                if (!hostMatchesAny(host, listOf("xiaohongshu.com", "xhslink.com"))) return null
+                val upgradedUri = if (scheme == "http") uri.buildUpon().scheme("https").build() else uri
+                if (pathLower.contains("/explore/") ||
+                    pathLower.contains("/discovery/item/") ||
+                    pathLower.contains("/search_result/")
+                ) {
+                    upgradedUri.toString()
+                } else {
+                    val isMobileOrBare = host == "m.xiaohongshu.com" || host == "xiaohongshu.com"
+                    val isXhs = hostMatchesAny(host, listOf("xiaohongshu.com"))
+                    val isH5 = path.startsWith("/h5/user/profile/")
+                    val hexId = when {
+                        path.startsWith("/h5/user/profile/") -> path.removePrefix("/h5/user/profile/").trimEnd('/')
+                        path.startsWith("/user/profile/") -> path.removePrefix("/user/profile/").trimEnd('/')
+                        else -> null
+                    }
+                    if (hexId != null && !hexId.contains('/') && isHexNonEmpty(hexId) && (isMobileOrBare || (isXhs && isH5))) {
+                        val keptQuery = upgradedUri.encodedQuery
+                            ?.split('&')
+                            ?.filter { pair ->
+                                if (pair.isEmpty()) return@filter false
+                                val rawKey = pair.substringBefore('=')
+                                val key = Uri.decode(rawKey).lowercase(Locale.ROOT)
+                                !key.startsWith("utm_") && key != "xhsshare"
+                            }
+                            ?.joinToString("&")
+                            ?.takeIf { it.isNotEmpty() }
+                        val builder = upgradedUri.buildUpon()
+                            .scheme("https")
+                            .authority("www.xiaohongshu.com")
+                            .path("/user/profile/$hexId")
+                            .fragment(null)
+                            .encodedQuery(keptQuery)
+                        builder.build().toString()
+                    } else {
+                        upgradedUri.toString()
+                    }
+                }
+            }
+            else -> return null
+        }
+
+        return if (isAllowedUrl(candidate, platform, allowedHosts)) candidate else null
     }
 
     private fun buildOriginRules(platform: String, allowedHosts: List<String>): Set<String> {

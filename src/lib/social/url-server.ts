@@ -3,10 +3,12 @@ import { isIP } from "node:net";
 import { AppHttpError } from "@/lib/http";
 import type { SocialPlatform } from "@/types/domain";
 import {
-  cleanSocialTrackingParams,
   detectSinglePostHint,
   isAllowedPlatformUrl,
+  isAuthOrChallengeSocialUrl,
+  isCanonicalDesktopProfileUrl,
   isShortLinkUrl,
+  normalizePlatformProfileUrl,
   parseSocialInput,
   SOCIAL_PLATFORM_META,
 } from "./url-client";
@@ -164,58 +166,6 @@ export interface ResolvedSocialUrl {
   warnings: string[];
 }
 
-function normalizePlatformProfileUrl(
-  urlString: string,
-  platform: SocialPlatform
-): string {
-  const { cleanedUrl } = cleanSocialTrackingParams(urlString, platform);
-  let url: URL;
-  try {
-    url = new URL(cleanedUrl);
-  } catch {
-    return cleanedUrl;
-  }
-
-  const host = url.hostname.toLowerCase();
-
-  if (platform === "douyin") {
-    // iesdouyin.com/share/user/<sec_uid> -> https://www.douyin.com/user/<sec_uid>
-    const shareUserMatch = url.pathname.match(/\/share\/user\/([A-Za-z0-9_-]+)/);
-    if (shareUserMatch && shareUserMatch[1]) {
-      return `https://www.douyin.com/user/${shareUserMatch[1]}`;
-    }
-    // Any douyin/iesdouyin non-single-post URL carrying sec_uid query param
-    const secUid = url.searchParams.get("sec_uid")?.trim();
-    if (
-      secUid &&
-      (host.endsWith("iesdouyin.com") || host.endsWith("douyin.com")) &&
-      !detectSinglePostHint(cleanedUrl, "douyin") &&
-      /^[A-Za-z0-9_-]+$/.test(secUid)
-    ) {
-      return `https://www.douyin.com/user/${secUid}`;
-    }
-    return cleanedUrl;
-  }
-
-  if (platform === "xiaohongshu") {
-    // Preserve xsec_token and xsec_source completely (already protected by cleanSocialTrackingParams)
-    return cleanedUrl;
-  }
-
-  if (platform === "weibo") {
-    // m.weibo.cn/u/<uid> or m.weibo.cn/profile/<uid> -> https://weibo.com/u/<uid>
-    if (host === "m.weibo.cn" || host.endsWith(".m.weibo.cn")) {
-      const mobileUserMatch = url.pathname.match(/^\/(?:u|profile)\/(\d+)\/?$/);
-      if (mobileUserMatch && mobileUserMatch[1]) {
-        return `https://weibo.com/u/${mobileUserMatch[1]}`;
-      }
-    }
-    return cleanedUrl;
-  }
-
-  return cleanedUrl;
-}
-
 export async function resolveAndNormalizeSocialUrl(
   inputText: string,
   selectedIndex = 0
@@ -232,6 +182,7 @@ export async function resolveAndNormalizeSocialUrl(
   const { parsed } = parseResult;
   const warnings: string[] = [];
   let currentUrl = parsed.cleanedUrl;
+  let lastDnsCheckedHostname = "";
 
   if (parsed.isShortLink) {
     const isWeiboGenericShortLink = parsed.platform === "weibo";
@@ -249,6 +200,7 @@ export async function resolveAndNormalizeSocialUrl(
 
       // Resolve DNS and enforce public unicast IPs before every hop fetch
       await assertHostResolvesToPublicIps(currentUrl);
+      lastDnsCheckedHostname = new URL(currentUrl).hostname;
 
       let resp: Response;
       try {
@@ -299,7 +251,18 @@ export async function resolveAndNormalizeSocialUrl(
           );
         }
 
-        currentUrl = nextUrl;
+        // Stop before login / visitor / challenge walls (e.g. Weibo passport visitor 302)
+        if (isAuthOrChallengeSocialUrl(nextUrl, parsed.platform)) {
+          resolvedFinal = true;
+          break;
+        }
+
+        currentUrl = normalizePlatformProfileUrl(nextUrl, parsed.platform);
+        // Stop once we already resolved a canonical desktop profile URL
+        if (isCanonicalDesktopProfileUrl(currentUrl, parsed.platform)) {
+          resolvedFinal = true;
+          break;
+        }
         continue;
       }
 
@@ -330,6 +293,16 @@ export async function resolveAndNormalizeSocialUrl(
       `解析后的链接不属于${label}允许的域名，已拦截`,
       "invalid_url"
     );
+  }
+
+  let normalizedHost = "";
+  try {
+    normalizedHost = new URL(normalizedUrl).hostname;
+  } catch {
+    throw new AppHttpError(400, "解析后的链接格式无效，已拦截", "invalid_url");
+  }
+  if (normalizedHost !== lastDnsCheckedHostname) {
+    await assertHostResolvesToPublicIps(normalizedUrl);
   }
 
   return {

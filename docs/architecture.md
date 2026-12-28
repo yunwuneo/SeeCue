@@ -26,9 +26,9 @@
   - 便携备份：`fflate` 纯 JS ZIP + SHA-256 校验（`.seecue` 数据包，兼容旧版 `.newmeet`）
 - **内建浏览器采集引擎（桌面端本地隔离 / 移动端原生插件）**：
   - 桌面端仅依赖 `playwright-core`（已在 `next.config.ts` 中加入 `serverExternalPackages`，不下载托管浏览器二进制）。启动时按优先级只读探测本机浏览器：`SOCIAL_BROWSER_EXECUTABLE_PATH` → 系统 Chrome → 系统 Edge → 系统 Chromium → Playwright 缓存 Chromium。
-  - 使用独立持久化登录目录 `SOCIAL_BROWSER_DATA_DIR`（默认 `./data/social-browser`，随 `data/` 一并被 `.gitignore` 忽略），遵循 **Headless 优先 + A3 按需升级可见窗口** 状态机（详见第 9 节），严禁任何反爬指纹伪造或验证码自动绕过。
+  - 使用独立持久化登录目录 `SOCIAL_BROWSER_DATA_DIR`（默认 `./data/social-browser`，随 `data/` 一并被 `.gitignore` 忽略），遵循 **Headless 优先 + A3 按需升级可见窗口** 状态机（详见第 9 节），全端统一采用**引擎自洽的桌面端 User-Agent**（桌面无头模式仅通过 CDP 将 `HeadlessChrome` 替换为真实同版本 `Chrome` 并同步 `userAgentMetadata`，可见窗口保留宿主原生桌面 UA）与**桌面主页 URL 归一化**策略，严禁任何反爬指纹伪造或验证码自动绕过。
   - Android / iOS 端通过本地 Tauri 插件 `src-tauri/plugins/social-collector/`（`com.newmeet.socialcollector`）驱动应用内原生网页组件（Android WebView / iOS `WKWebView` + 隔离的 `WKWebsiteDataStore(forIdentifier:)`）采集，并复用纯 JS 解析器 `src/lib/social/parsers/*`。
-  - URL 与导航安全：纯共享模块 `src/lib/social/url-client.ts` 严格限制协议、端口、禁用 IP/本地地址及域名白名单（小红书完整保留 `xsec_token` / `xsec_source`）；服务端 `src/lib/social/url-server.ts` 逐跳校验短链重定向（最多 5 跳）并校验 DNS 解析为公网单播 IP（放行 TUN 代理常用 Fake-IP 段 RFC 2544 `198.18.0.0/15` 与 `fc00::/18`）；运行期挂载主 Frame 域名守卫防止越界跳转。
+  - URL 与导航安全：纯共享模块 `src/lib/social/url-client.ts` 严格限制协议、端口、禁用 IP/本地地址及域名白名单（抖音/小红书 `http://` 分享短链自动升级 `https://`，小红书归一化保留 `xsec_token` / `xsec_source` 等全部查询参数），并作为桌面主页 URL 归一化与登录/访客墙识别的单一事实源；服务端 `src/lib/social/url-server.ts` 逐跳校验短链重定向（最多 5 跳），在命中登录/访客墙或已得到标准桌面主页时立即停止跟随以防访客墙 302 污染，并对变更后的目标域名校验 DNS 解析为公网单播 IP（放行 TUN 代理常用 Fake-IP 段 RFC 2544 `198.18.0.0/15` 与 `fc00::/18`）；运行期挂载主 Frame 域名守卫与落地页二次桌面归一化。
   - 板块与隐私隔离：抖音支持 `作品 / 推荐（强信号）/ 喜欢 / 收藏` 四板块（小红书、微博隐藏 `推荐`），严格按目标 `sec_user_id` 与本人登录态隔离，未公开的喜欢/收藏归类为 `private`（中性隐私态，不作为错误警告）。
 - **模型路由**：
   - 全部默认直连 **DeepSeek 官方 API**（单个 `DEEPSEEK_API_KEY` 覆盖全链路）：
@@ -193,7 +193,7 @@
 
 ### 9.2 Android / iOS 原生网页采集插件
 
-- 插件位于 `src-tauri/plugins/social-collector/`（标识 `com.newmeet.socialcollector`），负责短链解析（`resolve_url`）、受限媒体拉取（`fetch_media_image`）、原生网页会话生命周期（`getStatus` / 启动 / 切可见 / Cookie 提取 / 清理会话）以及备份文件保存（Android SAF / iOS `UIDocumentPickerViewController`）。iOS 端采用 Swift 原生插件驱动 `WKWebView`，并使用 `WKWebsiteDataStore(forIdentifier:)` 与主界面 WebView 隔离登录会话；同时承接外观同步（`set_appearance`）与 iOS 26 原生底部胶囊同步（`sync_native_chrome`）。
+- 插件位于 `src-tauri/plugins/social-collector/`（标识 `com.newmeet.socialcollector`），负责短链解析（`resolve_url`）、受限媒体拉取（`fetch_media_image`）、原生网页会话生命周期（`getStatus` / 启动 / 切可见 / Cookie 提取 / 清理会话）以及备份文件保存（Android SAF / iOS `UIDocumentPickerViewController`）。Android WebView、iOS 隔离 `WKWebView`（`WKWebsiteDataStore(forIdentifier:)`）以及 Rust 预解析/媒体拉取统一使用引擎自洽的桌面端 User-Agent，配合前端 `src/runtime/mobile/mobile-collector.ts` 的桌面主页 URL 归一化，避免落入移动端 H5 唤端页并对齐桌面 Web 解析器；iOS 端同时承接外观同步（`set_appearance`）与 iOS 26 原生底部胶囊同步（`sync_native_chrome`）。
 - 页面结构化解析逻辑已抽离为纯 JS 共享模块 `src/lib/social/parsers/{common,douyin,xiaohongshu,weibo,index,types}.ts`，由 `src/runtime/mobile/mobile-collector.ts`（`MobileSocialCollector`）驱动并产出统一的 `SocialProfileCollection` 数据结构。
 
 ## 10. 便携 `.newmeet` 备份与迁移引擎
@@ -229,7 +229,7 @@
   - `apple/Sources/Shared/Design/`：`ThemeTokens`、`GlassComponents`、`PlatformBridge`、`SeeCueCatView`。
   - `apple/Sources/Shared/State/`：`AppStore`（`@Observable` 全局状态与全局 Sheet 协调）。
   - `apple/Sources/Shared/Features/`：纯原生 SwiftUI 业务模块（`QuickCue/`、`Contacts/`、`SelfProfile/`、`Settings/`、`Workbench/`）。
-  - `apple/Sources/Shared/Social/`：`SocialURLParser`、`SocialCollectorService`、`SocialLoginCollectorSheet`（**全工程唯一引入 `WebKit` / `WKWebView` 的模块**，使用隔离的 `WKWebsiteDataStore` 仅在按需登录提取社媒主页 Sheet 中挂载；其余所有业务视图、弹窗、设置与风格学习器均为 0% WebView）。
+  - `apple/Sources/Shared/Social/`：`SocialURLParser`、`SocialCollectorService`、`SocialLoginCollectorSheet`（**全工程唯一引入 `WebKit` / `WKWebView` 的模块**，使用隔离的 `WKWebsiteDataStore`、桌面端 User-Agent 与桌面主页 URL 归一化，仅在按需登录提取社媒主页 Sheet 中挂载；其余所有业务视图、弹窗、设置与风格学习器均为 0% WebView）。
   - `apple/Sources/iOS/SeeCueiOSApp.swift`：iOS 26 原生 `TabView`（4 个 Tab 各自拥有且仅有 1 层 `NavigationStack`，使用 `.tabBarMinimizeBehavior(.never)`），全局 Sheet 统一挂载于 `iOSRootTabView` 根部。
   - `apple/Sources/macOS/SeeCuemacOSApp.swift`：`NavigationSplitView` + `.inspector` 档案侧栏，`detail` 区各页面均维持 1 层 `NavigationStack`，全局 Sheet 统一挂载于 `MacRootSplitView` 根部；支持 `⌘K`（闪回提词）、`⌘N`（新建联系人）、`⌘]`（切换档案）、`⌘S`（广播 `.seeCueSaveRequested` 触发当前页保存）与 `⌘,`（设置）快捷键。
 - **跨端数据互通**：与 Web/Windows（Next.js + `node:sqlite`）和 Android（Tauri + `rusqlite`）共享同一套 SQLite Schema v3（13 表 + FTS5）及 `.seecue`/`.newmeet` SHA-256 便携备份格式，可双向无缝迁移。

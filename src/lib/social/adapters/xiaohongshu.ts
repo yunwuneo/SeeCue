@@ -17,6 +17,7 @@ import {
   isTerminalSectionStatus,
   MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED,
   mergeProfileInfo,
+  normalizeLandedProfilePage,
   normalizeText,
   parseCountNumber,
   randomBetween,
@@ -600,6 +601,7 @@ export const xiaohongshuAdapter: SocialPlatformAdapter = {
       timeout: 30000,
     });
     await sleepAbortable(randomBetween(1600, 2400), ctx.signal);
+    await normalizeLandedProfilePage(ctx);
     const initialUid = extractXhsUserIdFromUrl(ctx.page.url());
     if (!jobState.targetUserId && initialUid) {
       jobState.targetUserId = initialUid;

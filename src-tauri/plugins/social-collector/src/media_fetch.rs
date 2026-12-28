@@ -12,12 +12,12 @@ const MAX_REDIRECT_HOPS: usize = 3;
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 #[cfg(target_os = "ios")]
-const FETCH_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+const FETCH_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15";
 #[cfg(not(target_os = "ios"))]
-const FETCH_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+const FETCH_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 fn platform_referer(platform: &str) -> &'static str {
-    match platform {
+    match platform.trim().to_ascii_lowercase().as_str() {
         "douyin" => "https://www.douyin.com/",
         "xiaohongshu" => "https://www.xiaohongshu.com/",
         "weibo" => "https://weibo.com/",
@@ -175,4 +175,36 @@ pub async fn fetch_media_image_impl(
         data_base64,
         byte_size,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetch_ua_is_desktop_only() {
+        assert!(!FETCH_UA.contains("Mobile"));
+        assert!(!FETCH_UA.contains("iPhone"));
+        assert!(!FETCH_UA.contains("Android"));
+    }
+
+    #[test]
+    fn platform_referer_maps_desktop_origins() {
+        assert_eq!(platform_referer("douyin"), "https://www.douyin.com/");
+        assert_eq!(platform_referer("xiaohongshu"), "https://www.xiaohongshu.com/");
+        assert_eq!(platform_referer("weibo"), "https://weibo.com/");
+        assert_eq!(platform_referer("other"), "");
+    }
+
+    #[test]
+    fn image_magic_and_forbidden_mime_checks() {
+        assert_eq!(detect_image_magic(&[0xff, 0xd8, 0xff, 0xe0]), Some(("image/jpeg", "jpg")));
+        assert_eq!(
+            detect_image_magic(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+            Some(("image/png", "png"))
+        );
+        assert!(is_forbidden_content_type("image/svg+xml"));
+        assert!(is_forbidden_content_type("text/html; charset=utf-8"));
+        assert!(!is_forbidden_content_type("image/jpeg"));
+    }
 }

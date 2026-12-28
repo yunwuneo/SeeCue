@@ -16,6 +16,7 @@ import {
   formatTimestamp,
   isTerminalSectionStatus,
   mergeProfileInfo,
+  normalizeLandedProfilePage,
   normalizeText,
   parseCountNumber,
   randomBetween,
@@ -868,6 +869,7 @@ export const weiboAdapter: SocialPlatformAdapter = {
       timeout: 30000,
     });
     await sleepAbortable(randomBetween(2000, 3000), ctx.signal);
+    await normalizeLandedProfilePage(ctx);
     const initialUid = extractWeiboUidFromUrl(ctx.page.url());
     if (!jobState.targetUid && initialUid) {
       jobState.targetUid = initialUid;
