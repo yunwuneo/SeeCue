@@ -854,7 +854,8 @@ public struct SocialCollectArtifactCard: View {
             includeRecommends: req[SocialSectionKey.recommends.rawValue] ?? false,
             includeLikes: req[SocialSectionKey.likes.rawValue] ?? true,
             includeFavorites: req[SocialSectionKey.favorites.rawValue] ?? false,
-            maxItemsPerSection: jobState.maxItemsPerSection ?? 30
+            maxItemsPerSection: jobState.maxItemsPerSection ?? 30,
+            ownerType: artifact.ownerType
         )
         return AgentCopy.sectionSummary(for: options)
     }

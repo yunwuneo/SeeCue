@@ -95,6 +95,10 @@ export interface SocialAdapterContext {
     }
   ) => void;
   updatePageInfo: (info: { currentUrl?: string; pageHint?: string }) => void;
+  onSelfProfileDetected?: (info: {
+    selfSecUid: string;
+    allowExplicitSelf: boolean;
+  }) => void;
   waitForUser: (
     reason: SocialCollectWaitReason,
     message: string,

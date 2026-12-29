@@ -197,12 +197,109 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         let url: String
         let status: Int
         let bodyText: String
+        let pageUrl: String?
+        let postData: String?
+        let byteCount: Int
+    }
+
+    private struct DouyinTargetContext {
+        let selfSecUid: String?
+        let selfUid: String?
+        let pinnedInitialSecUid: String?
+        let pageSecUid: String?
+        let targetSecUid: String?
+        let allowExplicitSelfTarget: Bool
+        let isSelfModeTarget: Bool
+    }
+
+    private struct DouyinParseResult {
+        let allowDomFallback: Bool
+        let safeResolvedURL: String
+    }
+
+    private struct DouyinIdentityParams {
+        var secUids: [String] = []
+        var uids: [String] = []
+        var hasEmptySecUidParam: Bool = false
+        var hasEmptyPrimarySecUserId: Bool = false
     }
 
     private static let messageHandlerName = "scCollector"
-    private static let maxBufferedAPIResponses = 40
+    private static let maxBufferedAPIResponses = 80
+    private static let maxAPIBodyBytes = 1_572_864
+    private static let maxAPIPageURLLength = 4096
+    private static let maxAPIPostDataLength = 65_536
+    private static let maxTotalBufferedAPIBytes = 16 * 1024 * 1024
     private static let maxProcessTerminationReloads = 2
     private static let processTerminationWindowSeconds: TimeInterval = 60
+
+    private static let douyinRecommendPaths: [String] = [
+        "/aweme/v1/web/aweme/recommend",
+        "/aweme/v1/web/aweme/familiar",
+        "/aweme/v1/web/aweme/repost",
+        "/aweme/v1/web/aweme/forward",
+        "/aweme/v1/web/social/recommend",
+        "/aweme/v1/web/repost/",
+        "/aweme/v1/web/recommend/item",
+        "/aweme/v1/web/user/repost",
+        "/aweme/v1/web/profile/recommend",
+    ]
+
+    private static let douyinExcludedRecommendSubstrings: [String] = [
+        "/user/recommend",
+        "/familiar/feed",
+        "/web/feed",
+        "/aweme/post",
+        "/aweme/favorite",
+        "/aweme/listcollection",
+        "/user/profile",
+    ]
+
+    private static let douyinSecUidParamKeys: Set<String> = [
+        "sec_user_id", "secUserId", "sec_uid", "secUid",
+        "to_sec_uid", "toSecUid",
+        "target_sec_uid", "targetSecUid",
+        "target_sec_user_id", "targetSecUserId",
+        "owner_sec_uid", "ownerSecUid",
+        "sec_target_uid", "secTargetUid",
+    ]
+
+    private static let douyinPrimarySecUidParamKeys: Set<String> = [
+        "sec_user_id", "secUserId", "sec_uid", "secUid",
+    ]
+
+    private static let douyinUidParamKeys: Set<String> = [
+        "user_id", "userId", "uid",
+        "to_user_id", "toUserId",
+        "target_user_id", "targetUserId",
+        "owner_uid", "ownerUid",
+    ]
+
+    private static let douyinAwemeListKeys: [String] = [
+        "aweme_list",
+        "recommend_list",
+        "recommend_item_list",
+        "repost_list",
+        "forward_list",
+        "familiar_list",
+        "item_list",
+        "feed_list",
+        "cards",
+        "items",
+        "list",
+    ]
+
+    private static let douyinAwemeUnwrapKeys: [String] = [
+        "aweme_info",
+        "aweme",
+        "aweme_detail",
+        "origin_aweme",
+        "forward_aweme",
+        "repost_aweme",
+        "item_info",
+        "recommend_aweme",
+        "item",
+    ]
 
     let initialURL: URL
     let platform: SocialPlatform
@@ -220,9 +317,14 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
     private weak var webView: WKWebView?
     private let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
     private var apiResponses: [CapturedAPIResponse] = []
+    private var bufferedAPIBytes: Int = 0
     private var rewrittenTargets: Set<String> = []
     private var rewriteCount: Int = 0
     private var isTornDown: Bool = false
+    private var detectedSelfSecUid: String?
+    private var detectedSelfUid: String?
+    private var initialTargetSecUid: String?
+    private var resolvedInitialTargetSecUid: String?
     private var processTerminationTimestamps: [Date] = []
     private var isRecoveringFromTermination: Bool = false
     private var progressObservation: NSKeyValueObservation?
@@ -235,6 +337,11 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         self.platform = platform
         self.options = options
         self.headerTitle = "\(platform.displayName)主页"
+        if platform == .douyin {
+            let normalized = SocialURLParser.normalizeDesktopProfileURL(initialURL, platform: .douyin)
+            self.initialTargetSecUid = SocialURLParser.extractDouyinSecUid(from: normalized.absoluteString)
+                ?? SocialURLParser.extractDouyinSecUid(from: initialURL.absoluteString)
+        }
         super.init()
     }
 
@@ -246,7 +353,7 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         let hookScript = WKUserScript(
             source: Self.buildNetworkHookScript(nonce: nonce),
             injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
+            forMainFrameOnly: true
         )
         contentController.addUserScript(hookScript)
 
@@ -352,6 +459,41 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
             }
 
             let resolvedURL = (domPayload["pageUrl"] as? String) ?? webView.url?.absoluteString ?? initialURL.absoluteString
+
+            if platform == .douyin {
+                let ctx = resolveDouyinTargetContext(for: resolvedURL)
+                if !ctx.isSelfModeTarget {
+                    if !ctx.allowExplicitSelfTarget && (
+                        SocialURLParser.isDouyinSelfPath(resolvedURL)
+                        || (ctx.selfSecUid != nil && ctx.pageSecUid == ctx.selfSecUid)
+                    ) {
+                        statusBanner = StatusBanner(
+                            text: options.ownerType == .selfProfile
+                                ? "当前页面停留在你的主账号抖音主页，与目标小号不一致，请返回小号主页后再点击提取。"
+                                : "当前页面停留在你自己的抖音主页，请返回对方主页后再点击提取。",
+                            isError: true
+                        )
+                        return nil
+                    }
+                    if let pinned = ctx.pinnedInitialSecUid, let pSec = ctx.pageSecUid, pSec != pinned {
+                        statusBanner = StatusBanner(
+                            text: "当前页面与最初打开的目标抖音主页不一致，请返回目标主页后再提取。",
+                            isError: true
+                        )
+                        return nil
+                    }
+                } else if options.ownerType == .selfProfile,
+                          SocialURLParser.isDouyinSelfPath(initialURL.absoluteString),
+                          let pSec = ctx.pageSecUid,
+                          ctx.selfSecUid == nil || pSec != ctx.selfSecUid {
+                    statusBanner = StatusBanner(
+                        text: "当前页面停留在他人抖音主页，请返回你自己的主页后再点击提取。",
+                        isError: true
+                    )
+                    return nil
+                }
+            }
+
             let parsed = buildCollectedPayload(
                 resolvedURL: resolvedURL,
                 domPayload: domPayload
@@ -382,10 +524,13 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == Self.messageHandlerName,
+              message.frameInfo.isMainFrame,
               let body = message.body as? [String: Any],
               (body["nonce"] as? String) == nonce,
               (body["type"] as? String) == "api",
               let url = body["url"] as? String,
+              let parsedURL = URL(string: url),
+              SocialURLParser.isAllowedNavigationURL(parsedURL, platform: platform),
               let bodyText = body["bodyText"] as? String,
               !bodyText.isEmpty else {
             return
@@ -393,10 +538,58 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         let status = (body["status"] as? Int) ?? 200
         guard (200...299).contains(status) else { return }
 
-        if apiResponses.count >= Self.maxBufferedAPIResponses {
-            apiResponses.removeFirst()
+        let bodyByteCount = bodyText.utf8.count
+        guard bodyByteCount <= Self.maxAPIBodyBytes else { return }
+
+        let rawPageUrl = (body["pageUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pageUrl: String? = {
+            guard let s = rawPageUrl, !s.isEmpty else { return nil }
+            return s.count > Self.maxAPIPageURLLength ? String(s.prefix(Self.maxAPIPageURLLength)) : s
+        }()
+        let rawPostData = body["postData"] as? String
+        let postData: String? = {
+            guard let s = rawPostData, !s.isEmpty else { return nil }
+            return s.count > Self.maxAPIPostDataLength ? String(s.prefix(Self.maxAPIPostDataLength)) : s
+        }()
+
+        if platform == .douyin,
+           url.lowercased().contains("/aweme/v1/web/user/profile/self"),
+           let data = bodyText.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let user = json["user"] as? [String: Any] {
+            if let sec = Self.nonEmptyString(user["sec_uid"]), sec.lowercased() != "self" {
+                detectedSelfSecUid = sec
+                if initialTargetSecUid == nil, resolvedInitialTargetSecUid == detectedSelfSecUid {
+                    resolvedInitialTargetSecUid = nil
+                }
+            }
+            if let uid = Self.extractStrictNumericUid(user["uid_str"]) ?? Self.extractStrictNumericUid(user["uid"]) {
+                detectedSelfUid = uid
+            }
         }
-        apiResponses.append(CapturedAPIResponse(url: url, status: status, bodyText: bodyText))
+
+        let entryByteCount = url.utf8.count
+            + bodyByteCount
+            + (pageUrl?.utf8.count ?? 0)
+            + (postData?.utf8.count ?? 0)
+        while !apiResponses.isEmpty && (
+            apiResponses.count >= Self.maxBufferedAPIResponses
+            || bufferedAPIBytes + entryByteCount > Self.maxTotalBufferedAPIBytes
+        ) {
+            let removed = apiResponses.removeFirst()
+            bufferedAPIBytes = max(0, bufferedAPIBytes - removed.byteCount)
+        }
+        apiResponses.append(
+            CapturedAPIResponse(
+                url: url,
+                status: status,
+                bodyText: bodyText,
+                pageUrl: pageUrl,
+                postData: postData,
+                byteCount: entryByteCount
+            )
+        )
+        bufferedAPIBytes += entryByteCount
         capturedAPICount = apiResponses.count
     }
 
@@ -441,8 +634,12 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
                !rewrittenTargets.contains(normalized.absoluteString) {
                 rewrittenTargets.insert(normalized.absoluteString)
                 rewriteCount += 1
+                recordResolvedInitialTargetIfNeeded(from: normalized)
                 loadTarget = normalized
             } else if SocialURLParser.isAllowedNavigationURL(url, platform: platform) {
+                if isGet {
+                    recordResolvedInitialTargetIfNeeded(from: url)
+                }
                 loadTarget = url
             } else {
                 loadTarget = nil
@@ -477,12 +674,14 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
                    !rewrittenTargets.contains(normalized.absoluteString) {
                     rewrittenTargets.insert(normalized.absoluteString)
                     rewriteCount += 1
+                    recordResolvedInitialTargetIfNeeded(from: normalized)
                     decisionHandler(.cancel)
                     DispatchQueue.main.async { [weak self] in
                         self?.webView?.load(URLRequest(url: normalized))
                     }
                     return
                 }
+                recordResolvedInitialTargetIfNeeded(from: url)
             }
         }
         decisionHandler(.allow)
@@ -542,6 +741,90 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         }
     }
 
+    // MARK: - Douyin Identity Helpers
+
+    private func recordResolvedInitialTargetIfNeeded(from url: URL) {
+        guard platform == .douyin,
+              initialTargetSecUid == nil,
+              resolvedInitialTargetSecUid == nil,
+              !SocialURLParser.isDouyinSelfPath(initialURL.absoluteString) else {
+            return
+        }
+        let urlString = url.absoluteString
+        guard !SocialURLParser.isDouyinSelfPath(urlString),
+              let candidateSecUid = SocialURLParser.extractDouyinSecUid(from: urlString),
+              candidateSecUid != detectedSelfSecUid else {
+            return
+        }
+        resolvedInitialTargetSecUid = candidateSecUid
+    }
+
+    private func resolveDouyinSelfIdentity() -> (secUid: String?, uid: String?) {
+        var selfSecUid = detectedSelfSecUid
+        var selfUid = detectedSelfUid
+        for resp in apiResponses {
+            guard (200...299).contains(resp.status),
+                  resp.url.lowercased().contains("/aweme/v1/web/user/profile/self"),
+                  let data = resp.bodyText.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let user = json["user"] as? [String: Any] else {
+                continue
+            }
+            if let sec = Self.nonEmptyString(user["sec_uid"]), sec.lowercased() != "self" {
+                selfSecUid = sec
+                detectedSelfSecUid = sec
+            }
+            if let uid = Self.extractStrictNumericUid(user["uid_str"]) ?? Self.extractStrictNumericUid(user["uid"]) {
+                selfUid = uid
+                detectedSelfUid = uid
+            }
+        }
+        if initialTargetSecUid == nil,
+           resolvedInitialTargetSecUid != nil,
+           resolvedInitialTargetSecUid == detectedSelfSecUid {
+            resolvedInitialTargetSecUid = nil
+        }
+        return (selfSecUid, selfUid)
+    }
+
+    private func resolveDouyinTargetContext(for resolvedURL: String) -> DouyinTargetContext {
+        let (selfSecUid, selfUid) = resolveDouyinSelfIdentity()
+        let ownerType = options.ownerType
+        let isExplicitInitialSelfPath = (ownerType == .selfProfile && SocialURLParser.isDouyinSelfPath(initialURL.absoluteString))
+        let effectiveResolvedInitial: String? = {
+            guard !isExplicitInitialSelfPath,
+                  let r = resolvedInitialTargetSecUid,
+                  r != selfSecUid else { return nil }
+            return r
+        }()
+        let pinnedInitialSecUid = initialTargetSecUid ?? effectiveResolvedInitial
+        let allowExplicitSelfTarget = (ownerType == .contact && initialTargetSecUid != nil && selfSecUid != nil && initialTargetSecUid == selfSecUid)
+        let pageSecUid = SocialURLParser.extractDouyinSecUid(from: resolvedURL)
+
+        var targetSecUid: String?
+        if isExplicitInitialSelfPath {
+            targetSecUid = selfSecUid
+        } else if let pinned = pinnedInitialSecUid {
+            targetSecUid = pinned
+        } else if ownerType == .selfProfile {
+            targetSecUid = pageSecUid ?? selfSecUid
+        } else if let pSec = pageSecUid, pSec != selfSecUid {
+            targetSecUid = pSec
+        }
+
+        let isSelfModeTarget = (ownerType == .selfProfile && (targetSecUid == nil || (selfSecUid != nil && targetSecUid == selfSecUid)))
+
+        return DouyinTargetContext(
+            selfSecUid: selfSecUid,
+            selfUid: selfUid,
+            pinnedInitialSecUid: pinnedInitialSecUid,
+            pageSecUid: pageSecUid,
+            targetSecUid: targetSecUid,
+            allowExplicitSelfTarget: allowExplicitSelfTarget,
+            isSelfModeTarget: isSelfModeTarget
+        )
+    }
+
     // MARK: - Unified Parser (API + SSR + DOM)
 
     private func buildCollectedPayload(
@@ -561,45 +844,52 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         let domSnapshot = domPayload["domSnapshot"] as? [String: Any] ?? [:]
         let isPrivateHint = (domSnapshot["isPrivateHint"] as? Bool) ?? false
 
+        var allowDouyinDomFallback = (platform != .douyin)
+        var safeResolvedURL = resolvedURL
+
         // 1. 解析拦截到的 API JSON 响应
-        for resp in apiResponses {
-            guard let data = resp.bodyText.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                continue
-            }
-            let lowerURL = resp.url.lowercased()
-            switch platform {
-            case .douyin:
-                parseDouyinAPI(
-                    lowerURL: lowerURL,
-                    json: json,
-                    profile: &profile,
-                    posts: &postsItems,
-                    recommends: &recommendsItems,
-                    likes: &likesItems,
-                    favorites: &favoritesItems,
-                    coverURLs: &coverURLs
-                )
-            case .xiaohongshu:
-                parseXiaohongshuAPI(
-                    lowerURL: lowerURL,
-                    json: json,
-                    posts: &postsItems,
-                    likes: &likesItems,
-                    favorites: &favoritesItems,
-                    coverURLs: &coverURLs
-                )
-            case .weibo:
-                parseWeiboAPI(
-                    lowerURL: lowerURL,
-                    json: json,
-                    profile: &profile,
-                    posts: &postsItems,
-                    likes: &likesItems,
-                    coverURLs: &coverURLs
-                )
-            case .unknown:
-                break
+        if platform == .douyin {
+            let douyinResult = parseAllDouyinAPIs(
+                resolvedURL: resolvedURL,
+                hasLoginWall: hasLoginWall,
+                profile: &profile,
+                posts: &postsItems,
+                recommends: &recommendsItems,
+                likes: &likesItems,
+                favorites: &favoritesItems,
+                coverURLs: &coverURLs
+            )
+            allowDouyinDomFallback = douyinResult.allowDomFallback
+            safeResolvedURL = douyinResult.safeResolvedURL
+        } else {
+            for resp in apiResponses {
+                guard let data = resp.bodyText.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    continue
+                }
+                let lowerURL = resp.url.lowercased()
+                switch platform {
+                case .xiaohongshu:
+                    parseXiaohongshuAPI(
+                        lowerURL: lowerURL,
+                        json: json,
+                        posts: &postsItems,
+                        likes: &likesItems,
+                        favorites: &favoritesItems,
+                        coverURLs: &coverURLs
+                    )
+                case .weibo:
+                    parseWeiboAPI(
+                        lowerURL: lowerURL,
+                        json: json,
+                        profile: &profile,
+                        posts: &postsItems,
+                        likes: &likesItems,
+                        coverURLs: &coverURLs
+                    )
+                case .douyin, .unknown:
+                    break
+                }
             }
         }
 
@@ -615,32 +905,34 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
             )
         }
 
-        // 3. DOM 兜底（资料 + 列表卡片）
-        if let domProfile = domSnapshot["profile"] as? [String: Any] {
-            if profile.nickname == nil, let v = Self.nonEmptyString(domProfile["nickname"]) { profile.nickname = v }
-            if profile.handle == nil, let v = Self.nonEmptyString(domProfile["handle"]) { profile.handle = v }
-            if profile.bio == nil, let v = Self.nonEmptyString(domProfile["bio"]) { profile.bio = v }
-            if profile.ipLocation == nil, let v = Self.nonEmptyString(domProfile["ipLocation"]) { profile.ipLocation = v }
-        }
+        // 3. DOM 兜底（资料 + 列表卡片；抖音严格受 isDouyinDomEligible 门禁保护）
+        if allowDouyinDomFallback {
+            if let domProfile = domSnapshot["profile"] as? [String: Any] {
+                if profile.nickname == nil, let v = Self.nonEmptyString(domProfile["nickname"]) { profile.nickname = v }
+                if profile.handle == nil, let v = Self.nonEmptyString(domProfile["handle"]) { profile.handle = v }
+                if profile.bio == nil, let v = Self.nonEmptyString(domProfile["bio"]) { profile.bio = v }
+                if profile.ipLocation == nil, let v = Self.nonEmptyString(domProfile["ipLocation"]) { profile.ipLocation = v }
+            }
 
-        if postsItems.isEmpty, let cards = domSnapshot["cards"] as? [[String: Any]] {
-            let prefix = platform == .xiaohongshu ? "xhs_dom" : (platform == .weibo ? "wb_dom" : "dy_dom")
-            for (idx, card) in cards.enumerated() {
-                let text = Self.nonEmptyString(card["text"]) ?? Self.nonEmptyString(card["title"]) ?? ""
-                guard !text.isEmpty else { continue }
-                let itemId = "\(prefix)_\(idx + 1)_\(abs(text.hashValue % 100_000))"
-                let cover = Self.normalizeImageURL(card["coverUrl"] as? String)
-                if let cover { coverURLs[itemId] = cover }
-                postsItems.append(
-                    SocialSectionItem(
-                        id: itemId,
-                        title: Self.nonEmptyString(card["title"]),
-                        text: String(text.prefix(240)),
-                        tags: [],
-                        url: Self.safeItemURL(card["url"] as? String, platform: platform),
-                        media: cover != nil ? SocialItemMediaMeta(mediaType: .image) : nil
+            if postsItems.isEmpty, let cards = domSnapshot["cards"] as? [[String: Any]] {
+                let prefix = platform == .xiaohongshu ? "xhs_dom" : (platform == .weibo ? "wb_dom" : "dy_dom")
+                for (idx, card) in cards.enumerated() {
+                    let text = Self.nonEmptyString(card["text"]) ?? Self.nonEmptyString(card["title"]) ?? ""
+                    guard !text.isEmpty else { continue }
+                    let itemId = "\(prefix)_\(idx + 1)_\(abs(text.hashValue % 100_000))"
+                    let cover = Self.normalizeImageURL(card["coverUrl"] as? String)
+                    if let cover { coverURLs[itemId] = cover }
+                    postsItems.append(
+                        SocialSectionItem(
+                            id: itemId,
+                            title: Self.nonEmptyString(card["title"]),
+                            text: String(text.prefix(240)),
+                            tags: [],
+                            url: Self.safeItemURL(card["url"] as? String, platform: platform),
+                            media: cover != nil ? SocialItemMediaMeta(mediaType: .image) : nil
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -710,7 +1002,7 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         return SocialCollectedPayload(
             platform: platform,
             inputUrl: initialURL.absoluteString,
-            resolvedUrl: resolvedURL,
+            resolvedUrl: safeResolvedURL,
             collectedAt: .nowUnixMilliseconds(),
             profile: profile,
             sections: sections
@@ -719,68 +1011,634 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
 
     // MARK: - Platform API Parsers
 
-    private func parseDouyinAPI(
-        lowerURL: String,
-        json: [String: Any],
+    private func parseAllDouyinAPIs(
+        resolvedURL: String,
+        hasLoginWall: Bool,
         profile: inout SocialProfileInfo,
         posts: inout [SocialSectionItem],
         recommends: inout [SocialSectionItem],
         likes: inout [SocialSectionItem],
         favorites: inout [SocialSectionItem],
         coverURLs: inout [String: String]
-    ) {
-        if lowerURL.contains("/aweme/v1/web/user/profile/"),
-           let user = json["user"] as? [String: Any] {
-            if profile.nickname == nil { profile.nickname = Self.nonEmptyString(user["nickname"]) }
-            if profile.bio == nil { profile.bio = Self.nonEmptyString(user["signature"]) }
-            if profile.ipLocation == nil { profile.ipLocation = Self.nonEmptyString(user["ip_label"]) }
-            if profile.handle == nil {
-                profile.handle = Self.nonEmptyString(user["unique_id"]) ?? Self.nonEmptyString(user["short_id"])
+    ) -> DouyinParseResult {
+        // Pass 0: 先扫描全部 profile/self 响应并结合 controller 持久化身份刷新自身身份
+        let ctx = resolveDouyinTargetContext(for: resolvedURL)
+        let selfSecUid = ctx.selfSecUid
+        let selfUid = ctx.selfUid
+        let ownerType = options.ownerType
+        let allowExplicitSelfTarget = ctx.allowExplicitSelfTarget
+        let pageSecUid = ctx.pageSecUid
+        var targetSecUid = ctx.targetSecUid
+        var targetUid: String? = nil
+        let isSelfModeTarget = ctx.isSelfModeTarget
+
+        // 预解码所有 2xx JSON 响应
+        let decodedResponses: [(resp: CapturedAPIResponse, lowerURL: String, json: [String: Any])] = apiResponses.compactMap { resp in
+            guard (200...299).contains(resp.status),
+                  let data = resp.bodyText.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return nil
             }
-            if profile.stats.isEmpty {
-                var stats: [SocialStatItem] = []
-                if let v = Self.formatCount(user["following_count"]) { stats.append(SocialStatItem(label: "关注", value: v)) }
-                if let v = Self.formatCount(user["follower_count"]) { stats.append(SocialStatItem(label: "粉丝", value: v)) }
-                if let v = Self.formatCount(user["total_favorited"]) { stats.append(SocialStatItem(label: "获赞", value: v)) }
-                if let v = Self.formatCount(user["aweme_count"]) { stats.append(SocialStatItem(label: "作品", value: v)) }
-                profile.stats = stats
-            }
-            return
+            return (resp, resp.url.lowercased(), json)
         }
 
-        let rawList = (json["aweme_list"] as? [[String: Any]])
-            ?? (json["recommend_list"] as? [[String: Any]])
-            ?? ((json["data"] as? [String: Any])?["aweme_list"] as? [[String: Any]])
-            ?? []
-        guard !rawList.isEmpty else { return }
+        // Pass 1: Profile 分离与锁定 targetSecUid / targetUid
+        for entry in decodedResponses {
+            let lowerURL = entry.lowerURL
+            let isProfileSelf = lowerURL.contains("/aweme/v1/web/user/profile/self")
+            let isProfileOther = lowerURL.contains("/aweme/v1/web/user/profile/other")
+            guard isProfileSelf || isProfileOther,
+                  let user = entry.json["user"] as? [String: Any] else {
+                continue
+            }
+
+            if isProfileSelf {
+                if isSelfModeTarget {
+                    Self.mergeDouyinUserProfile(user, into: &profile)
+                    if targetSecUid == nil, let sec = Self.nonEmptyString(user["sec_uid"]), sec.lowercased() != "self" {
+                        targetSecUid = sec
+                    }
+                    if targetUid == nil,
+                       let candidateUid = Self.extractStrictNumericUid(user["uid_str"]) ?? Self.extractStrictNumericUid(user["uid"]) {
+                        targetUid = candidateUid
+                    }
+                }
+                continue
+            }
+
+            // profile/other
+            guard Self.isMatchingTargetDouyinAPI(
+                reqUrl: entry.resp.url,
+                postData: entry.resp.postData,
+                respPageUrl: entry.resp.pageUrl,
+                targetSecUid: targetSecUid,
+                targetUid: targetUid,
+                selfSecUid: selfSecUid,
+                selfUid: selfUid,
+                ownerType: ownerType,
+                isSelfModeTarget: isSelfModeTarget,
+                allowExplicitSelfTarget: allowExplicitSelfTarget,
+                requireExplicitId: false
+            ) else {
+                continue
+            }
+
+            let respSecUid = Self.nonEmptyString(user["sec_uid"]) ?? ""
+            if !isSelfModeTarget {
+                guard !respSecUid.isEmpty, respSecUid.lowercased() != "self" else { continue }
+                if !allowExplicitSelfTarget, let selfSecUid, respSecUid == selfSecUid {
+                    continue
+                }
+                if let tSec = targetSecUid, respSecUid != tSec {
+                    continue
+                }
+            } else if respSecUid.lowercased() == "self" {
+                continue
+            } else if let tSec = targetSecUid, !respSecUid.isEmpty, respSecUid != tSec {
+                continue
+            }
+
+            if targetSecUid == nil && !respSecUid.isEmpty {
+                targetSecUid = respSecUid
+            }
+            if targetUid == nil,
+               let candidateUid = Self.extractStrictNumericUid(user["uid_str"]) ?? Self.extractStrictNumericUid(user["uid"]) {
+                if isSelfModeTarget || allowExplicitSelfTarget || selfUid == nil || candidateUid != selfUid {
+                    targetUid = candidateUid
+                }
+            }
+            Self.mergeDouyinUserProfile(user, into: &profile)
+        }
+
+        // Pass 2: Section 严格过滤
+        for entry in decodedResponses {
+            let lowerURL = entry.lowerURL
+            let resp = entry.resp
+            let json = entry.json
+
+            if lowerURL.contains("/aweme/v1/web/aweme/post") {
+                guard Self.isMatchingTargetDouyinAPI(
+                    reqUrl: resp.url,
+                    postData: resp.postData,
+                    respPageUrl: resp.pageUrl,
+                    targetSecUid: targetSecUid,
+                    targetUid: targetUid,
+                    selfSecUid: selfSecUid,
+                    selfUid: selfUid,
+                    ownerType: ownerType,
+                    isSelfModeTarget: isSelfModeTarget,
+                    allowExplicitSelfTarget: allowExplicitSelfTarget,
+                    requireExplicitId: false
+                ) else {
+                    continue
+                }
+                let parsed = Self.parseDouyinAwemeList(
+                    json: json,
+                    targetSecUid: targetSecUid,
+                    selfSecUid: selfSecUid,
+                    allowSelf: isSelfModeTarget || allowExplicitSelfTarget,
+                    enforceAuthorMatch: true,
+                    coverURLs: &coverURLs
+                )
+                posts.append(contentsOf: parsed)
+                continue
+            }
+
+            if lowerURL.contains("/aweme/v1/web/aweme/favorite") {
+                guard Self.isMatchingTargetDouyinAPI(
+                    reqUrl: resp.url,
+                    postData: resp.postData,
+                    respPageUrl: resp.pageUrl,
+                    targetSecUid: targetSecUid,
+                    targetUid: targetUid,
+                    selfSecUid: selfSecUid,
+                    selfUid: selfUid,
+                    ownerType: ownerType,
+                    isSelfModeTarget: isSelfModeTarget,
+                    allowExplicitSelfTarget: allowExplicitSelfTarget,
+                    requireExplicitId: true
+                ) else {
+                    continue
+                }
+                let parsed = Self.parseDouyinAwemeList(
+                    json: json,
+                    targetSecUid: targetSecUid,
+                    selfSecUid: selfSecUid,
+                    allowSelf: isSelfModeTarget || allowExplicitSelfTarget,
+                    enforceAuthorMatch: false,
+                    coverURLs: &coverURLs
+                )
+                likes.append(contentsOf: parsed)
+                continue
+            }
+
+            if lowerURL.contains("/aweme/v1/web/aweme/listcollection") {
+                guard Self.isMatchingTargetDouyinAPI(
+                    reqUrl: resp.url,
+                    postData: resp.postData,
+                    respPageUrl: resp.pageUrl,
+                    targetSecUid: targetSecUid,
+                    targetUid: targetUid,
+                    selfSecUid: selfSecUid,
+                    selfUid: selfUid,
+                    ownerType: ownerType,
+                    isSelfModeTarget: isSelfModeTarget,
+                    allowExplicitSelfTarget: allowExplicitSelfTarget,
+                    requireExplicitId: true
+                ) else {
+                    continue
+                }
+                let parsed = Self.parseDouyinAwemeList(
+                    json: json,
+                    targetSecUid: targetSecUid,
+                    selfSecUid: selfSecUid,
+                    allowSelf: isSelfModeTarget || allowExplicitSelfTarget,
+                    enforceAuthorMatch: false,
+                    coverURLs: &coverURLs
+                )
+                favorites.append(contentsOf: parsed)
+                continue
+            }
+
+            if Self.isDouyinRecommendPath(lowerURL) {
+                guard Self.isMatchingTargetDouyinAPI(
+                    reqUrl: resp.url,
+                    postData: resp.postData,
+                    respPageUrl: resp.pageUrl,
+                    targetSecUid: targetSecUid,
+                    targetUid: targetUid,
+                    selfSecUid: selfSecUid,
+                    selfUid: selfUid,
+                    ownerType: ownerType,
+                    isSelfModeTarget: isSelfModeTarget,
+                    allowExplicitSelfTarget: allowExplicitSelfTarget,
+                    requireExplicitId: true
+                ) else {
+                    continue
+                }
+                let parsed = Self.parseDouyinAwemeList(
+                    json: json,
+                    targetSecUid: targetSecUid,
+                    selfSecUid: selfSecUid,
+                    allowSelf: isSelfModeTarget || allowExplicitSelfTarget,
+                    enforceAuthorMatch: false,
+                    coverURLs: &coverURLs
+                )
+                recommends.append(contentsOf: parsed)
+            }
+        }
+
+        let isForbiddenSelfPage = !isSelfModeTarget && !allowExplicitSelfTarget && (
+            SocialURLParser.isDouyinSelfPath(resolvedURL)
+            || (selfSecUid != nil && pageSecUid == selfSecUid)
+        )
+        let isTargetMismatch: Bool = {
+            guard let lockedTarget = targetSecUid else { return false }
+            if isSelfModeTarget {
+                return pageSecUid != nil && pageSecUid != lockedTarget
+            }
+            return pageSecUid != lockedTarget
+        }()
+        let safeResolvedURL: String = (isForbiddenSelfPage || isTargetMismatch)
+            ? (ctx.pinnedInitialSecUid.map { "https://www.douyin.com/user/\($0)" } ?? initialURL.absoluteString)
+            : resolvedURL
+
+        // DOM 兜底严格门禁（对齐 src/lib/social/parsers/douyin.ts 的 isDouyinDomEligible）
+        guard !resolvedURL.isEmpty,
+              !hasLoginWall,
+              let pageURLObj = URL(string: resolvedURL),
+              !SocialURLParser.isSinglePostHint(pageURLObj, platform: .douyin) else {
+            return DouyinParseResult(allowDomFallback: false, safeResolvedURL: safeResolvedURL)
+        }
+        let lowerPath = pageURLObj.path.lowercased()
+        guard lowerPath.range(of: #"/(?:login|passport|verify|captcha)"#, options: .regularExpression) == nil else {
+            return DouyinParseResult(allowDomFallback: false, safeResolvedURL: safeResolvedURL)
+        }
+        guard lowerPath.range(of: #"/(?:share/)?user/[^/?#]+"#, options: .regularExpression) != nil else {
+            return DouyinParseResult(allowDomFallback: false, safeResolvedURL: safeResolvedURL)
+        }
+        if !isSelfModeTarget && !allowExplicitSelfTarget {
+            if SocialURLParser.isDouyinSelfPath(resolvedURL) {
+                return DouyinParseResult(allowDomFallback: false, safeResolvedURL: safeResolvedURL)
+            }
+            if let selfSecUid, pageSecUid == selfSecUid {
+                return DouyinParseResult(allowDomFallback: false, safeResolvedURL: safeResolvedURL)
+            }
+        }
+        if let tSec = targetSecUid {
+            if let pSec = pageSecUid, pSec != tSec {
+                return DouyinParseResult(allowDomFallback: false, safeResolvedURL: safeResolvedURL)
+            }
+            if pageSecUid == nil && !isSelfModeTarget {
+                return DouyinParseResult(allowDomFallback: false, safeResolvedURL: safeResolvedURL)
+            }
+        }
+        return DouyinParseResult(allowDomFallback: true, safeResolvedURL: safeResolvedURL)
+    }
+
+    private static func isDouyinRecommendPath(_ lowerURL: String) -> Bool {
+        for excluded in douyinExcludedRecommendSubstrings where lowerURL.contains(excluded) {
+            return false
+        }
+        let path: String
+        if let comps = URLComponents(string: lowerURL) {
+            path = comps.path.lowercased()
+        } else {
+            path = lowerURL.split(separator: "?").first.map(String.init) ?? lowerURL
+        }
+        return douyinRecommendPaths.contains { path.contains($0) }
+    }
+
+    private static func extractStrictNumericUid(_ raw: Any?) -> String? {
+        if let str = raw as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.count >= 5,
+                  trimmed.unicodeScalars.allSatisfy({ $0.value >= 0x30 && $0.value <= 0x39 }) else {
+                return nil
+            }
+            return trimmed
+        }
+        if let num = raw as? NSNumber {
+            guard CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
+            let typeChar = num.objCType.pointee
+            let intTypes: Set<CChar> = [
+                CChar(UnicodeScalar("c").value),
+                CChar(UnicodeScalar("i").value),
+                CChar(UnicodeScalar("s").value),
+                CChar(UnicodeScalar("l").value),
+                CChar(UnicodeScalar("q").value),
+                CChar(UnicodeScalar("C").value),
+                CChar(UnicodeScalar("I").value),
+                CChar(UnicodeScalar("S").value),
+                CChar(UnicodeScalar("L").value),
+                CChar(UnicodeScalar("Q").value),
+            ]
+            if intTypes.contains(typeChar) {
+                if typeChar == CChar(UnicodeScalar("Q").value) {
+                    let u = num.uint64Value
+                    return u >= 10_000 ? String(u) : nil
+                }
+                let i = num.int64Value
+                return i >= 10_000 ? String(i) : nil
+            }
+            let d = num.doubleValue
+            guard d.isFinite, d.rounded() == d, d >= 10_000, d <= 9_007_199_254_740_991 else {
+                return nil
+            }
+            return String(Int64(d))
+        }
+        return nil
+    }
+
+    private static func extractStringOrInt64Id(_ raw: Any?) -> String? {
+        if let str = raw as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        if let num = raw as? NSNumber {
+            guard CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
+            let typeChar = num.objCType.pointee
+            if typeChar == CChar(UnicodeScalar("Q").value) {
+                return String(num.uint64Value)
+            }
+            let i = num.int64Value
+            return i > 0 ? String(i) : nil
+        }
+        return nil
+    }
+
+    private static func isEmptyOrNullishToken(_ raw: Any?) -> Bool {
+        if raw == nil || raw is NSNull { return true }
+        if let str = raw as? String {
+            let lower = str.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return lower.isEmpty || lower == "null" || lower == "undefined"
+        }
+        return false
+    }
+
+    private static func extractDouyinIdentityParams(reqUrl: String, postData: String?) -> DouyinIdentityParams {
+        var secUidSet = Set<String>()
+        var uidSet = Set<String>()
+        var result = DouyinIdentityParams()
+
+        func pushEntry(key: String, value: Any?) {
+            if douyinPrimarySecUidParamKeys.contains(key) && isEmptyOrNullishToken(value) {
+                result.hasEmptyPrimarySecUserId = true
+            }
+            if douyinSecUidParamKeys.contains(key) && isEmptyOrNullishToken(value) {
+                result.hasEmptySecUidParam = true
+            }
+
+            if key == "to_user_id" || key == "toUserId" {
+                if let str = value as? String {
+                    let s = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let isAllDigits = !s.isEmpty && s.unicodeScalars.allSatisfy { $0.value >= 0x30 && $0.value <= 0x39 }
+                    if isAllDigits && s.count >= 5 {
+                        uidSet.insert(s)
+                    } else if !s.isEmpty && !isAllDigits {
+                        let lower = s.lowercased()
+                        if lower != "null" && lower != "undefined" {
+                            secUidSet.insert(s)
+                        }
+                    }
+                } else if let n = extractStrictNumericUid(value) {
+                    uidSet.insert(n)
+                }
+                return
+            }
+
+            if douyinSecUidParamKeys.contains(key) {
+                if let str = value as? String {
+                    let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let lower = trimmed.lowercased()
+                    if !trimmed.isEmpty && lower != "null" && lower != "undefined" {
+                        secUidSet.insert(trimmed)
+                    }
+                }
+            } else if douyinUidParamKeys.contains(key) {
+                if let n = extractStrictNumericUid(value) {
+                    uidSet.insert(n)
+                }
+            }
+        }
+
+        if let comps = URLComponents(string: reqUrl), let items = comps.queryItems {
+            for item in items {
+                pushEntry(key: item.name, value: item.value ?? "")
+            }
+        }
+
+        if let rawPost = postData?.trimmingCharacters(in: .whitespacesAndNewlines), !rawPost.isEmpty {
+            if rawPost.hasPrefix("{"),
+               let data = rawPost.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                for (k, v) in obj {
+                    pushEntry(key: k, value: v)
+                }
+            } else if rawPost.contains("=") {
+                for pair in rawPost.split(separator: "&", omittingEmptySubsequences: true) {
+                    let rawKey: Substring
+                    let rawValue: Substring
+                    if let eqIndex = pair.firstIndex(of: "=") {
+                        rawKey = pair[..<eqIndex]
+                        rawValue = pair[pair.index(after: eqIndex)...]
+                    } else {
+                        rawKey = pair
+                        rawValue = ""
+                    }
+                    let keyWithSpaces = rawKey.replacingOccurrences(of: "+", with: " ")
+                    let valueWithSpaces = rawValue.replacingOccurrences(of: "+", with: " ")
+                    let key = keyWithSpaces.removingPercentEncoding ?? keyWithSpaces
+                    let value = valueWithSpaces.removingPercentEncoding ?? valueWithSpaces
+                    if !key.isEmpty {
+                        pushEntry(key: key, value: value)
+                    }
+                }
+            }
+        }
+
+        result.secUids = Array(secUidSet)
+        result.uids = Array(uidSet)
+        return result
+    }
+
+    private static func isMatchingTargetDouyinAPI(
+        reqUrl: String,
+        postData: String?,
+        respPageUrl: String?,
+        targetSecUid: String?,
+        targetUid: String?,
+        selfSecUid: String?,
+        selfUid: String?,
+        ownerType: SocialOwnerType,
+        isSelfModeTarget: Bool,
+        allowExplicitSelfTarget: Bool,
+        requireExplicitId: Bool
+    ) -> Bool {
+        let params = extractDouyinIdentityParams(reqUrl: reqUrl, postData: postData)
+
+        if isSelfModeTarget {
+            if !params.secUids.isEmpty {
+                let effective = targetSecUid ?? selfSecUid
+                guard params.secUids.allSatisfy({ $0.lowercased() == "self" || (effective != nil && $0 == effective) }) else {
+                    return false
+                }
+            }
+            if !params.uids.isEmpty, let effectiveSelfUid = selfUid {
+                guard params.uids.allSatisfy({ $0 == effectiveSelfUid }) else {
+                    return false
+                }
+            }
+            if let pageUrl = respPageUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !pageUrl.isEmpty,
+               let respPageSec = SocialURLParser.extractDouyinSecUid(from: pageUrl),
+               let effectiveSelfSec = selfSecUid ?? targetSecUid,
+               respPageSec != effectiveSelfSec,
+               params.secUids.isEmpty && params.uids.isEmpty {
+                return false
+            }
+            return true
+        }
+
+        guard let targetSecUid, !targetSecUid.isEmpty else {
+            return false
+        }
+
+        if let pageUrl = respPageUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !pageUrl.isEmpty {
+            if SocialURLParser.isDouyinSelfPath(pageUrl) {
+                return false
+            }
+            let respPageSecUid = SocialURLParser.extractDouyinSecUid(from: pageUrl)
+            if !allowExplicitSelfTarget,
+               let selfSecUid,
+               respPageSecUid == selfSecUid {
+                return false
+            }
+            if let respPageSecUid,
+               respPageSecUid != targetSecUid,
+               params.secUids.isEmpty && params.uids.isEmpty {
+                return false
+            }
+        }
+
+        if params.hasEmptyPrimarySecUserId || (params.hasEmptySecUidParam && params.secUids.isEmpty) {
+            return false
+        }
+        if params.secUids.contains(where: { $0.lowercased() == "self" }) {
+            return false
+        }
+        if !allowExplicitSelfTarget, let selfSecUid,
+           (targetSecUid == selfSecUid || params.secUids.contains(selfSecUid)) {
+            return false
+        }
+        if !allowExplicitSelfTarget, let selfUid,
+           (targetUid == selfUid || params.uids.contains(selfUid)) {
+            return false
+        }
+        if params.secUids.contains(where: { $0 != targetSecUid }) {
+            return false
+        }
+        if !params.uids.isEmpty {
+            if let targetUid {
+                if params.uids.contains(where: { $0 != targetUid }) {
+                    return false
+                }
+            } else if params.secUids.isEmpty {
+                return false
+            }
+        }
+
+        if requireExplicitId {
+            return !params.secUids.isEmpty || (!params.uids.isEmpty && targetUid != nil)
+        }
+        return true
+    }
+
+    private static func mergeDouyinUserProfile(_ user: [String: Any], into profile: inout SocialProfileInfo) {
+        if profile.nickname == nil { profile.nickname = nonEmptyString(user["nickname"]) }
+        if profile.bio == nil { profile.bio = nonEmptyString(user["signature"]) }
+        if profile.ipLocation == nil { profile.ipLocation = nonEmptyString(user["ip_label"]) }
+        if profile.handle == nil {
+            profile.handle = nonEmptyString(user["unique_id"]) ?? nonEmptyString(user["short_id"])
+        }
+        if profile.stats.isEmpty {
+            var stats: [SocialStatItem] = []
+            if let v = formatCount(user["following_count"]) { stats.append(SocialStatItem(label: "关注", value: v)) }
+            if let v = formatCount(user["follower_count"] ?? user["mplatform_followers_count"]) { stats.append(SocialStatItem(label: "粉丝", value: v)) }
+            if let v = formatCount(user["total_favorited"]) { stats.append(SocialStatItem(label: "获赞", value: v)) }
+            if let v = formatCount(user["aweme_count"]) { stats.append(SocialStatItem(label: "作品", value: v)) }
+            profile.stats = stats
+        }
+    }
+
+    private static func parseDouyinAwemeList(
+        json: [String: Any],
+        targetSecUid: String?,
+        selfSecUid: String?,
+        allowSelf: Bool,
+        enforceAuthorMatch: Bool,
+        coverURLs: inout [String: String]
+    ) -> [SocialSectionItem] {
+        var containers: [[String: Any]] = [json]
+        if let data = json["data"] as? [String: Any] {
+            containers.append(data)
+        }
+        if let extra = json["extra_data"] as? [String: Any] {
+            containers.append(extra)
+        }
+
+        var rawList: [[String: Any]] = []
+        outer: for key in douyinAwemeListKeys {
+            for container in containers {
+                if let candidate = container[key] as? [[String: Any]], !candidate.isEmpty {
+                    rawList = candidate
+                    break outer
+                }
+            }
+        }
+        guard !rawList.isEmpty else { return [] }
 
         var parsed: [SocialSectionItem] = []
         for entry in rawList {
-            let e = (entry["aweme_info"] as? [String: Any]) ?? (entry["aweme"] as? [String: Any]) ?? entry
-            let awemeId = Self.nonEmptyString(e["aweme_id"]) ?? Self.nonEmptyString(e["item_id"]) ?? ""
-            guard !awemeId.isEmpty else { continue }
-            let itemId = "dy_\(awemeId)"
-            let desc = Self.nonEmptyString(e["desc"]) ?? Self.nonEmptyString(e["preview_title"]) ?? "（无文案作品）"
+            var e = entry
+            for unwrapKey in douyinAwemeUnwrapKeys {
+                if let candidate = entry[unwrapKey] as? [String: Any],
+                   let candidateId = extractStringOrInt64Id(candidate["aweme_id"]) ?? extractStringOrInt64Id(candidate["item_id"]),
+                   candidateId.count >= 6 {
+                    e = candidate
+                    break
+                }
+            }
+
+            guard let awemeId = extractStringOrInt64Id(e["aweme_id"]) ?? extractStringOrInt64Id(e["item_id"]),
+                  awemeId.count >= 6,
+                  awemeId.unicodeScalars.allSatisfy({ $0.value >= 0x30 && $0.value <= 0x39 }) else {
+                continue
+            }
+
+            let hasVideo = e["video"] is [String: Any]
+            let hasImages = ((e["images"] as? [[String: Any]])?.isEmpty == false)
+            let hasType = e["aweme_type"] is NSNumber
             let stats = e["statistics"] as? [String: Any]
-            let likesText = Self.formatCount(stats?["digg_count"])
+            if !hasVideo && !hasImages && !hasType && stats == nil {
+                continue
+            }
+
+            if enforceAuthorMatch,
+               let author = e["author"] as? [String: Any],
+               let authorSecUid = nonEmptyString(author["sec_uid"]) {
+                if authorSecUid.lowercased() == "self" {
+                    continue
+                }
+                if !allowSelf, let selfSecUid, authorSecUid == selfSecUid, targetSecUid != selfSecUid {
+                    continue
+                }
+                if let targetSecUid, authorSecUid != targetSecUid {
+                    continue
+                }
+            }
+
+            let itemId = "dy_\(awemeId)"
+            let desc = nonEmptyString(e["desc"]) ?? nonEmptyString(e["preview_title"]) ?? "（无文案作品）"
+            let likesText = formatCount(stats?["digg_count"])
             var tags: [String] = []
             if let textExtra = e["text_extra"] as? [[String: Any]] {
                 for te in textExtra {
-                    if let name = Self.nonEmptyString(te["hashtag_name"]) {
+                    if let name = nonEmptyString(te["hashtag_name"]) {
                         tags.append(name)
                     }
                 }
             }
 
-            let isImageSet = (e["aweme_type"] as? Int) == 68 || ((e["images"] as? [[String: Any]])?.isEmpty == false)
+            let isImageSet = (e["aweme_type"] as? Int) == 68 || hasImages
             var cover: String?
             if let images = e["images"] as? [[String: Any]], let first = images.first,
                let urlList = first["url_list"] as? [String] {
-                cover = urlList.compactMap { Self.normalizeImageURL($0) }.first
+                cover = urlList.compactMap { normalizeImageURL($0) }.first
             } else if let video = e["video"] as? [String: Any],
                       let coverObj = video["cover"] as? [String: Any],
                       let urlList = coverObj["url_list"] as? [String] {
-                cover = urlList.compactMap { Self.normalizeImageURL($0) }.first
+                cover = urlList.compactMap { normalizeImageURL($0) }.first
             }
             if let cover { coverURLs[itemId] = cover }
 
@@ -793,21 +1651,12 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
                     url: isImageSet ? "https://www.douyin.com/note/\(awemeId)" : "https://www.douyin.com/video/\(awemeId)",
                     media: SocialItemMediaMeta(
                         mediaType: isImageSet ? .imageSet : .video,
-                        isPinned: (e["is_top"] as? Int) == 1
+                        isPinned: (e["is_top"] as? Int) == 1 || (e["is_top"] as? Bool) == true
                     )
                 )
             )
         }
-
-        if lowerURL.contains("/aweme/v1/web/aweme/post") {
-            posts.append(contentsOf: parsed)
-        } else if lowerURL.contains("/aweme/v1/web/aweme/favorite") {
-            likes.append(contentsOf: parsed)
-        } else if lowerURL.contains("/aweme/v1/web/aweme/listcollection") {
-            favorites.append(contentsOf: parsed)
-        } else if lowerURL.contains("recommend") || lowerURL.contains("repost") || lowerURL.contains("forward") || lowerURL.contains("familiar") {
-            recommends.append(contentsOf: parsed)
-        }
+        return parsed
     }
 
     private func parseXiaohongshuAPI(
@@ -997,12 +1846,15 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
     }
 
     private static func formatCount(_ value: Any?) -> String? {
-        if let num = value as? Int {
-            if num >= 10_000 {
-                let val = Double(num) / 10_000.0
-                return String(format: val.truncatingRemainder(dividingBy: 1) == 0 ? "%.0f万" : "%.1f万", val)
+        if let num = value as? NSNumber {
+            guard CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
+            let valDouble = num.doubleValue
+            guard valDouble.isFinite, valDouble >= 0 else { return nil }
+            if valDouble >= 10_000 {
+                let wan = valDouble / 10_000.0
+                return String(format: wan.truncatingRemainder(dividingBy: 1) == 0 ? "%.0f万" : "%.1f万", wan)
             }
-            return String(num)
+            return String(num.int64Value)
         }
         if let str = value as? String {
             return nonEmptyString(str)
@@ -1041,6 +1893,7 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
             if (window.__scHookInstalled) return;
             window.__scHookInstalled = true;
             var MAX_BODY = 1572864;
+            var MAX_POST_DATA = 65536;
             var PATTERNS = [
               '/aweme/v1/web/user/profile/',
               '/aweme/v1/web/aweme/post',
@@ -1050,6 +1903,11 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
               '/aweme/v1/web/aweme/familiar',
               '/aweme/v1/web/aweme/repost',
               '/aweme/v1/web/aweme/forward',
+              '/aweme/v1/web/social/recommend',
+              '/aweme/v1/web/repost/',
+              '/aweme/v1/web/recommend/item',
+              '/aweme/v1/web/user/repost',
+              '/aweme/v1/web/profile/recommend',
               '/api/sns/web/v1/user_posted',
               '/api/sns/web/v1/note/like/page',
               '/api/sns/web/v1/note/collect/page',
@@ -1061,6 +1919,30 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
               '/api/container/getIndex',
               '/api/container/getindex'
             ];
+            function normalizeUrl(u) {
+              try {
+                if (!u) return '';
+                return new URL(String(u), String(window.location.href || '')).href;
+              } catch (e) {
+                return String(u || '');
+              }
+            }
+            function extractPostData(raw) {
+              try {
+                if (raw == null) return '';
+                if (typeof raw === 'string') return raw.slice(0, MAX_POST_DATA);
+                if (typeof URLSearchParams !== 'undefined' && raw instanceof URLSearchParams) {
+                  return raw.toString().slice(0, MAX_POST_DATA);
+                }
+                if ((typeof Blob !== 'undefined' && raw instanceof Blob)
+                    || (typeof FormData !== 'undefined' && raw instanceof FormData)) {
+                  return '';
+                }
+                return '';
+              } catch (e) {
+                return '';
+              }
+            }
             function matched(u) {
               if (!u || typeof u !== 'string') return false;
               var lu = u.toLowerCase();
@@ -1069,25 +1951,42 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
               }
               return false;
             }
-            function emit(url, status, text) {
+            function emit(url, status, text, pageUrl, postData) {
               try {
                 var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(messageHandlerName);
                 if (!h || !text || text.length > MAX_BODY) return;
                 var t = text.trim();
                 if (t[0] !== '{' && t[0] !== '[') return;
-                h.postMessage({ type: 'api', nonce: NONCE, url: String(url), status: Number(status || 200), bodyText: t });
+                h.postMessage({
+                  type: 'api',
+                  nonce: NONCE,
+                  url: String(url),
+                  status: Number(status || 200),
+                  bodyText: t,
+                  pageUrl: String(pageUrl || ''),
+                  postData: String(postData || '')
+                });
               } catch (e) {}
             }
             var origFetch = window.fetch;
             if (typeof origFetch === 'function') {
               window.fetch = function() {
                 var reqUrl = '';
-                try { var a0 = arguments[0]; reqUrl = typeof a0 === 'string' ? a0 : (a0 && a0.url) || ''; } catch (e) {}
+                var reqPageUrl = String(window.location.href || '');
+                var reqPostData = '';
+                try {
+                  var a0 = arguments[0];
+                  var a1 = arguments[1];
+                  reqUrl = normalizeUrl(typeof a0 === 'string' ? a0 : (a0 && a0.url) || '');
+                  reqPostData = extractPostData(a1 && a1.body);
+                } catch (e) {}
                 return origFetch.apply(this, arguments).then(function(resp) {
                   try {
-                    var full = (resp && resp.url) || reqUrl;
+                    var full = normalizeUrl((resp && resp.url) || reqUrl);
                     if (resp && resp.ok && matched(full)) {
-                      resp.clone().text().then(function(txt){ emit(full, resp.status, txt); }).catch(function(){});
+                      resp.clone().text().then(function(txt){
+                        emit(full, resp.status, txt, reqPageUrl, reqPostData);
+                      }).catch(function(){});
                     }
                   } catch (e) {}
                   return resp;
@@ -1097,19 +1996,25 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
             var origOpen = XMLHttpRequest.prototype.open;
             var origSend = XMLHttpRequest.prototype.send;
             XMLHttpRequest.prototype.open = function(m, u) {
-              try { this.__scUrl = String(u || ''); } catch (e) {}
+              try {
+                this.__scUrl = normalizeUrl(u);
+                this.__scPageUrl = String(window.location.href || '');
+              } catch (e) {}
               return origOpen.apply(this, arguments);
             };
-            XMLHttpRequest.prototype.send = function() {
+            XMLHttpRequest.prototype.send = function(body) {
               var x = this;
+              var reqUrl = x.__scUrl || '';
+              var reqPageUrl = String(window.location.href || x.__scPageUrl || '');
+              var reqPostData = extractPostData(body);
               try {
                 x.addEventListener('load', function() {
                   try {
-                    var u = x.responseURL || x.__scUrl || '';
+                    var u = normalizeUrl(x.responseURL || reqUrl);
                     if (x.status >= 200 && x.status < 300 && matched(u)) {
                       var rt = x.responseType || '';
-                      if (rt === '' || rt === 'text') emit(u, x.status, x.responseText || '');
-                      else if (rt === 'json' && x.response) emit(u, x.status, JSON.stringify(x.response));
+                      if (rt === '' || rt === 'text') emit(u, x.status, x.responseText || '', reqPageUrl, reqPostData);
+                      else if (rt === 'json' && x.response) emit(u, x.status, JSON.stringify(x.response), reqPageUrl, reqPostData);
                     }
                   } catch (e) {}
                 });
@@ -1157,17 +2062,36 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
             if (ipm) profile.ipLocation = ipm[1];
             var hm = bodyText.match(/抖音号[:：]\\s*([A-Za-z0-9._-]+)/);
             if (hm) profile.handle = hm[1];
-            var dyLinks = document.querySelectorAll('a[href*="/video/"], a[href*="/note/"], a[href*="/slides/"]');
-            var dySeen = {};
-            for (var i = 0; i < dyLinks.length && cards.length < 30; i++) {
-              var a = dyLinks[i];
-              var txt = (a.textContent || '').replace(/\\s+/g, ' ').trim();
-              if (txt.length < 2) continue;
-              var key = txt.slice(0, 60);
-              if (dySeen[key]) continue;
-              dySeen[key] = true;
-              var img = a.querySelector('img');
-              cards.push({ text: txt.slice(0, 200), url: a.href || undefined, coverUrl: img ? img.src : undefined });
+            var showTab = '';
+            try {
+              showTab = String(new URLSearchParams(window.location.search || '').get('showTab') || '').toLowerCase();
+            } catch (e) {}
+            var skipDomCards = (showTab === 'like' || showTab === 'favorite' || showTab === 'collect' || showTab === 'recommend' || showTab === 'repost' || showTab === 'forward');
+            if (!skipDomCards) {
+              var postContainer = document.querySelector('[data-e2e="user-post-list"]');
+              var dyLinks = postContainer
+                ? postContainer.querySelectorAll('a[href*="/video/"], a[href*="/note/"], a[href*="/slides/"]')
+                : document.querySelectorAll('a[href*="/video/"], a[href*="/note/"], a[href*="/slides/"]');
+              var dyExcludeSel = 'header, nav, aside, footer, [role="dialog"], [role="menu"], [data-e2e*="navigation"], #douyin-navigation, [class*="side-nav"], [class*="sidebar" i], [data-e2e="user-like-list"], [data-e2e="user-favorite-list"], [data-e2e="user-collect-list"], [data-e2e="user-recommend-list"], [data-e2e="user-repost-list"]';
+              var dySeen = {};
+              for (var i = 0; i < dyLinks.length && cards.length < 30; i++) {
+                var a = dyLinks[i];
+                if (!postContainer && a.closest && a.closest(dyExcludeSel)) continue;
+                try {
+                  if (a.hidden || a.getAttribute('aria-hidden') === 'true') continue;
+                  var cs = window.getComputedStyle(a);
+                  if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+                  var rc = a.getBoundingClientRect();
+                  if (rc.width <= 0 || rc.height <= 0) continue;
+                } catch (e) {}
+                var txt = (a.textContent || '').replace(/\\s+/g, ' ').trim();
+                if (txt.length < 2) continue;
+                var key = txt.slice(0, 60);
+                if (dySeen[key]) continue;
+                dySeen[key] = true;
+                var img = a.querySelector('img');
+                cards.push({ text: txt.slice(0, 200), url: a.href || undefined, coverUrl: img ? img.src : undefined });
+              }
             }
           } else if (PLATFORM === 'xiaohongshu') {
             profile.nickname = pick(['.user-name', '[class*="user-nickname"]', 'main h1', 'h1']);

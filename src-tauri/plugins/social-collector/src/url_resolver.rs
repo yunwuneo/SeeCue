@@ -320,6 +320,10 @@ fn is_safe_id(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
+fn is_digits_only(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
+}
+
 fn is_digits_min(s: &str, min_len: usize) -> bool {
     s.len() >= min_len && s.chars().all(|c| c.is_ascii_digit())
 }
@@ -438,6 +442,26 @@ pub fn normalize_desktop_profile_url(url: &Url, platform: &str) -> Url {
                     .position(|w| w[0].eq_ignore_ascii_case("share") && w[1].eq_ignore_ascii_case("user"))
                 {
                     if let Some(id) = segs.get(pos + 2) {
+                        if is_digits_only(id) {
+                            let query_sec_uid = upgraded
+                                .query_pairs()
+                                .find(|(k, v)| k == "sec_uid" && !v.trim().is_empty())
+                                .or_else(|| {
+                                    upgraded
+                                        .query_pairs()
+                                        .find(|(k, v)| k == "sec_user_id" && !v.trim().is_empty())
+                                })
+                                .map(|(_, v)| v.trim().to_string());
+                            if let Some(ref q) = query_sec_uid {
+                                if is_safe_id(q) && !is_digits_only(q) {
+                                    if let Ok(u) =
+                                        Url::parse(&format!("https://www.douyin.com/user/{q}"))
+                                    {
+                                        return u;
+                                    }
+                                }
+                            }
+                        }
                         if is_safe_id(id) {
                             if let Ok(u) = Url::parse(&format!("https://www.douyin.com/user/{id}")) {
                                 return u;
@@ -844,6 +868,18 @@ mod tests {
             (
                 "https://www.iesdouyin.com/share/user/self?sec_uid=MS4wLjAB_abc",
                 "https://www.douyin.com/user/MS4wLjAB_abc",
+            ),
+            (
+                "https://www.iesdouyin.com/share/user/104839201938?sec_uid=MS4wLjAB_target&from=app",
+                "https://www.douyin.com/user/MS4wLjAB_target",
+            ),
+            (
+                "https://www.iesdouyin.com/share/user/MS4wLjAB_path?sec_uid=MS4wLjAB_other",
+                "https://www.douyin.com/user/MS4wLjAB_path",
+            ),
+            (
+                "https://www.iesdouyin.com/share/user/104839201938?from=app",
+                "https://www.douyin.com/user/104839201938",
             ),
             (
                 "https://m.douyin.com/share/profile?sec_user_id=MS4w_xyz9",

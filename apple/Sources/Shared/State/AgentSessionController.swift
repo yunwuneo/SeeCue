@@ -952,7 +952,8 @@ public final class AgentSessionController {
             includeRecommends: req[SocialSectionKey.recommends.rawValue] ?? (artifact.platform == .douyin),
             includeLikes: req[SocialSectionKey.likes.rawValue] ?? true,
             includeFavorites: req[SocialSectionKey.favorites.rawValue] ?? false,
-            maxItemsPerSection: jobState.maxItemsPerSection ?? 30
+            maxItemsPerSection: jobState.maxItemsPerSection ?? 30,
+            ownerType: artifact.ownerType
         )
 
         let presentation = SocialCollectorPresentation(

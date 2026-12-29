@@ -910,13 +910,35 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private inner class CollectorJsBridge(private val expectedNonce: String) {
+        private fun sanitizeOptionalMeta(raw: String?, maxLen: Int): String? {
+            if (raw.isNullOrBlank()) return null
+            val trimmed = raw.trim()
+            if (trimmed == "undefined" || trimmed == "null") return null
+            if (trimmed.length > maxLen) return null
+            return trimmed
+        }
+
         @JavascriptInterface
         fun onApi(nonce: String?, url: String?, status: Int, bodyText: String?) {
+            onApi(nonce, url, status, bodyText, null, null)
+        }
+
+        @JavascriptInterface
+        fun onApi(
+            nonce: String?,
+            url: String?,
+            status: Int,
+            bodyText: String?,
+            pageUrl: String?,
+            postData: String?
+        ) {
             val session = activeSession ?: return
             if (nonce == null || nonce != session.nonce || nonce != expectedNonce) return
             if (url.isNullOrBlank() || bodyText.isNullOrBlank()) return
             if (bodyText.length > 2 * 1024 * 1024) return
             if (!isAllowedUrl(url, session.platform, session.allowedHosts)) return
+            val cleanPageUrl = sanitizeOptionalMeta(pageUrl, 4096)
+            val cleanPostData = sanitizeOptionalMeta(postData, 65536)
             val jobId = session.jobId
             mainHandler.post {
                 val current = activeSession ?: return@post
@@ -926,6 +948,12 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
                 payload.put("url", url)
                 payload.put("status", status)
                 payload.put("bodyText", bodyText)
+                if (cleanPageUrl != null) {
+                    payload.put("pageUrl", cleanPageUrl)
+                }
+                if (cleanPostData != null) {
+                    payload.put("postData", cleanPostData)
+                }
                 trigger("api-response", payload)
             }
         }
@@ -1111,8 +1139,19 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
                     if (hostMatchesAny(host, listOf("douyin.com", "iesdouyin.com"))) {
                         val idx = path.indexOf("/share/user/", ignoreCase = true)
                         if (idx >= 0) {
-                            val id = path.substring(idx + "/share/user/".length).substringBefore('/')
-                            if (isSafeProfileId(id)) {
+                            val id = path.substring(idx + "/share/user/".length).substringBefore('/').trim()
+                            val querySecUid = (
+                                uri.getQueryParameter("sec_uid")?.trim()?.takeIf { it.isNotEmpty() }
+                                    ?: uri.getQueryParameter("sec_user_id")?.trim()?.takeIf { it.isNotEmpty() }
+                                )
+                            if (id.isNotEmpty() &&
+                                id.all { it in '0'..'9' } &&
+                                querySecUid != null &&
+                                isSafeProfileId(querySecUid) &&
+                                !querySecUid.all { it in '0'..'9' }
+                            ) {
+                                rewritten = "https://www.douyin.com/user/$querySecUid"
+                            } else if (isSafeProfileId(id)) {
                                 rewritten = "https://www.douyin.com/user/$id"
                             }
                         }
@@ -1279,12 +1318,14 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
         val safePlatform = JSONObject.quote(platform)
         return """
 (function(){
+  try { if (window.self !== window.top) return; } catch (e) { return; }
   try {
     var NONCE = $safeNonce;
     var PLATFORM = $safePlatform;
     if (window.__nmHookInstalled) return;
     window.__nmHookInstalled = true;
     var MAX_BODY = 2097152;
+    var MAX_POST_DATA = 65536;
     var PATTERNS = [
       '/aweme/v1/web/user/profile/',
       '/aweme/v1/web/aweme/post',
@@ -1294,6 +1335,11 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
       '/aweme/v1/web/aweme/familiar',
       '/aweme/v1/web/aweme/repost',
       '/aweme/v1/web/aweme/forward',
+      '/aweme/v1/web/social/recommend',
+      '/aweme/v1/web/repost/',
+      '/aweme/v1/web/recommend/item',
+      '/aweme/v1/web/user/repost',
+      '/aweme/v1/web/profile/recommend',
       '/api/sns/web/v1/user_posted',
       '/api/sns/web/v1/note/like/page',
       '/api/sns/web/v1/note/collect/page',
@@ -1305,6 +1351,29 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
       '/api/container/getIndex',
       '/api/container/getindex'
     ];
+    function normalizeUrl(u) {
+      if (!u) return '';
+      try {
+        return new URL(String(u), String(window.location.href || '')).href;
+      } catch (e) {
+        return String(u || '');
+      }
+    }
+    function extractPostData(raw) {
+      try {
+        if (!raw) return '';
+        if (typeof raw === 'string') {
+          return raw.length <= MAX_POST_DATA ? raw : raw.slice(0, MAX_POST_DATA);
+        }
+        if (typeof URLSearchParams !== 'undefined' && raw instanceof URLSearchParams) {
+          var s = raw.toString();
+          return s.length <= MAX_POST_DATA ? s : s.slice(0, MAX_POST_DATA);
+        }
+        return '';
+      } catch (e) {
+        return '';
+      }
+    }
     function matched(u) {
       if (!u || typeof u !== 'string') return false;
       var lu = u.toLowerCase();
@@ -1313,29 +1382,44 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
       }
       return false;
     }
-    function emitApi(url, status, text) {
+    function emitApi(url, status, text, pageUrl, postData) {
       try {
         if (!window.__nmCollector || !text) return;
         if (text.length > MAX_BODY) return;
         var t = text.trim();
         if (t[0] !== '{' && t[0] !== '[') return;
-        window.__nmCollector.onApi(NONCE, String(url), Number(status || 200), t);
+        window.__nmCollector.onApi(
+          NONCE,
+          String(normalizeUrl(url)),
+          Number(status || 200),
+          t,
+          String(pageUrl || ''),
+          String(postData || '')
+        );
       } catch (e) {}
     }
     var origFetch = window.fetch;
     if (typeof origFetch === 'function') {
       window.fetch = function() {
         var reqUrl = '';
+        var reqPageUrl = '';
+        var reqPostData = '';
         try {
+          reqPageUrl = String(window.location.href || '');
           var arg0 = arguments[0];
+          var arg1 = arguments[1];
           reqUrl = typeof arg0 === 'string' ? arg0 : (arg0 && arg0.url) || '';
+          reqUrl = normalizeUrl(reqUrl);
+          if (arg1 && arg1.body !== undefined) {
+            reqPostData = extractPostData(arg1.body);
+          }
         } catch (e) {}
         return origFetch.apply(this, arguments).then(function(resp) {
           try {
-            var fullUrl = (resp && resp.url) || reqUrl;
+            var fullUrl = normalizeUrl((resp && resp.url) || reqUrl);
             if (resp && resp.ok && matched(fullUrl)) {
               resp.clone().text().then(function(txt) {
-                emitApi(fullUrl, resp.status, txt);
+                emitApi(fullUrl, resp.status, txt, reqPageUrl, reqPostData);
               }).catch(function(){});
             }
           } catch (e) {}
@@ -1346,21 +1430,31 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
     var origOpen = XMLHttpRequest.prototype.open;
     var origSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function(method, url) {
-      try { this.__nmUrl = String(url || ''); } catch (e) {}
+      try {
+        this.__nmUrl = normalizeUrl(url);
+        this.__nmPageUrl = String(window.location.href || '');
+        this.__nmPostData = '';
+      } catch (e) {}
       return origOpen.apply(this, arguments);
     };
-    XMLHttpRequest.prototype.send = function() {
+    XMLHttpRequest.prototype.send = function(body) {
       var xhr = this;
+      var reqPageUrl = '';
+      var reqPostData = '';
       try {
+        reqPageUrl = String(window.location.href || xhr.__nmPageUrl || '');
+        reqPostData = extractPostData(body);
+        xhr.__nmPageUrl = reqPageUrl;
+        xhr.__nmPostData = reqPostData;
         xhr.addEventListener('load', function() {
           try {
-            var u = xhr.responseURL || xhr.__nmUrl || '';
+            var u = normalizeUrl(xhr.responseURL || xhr.__nmUrl || '');
             if (xhr.status >= 200 && xhr.status < 300 && matched(u)) {
               var rt = xhr.responseType || '';
               if (rt === '' || rt === 'text') {
-                emitApi(u, xhr.status, xhr.responseText || '');
+                emitApi(u, xhr.status, xhr.responseText || '', reqPageUrl, reqPostData);
               } else if (rt === 'json' && xhr.response) {
-                emitApi(u, xhr.status, JSON.stringify(xhr.response));
+                emitApi(u, xhr.status, JSON.stringify(xhr.response), reqPageUrl, reqPostData);
               }
             }
           } catch (e) {}
@@ -1430,17 +1524,38 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
           ssrState.routerData = window._ROUTER_DATA;
         }
       } catch (e) {}
-      var dyLinks = document.querySelectorAll('a[href*="/video/"], a[href*="/note/"], a[href*="/slides/"]');
-      var dySeen = {};
-      for (var i = 0; i < dyLinks.length && cards.length < 20; i++) {
-        var a = dyLinks[i];
-        var txt = (a.textContent || '').replace(/\s+/g, ' ').trim();
-        if (txt.length < 2) continue;
-        var key = txt.slice(0, 60);
-        if (dySeen[key]) continue;
-        dySeen[key] = true;
-        var img = a.querySelector('img');
-        cards.push({ text: txt.slice(0, 200), url: a.href || undefined, coverUrl: img ? img.src : undefined });
+      var skipDyPostsDom = false;
+      try {
+        var st = (new URL(url).searchParams.get('showTab') || '').toLowerCase();
+        if (st === 'like' || st === 'favorite' || st === 'collect' || st === 'recommend' || st === 'repost' || st === 'forward') {
+          skipDyPostsDom = true;
+        }
+      } catch (e) {}
+      if (!skipDyPostsDom) {
+        var postListRoot = document.querySelector('[data-e2e="user-post-list"]');
+        var dyExcluded = 'header, nav, aside, footer, [role="dialog"], [role="menu"], [data-e2e*="navigation"], #douyin-navigation, [class*="side-nav"], [class*="sidebar" i], [data-e2e="user-like-list"], [data-e2e="user-favorite-list"], [data-e2e="user-collect-list"], [data-e2e="user-recommend-list"], [data-e2e="user-repost-list"]';
+        var dyLinks = postListRoot
+          ? postListRoot.querySelectorAll('a[href*="/video/"], a[href*="/note/"], a[href*="/slides/"]')
+          : document.querySelectorAll('a[href*="/video/"], a[href*="/note/"], a[href*="/slides/"]');
+        var dySeen = {};
+        for (var i = 0; i < dyLinks.length && cards.length < 20; i++) {
+          var a = dyLinks[i];
+          if (!postListRoot && a.closest && a.closest(dyExcluded)) continue;
+          try {
+            if (a.hidden || a.getAttribute('aria-hidden') === 'true') continue;
+            var cs = window.getComputedStyle(a);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+            var rc = a.getBoundingClientRect();
+            if (rc.width <= 0 || rc.height <= 0) continue;
+          } catch (e) {}
+          var txt = (a.textContent || '').replace(/\s+/g, ' ').trim();
+          if (txt.length < 2) continue;
+          var key = txt.slice(0, 60);
+          if (dySeen[key]) continue;
+          dySeen[key] = true;
+          var img = a.querySelector('img');
+          cards.push({ text: txt.slice(0, 200), url: a.href || undefined, coverUrl: img ? img.src : undefined });
+        }
       }
     } else if (PLATFORM === 'xiaohongshu') {
       profile.nickname = pick(['.user-name', '[class*="user-nickname"]', 'main h1', 'h1']);
