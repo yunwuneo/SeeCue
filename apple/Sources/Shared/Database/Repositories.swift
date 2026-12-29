@@ -294,9 +294,16 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
                 let createdAt = sample.createdAt > 0 ? sample.createdAt : now
                 try exec.run(
                     """
-                    INSERT OR REPLACE INTO self_style_samples
+                    INSERT INTO self_style_samples
                     (id, profile_id, scenario_tag, context_prompt, my_actual_reply, why_it_works, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                      profile_id = excluded.profile_id,
+                      scenario_tag = excluded.scenario_tag,
+                      context_prompt = excluded.context_prompt,
+                      my_actual_reply = excluded.my_actual_reply,
+                      why_it_works = excluded.why_it_works,
+                      created_at = excluded.created_at
                     """,
                     bindings: [
                         .text(sampleId),

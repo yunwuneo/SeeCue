@@ -11,7 +11,6 @@ public struct AboutNativeView: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dismiss) private var dismiss
     @State private var activeTab: Tab
 
     public init(initialTab: Tab = .about) {
@@ -20,7 +19,7 @@ public struct AboutNativeView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            Picker("页面切换", selection: $activeTab.animation(.snappy(duration: 0.22))) {
+            Picker("页面切换", selection: $activeTab.animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22))) {
                 ForEach(Tab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
@@ -58,13 +57,7 @@ public struct AboutNativeView: View {
                         Text("SeeCue")
                             .font(.title2.weight(.bold))
                             .foregroundStyle(SeeCueColor.fg)
-                        Text("v0.1.0")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(SeeCueColor.accentFg)
-                            .monospacedDigit()
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(SeeCueColor.accentSoft, in: Capsule())
+                        CopyableVersionBadge()
                     }
                     Text("读懂 TA，顺口回——本地私密的聊天读心与耳返提词工具")
                         .font(.footnote)
@@ -80,7 +73,7 @@ public struct AboutNativeView: View {
                 featureRow("闪回提词，贴过来就能回", detail: "在「提词」粘贴文字或截图，几秒看懂潜台词并拿到 3 档回复。")
                 featureRow("TA 的档案抽屉", detail: "分清「待验证猜想」与「已实锤印象」，统一收纳记忆与提词记录。")
                 featureRow("三种实战场景", detail: "帮我回 / 发前看看 / 聊后复盘，贴合聊天前中后的真实节奏。")
-                featureRow("离线跨端备份", detail: "通过 .seecue 数据包搬家，兼容导入旧版 .newmeet 数据包。")
+                featureRow("iCloud 多设备同步与离线搬家", detail: "可选开启私人 iCloud 在你的 iPhone、iPad 与 Mac 间同步资料（图片可单独开关）；也能随时用 .seecue 数据包离线搬家，兼容导入旧版 .newmeet 数据包。")
             }
             .padding(14)
             .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -92,7 +85,8 @@ public struct AboutNativeView: View {
                     .foregroundStyle(SeeCueColor.fgSecondary)
                 featureRow("本地记录库", detail: "存放「问问」对话、说话习惯、联系人档案、印象、聊天记录与提词记录。")
                 featureRow("本地图片目录", detail: "存放你在「问问」里发过的图片、主动粘贴的截图与精选图片，只放在应用私有目录里。")
-                featureRow("系统钥匙串", detail: "AI 钥匙加密保存于本机钥匙串，绝不随备份导出。")
+                featureRow("系统钥匙串", detail: "AI 钥匙加密保存于本机钥匙串，绝不随备份导出，也不会上传到 iCloud。")
+                featureRow("你的私人 iCloud 空间（可选）", detail: "仅在你手动开启「iCloud 云同步」后，才会把资料同步到你自己的 Apple iCloud 私人空间；没有开发者云端服务器。")
             }
             .padding(14)
             .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -110,9 +104,9 @@ public struct AboutNativeView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SeeCueColor.fg)
                 }
-                tldrRow("「问问」对话和发过的图片、联系人、印象与聊天记录，只存在你自己的设备上，没有云端账号与后台收集。")
-                tldrRow("导出的 .seecue 数据包会带上「问问」对话和私密资料，请妥善保管；AI 钥匙绝不会被打包导出。")
-                tldrRow("平台登录状态仅留在本机；运行记录默认隐藏，绝不上传至任何第三方服务器。")
+                tldrRow("默认所有「问问」对话、图片、联系人、印象与聊天记录都只存在这台设备上；没有开发者云端账号与后台收集。")
+                tldrRow("如果开启了 iCloud 云同步，资料也只存放在你自己的私人 Apple iCloud 空间里，图片可以单独关闭省空间。")
+                tldrRow("AI 钥匙和社交平台登录状态永远只留在当前设备，既不会打包进 .seecue 导出文件，也绝不会上传到 iCloud。")
             }
             .padding(14)
             .background(SeeCueColor.accentSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -120,15 +114,15 @@ public struct AboutNativeView: View {
 
             privacySection(
                 "1. 你的数据存在哪里",
-                "SeeCue 是纯本地自用工具，没有注册登录体系，也没有开发者托管的云端数据库。联系人、「问问」对话、印象、聊天记录、图片、平台登录状态与 AI 钥匙全部保存在当前设备本地。"
+                "SeeCue 没有注册登录体系，也没有开发者托管的云端数据库。默认情况下，联系人、「问问」对话、印象、聊天记录、图片、平台登录状态与 AI 钥匙全部只保存在当前设备。若你在 Apple 设备上主动开启「iCloud 云同步」，联系人、印象、对话等资料（以及可选的图片）只会在你自己的私人 Apple iCloud 空间里流转，开发者看不到也碰不到。"
             )
             privacySection(
                 "2. 什么时候会联网",
-                "平时翻看档案和记录完全离线。只有当你在「问问」里发消息或图片，或者主动发起提词、看图识别、读 TA 主页、测试连接时，才会把这一次需要的文字或截图，直接发往你自己填写的 AI 服务或对应平台。"
+                "平时翻看档案和记录完全离线。只有当你在「问问」里发消息或图片，或者主动发起提词、看图识别、读 TA 主页、测试连接时，才会把这一次需要的文字或截图，直接发往你自己填写的 AI 服务或对应平台；若你主动开启了「iCloud 云同步」，资料会在你自己的 Apple 设备和私人 iCloud 之间按需同步。"
             )
             privacySection(
                 "3. 数据包与钥匙安全",
-                "导出的 .seecue 包不含 AI 钥匙和登录会话。修改主服务地址来源时不会沿用旧钥匙，看图服务地址不同时禁止混用主钥匙。"
+                "导出的 .seecue 包不含 AI 钥匙和社交平台登录状态；iCloud 云同步同样绝不会上传这两类敏感信息。修改主服务地址来源时不会沿用旧钥匙，看图服务地址不同时禁止混用主钥匙。"
             )
             privacySection(
                 "4. 你的控制权",

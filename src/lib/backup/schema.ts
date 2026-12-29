@@ -4,12 +4,13 @@
  */
 
 import { z } from "zod";
-import { APP_VERSION } from "@/content/about-privacy";
+import { APP_BUILD, APP_VERSION } from "@/lib/app-version";
 import { CURRENT_SCHEMA_VERSION } from "@/db/schema-sql";
 import type { BackupManifest, RuntimePlatform } from "@/types/domain";
 
 export const BACKUP_FORMAT_VERSION = 1 as const;
 export const BACKUP_APP_VERSION = APP_VERSION;
+export const BACKUP_APP_BUILD = APP_BUILD;
 export const BACKUP_CURRENT_SCHEMA_VERSION = CURRENT_SCHEMA_VERSION;
 
 export const APP_SETTINGS_ALLOWLIST = [
@@ -460,6 +461,10 @@ export const BackupManifestSchema = z.object({
   formatVersion: z.literal(BACKUP_FORMAT_VERSION),
   schemaVersion: z.number().int().min(1),
   appVersion: z.string().min(1).max(64),
+  appBuild: z.preprocess(
+    (v) => (v === null ? undefined : v),
+    z.string().min(1).max(32).optional()
+  ),
   sourcePlatform: RuntimePlatformSchema as z.ZodType<RuntimePlatform>,
   exportedAt: z.string().min(1).max(64),
   includeMediaAssets: z.boolean(),

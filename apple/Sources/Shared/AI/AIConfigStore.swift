@@ -174,6 +174,16 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
         }
     }
 
+    /// 仅将社媒深挖策略同步写入 `config.json`（不回写 SQLite，防止触发 iCloud 同步回声）。
+    public func syncDeepDivePolicyFileOnly(_ policy: SocialDeepDivePolicy) throws {
+        let clamped = Self.clamped(policy)
+        try withLock {
+            var file = loadPersistedFileOrDefault()
+            file.socialDeepDive = clamped
+            try savePersistedFile(file)
+        }
+    }
+
     public func loadThemePreference() async throws -> ThemePreference {
         if let fileConfig = withLock({ loadPersistedFileOrNil() }) {
             return fileConfig.theme

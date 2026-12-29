@@ -2892,6 +2892,7 @@ public struct BackupManifest: Codable, Sendable, Hashable {
     public var formatVersion: Int
     public var schemaVersion: Int
     public var appVersion: String
+    public var appBuild: String?
     public var sourcePlatform: RuntimePlatform
     public var exportedAt: String
     public var includeMediaAssets: Bool
@@ -2905,6 +2906,7 @@ public struct BackupManifest: Codable, Sendable, Hashable {
         formatVersion: Int = 1,
         schemaVersion: Int = 4,
         appVersion: String = "0.1.0",
+        appBuild: String? = nil,
         sourcePlatform: RuntimePlatform,
         exportedAt: String,
         includeMediaAssets: Bool,
@@ -2917,6 +2919,7 @@ public struct BackupManifest: Codable, Sendable, Hashable {
         self.formatVersion = formatVersion
         self.schemaVersion = schemaVersion
         self.appVersion = appVersion
+        self.appBuild = appBuild
         self.sourcePlatform = sourcePlatform
         self.exportedAt = exportedAt
         self.includeMediaAssets = includeMediaAssets

@@ -14,6 +14,7 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
     public let mediaStore: LocalMediaStore
     public let appPaths: AppPaths
     public let appVersion: String
+    public let appBuild: String?
 
     private actor RestoreBarrier {
         private var isRestoring = false
@@ -55,9 +56,36 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
         }
     }
 
+    private final class RestoreResultHookRegistry: @unchecked Sendable {
+        private let lock = NSLock()
+        private var hooks: [(id: UUID, handler: @Sendable (_ succeeded: Bool) async -> Void)] = []
+
+        func register(_ hook: @escaping @Sendable (_ succeeded: Bool) async -> Void) -> UUID {
+            let id = UUID()
+            lock.lock()
+            hooks.append((id: id, handler: hook))
+            lock.unlock()
+            return id
+        }
+
+        func unregister(id: UUID) {
+            lock.lock()
+            hooks.removeAll { $0.id == id }
+            lock.unlock()
+        }
+
+        func snapshot() -> [@Sendable (_ succeeded: Bool) async -> Void] {
+            lock.lock()
+            let copy = hooks.map(\.handler)
+            lock.unlock()
+            return copy
+        }
+    }
+
     private let restoreBarrier = RestoreBarrier()
     private let beforeRestoreHookRegistry = RestoreHookRegistry()
     private let afterRestoreHookRegistry = RestoreHookRegistry()
+    private let afterRestoreResultHookRegistry = RestoreResultHookRegistry()
 
     private static var currentSourcePlatform: RuntimePlatform {
         #if os(iOS)
@@ -74,13 +102,15 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
         repository: SQLiteRepository,
         mediaStore: LocalMediaStore,
         appPaths: AppPaths,
-        appVersion: String = "0.1.0"
+        appVersion: String = AppVersionInfo.current.marketingVersion,
+        appBuild: String? = AppVersionInfo.current.buildNumber
     ) {
         self.database = database
         self.repository = repository
         self.mediaStore = mediaStore
         self.appPaths = appPaths
         self.appVersion = appVersion
+        self.appBuild = appBuild
     }
 
     // MARK: - Internal Dump Schema
@@ -161,6 +191,7 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
             formatVersion: Self.formatVersion,
             schemaVersion: SchemaSQL.currentSchemaVersion,
             appVersion: appVersion,
+            appBuild: appBuild,
             sourcePlatform: Self.currentSourcePlatform,
             exportedAt: Self.iso8601String(from: now),
             includeMediaAssets: includeMedia,
@@ -241,7 +272,27 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
         afterRestoreHookRegistry.unregister(id: id)
     }
 
-    private func runAfterRestoreHooks() async {
+    /// 兼容多观察者注册 API：恢复开始前执行。
+    @discardableResult
+    public func addBeforeRestoreHook(_ hook: @escaping @Sendable () async -> Void) -> UUID {
+        beforeRestoreHookRegistry.register(hook)
+    }
+
+    /// 兼容多观察者注册 API：恢复结束时携带成功/失败结果回调。
+    @discardableResult
+    public func addAfterRestoreResultHook(_ hook: @escaping @Sendable (_ succeeded: Bool) async -> Void) -> UUID {
+        afterRestoreResultHookRegistry.register(hook)
+    }
+
+    public func unregisterAfterRestoreResultHook(id: UUID) {
+        afterRestoreResultHookRegistry.unregister(id: id)
+    }
+
+    private func runAfterRestoreHooks(succeeded: Bool) async {
+        let resultHooks = afterRestoreResultHookRegistry.snapshot()
+        for hook in resultHooks {
+            await hook(succeeded)
+        }
         let hooks = afterRestoreHookRegistry.snapshot()
         for hook in hooks {
             await hook()
@@ -349,7 +400,7 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
             try await repository.restoreAllTablesAtomically(tablesToRestore)
 
             let counts = Self.computeCounts(for: tablesToRestore)
-            await runAfterRestoreHooks()
+            await runAfterRestoreHooks(succeeded: true)
             return BackupImportResult(
                 ok: true,
                 importedAt: Self.iso8601String(from: Date()),
@@ -362,7 +413,7 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
                 warnings: verified.warnings
             )
         } catch {
-            await runAfterRestoreHooks()
+            await runAfterRestoreHooks(succeeded: false)
             throw error
         }
     }

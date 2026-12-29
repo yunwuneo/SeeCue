@@ -22,7 +22,11 @@
     "apple:macos:build": "xcodebuild -project apple/SeeCue.xcodeproj -scheme SeeCue-macOS -configuration Debug -destination 'platform=macOS' -derivedDataPath apple/DerivedData CODE_SIGNING_ALLOWED=NO build",
     "apple:ios:sim": "xcodebuild -project apple/SeeCue.xcodeproj -scheme SeeCue-iOS -configuration Debug -sdk iphonesimulator -derivedDataPath apple/DerivedData CODE_SIGNING_ALLOWED=NO build",
     "apple:ios:device": "xcodebuild -project apple/SeeCue.xcodeproj -scheme SeeCue-iOS -configuration Debug -sdk iphoneos -derivedDataPath apple/DerivedData -allowProvisioningUpdates build",
-    "apple:ios:install": "node scripts/ios/install-device.mjs"
+    "apple:ios:install": "node scripts/ios/install-device.mjs",
+    "apple:macos:signed": "xcodebuild -project apple/SeeCue.xcodeproj -scheme SeeCue-macOS -configuration Debug -destination 'platform=macOS' -derivedDataPath apple/DerivedData -allowProvisioningUpdates build",
+    "version:sync": "node scripts/version-sync.mjs",
+    "version:bump-build": "node scripts/version-sync.mjs --bump-build",
+    "version:check": "node scripts/version-sync.mjs --check"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

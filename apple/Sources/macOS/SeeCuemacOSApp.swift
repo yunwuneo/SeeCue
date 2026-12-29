@@ -1,7 +1,21 @@
+import AppKit
 import SwiftUI
+
+final class SeeCuemacOSAppDelegate: NSObject, NSApplicationDelegate {
+    func application(
+        _ application: NSApplication,
+        didReceiveRemoteNotification userInfo: [String: Any]
+    ) {
+        Task { @MainActor in
+            await ICloudPushBridge.shared.handleRemoteNotification(userInfo)
+        }
+    }
+}
 
 @main
 struct SeeCuemacOSApp: App {
+    @NSApplicationDelegateAdaptor(SeeCuemacOSAppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store: AppStore?
     @State private var bootstrapError: String?
     @State private var pendingIncomingURL: URL?
@@ -59,6 +73,25 @@ struct SeeCuemacOSApp: App {
                 } else {
                     pendingIncomingURL = url
                 }
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                guard let store else { return }
+                switch newPhase {
+                case .active:
+                    Task { await store.syncCoordinator.handleScenePhaseActive() }
+                case .background:
+                    Task { await store.syncCoordinator.handleScenePhaseBackground() }
+                default:
+                    break
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                guard let store else { return }
+                Task { await store.syncCoordinator.handleScenePhaseActive() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
+                guard let store else { return }
+                Task { await store.syncCoordinator.handleScenePhaseBackground() }
             }
         }
         .defaultSize(width: 1280, height: 820)
@@ -180,6 +213,12 @@ struct SeeCuemacOSApp: App {
                 repository: repository,
                 mediaStore: mediaStore
             )
+            let syncCoordinator = ICloudSyncCoordinator(
+                database: database,
+                appPaths: paths,
+                backupService: backupService
+            )
+            ICloudPushBridge.shared.coordinator = syncCoordinator
             self.store = AppStore(
                 repository: repository,
                 mediaStore: mediaStore,
@@ -187,7 +226,8 @@ struct SeeCuemacOSApp: App {
                 secretStore: secretStore,
                 configStore: configStore,
                 aiService: aiService,
-                socialCollector: socialCollector
+                socialCollector: socialCollector,
+                syncCoordinator: syncCoordinator
             )
         } catch {
             self.bootstrapError = error.localizedDescription

@@ -885,6 +885,7 @@ export interface BackupManifest {
   formatVersion: 1;
   schemaVersion: number;
   appVersion: string;
+  appBuild?: string;
   sourcePlatform: RuntimePlatform;
   exportedAt: string;
   includeMediaAssets: boolean;

@@ -215,6 +215,10 @@ public final class SQLiteExecutor {
         sqlite3_last_insert_rowid(db)
     }
 
+    public func totalChanges() -> Int64 {
+        Int64(sqlite3_total_changes(db))
+    }
+
     private func bind(_ bindings: [SQLiteValue], to stmt: OpaquePointer) throws {
         for (offset, value) in bindings.enumerated() {
             let idx = Int32(offset + 1)
@@ -303,6 +307,9 @@ public actor SQLiteDatabase {
 
     private var db: OpaquePointer?
     private var transactionDepth: Int = 0
+    private var internalSuppressionDepth: Int = 0
+    private var externalSuppressionDepth: Int = 0
+    private var localMutationObserver: (@Sendable () -> Void)?
     private var usesTrigramFTS: Bool = true
 
     public init(databaseURL: URL) throws {
@@ -346,6 +353,7 @@ public actor SQLiteDatabase {
             """)
 
         self.usesTrigramFTS = try Self.bootstrapSchema(using: executor)
+        try ICloudSyncSchema.bootstrap(on: executor)
     }
 
     deinit {
@@ -366,11 +374,30 @@ public actor SQLiteDatabase {
         usesTrigramFTS
     }
 
+    /// 注册本地业务写入观察者（仅在非抑制态、且 `capture_enabled = 1` 时外层提交后触发）。
+    public func setLocalMutationObserver(_ observer: (@Sendable () -> Void)?) {
+        self.localMutationObserver = observer
+    }
+
     /// 在 Actor 隔离域内执行同步读写操作。
     @discardableResult
     public func execute<T: Sendable>(_ body: (SQLiteExecutor) throws -> T) throws -> T {
         let executor = try makeExecutor()
-        return try body(executor)
+        let shouldObserve = transactionDepth == 0
+            && internalSuppressionDepth == 0
+            && externalSuppressionDepth == 0
+            && localMutationObserver != nil
+        let revBefore = shouldObserve ? Self.currentSyncRevMs(on: executor) : nil
+        let result = try body(executor)
+        if shouldObserve,
+           let revBefore,
+           Self.isCaptureActive(on: executor),
+           let revAfter = Self.currentSyncRevMs(on: executor),
+           revAfter > revBefore,
+           let observer = localMutationObserver {
+            observer()
+        }
+        return result
     }
 
     /// 在单个同步事务内执行闭包（事务内严禁 `await`，杜绝 Actor 重入交错）。
@@ -379,6 +406,10 @@ public actor SQLiteDatabase {
         let executor = try makeExecutor()
         let isOuter = transactionDepth == 0
         let savepointName = "nm_sp_\(transactionDepth)"
+        let shouldObserve = isOuter
+            && internalSuppressionDepth == 0
+            && externalSuppressionDepth == 0
+            && localMutationObserver != nil
 
         if isOuter {
             try executor.exec("BEGIN IMMEDIATE;")
@@ -386,18 +417,37 @@ public actor SQLiteDatabase {
             try executor.exec("SAVEPOINT \(savepointName);")
         }
         transactionDepth += 1
+        let revBefore = shouldObserve ? Self.currentSyncRevMs(on: executor) : nil
 
+        var didDecrement = false
         do {
             let result = try body(executor)
-            transactionDepth -= 1
             if isOuter {
+                let willNotify: Bool
+                if shouldObserve,
+                   let revBefore,
+                   Self.isCaptureActive(on: executor),
+                   let revAfter = Self.currentSyncRevMs(on: executor) {
+                    willNotify = revAfter > revBefore
+                } else {
+                    willNotify = false
+                }
                 try executor.exec("COMMIT;")
+                transactionDepth = max(0, transactionDepth - 1)
+                didDecrement = true
+                if willNotify, let observer = localMutationObserver {
+                    observer()
+                }
             } else {
                 try executor.exec("RELEASE SAVEPOINT \(savepointName);")
+                transactionDepth = max(0, transactionDepth - 1)
+                didDecrement = true
             }
             return result
         } catch {
-            transactionDepth -= 1
+            if !didDecrement {
+                transactionDepth = max(0, transactionDepth - 1)
+            }
             if isOuter {
                 try? executor.exec("ROLLBACK;")
             } else {
@@ -406,6 +456,64 @@ public actor SQLiteDatabase {
             }
             throw error
         }
+    }
+
+    /// 在抑制 iCloud 变更捕获触发器的事务内执行闭包（用于云端入站合并，失败自动回滚）。
+    @discardableResult
+    public func inSyncSuppressedTransaction<T: Sendable>(_ body: (SQLiteExecutor) throws -> T) throws -> T {
+        let executor = try makeExecutor()
+        let isOuter = transactionDepth == 0
+        let savepointName = "nm_sync_sp_\(transactionDepth)"
+
+        if isOuter {
+            try executor.exec("BEGIN IMMEDIATE;")
+        } else {
+            try executor.exec("SAVEPOINT \(savepointName);")
+        }
+        transactionDepth += 1
+        internalSuppressionDepth += 1
+
+        var didDecrement = false
+        do {
+            try executor.exec("UPDATE icloud_sync_control SET suppress_depth = suppress_depth + 1 WHERE id = 1;")
+            let result = try body(executor)
+            try executor.exec("UPDATE icloud_sync_control SET suppress_depth = MAX(0, suppress_depth - 1) WHERE id = 1;")
+            if isOuter {
+                try executor.exec("COMMIT;")
+            } else {
+                try executor.exec("RELEASE SAVEPOINT \(savepointName);")
+            }
+            internalSuppressionDepth = max(0, internalSuppressionDepth - 1)
+            transactionDepth = max(0, transactionDepth - 1)
+            didDecrement = true
+            return result
+        } catch {
+            if !didDecrement {
+                internalSuppressionDepth = max(0, internalSuppressionDepth - 1)
+                transactionDepth = max(0, transactionDepth - 1)
+            }
+            if isOuter {
+                try? executor.exec("ROLLBACK;")
+            } else {
+                try? executor.exec("ROLLBACK TO SAVEPOINT \(savepointName);")
+                try? executor.exec("RELEASE SAVEPOINT \(savepointName);")
+            }
+            throw error
+        }
+    }
+
+    /// 在跨事务操作（如 `.seecue` 备份恢复）期间外部抑制 iCloud 变更触发器。
+    public func beginExternalSyncSuppression() throws {
+        let executor = try makeExecutor()
+        try executor.exec("UPDATE icloud_sync_control SET suppress_depth = suppress_depth + 1 WHERE id = 1;")
+        externalSuppressionDepth += 1
+    }
+
+    /// 结束外部抑制（安全钳制至 `>= 0`）。
+    public func endExternalSyncSuppression() throws {
+        externalSuppressionDepth = max(0, externalSuppressionDepth - 1)
+        let executor = try makeExecutor()
+        try executor.exec("UPDATE icloud_sync_control SET suppress_depth = MAX(0, suppress_depth - 1) WHERE id = 1;")
     }
 
     /// 在事务外使用 `VACUUM INTO` 生成一致的 SQLite 安全快照。
@@ -446,13 +554,37 @@ public actor SQLiteDatabase {
         in backupsDirectory: URL,
         keepLatest: Int = 3
     ) throws -> URL {
+        try createPrefixedSnapshot(
+            prefix: "pre-restore-",
+            in: backupsDirectory,
+            keepLatest: keepLatest
+        )
+    }
+
+    /// 创建首次开启 iCloud 同步前的自动安全快照 `pre-icloud-sync-<timestamp>.sqlite`，仅保留最新 `keepLatest` 份。
+    public func createPreICloudSyncBackup(
+        in directory: URL,
+        keepLatest: Int = 3
+    ) throws -> URL {
+        try createPrefixedSnapshot(
+            prefix: "pre-icloud-sync-",
+            in: directory,
+            keepLatest: keepLatest
+        )
+    }
+
+    private func createPrefixedSnapshot(
+        prefix: String,
+        in backupsDirectory: URL,
+        keepLatest: Int
+    ) throws -> URL {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
-        let filename = "pre-restore-\(formatter.string(from: Date())).sqlite"
+        let filename = "\(prefix)\(formatter.string(from: Date())).sqlite"
         let targetURL = backupsDirectory.appendingPathComponent(filename, isDirectory: false)
         try vacuumInto(destinationURL: targetURL)
-        Self.pruneOldPreRestoreBackups(in: backupsDirectory, keepLatest: max(1, keepLatest))
+        Self.pruneOldSnapshots(prefix: prefix, in: backupsDirectory, keepLatest: max(1, keepLatest))
         return targetURL
     }
 
@@ -537,7 +669,23 @@ public actor SQLiteDatabase {
         return usingTrigram
     }
 
-    private static func pruneOldPreRestoreBackups(in directory: URL, keepLatest: Int) {
+    private static func isCaptureActive(on executor: SQLiteExecutor) -> Bool {
+        let flag = (try? executor.scalarInt(
+            "SELECT (capture_enabled = 1 AND suppress_depth = 0) FROM icloud_sync_control WHERE id = 1"
+        )) ?? 0
+        return flag == 1
+    }
+
+    private static func currentSyncRevMs(on executor: SQLiteExecutor) -> Int64? {
+        guard let row = try? executor.queryOne(
+            "SELECT last_rev_ms FROM icloud_sync_control WHERE id = 1"
+        ) else {
+            return nil
+        }
+        return row.optionalInt64("last_rev_ms")
+    }
+
+    private static func pruneOldSnapshots(prefix: String, in directory: URL, keepLatest: Int) {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
             at: directory,
@@ -549,7 +697,7 @@ public actor SQLiteDatabase {
 
         let snapshots = urls.filter { url in
             let name = url.lastPathComponent
-            return name.hasPrefix("pre-restore-") && name.hasSuffix(".sqlite")
+            return name.hasPrefix(prefix) && name.hasSuffix(".sqlite")
         }
         guard snapshots.count > keepLatest else { return }
 

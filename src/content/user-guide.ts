@@ -1,3 +1,4 @@
+import { APP_BUILD, APP_VERSION } from "@/lib/app-version";
 import type { AboutTabKey, AppView } from "@/lib/app-nav";
 import type { SettingsSectionId } from "@/lib/settings-nav";
 
@@ -51,7 +52,8 @@ export interface GuideSection {
 }
 
 export const USER_GUIDE_META = {
-  version: "0.1.0",
+  version: APP_VERSION,
+  build: APP_BUILD,
   updatedAt: "2026-12-29",
 } as const;
 
@@ -100,7 +102,7 @@ export const USER_GUIDE_SECTIONS: GuideSection[] = [
     tips: [
       "涉及删除联系人或覆盖你的说话风格这类重要改动前，都会先弹出确认卡片请你点确认再执行。",
       "打开软件默认就在「问问」（电脑端左侧栏首位「问问 SeeCue」，手机端底栏首位「问问」），旁边就是专注快速贴图提词的「闪回提词」。",
-      "你在「问问」里聊过的内容和发给它的图片同样只保存在你自己的设备本地。",
+      "你在「问问」里聊过的内容和发给它的图片同样默认只保存在你自己的设备本地，没有开发者云端账号。",
     ],
     action: {
       label: "去问问 SeeCue",
@@ -137,7 +139,7 @@ export const USER_GUIDE_SECTIONS: GuideSection[] = [
     ],
     tips: [
       "Android 手机端底部固定有 5 项入口：「问问 / 提词 / 联系人 / 我的 / 设置」，点进去后会展开详情页，点左上角返回按钮或使用系统返回手势即可回到上一层；iPhone 端通过底部标签栏切换核心板块。",
-      "所有聊天记录、截图、问问对话和笔记都只留在你自己的设备里，没有云端账号，也不用担心别人看见。",
+      "所有聊天记录、截图、问问对话和笔记默认都只留在你自己的设备里，没有开发者云端账号，也不用担心别人看见。",
       "随时想重新过一遍新手引导：电脑端可点本页右上角「重新播放新手引导」或侧边栏底部的指南针图标；手机端可在「设置」里点「重看新手引导」，或在本页右上角点「重播引导」。",
     ],
     action: {
@@ -308,15 +310,21 @@ export const USER_GUIDE_SECTIONS: GuideSection[] = [
     id: "backup",
     group: "advanced",
     navLabel: "换设备与备份",
-    title: "导出 .seecue 数据包，轻松换设备",
+    title: "iCloud 自动同步或 .seecue 离线数据包",
     summary:
-      "电脑和手机之间想搬家，或者定期留个底？导出一个 .seecue 数据包就能搞定，同时也兼容导入旧版 .newmeet 数据包。",
+      "在 Apple 设备（iPhone / iPad / Mac）之间可以直接开启个人 iCloud 自动同步；跨 Apple、Windows、Android 和网页版搬家，或者定期留个底，就用 .seecue 离线数据包（同时兼容旧版 .newmeet 数据包）。",
     updatedAt: USER_GUIDE_META.updatedAt,
     steps: [
       {
-        title: "导出 .seecue 数据包",
+        title: "Apple 设备之间：按需开启 iCloud 自动同步",
         detail:
-          "打开「设置 → 数据与备份」，点「导出」。你可以按需勾选是否连图片一起打包（不带图片会更小更快）。打包后会生成一个 .seecue 文件，交给你自己离线保管。",
+          "在 iPhone、iPad 或 Mac 上打开「设置 → 数据与备份」，就可以开启个人 iCloud 自动同步（默认关闭）。开启后，资料只会同步到你自己的私人 iCloud 空间，不经过任何开发者服务器。",
+        tip: "AI 钥匙和社交平台登录状态不会上传到 iCloud，新设备上按需重新填写和登录即可。",
+      },
+      {
+        title: "导出 .seecue 离线数据包",
+        detail:
+          "想在 Apple、Windows、Android 和网页版之间迁移，或想留一份离线备份时，打开「设置 → 数据与备份」点「导出」。你可以按需勾选是否连图片一起打包（不带图片会更小更快）。打包后会生成一个 .seecue 文件，交给你自己离线保管。",
         tip: "为了安全，AI 钥匙永不会被打包进导出文件。换到新设备后重新填一次钥匙即可。",
       },
       {
@@ -332,7 +340,7 @@ export const USER_GUIDE_SECTIONS: GuideSection[] = [
     ],
     tips: [
       "导出的 .seecue 文件里含有你的私密聊天记录和联系人印象，请像保管私密日记一样收好，不要随手发给别人。",
-      "抖音、小红书、微博的登录状态只留在当前设备本机，不会随数据包一起带走。",
+      "抖音、小红书、微博的登录状态只留在当前设备本机，不会随数据包或 iCloud 一起带走。",
     ],
     action: {
       label: "去导出或导入数据包",
@@ -350,7 +358,7 @@ export const USER_GUIDE_SECTIONS: GuideSection[] = [
     updatedAt: USER_GUIDE_META.updatedAt,
     diagramId: "privacy-boundary",
     diagramCaption:
-      "聊天、截图与笔记只留在你自己的设备里；只有你主动触发分析、读主页或手动导出时才会离开本机。",
+      "聊天、截图与笔记默认只留在你自己的设备里；只有你主动触发分析、读主页、手动导出，或开启 Apple 端私人 iCloud 同步时才会离开本机。",
     steps: [
       {
         title: "AI 连接",
@@ -365,12 +373,12 @@ export const USER_GUIDE_SECTIONS: GuideSection[] = [
       {
         title: "数据与备份",
         detail:
-          "集中处理导出和导入 .seecue 数据包（完美兼容旧版 .newmeet 数据包），方便你在电脑和手机之间离线搬家或定期留底。导出包里绝不含 AI 钥匙。",
+          "集中处理导出和导入 .seecue 数据包（完美兼容旧版 .newmeet 数据包），跨平台通过 .seecue 离线迁移或定期留底。在 Apple 设备上还可在此开启个人 iCloud 云同步（默认关闭）。导出包和同步内容均绝不含 AI 钥匙。",
       },
       {
         title: "存储与更多",
         detail:
-          "平时不用动这里。里面有主题、重看引导、本地数据目录入口，以及默认关闭的「调试模式」；只有遇到读主页异常、想看运行过程或打开可见窗口排查时再打开即可。",
+          "平时不用动这里。里面有主题、重看引导、本地数据目录入口，以及默认关闭的「调试模式」；只有遇到读主页异常、想看运行过程或打开可见窗口排查时再打开即可。这里和「关于」页都能查看当前版本号与 Build 小版本，点一下就能复制。",
       },
     ],
     tips: [

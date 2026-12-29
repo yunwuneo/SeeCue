@@ -45,6 +45,8 @@ public struct BackupMigrationView: View {
 
     public var body: some View {
         Form {
+            ICloudSyncSectionView(store: store)
+
             Section {
                 Toggle("打包时包含聊天截图与精选图片", isOn: $includeMedia)
                     .tint(SeeCueColor.accent)
@@ -65,7 +67,7 @@ public struct BackupMigrationView: View {
                 .buttonStyle(.glassProminent)
                 .disabled(isExporting)
             } header: {
-                Text("导出备份")
+                Text("离线导出备份")
             } footer: {
                 Text("为保护安全，AI 钥匙和社交平台登录状态绝不会被打包进导出文件。")
                     .font(.caption)
@@ -86,7 +88,7 @@ public struct BackupMigrationView: View {
                 }
                 .buttonStyle(.glass)
             } header: {
-                Text("导入恢复")
+                Text("离线导入恢复")
             } footer: {
                 Text("导入会替换当前设备数据；覆盖前程序会自动备份一份原有数据（保留最近 3 份）。")
                     .font(.caption)
@@ -204,8 +206,18 @@ public struct BackupImportConfirmSheet: View {
                     Form {
                         Section("备份包摘要") {
                             LabeledContent("文件", value: url.lastPathComponent)
-                            LabeledContent("版本", value: "v\(summary.manifest.appVersion) (格式 v\(summary.manifest.formatVersion))")
-                            LabeledContent("导出时间", value: summary.manifest.exportedAt)
+                            LabeledContent("版本") {
+                                HStack(spacing: 4) {
+                                    Text(AppVersionInfo.formatCompact(version: summary.manifest.appVersion, build: summary.manifest.appBuild))
+                                        .foregroundStyle(SeeCueColor.fgSecondary)
+                                    Text("· 格式 v\(summary.manifest.formatVersion)")
+                                        .font(.caption)
+                                        .foregroundStyle(SeeCueColor.fgSubtle)
+                                }
+                                .monospacedDigit()
+                            }
+                            LabeledContent("导出时间", value: BackupFormatters.dateTime(summary.manifest.exportedAt))
+                                .monospacedDigit()
                             LabeledContent("联系人", value: "\(summary.manifest.counts["contacts"] ?? 0) 位")
                                 .monospacedDigit()
                             LabeledContent("印象条目", value: "\(summary.manifest.counts["contact_traits"] ?? 0) 条")
@@ -213,6 +225,7 @@ public struct BackupImportConfirmSheet: View {
                             LabeledContent("聊天会话", value: "\(summary.manifest.counts["chat_sessions"] ?? 0) 段")
                                 .monospacedDigit()
                             LabeledContent("含图片附件", value: summary.manifest.includeMediaAssets ? "\(summary.manifest.mediaCount) 张 (\(BackupFormatters.bytes(summary.manifest.totalMediaBytes)))" : "不含图片")
+                                .monospacedDigit()
                         }
                         .listRowBackground(Color.clear)
                         .listRowSeparatorTint(SeeCueColor.line)
@@ -250,6 +263,17 @@ public struct BackupImportConfirmSheet: View {
 
                         if summary.valid {
                             Section {
+                                if store.syncCoordinator.isEnabled {
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Image(systemName: "icloud.and.arrow.up")
+                                            .font(.caption)
+                                            .foregroundStyle(SeeCueColor.warning)
+                                            .padding(.top, 2)
+                                        Text("你已开启 iCloud 云同步，恢复完成后也会同步到你的其他 Apple 设备。")
+                                            .font(.caption)
+                                            .foregroundStyle(SeeCueColor.warning)
+                                    }
+                                }
                                 Toggle("我已知晓导入会替换当前设备数据（覆盖前会自动备份一份）", isOn: $acknowledged)
                                     .font(.subheadline)
                                     .tint(SeeCueColor.accent)
@@ -334,6 +358,32 @@ public struct BackupImportConfirmSheet: View {
 }
 
 enum BackupFormatters {
+    private static let isoWithFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoBasic: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static let displayDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
+    static func dateTime(_ rawISO: String) -> String {
+        if let date = isoWithFractional.date(from: rawISO) ?? isoBasic.date(from: rawISO) {
+            return displayDateFormatter.string(from: date)
+        }
+        return rawISO
+    }
+
     static func bytes(_ count: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file

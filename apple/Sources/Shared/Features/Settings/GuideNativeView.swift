@@ -4,6 +4,7 @@ import SwiftUI
 
 public struct GuideNativeView: View {
     @Bindable var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     struct GuideSectionItem: Identifiable {
         let id: String
@@ -39,7 +40,7 @@ public struct GuideNativeView: View {
                 ("重要改动先问你", "删除联系人、覆盖你的说话风格这类改动，会先出现一张确认卡片，15 分钟内由你亲手点「确认」才会执行，过期就自动作废。"),
             ],
             tips: [
-                "聊过的内容和发过的图片只存在这台设备上。点左上角的时钟按钮可以翻历史对话，左滑可以置顶或删除。",
+                "默认情况下，聊过的内容和发过的图片只存在这台设备上。点左上角的时钟按钮可以翻历史对话，左滑可以置顶或删除。",
                 "Mac 上按 ⌘N 开新对话，⌘⇧H 翻历史对话，正在回复时按 Esc 可以停下来。",
             ]
         ),
@@ -55,7 +56,7 @@ public struct GuideNativeView: View {
                 ("想长期跟进，顺手收进联系人", "在结果里点「归给已有联系人」或「新建 TA 并保存」，以后续聊会自动带上背景。"),
                 ("补一下「我的」说话风格", "写几句你平时的聊天习惯，或者贴几段原话，建议就会越来越像你自己。"),
             ],
-            tips: ["所有聊天记录、截图和笔记都只留在你自己的设备里，没有云端账号。"]
+            tips: ["默认情况下，所有聊天记录、截图和笔记都只留在你自己的设备里，没有开发者云端账号。"]
         ),
         GuideSectionItem(
             id: "self-style",
@@ -114,15 +115,20 @@ public struct GuideNativeView: View {
         GuideSectionItem(
             id: "privacy",
             group: "设置与隐私",
-            title: "隐私边界与换设备备份",
-            summary: "「问问」对话和所有记录只留在当前设备；导出 .seecue 数据包可以离线搬家，也兼容导入旧版 .newmeet 包。",
+            title: "隐私边界、iCloud 同步与换设备备份",
+            summary: "默认所有记录只留在当前设备；在 Apple 设备之间可以按需开启私人 iCloud 同步，换到其他平台也能导出 .seecue 数据包离线搬家（兼容旧版 .newmeet 包）。",
             diagram: .privacyBoundary,
-            diagramCaption: "只有主动分析、读主页或手动导出时，数据才会离开本机。",
+            diagramCaption: "只有主动分析、读主页、开启 iCloud 同步或手动导出时，数据才会离开本机。",
             steps: [
-                ("AI 钥匙永不导出", "密钥仅存本机钥匙串，导出包中绝不包含钥匙与平台登录态。"),
-                ("恢复前自动留底", "导入备份替换现有数据前，会自动保存一份安全备份。"),
+                ("Apple 设备间自动同步", "在「设置 → 数据与备份」开启「iCloud 云同步」后，本机与你私人 iCloud 里的联系人、印象和对话会自动合并（合并前会自动留存一份本地备份）。你也可以随时关掉「同步图片与截图」来节省空间。"),
+                ("跨平台离线搬家", "需要换到 Windows、Android 或网页端时，点击「导出 .seecue 数据包」即可离线带走全部记录。导入备份替换现有数据前，也会自动留底备份；若同时开着 iCloud 同步，恢复后也会同步到你的其他 Apple 设备。"),
+                ("AI 钥匙永不上传", "AI 钥匙和社交平台登录状态只保存在当前设备，既不会打包进导出文件，也绝不会上传到 iCloud。"),
+                ("一键复制版本号反馈问题", "在「关于与隐私」标题旁，以及设置首页底部（Mac 在「存储与更多」底部），都能看到当前版本号与 Build 小版本，轻点一下就能整段复制。"),
             ],
-            tips: ["导出的 .seecue 文件含私密聊天记录，请妥善离线保管。"]
+            tips: [
+                "导出的 .seecue 文件含私密聊天记录，请妥善离线保管。",
+                "停止 iCloud 云同步不会删除这台设备上的任何联系人、对话或图片。",
+            ]
         ),
     ]
 
@@ -226,8 +232,12 @@ public struct GuideNativeView: View {
         store.activeGuideSection = nil
         guard sections.contains(where: { $0.id == target }) else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            withAnimation(.easeInOut(duration: 0.25)) {
+            if reduceMotion {
                 proxy.scrollTo(target, anchor: .top)
+            } else {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    proxy.scrollTo(target, anchor: .top)
+                }
             }
         }
     }
@@ -268,11 +278,11 @@ private struct GuideVectorDiagram: View {
                 arrow
                 node("反哺提词", icon: "sparkles")
             case .privacyBoundary:
-                node("本机存储", icon: "lock.shield")
+                node("默认本机存储", icon: "lock.shield")
                 arrow
                 node("主动请求", icon: "arrow.up.right")
                 arrow
-                node("自选 AI", icon: "server.rack")
+                node("AI / 私人 iCloud", icon: "icloud")
             }
         }
         .padding(.vertical, 10)
@@ -290,6 +300,7 @@ private struct GuideVectorDiagram: View {
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(SeeCueColor.fg)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)

@@ -26,6 +26,19 @@ public enum SettingsRoute: Hashable, Sendable {
 @MainActor
 public final class AppStore {
     private static let selfProfileCustomizedKey = "self_profile_customized"
+    private static let deepDiveSettingKey = "social_media_analysis"
+    private static let contactRelatedSyncTables: Set<String> = [
+        "contacts",
+        "contact_traits",
+        "chat_sessions",
+        "chat_messages",
+        "memory_facts",
+        "episodic_lessons",
+        "profile_change_proposals",
+        "simulations",
+        "social_snapshots",
+        "media_assets",
+    ]
 
     @MainActor
     private final class WeakSelfBox {
@@ -124,6 +137,7 @@ public final class AppStore {
     public let socialCollectCoordinator: AppleSocialCollectJobCoordinator
     public let agentEngine: AgentEngine
     public let agentController: AgentSessionController
+    public let syncCoordinator: ICloudSyncCoordinator
 
     // MARK: - Private Tasks
 
@@ -141,6 +155,7 @@ public final class AppStore {
         configStore: any AIConfigStoreProtocol,
         aiService: any AIWorkflowServiceProtocol,
         socialCollector: any SocialCollectorServiceProtocol,
+        syncCoordinator: ICloudSyncCoordinator,
         initialConfig: AIConfiguration = .default,
         initialStatus: AIRuntimeStatus = AIRuntimeStatus(
             deepseekConfigured: false,
@@ -217,6 +232,7 @@ public final class AppStore {
         self.socialCollectCoordinator = collectCoordinator
         self.agentEngine = engine
         self.agentController = controller
+        self.syncCoordinator = syncCoordinator
         self.beforeRestoreHookId = backupService.registerBeforeRestoreHook {
             await engine.abortAllForBackupRestore()
         }
@@ -225,6 +241,24 @@ public final class AppStore {
         }
 
         weakBox.store = self
+
+        controller.onStreamFinished = { [weak self] conversationId in
+            Task { @MainActor [weak self] in
+                await self?.syncCoordinator.handleAgentStreamDidFinish(conversationId: conversationId)
+            }
+        }
+        syncCoordinator.isConversationBusy = { [weak self] conversationId in
+            self?.agentController.isBusy(conversationId: conversationId) ?? false
+        }
+        syncCoordinator.hasAnyBusyConversation = { [weak self] in
+            self?.agentController.hasAnyBusyConversation ?? false
+        }
+        syncCoordinator.onToast = { [weak self] message, tone in
+            self?.showToast(message, tone: tone)
+        }
+        syncCoordinator.onApplySummary = { [weak self] summary in
+            await self?.handleICloudSyncApplySummary(summary)
+        }
     }
 
     deinit {
@@ -250,6 +284,15 @@ public final class AppStore {
             || ContextAssembler.isSelfStyleCustomized(profile: selfProfile, samplesCount: styleSamples.count)
     }
 
+    /// 本机是否已有用户业务数据（用于首次开启 iCloud 云同步时的确认弹窗文案分支）。
+    public var hasLocalUserData: Bool {
+        !contacts.isEmpty
+            || isSelfProfileCustomized
+            || !styleSamples.isEmpty
+            || !selfSnapshots.isEmpty
+            || !agentController.conversations.isEmpty
+    }
+
     public func presentStyleLearner(mode: SelfStyleSourceMode = .socialLink) {
         styleLearnerInitialMode = mode
         showStyleLearnerSheet = true
@@ -272,6 +315,7 @@ public final class AppStore {
         _ = try? await repository.recoverInterruptedStreamingMessages()
         await refreshAll()
         await agentController.bootstrapIfNeeded()
+        await syncCoordinator.bootstrap()
         isBootstrapped = true
     }
 
@@ -400,6 +444,69 @@ public final class AppStore {
             if let loadedStatus = try? await configStore.computeRuntimeStatus() { aiStatus = loadedStatus }
             if let loadedPolicy = try? await configStore.loadDeepDivePolicy() { deepDivePolicy = loadedPolicy }
             if let loadedTheme = try? await configStore.loadThemePreference() { themePreference = loadedTheme }
+        }
+    }
+
+    /// 根据 iCloud 入站同步摘要做细粒度刷新，避免粗暴重置 UI 焦点或触发回写回声。
+    public func handleICloudSyncApplySummary(_ summary: ICloudSyncApplySummary) async {
+        if summary.didUpdateDeepDivePolicy {
+            let loadedPolicy: SocialDeepDivePolicy
+            if let json = try? await repository.fetchAppSetting(key: Self.deepDiveSettingKey),
+               let data = json.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode(SocialDeepDivePolicy.self, from: data) {
+                loadedPolicy = decoded
+            } else {
+                loadedPolicy = (try? await configStore.loadDeepDivePolicy()) ?? .default
+            }
+            deepDivePolicy = loadedPolicy
+            try? (configStore as? LocalAIConfigStore)?.syncDeepDivePolicyFileOnly(loadedPolicy)
+        }
+
+        if summary.didUpdateSelfProfile {
+            if let loadedProfile = try? await repository.fetchSelfProfile() {
+                selfProfile = loadedProfile
+                styleSamples = (try? await repository.fetchStyleSamples(profileId: loadedProfile.id)) ?? styleSamples
+                selfSnapshots = (try? await repository.listSocialSnapshots(ownerType: .selfProfile, ownerId: loadedProfile.id)) ?? selfSnapshots
+            }
+            do {
+                let customizedRaw = try await repository.fetchAppSetting(key: Self.selfProfileCustomizedKey)
+                hasMarkedSelfProfileCustomized = (customizedRaw?.trimmingCharacters(in: .whitespacesAndNewlines) == "true")
+            } catch {}
+            selfProfileExternalSyncToken += 1
+        }
+
+        if !summary.affectedTables.isDisjoint(with: Self.contactRelatedSyncTables) {
+            let reloadedContacts = (try? await repository.listContacts()) ?? contacts
+            contacts = reloadedContacts
+            let aliveIds = Set(reloadedContacts.map(\.id))
+
+            activeBundles = activeBundles.filter { aliveIds.contains($0.key) }
+            activeSimulationByContact = activeSimulationByContact.filter { aliveIds.contains($0.key) }
+
+            let affectedIds = summary.affectedContactIds
+            if let currentId = selectedContactId {
+                if !aliveIds.contains(currentId) {
+                    selectedContactId = nil
+                    pendingPushContactId = nil
+                    showRelationArchive = false
+                } else {
+                    let shouldReloadCurrent = affectedIds.isEmpty
+                        || affectedIds.contains(currentId)
+                        || summary.affectedTables.contains("media_assets")
+                    if shouldReloadCurrent {
+                        await loadContactBundle(contactId: currentId, force: true)
+                    }
+                }
+            }
+
+            // 未选中的受影响联系人仅失效缓存，避免一次性批量重载。
+            for cid in affectedIds where cid != selectedContactId {
+                activeBundles.removeValue(forKey: cid)
+            }
+        }
+
+        if summary.didUpdateAgentData {
+            await agentController.refreshFromSync()
         }
     }
 

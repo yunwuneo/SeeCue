@@ -14,7 +14,7 @@ settings:
     PRODUCT_BUNDLE_IDENTIFIER: cn.neo7.seecue
     DEVELOPMENT_TEAM: FQ6BA9L999
     MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "2"
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     CLANG_ENABLE_MODULES: YES
@@ -36,10 +36,12 @@ targets:
     dependencies:
       - sdk: libsqlite3.tbd
       - sdk: libcompression.tbd
+      - sdk: CloudKit.framework
     settings:
       base:
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: "Apple Development"
+        CODE_SIGN_ENTITLEMENTS: Resources/SeeCue-iOS.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -51,6 +53,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - remote-notification
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         UILaunchScreen: {}
@@ -116,15 +120,17 @@ targets:
     dependencies:
       - sdk: libsqlite3.tbd
       - sdk: libcompression.tbd
-    entitlements:
-      path: Resources/SeeCue-macOS.entitlements
-      properties:
-        com.apple.security.app-sandbox: false
+      - sdk: CloudKit.framework
     settings:
       base:
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: NO
         COMBINE_HIDPI_IMAGES: YES
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: Resources/SeeCue-macOS.entitlements
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Resources/SeeCue-macOS-Release.entitlements
     info:
       path: Resources/Info-macOS.plist
       properties:
