@@ -122,25 +122,7 @@ class LocalHttpError extends Error {
   }
 }
 
-export function detectMobilePlatform(): "android" | "ios" {
-  if (typeof window !== "undefined") {
-    if (
-      window.__NEWMEET_MOBILE_OS__ === "ios" ||
-      window.__NEWMEET_MOBILE_OS__ === "android"
-    ) {
-      return window.__NEWMEET_MOBILE_OS__;
-    }
-    if (window.location?.protocol === "tauri:") {
-      return "ios";
-    }
-  }
-  if (typeof navigator !== "undefined") {
-    const ua = navigator.userAgent || "";
-    const maxTouchPoints = navigator.maxTouchPoints ?? 0;
-    if (/iPad|iPhone|iPod/i.test(ua) || (/Macintosh/i.test(ua) && maxTouchPoints > 1)) {
-      return "ios";
-    }
-  }
+export function detectMobilePlatform(): "android" {
   return "android";
 }
 

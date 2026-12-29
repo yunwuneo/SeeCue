@@ -26,8 +26,6 @@ public struct SettingsRootView: View {
         }
     }
 
-    @State private var macTab: SectionTab = .ai
-
     public init(store: AppStore) {
         self.store = store
     }
@@ -44,12 +42,10 @@ public struct SettingsRootView: View {
 
     #if os(iOS)
     private var iOSSettingsRoot: some View {
-        NavigationStack {
+        NavigationStack(path: $store.settingsNavigationPath) {
             List {
                 Section {
-                    NavigationLink {
-                        AIConnectionSettingsView(store: store)
-                    } label: {
+                    NavigationLink(value: SettingsRoute.ai) {
                         settingsNavRow(
                             title: "AI 连接",
                             subtitle: store.aiStatus.deepseekConfigured ? "已连接 · \(store.aiConfig.chatModel)" : "尚未填写钥匙",
@@ -58,9 +54,7 @@ public struct SettingsRootView: View {
                         )
                     }
 
-                    NavigationLink {
-                        DeepDiveSettingsView(store: store)
-                    } label: {
+                    NavigationLink(value: SettingsRoute.deepDive) {
                         settingsNavRow(
                             title: "读 TA 主页",
                             subtitle: "每次细读 \(store.deepDivePolicy.maxItemsPerSnapshot) 条",
@@ -68,9 +62,7 @@ public struct SettingsRootView: View {
                         )
                     }
 
-                    NavigationLink {
-                        BackupMigrationView(store: store)
-                    } label: {
+                    NavigationLink(value: SettingsRoute.backup) {
                         settingsNavRow(
                             title: "数据与备份",
                             subtitle: "导出或导入 .seecue 数据包",
@@ -78,9 +70,7 @@ public struct SettingsRootView: View {
                         )
                     }
 
-                    NavigationLink {
-                        StorageMoreSettingsView(store: store)
-                    } label: {
+                    NavigationLink(value: SettingsRoute.storage) {
                         settingsNavRow(
                             title: "存储与更多",
                             subtitle: "本机数据统计与登录会话",
@@ -108,16 +98,12 @@ public struct SettingsRootView: View {
                 .listRowSeparatorTint(SeeCueColor.line)
 
                 Section {
-                    NavigationLink {
-                        GuideNativeView(store: store)
-                    } label: {
+                    NavigationLink(value: SettingsRoute.guide(section: nil)) {
                         Label("使用文档", systemImage: "book")
                             .foregroundStyle(SeeCueColor.fg)
                     }
 
-                    NavigationLink {
-                        AboutNativeView()
-                    } label: {
+                    NavigationLink(value: SettingsRoute.about(tab: .about)) {
                         Label("关于与隐私", systemImage: "hand.raised")
                             .foregroundStyle(SeeCueColor.fg)
                     }
@@ -136,6 +122,26 @@ public struct SettingsRootView: View {
             .warmPaperCanvas()
             .navigationTitle("设置")
             .inlineNavigationTitle()
+            .navigationDestination(for: SettingsRoute.self) { route in
+                switch route {
+                case .ai:
+                    AIConnectionSettingsView(store: store)
+                case .deepDive:
+                    DeepDiveSettingsView(store: store)
+                case .backup:
+                    BackupMigrationView(store: store)
+                case .storage:
+                    StorageMoreSettingsView(store: store)
+                case .guide(let section):
+                    GuideNativeView(store: store)
+                        .onAppear {
+                            if let section { store.activeGuideSection = section }
+                        }
+                case .about(let tab):
+                    AboutNativeView(initialTab: tab)
+                        .id(tab)
+                }
+            }
         }
     }
 
@@ -175,7 +181,7 @@ public struct SettingsRootView: View {
     #if os(macOS)
     private var macOSSettingsRoot: some View {
         Group {
-            switch macTab {
+            switch store.activeSettingsSection {
             case .ai:
                 AIConnectionSettingsView(store: store)
             case .deepDive:
@@ -190,7 +196,7 @@ public struct SettingsRootView: View {
         .navigationTitle("设置")
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Picker("设置分区", selection: $macTab.animation(.snappy(duration: 0.22))) {
+                Picker("设置分区", selection: $store.activeSettingsSection.animation(.snappy(duration: 0.22))) {
                     ForEach(SectionTab.allCases) { tab in
                         Text(tab.rawValue).tag(tab)
                     }
@@ -684,7 +690,8 @@ struct StorageMoreSettingsView: View {
                     Label("使用文档", systemImage: "book")
                 }
                 NavigationLink {
-                    AboutNativeView()
+                    AboutNativeView(initialTab: store.activeAboutTab)
+                        .id(store.activeAboutTab)
                 } label: {
                     Label("关于与隐私", systemImage: "hand.raised")
                 }

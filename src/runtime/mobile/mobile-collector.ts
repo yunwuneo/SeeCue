@@ -32,7 +32,6 @@ import type {
   SocialSectionKey,
   SocialSectionResult,
 } from "@/types/domain";
-import { detectMobilePlatform } from "./local-router";
 
 export interface MobileCollectorStatusResult {
   browser: SocialBrowserRuntimeStatus;
@@ -202,11 +201,8 @@ function createHttpError(
 
 function getMobileWebViewMeta(): {
   baseName: string;
-  source: "ios_wkwebview" | "android_webview";
+  source: "android_webview";
 } {
-  if (detectMobilePlatform() === "ios") {
-    return { baseName: "iOS WKWebView", source: "ios_wkwebview" };
-  }
   return { baseName: "Android WebView", source: "android_webview" };
 }
 

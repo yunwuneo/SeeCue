@@ -10,8 +10,7 @@ public struct PostmortemResultView: View {
     public let onCopied: ((String) -> Void)?
 
     @State private var savingKeys: Set<String> = []
-    @State private var copiedKey: String?
-    @State private var copyBounceToken: Int = 0
+    @State private var copyFeedback = CueCopyFeedback()
 
     public init(
         contactId: String,
@@ -140,63 +139,34 @@ public struct PostmortemResultView: View {
 
                             if let alt = tp.betterAlternative, !alt.isEmpty {
                                 let copyKey = "pm-alt-\(idx)"
-                                let isCopied = copiedKey == copyKey
+                                let isCopied = copyFeedback.isCopied(copyKey)
                                 VStack(alignment: .trailing, spacing: 6) {
                                     HStack {
                                         Text("换成这样说")
                                             .font(.caption)
                                             .foregroundStyle(SeeCueColor.fgSubtle)
                                         Spacer()
-                                        Button {
-                                            copyMessages(key: copyKey, messages: alt)
-                                        } label: {
-                                            HStack(spacing: 3) {
-                                                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                                                    .font(.system(size: 11, weight: isCopied ? .bold : .regular))
-                                                    .symbolEffect(.bounce, value: copyBounceToken)
-                                                Text(isCopied ? "已复制" : "复制")
-                                                    .font(.caption)
-                                            }
-                                            .foregroundStyle(isCopied ? SeeCueColor.success : SeeCueColor.fgMuted)
+                                        CueCopyChip(
+                                            isCopied: isCopied,
+                                            bounceToken: copyFeedback.bounceToken,
+                                            iconTextSpacing: 3
+                                        ) {
+                                            copyFeedback.copy(key: copyKey, messages: alt, onCopied: onCopied)
                                         }
-                                        .buttonStyle(.plain)
                                     }
 
                                     ForEach(Array(alt.enumerated()), id: \.offset) { lIdx, line in
                                         let lineKey = "pm-alt-\(idx)-l-\(lIdx)"
-                                        Button {
-                                            copyMessages(key: lineKey, messages: [line])
-                                        } label: {
-                                            Text(line)
-                                                .font(.subheadline)
-                                                .foregroundStyle(SeeCueColor.fg)
-                                                .multilineTextAlignment(.leading)
-                                                .lineSpacing(3)
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 8)
-                                                .background(
-                                                    SeeCueColor.bubbleCueBg,
-                                                    in: UnevenRoundedRectangle(
-                                                        topLeadingRadius: 14,
-                                                        bottomLeadingRadius: 14,
-                                                        bottomTrailingRadius: 4,
-                                                        topTrailingRadius: 14
-                                                    )
-                                                )
-                                                .overlay(
-                                                    UnevenRoundedRectangle(
-                                                        topLeadingRadius: 14,
-                                                        bottomLeadingRadius: 14,
-                                                        bottomTrailingRadius: 4,
-                                                        topTrailingRadius: 14
-                                                    )
-                                                    .strokeBorder(
-                                                        (copiedKey == lineKey || isCopied) ? SeeCueColor.successBorder : SeeCueColor.lineStrong,
-                                                        lineWidth: 1
-                                                    )
-                                                )
+                                        CueReplyBubble(
+                                            text: line,
+                                            isCopied: copyFeedback.isCopied(lineKey) || isCopied,
+                                            cornerRadius: 14,
+                                            horizontalPadding: 12,
+                                            verticalPadding: 8,
+                                            maxWidth: nil
+                                        ) {
+                                            copyFeedback.copy(key: lineKey, messages: [line], onCopied: onCopied)
                                         }
-                                        .buttonStyle(.plain)
                                     }
                                 }
                                 .padding(.top, 3)
@@ -227,76 +197,27 @@ public struct PostmortemResultView: View {
                     HairlineDivider()
                 }
 
-                HStack(alignment: .top, spacing: 10) {
-                    Circle()
-                        .fill(item.polarity == .positive ? SeeCueColor.success : SeeCueColor.danger)
-                        .frame(width: 6, height: 6)
-                        .padding(.top, 6)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(item.actionableRule)
-                            .font(.subheadline)
-                            .foregroundStyle(SeeCueColor.fg)
-                            .lineSpacing(3)
-                        Text("\(item.triggerAction) → \(item.targetReaction)")
-                            .font(.caption)
-                            .foregroundStyle(SeeCueColor.fgSubtle)
-                            .lineLimit(2)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if let matched {
-                        Menu {
-                            if let onDeleteLesson {
-                                Button(role: .destructive) {
-                                    Task {
-                                        savingKeys.insert(fp)
-                                        await onDeleteLesson(matched.id)
-                                        savingKeys.remove(fp)
-                                    }
-                                } label: {
-                                    Label("撤回这条经验", systemImage: "trash")
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 11, weight: .bold))
-                                Text("已记住")
-                                    .font(.caption)
-                            }
-                            .foregroundStyle(SeeCueColor.success)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                CueLessonRow(
+                    item: item,
+                    matched: matched,
+                    isSaving: isSaving,
+                    onSave: {
+                        Task {
+                            savingKeys.insert(fp)
+                            await onSaveLesson(item)
+                            savingKeys.remove(fp)
                         }
-                        #if os(macOS)
-                        .menuStyle(.borderlessButton)
-                        #endif
-                    } else {
-                        Button {
+                    },
+                    onDelete: onDeleteLesson.map { handler in
+                        { lessonId in
                             Task {
                                 savingKeys.insert(fp)
-                                await onSaveLesson(item)
+                                await handler(lessonId)
                                 savingKeys.remove(fp)
                             }
-                        } label: {
-                            if isSaving {
-                                ProgressView()
-                                    .controlSize(.small)
-                            } else {
-                                Label("记住这条", systemImage: "bookmark.fill")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(SeeCueColor.accentFg)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(SeeCueColor.accentSoft, in: Capsule())
-                            }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(isSaving)
                     }
-                }
-                .padding(.vertical, 4)
+                )
             }
         }
     }
@@ -342,25 +263,6 @@ public struct PostmortemResultView: View {
         case .positive: return ("聊得顺的地方", SeeCueColor.success)
         case .negative: return ("变冷的那句", SeeCueColor.danger)
         case .missedOpportunity: return ("错过的小机会", SeeCueColor.warning)
-        }
-    }
-
-    private func copyMessages(key: String, messages: [String]) {
-        let joined = messages.joined(separator: "\n")
-        PlatformClipboard.copyText(joined)
-        PlatformHaptics.success()
-        copyBounceToken += 1
-        withAnimation(.snappy(duration: 0.2)) {
-            copiedKey = key
-        }
-        onCopied?(joined)
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1600))
-            if copiedKey == key {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    copiedKey = nil
-                }
-            }
         }
     }
 }

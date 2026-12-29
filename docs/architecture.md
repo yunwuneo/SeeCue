@@ -17,24 +17,27 @@
 ## 2. 技术栈
 
 - **全栈与跨端框架**：
-  - Web / 桌面核心：Next.js 15 (App Router) + React 19 + TypeScript + Tailwind CSS v4
-  - 统一客户端壳：Tauri v2 (`src-tauri/`，`com.newmeet.client`)，通过 `tauri.desktop.conf.json` 与 `tauri.mobile.conf.json` 复用同一套仓库同时交付 Windows / macOS 桌面端与 Android / iOS 移动端
-  - 移动端前端打包：Vite 8 (`vite.mobile.config.ts`) 输出静态 SPA
+  - Web / Windows 桌面核心：Next.js 15 (App Router) + React 19 + TypeScript + Tailwind CSS v4
+  - Apple 原生双端（iOS 26 / macOS 26）：`apple/` 纯原生 SwiftUI 客户端（`SeeCue-iOS` / `SeeCue-macOS`，Bundle ID `cn.neo7.seecue`，零第三方 SwiftPM 依赖，含原生 Liquid Glass、通用 Agent「问问 SeeCue」架构与 `seecue://` 路由，详见第 11 节）
+  - Tauri v2 客户端壳：`src-tauri/`（`com.newmeet.client`），通过 `tauri.desktop.conf.json` 与 `tauri.mobile.conf.json` 专注交付 **Windows 桌面端与 Android 移动端**（已移除 macOS / iOS Tauri 构建配置与插件）
+  - Android 移动端前端打包：Vite 8 (`vite.mobile.config.ts`) 输出静态 SPA
 - **本地私有存储（异步解耦）**：
-  - Windows / macOS / Web：Node.js 内置 `node:sqlite`（零原生编译依赖、WAL 模式 + FTS5 全文检索）+ 本地文件目录 `data/uploads/`
-  - Android / iOS：Rust `rusqlite`（`bundled` + FTS5，单线程 actor）+ 应用私有目录媒体文件与 `nmmedia://` 自定义协议（iOS 走异步协议处理器响应 `nmmedia://localhost/<id>`）
-  - 便携备份：`fflate` 纯 JS ZIP + SHA-256 校验（`.seecue` 数据包，兼容旧版 `.newmeet`）
-- **内建浏览器采集引擎（桌面端本地隔离 / 移动端原生插件）**：
-  - 桌面端仅依赖 `playwright-core`（已在 `next.config.ts` 中加入 `serverExternalPackages`，不下载托管浏览器二进制）。启动时按优先级只读探测本机浏览器：`SOCIAL_BROWSER_EXECUTABLE_PATH` → 系统 Chrome → 系统 Edge → 系统 Chromium → Playwright 缓存 Chromium。
+  - Web / Windows：Node.js 内置 `node:sqlite`（零原生编译依赖、WAL 模式 + FTS5 全文检索）+ 本地文件目录 `data/uploads/`
+  - Android：Rust `rusqlite`（`bundled` + FTS5，单线程 actor）+ 应用私有目录媒体文件与 `nmmedia://` 自定义协议
+  - Apple（iOS / macOS）：系统 `libsqlite3.tbd`（Schema v4、15 表 + FTS5）+ `Application Support/cn.neo7.seecue/` 应用私有媒体目录
+  - 便携备份：`fflate` 纯 JS ZIP（Web / Windows / Android）与系统 `libcompression.tbd`（Apple 原生）+ SHA-256 校验（`.seecue` 数据包，兼容旧版 `.newmeet`）
+- **内建浏览器采集引擎（桌面端本地隔离 / 移动端原生插件 / Apple 隔离 `WKWebView`）**：
+  - Web / Windows 桌面端仅依赖 `playwright-core`（已在 `next.config.ts` 中加入 `serverExternalPackages`，不下载托管浏览器二进制）。启动时按优先级只读探测本机浏览器：`SOCIAL_BROWSER_EXECUTABLE_PATH` → 系统 Chrome → 系统 Edge → 系统 Chromium → Playwright 缓存 Chromium。
   - 使用独立持久化登录目录 `SOCIAL_BROWSER_DATA_DIR`（默认 `./data/social-browser`，随 `data/` 一并被 `.gitignore` 忽略），遵循 **Headless 优先 + A3 按需升级可见窗口** 状态机（详见第 9 节），全端统一采用**引擎自洽的桌面端 User-Agent**（桌面无头模式仅通过 CDP 将 `HeadlessChrome` 替换为真实同版本 `Chrome` 并同步 `userAgentMetadata`，可见窗口保留宿主原生桌面 UA）与**桌面主页 URL 归一化**策略，严禁任何反爬指纹伪造或验证码自动绕过。
-  - Android / iOS 端通过本地 Tauri 插件 `src-tauri/plugins/social-collector/`（`com.newmeet.socialcollector`）驱动应用内原生网页组件（Android WebView / iOS `WKWebView` + 隔离的 `WKWebsiteDataStore(forIdentifier:)`）采集，并复用纯 JS 解析器 `src/lib/social/parsers/*`。
+  - Android 端通过本地 Tauri 插件 `src-tauri/plugins/social-collector/`（`com.newmeet.socialcollector`，仅 Kotlin 原生实现）驱动应用内原生 `WebView` 采集，并复用纯 JS 解析器 `src/lib/social/parsers/*`。
+  - Apple（iOS / macOS）端通过 `apple/Sources/Shared/Social/` 封装隔离的 `WKWebView`（`WKWebsiteDataStore`，仅在按需登录提取 Sheet 中挂载），详见第 11 节。
   - URL 与导航安全：纯共享模块 `src/lib/social/url-client.ts` 严格限制协议、端口、禁用 IP/本地地址及域名白名单（抖音/小红书 `http://` 分享短链自动升级 `https://`，小红书归一化保留 `xsec_token` / `xsec_source` 等全部查询参数），并作为桌面主页 URL 归一化与登录/访客墙识别的单一事实源；服务端 `src/lib/social/url-server.ts` 逐跳校验短链重定向（最多 5 跳），在命中登录/访客墙或已得到标准桌面主页时立即停止跟随以防访客墙 302 污染，并对变更后的目标域名校验 DNS 解析为公网单播 IP（放行 TUN 代理常用 Fake-IP 段 RFC 2544 `198.18.0.0/15` 与 `fc00::/18`）；运行期挂载主 Frame 域名守卫与落地页二次桌面归一化。
   - 板块与隐私隔离：抖音支持 `作品 / 推荐（强信号）/ 喜欢 / 收藏` 四板块（小红书、微博隐藏 `推荐`），严格按目标 `sec_user_id` 与本人登录态隔离，未公开的喜欢/收藏归类为 `private`（中性隐私态，不作为错误警告）。
 - **模型路由**：
   - 全部默认直连 **DeepSeek 官方 API**（单个 `DEEPSEEK_API_KEY` 覆盖全链路）：
     - 多模态截图解析与社媒作品视觉洞察（朋友圈 / 微信聊天截图 / 精选作品配图与视频关键帧）：`deepseek-flash`（原生视觉输入）
     - 策略推演 / 替身嘴润色 / 记忆抽取 / 社媒快照建档与自身画像融合 / 视觉候选轻量复排：`deepseek-chat` / `deepseek-reasoner`
-  - 同时保留可选 `VISION_*` 环境变量用于自由替换其他 OpenAI 兼容视觉接口；Android 端通过 Rust `reqwest` AI 代理转发（`src-tauri/src/mobile/ai_proxy.rs`），规避 WebView CORS 与密钥暴露。
+  - 同时保留可选 `VISION_*` 环境变量用于自由替换其他 OpenAI 兼容视觉接口；Android 端通过 Rust `reqwest` AI 代理转发（`src-tauri/src/mobile/ai_proxy.rs`），规避 WebView CORS 与密钥暴露；Apple 原生端通过 `URLSession`（`OpenAIClient.swift`）直连并由系统钥匙串（`SecretStore.swift`）安全存储密钥。
 
 ## 3. 核心数据表
 
@@ -144,66 +147,61 @@
 - 通过 `normalizeSettingsSectionId` 向后兼容历史分区 ID（`deepseek` / `vision` → `ai`；`browser` / `social` → `collector`；`storage` → `advanced`）。
 - `ui_preferences` 中新增 `debugMode`（默认 `false`）控制采集运行记录与调试窗口入口可见性。
 
-## 7. 跨端客户端架构（Tauri v2 统一工程）
+## 7. 跨端客户端架构（Tauri v2：Windows 桌面端 + Android 移动端）
 
-工程位于 `src-tauri/`（标识 `com.newmeet.client`），共享同一份前端组件与领域逻辑，通过构建配置区分桌面与移动运行态：
+工程位于 `src-tauri/`（标识 `com.newmeet.client`），共享同一份前端组件与领域逻辑，**专注交付 Windows 桌面端与 Android 移动端**（Apple 平台 iOS 26 / macOS 26 已统一迁移至 `apple/` 纯原生 SwiftUI 客户端，见第 11 节；已移除 macOS / iOS 相关 Tauri 配置、原生玻璃桥接与插件实现）：
 
-### 7.1 Windows / macOS 桌面端（Portable Node.js + Next.js Standalone Sidecar）
+### 7.1 Windows 桌面端（Portable Node.js + Next.js Standalone Sidecar）
 
-- **打包脚本**：`scripts/desktop/fetch-node-runtime.mjs` 拉取便携 Node.js 运行时，`scripts/desktop/prepare-standalone.mjs` 组装 Next.js standalone 产物与 `scripts/desktop/sidecar-entry.cjs` 启动入口（macOS 支持 `arm64` / Universal 打包）。
-- **生命周期管理**（`src-tauri/src/desktop/sidecar.rs`）：
-  - Windows 上以 `CREATE_NO_WINDOW` 静默启动子进程并绑定 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）；macOS 上通过独立 Unix 进程组托管子进程生命周期并在退出时向整组发送终止信号，保证宿主异常退出时绝不残留孤儿 Node 进程。
-  - 在 `RunEvent::ExitRequested` 时拦截退出，优雅关闭 sidecar 后再结束进程；暴露 `desktop_open_data_dir`、`desktop_restart_app`、`desktop_retry_sidecar` 及 `desktop_set_appearance`（同步 `NSWindow.appearance`）命令。
-- **macOS 原生体验与 OS 26 Liquid Glass**：
-  - 配备 macOS 原生应用菜单（编辑快捷键、窗口与退出）；通过 `window.__NEWMEET_NATIVE_SHELL__` 与 `html[data-native-glass="macos"]` 声明原生玻璃能力，在 macOS 26+ 侧边栏区域底层透出真实 `NSGlassEffectView`，主工作区（`[data-shell-main]`）保持不透明暖纸白/暖炭黑，并支持 `prefers-reduced-transparency: reduce` 兜底回退。
+- **打包脚本**：`scripts/desktop/fetch-node-runtime.mjs` 拉取便携 Node.js 运行时，`scripts/desktop/prepare-standalone.mjs` 组装 Next.js standalone 产物与 `scripts/desktop/sidecar-entry.cjs` 启动入口；安装包通过 `tauri.desktop.conf.json` 输出 Windows NSIS（`currentUser` 模式）。
+- **生命周期管理**（`src-tauri/src/desktop/sidecar.rs`、`src-tauri/src/desktop/mod.rs`）：
+  - 以 `CREATE_NO_WINDOW` 静默启动子进程并绑定 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），保证宿主异常退出时绝不残留孤儿 Node 进程。
+  - 在 `RunEvent::WindowEvent::CloseRequested` 与 `RunEvent::ExitRequested` 时拦截退出，优雅关闭 sidecar 后再结束进程；暴露 `desktop_open_data_dir`、`desktop_restart_app`、`desktop_retry_sidecar`、`desktop_get_boot_status` 及 `desktop_set_appearance`（同步窗口浅/深主题）命令，并在 Windows 窗口注入 `window.__NEWMEET_NATIVE_SHELL__`（`platform: "windows"`, `nativeGlass: "none"`）。
 - **通信与安全隔离**：
   - Sidecar 绑定本地临时随机端口（ephemeral port），生成一次性引导 nonce（`__nm_desktop`），换取 `HttpOnly; SameSite=Strict` 会话 Cookie（校验使用 `timingSafeEqual`）。
   - 锁定关键环境变量（`NODE_ENV`、`PORT`、`HOSTNAME`、`DATABASE_PATH`、`UPLOAD_DIR`）禁止被 `.env.local` 覆盖。
   - 窗口侧（`src-tauri/src/desktop/mod.rs`）通过 `on_navigation` 与 `on_new_window` 实施 Origin 白名单锁定，外链一律交给系统默认浏览器打开。
 
-### 7.2 Android / iOS 移动端（Vite SPA + Rust 本地后端 + 本地路由）
+### 7.2 Android 移动端（Vite SPA + Rust 本地后端 + 本地路由）
 
 - **静态构建**：通过 `vite.mobile.config.ts` 将同一套 React 视图打包为静态 SPA，经 `src/runtime/mobile/bootstrap.ts` 启动时注册移动桥接层。
 - **Rust 原生运行时**（`src-tauri/src/mobile/`）：
   - `sqlite_actor.rs` + `schema_sql.rs`：基于 `rusqlite`（`bundled` + FTS5）的串行 actor，提供 `mobile_db_{get,all,run,exec,batch,tx_begin,tx_commit,tx_rollback,pre_restore_backup}` 命令。
-  - `media_store.rs`：管理应用私有媒体文件（`mobile_media_{save,read_base64,delete}`、`mobile_storage_stats`），并注册自定义协议 `nmmedia://` 安全回显图片（iOS 使用异步协议响应 `nmmedia://localhost/<id>`）。
+  - `media_store.rs`：管理应用私有媒体文件（`mobile_media_{save,read_base64,delete}`、`mobile_storage_stats`），并注册异步自定义协议 `nmmedia://` 安全回显图片。
   - `config_store.rs`：在应用私有目录持久化 AI 密钥、Base URL 与模型配置，向前端仅返回脱敏摘要。
   - `ai_proxy.rs`：基于 `reqwest`（`rustls-tls`）提供 `mobile_ai_proxy_request` 与 `mobile_ai_test_connection`，避免 WebView CORS 与凭证外泄。
-- **iOS 26 原生 Liquid Glass 与文件导出**：
-  - 前端通过 `src/lib/native-chrome.ts`（`NativeNavTab = "agent" | "cue" | "contact" | "self" | "settings"`）与原生壳同步三态外观（`UIWindow.overrideUserInterfaceStyle`）及 5 项底部悬浮胶囊导航栏（`UIGlassEffect`）；当 `nativeGlass === "ios"` 时隐藏 Web `<MobileBottomNav>`，由原生胶囊接管并通过 `native-nav-select` 事件回传（保留设置页未保存拦截守卫），弹层打开或输入区展开/聚焦时自动隐藏胶囊并配合 `--nm-native-bottom-inset` 动态避让。
-  - iOS 备份导出通过原生 `UIDocumentPickerViewController` 保存 `.seecue` 文件，导入文件选择器在 iOS 端不限制 `accept` 属性以避免系统灰置自定义扩展名。
 - **前端本地路由**（`src/runtime/mobile/`）：
-  - `local-router.ts` 在进程内完整承接 `/api/*` 契约（含 `POST /api/agent/conversations/:id/messages` 的步骤级 NDJSON 流式镜像与 `confirm` 原子确认接口），直接复用 `src/db/repositories.ts`、`src/lib/agent/**`、`src/lib/ai/workflows.ts` 与 `src/lib/backup/{exporter,importer}.ts`；`detectMobilePlatform()` 依次依据 `window.__NEWMEET_MOBILE_OS__`、`tauri:` 协议与 UA / `maxTouchPoints`（兼容 iPadOS 桌面模式）识别运行平台。
+  - `local-router.ts` 在进程内完整承接 `/api/*` 契约（含 `POST /api/agent/conversations/:id/messages` 的步骤级 NDJSON 流式镜像与 `confirm` 原子确认接口），直接复用 `src/db/repositories.ts`、`src/lib/agent/**`、`src/lib/ai/workflows.ts` 与 `src/lib/backup/{exporter,importer}.ts`；`detectMobilePlatform()` 统一返回 `"android"`。
   - 配套适配：`tauri-sqlite.ts`、`tauri-media.ts`、`tauri-ai-fetch.ts`、`mobile-collector.ts`、`mobile-agent-host.ts`。
-- **移动端交互导航**：`src/components/shell/MobileBottomNav.tsx` 与 `src/components/AppShell.tsx` 在窄屏及移动端下提供 `问问 / 提词 / 联系人 / 我的 / 设置` 五标签底栏及推入式详情页（挂载 `window.__newMeetHandleBack` 配合系统返回键或手势）。
+- **移动端交互导航**：`src/components/shell/MobileBottomNav.tsx` 与 `src/components/AppShell.tsx` 在窄屏及 Android 端下提供 `问问 / 提词 / 联系人 / 我的 / 设置` 五标签底栏及推入式详情页（挂载 `window.__newMeetHandleBack` 配合系统返回键或手势）。
 
 ## 8. 异步 DB / Media / Config 解耦层
 
-为使核心仓储层、AI 工作流与备份引擎可在 Node.js 与 Android WebView 之间零修改复用，数据访问层已完成异步解耦且不引入 `node:*` 依赖：
+为使核心仓储层、AI 工作流与备份引擎可在 Node.js（Web / Windows）与 Android WebView 之间零修改复用，数据访问层已完成异步解耦且不引入 `node:*` 依赖：
 
 - **`src/db/adapter.ts`**：定义 `DbAdapter`（`get`/`all`/`run`/`exec`/`batch`/`transaction`）与 `MediaStoreAdapter`（`saveBuffer`/`readAsDataUrl`/`readBuffer`/`deleteFile`/`getUploadDirLabel`）抽象接口与全局注册表；Node.js 入口通过 `@/db/node-bootstrap` 注入 `node:sqlite` 与文件系统实现，Android 端通过 `src/runtime/mobile/bootstrap.ts` 注入 Tauri 实现。
 - **`src/db/schema-sql.ts`**：纯数据共享模块，集中维护 `CURRENT_SCHEMA_VERSION`、全部 DDL 语句与默认种子数据，供 Node.js 初始化与 Rust/备份校验共同引用。
 - **`src/lib/runtime-config.ts`**：抽象 `RuntimeConfigProvider`（`getAiStatus`、`getOpenAiClientConfig`、`getFetch`）与同源校验工具 `isSameOriginUrl`，消除 AI 模块对 `process.env` 的硬编码依赖。
-- **`src/lib/api-client.ts`**：统一前端 `apiFetch` 与媒体地址解析入口，在 Web/Desktop 走标准 `fetch`，在 Android/iOS 通过 `registerMobileApiHandler` 路由至 `local-router.ts`；同时提供 `getClientRuntimePlatform()` 识别运行平台。
+- **`src/lib/api-client.ts`**：统一前端 `apiFetch` 与媒体地址解析入口，在 Web / Windows 走标准 `fetch`，在 Android 通过 `registerMobileApiHandler` 路由至 `local-router.ts`；同时提供 `getClientRuntimePlatform()` 识别运行平台。
 
 ## 9. 社媒采集：Headless 优先 A3 升级状态机与 Android 原生插件
 
-### 9.1 桌面端 A3 状态机（`src/lib/social/browser-manager.ts`）
+### 9.1 桌面端（Web / Windows）A3 状态机（`src/lib/social/browser-manager.ts`）
 
 - **默认后台静默**：启动采集任务时默认 `headless: true`（仅在 `ui_preferences.debugMode === true` 且显式传入 `forceVisible: true` 时直接以可见窗口启动）。
 - **按需升级可见窗口**：当命中登录墙、验证码或单条作品页挂起为 `waiting_for_user` 时，前端仅展示克制轻提醒；用户点击动作按钮后触发 `POST /api/social-collect/[jobId]/action`（`action: "open_visible"`），经 `escalateJobToVisible` 切换为可见窗口并保持持久化登录目录会话（锁冲突时按 `[150, 300, 600]ms` 退避重试）。
 - **调试排障入口**：新增 `POST /api/social-collect/browser/open-debug`（`openDebugBrowserWindow`），供「调试模式」开启时手动拉起可见窗口排查问题；日常界面默认隐藏运行日志，仅在 `debugMode` 开启后展示。
 
-### 9.2 Android / iOS 原生网页采集插件
+### 9.2 Android 原生网页采集插件
 
-- 插件位于 `src-tauri/plugins/social-collector/`（标识 `com.newmeet.socialcollector`），负责短链解析（`resolve_url`）、受限媒体拉取（`fetch_media_image`）、原生网页会话生命周期（`getStatus` / 启动 / 切可见 / Cookie 提取 / 清理会话）以及备份文件保存（Android SAF / iOS `UIDocumentPickerViewController`）。Android WebView、iOS 隔离 `WKWebView`（`WKWebsiteDataStore(forIdentifier:)`）以及 Rust 预解析/媒体拉取统一使用引擎自洽的桌面端 User-Agent，配合前端 `src/runtime/mobile/mobile-collector.ts` 的桌面主页 URL 归一化，避免落入移动端 H5 唤端页并对齐桌面 Web 解析器；iOS 端同时承接外观同步（`set_appearance`）与 iOS 26 原生底部胶囊同步（`sync_native_chrome`）。
+- 插件位于 `src-tauri/plugins/social-collector/`（标识 `com.newmeet.socialcollector`，仅保留 Android Kotlin 实现），负责短链解析（`resolve_url`）、受限媒体拉取（`fetch_media_image`）、原生 `WebView` 会话生命周期（`get_status` / `start_session` / `open_visible` / `hide_visible` / `trigger_capture` / `get_cookies` / `stop_session` / `clear_session`）以及备份文件保存（Android SAF `save_backup_file`）。Android `WebView` 与 Rust 预解析/媒体拉取统一使用引擎自洽的桌面端 User-Agent，配合前端 `src/runtime/mobile/mobile-collector.ts` 的桌面主页 URL 归一化，避免落入移动端 H5 唤端页并对齐桌面 Web 解析器（Apple 平台原生隔离 `WKWebView` 采集见第 11 节）。
 - 页面结构化解析逻辑已抽离为纯 JS 共享模块 `src/lib/social/parsers/{common,douyin,xiaohongshu,weibo,index,types}.ts`，由 `src/runtime/mobile/mobile-collector.ts`（`MobileSocialCollector`）驱动并产出统一的 `SocialProfileCollection` 数据结构。
 
-## 10. 便携 `.newmeet` 备份与迁移引擎
+## 10. 便携 `.seecue` / `.newmeet` 备份与迁移引擎
 
 ### 10.1 模块组成与 API 契约
 
-- **纯 JS 核心（零 `node:*` 依赖，两端共用）**：`src/lib/backup/{schema,zip,exporter,importer}.ts`。
+- **纯 JS 核心（零 `node:*` 依赖，Web / Windows / Android 共用）**：`src/lib/backup/{schema,zip,exporter,importer}.ts`（Apple 原生端由 `apple/Sources/Shared/Backup/` 对齐实现）。
 - **Node.js 服务端封装**：`src/lib/backup/node-service.ts`（进程内互斥锁 `runWithBackupLock`、错误映射、请求体大小校验与 `VACUUM INTO` 恢复前备份）。
 - **REST API**：`GET /api/backup/export`（支持 `?includeMedia=0|1`）、`POST /api/backup/inspect`（预检并返回摘要与计数）、`POST /api/backup/import`（原子事务恢复）。Android 端由 `src/runtime/mobile/local-router.ts` 实现同名契约。
 
@@ -221,29 +219,30 @@
 
 ## 11. Apple 原生双端架构（iOS 26 / macOS 26 Pure SwiftUI + Liquid Glass，`apple/`）
 
-在原有 Web/Windows（Next.js + `node:sqlite`）与 Android/iOS Tauri 跨端工程之外，`apple/` 目录提供了面向 **iOS 26.0+** 与 **macOS 26.0+** 的 **100% 纯原生 Swift（SwiftUI + Liquid Glass）** 双端客户端工程（`SeeCue-iOS` / `SeeCue-macOS`，Bundle ID `cn.neo7.seecue`，由 XcodeGen `apple/project.yml` 生成 `apple/SeeCue.xcodeproj`）：
+Apple 平台（**iOS 26.0+** 与 **macOS 26.0+**）统一由 `apple/` 目录下的 **100% 纯原生 Swift（SwiftUI + Liquid Glass）** 双端客户端工程交付（`SeeCue-iOS` / `SeeCue-macOS`，Bundle ID `cn.neo7.seecue`，由 XcodeGen `apple/project.yml` 生成 `apple/SeeCue.xcodeproj`，已彻底取代原 Tauri iOS / macOS 方案）：
 
 - **零第三方 SwiftPM 依赖**：仅链接系统 `libsqlite3.tbd` 与 `libcompression.tbd`，数据目录统一位于 `Application Support/cn.neo7.seecue/` 并标记 `isExcludedFromBackup = true`。
-- **目录结构与模块分层**（46 个 Swift 源文件）：
+- **目录结构与模块分层**（64 个 Swift 源文件）：
   - `apple/Sources/Shared/Core/`：`AppError`、`AppPaths`、`DomainModels`、`ServiceProtocols`。
   - `apple/Sources/Shared/Database/`：`SchemaSQL`（严格对齐 `src/db/schema-sql.ts` 的 `CURRENT_SCHEMA_VERSION = 4`、15 张用户表与 FTS5 虚拟表）、`SQLiteDatabase`、`Repositories`、`MediaStore`。
-  - `apple/Sources/Shared/AI/`：`SecretStore`（系统钥匙串）、`AIConfigStore`、`OpenAIClient`、`ContextAssembler`、`AIWorkflows`。
-  - `apple/Sources/Shared/Backup/`：`ZipArchive`（基于 `libcompression.tbd`）、`BackupService`（导出/预检/恢复 `.seecue` 数据包，兼容 Web/Windows/Android 的 `.newmeet` 格式；对 `schemaVersion < 4` 的旧备份通过 `optionalV4Tables` 放行缺失的 `agent_conversations` 与 `agent_messages`，含 SHA-256 校验且绝不导出 API 钥匙）。
+  - `apple/Sources/Shared/AI/`：`SecretStore`（系统钥匙串）、`AIConfigStore`、`OpenAIClient`（支持 `native_tools` / `json_react` 双模式 Tool Calling）、`ContextAssembler`、`AIWorkflows`。
+  - `apple/Sources/Shared/Agent/`：`AgentModels`、`AgentKnowledge`、`AgentLinks`、`AgentToolArgs`、`AgentTools`、`AgentEngine`、`AppleAgentHostAdapter`（与 `src/lib/agent/` 对齐的「问问 SeeCue」完整原生引擎、33 工具契约、高危确认闭环、`AppleSocialCollectJobCoordinator` 社媒协调器及 `seecue://` 深度链接构建/解析/白名单清洗）。
+  - `apple/Sources/Shared/Backup/`：`ZipArchive`（基于 `libcompression.tbd`）、`BackupService`（导出/预检/恢复 `.seecue` 数据包，兼容 Web/Windows/Android 的 `.newmeet` 格式；对 `schemaVersion < 4` 的旧备份通过 `optionalV4Tables` 放行缺失的 `agent_conversations` 与 `agent_messages`，提供 `registerBeforeRestoreHook`/`registerAfterRestoreHook` 中断活跃 Agent Run，含 SHA-256 校验且绝不导出 API 钥匙）。
   - `apple/Sources/Shared/Design/`：`ThemeTokens`、`GlassComponents`、`PlatformBridge`、`SeeCueCatView`。
-  - `apple/Sources/Shared/State/`：`AppStore`（`@Observable` 全局状态与全局 Sheet 协调）。
-  - `apple/Sources/Shared/Features/`：纯原生 SwiftUI 业务模块（`QuickCue/`、`Contacts/`、`SelfProfile/`、`Settings/`、`Workbench/`）。
-  - `apple/Sources/Shared/Social/`：`SocialURLParser`、`SocialCollectorService`、`SocialLoginCollectorSheet`（**全工程唯一引入 `WebKit` / `WKWebView` 的模块**，使用隔离的 `WKWebsiteDataStore`、桌面端 User-Agent 与桌面主页 URL 归一化，仅在按需登录提取社媒主页 Sheet 中挂载；其余所有业务视图、弹窗、设置与风格学习器均为 0% WebView）。
-  - `apple/Sources/iOS/SeeCueiOSApp.swift`：iOS 26 原生 `TabView`（4 个 Tab 各自拥有且仅有 1 层 `NavigationStack`，使用 `.tabBarMinimizeBehavior(.never)`），全局 Sheet 统一挂载于 `iOSRootTabView` 根部。
-  - `apple/Sources/macOS/SeeCuemacOSApp.swift`：`NavigationSplitView` + `.inspector` 档案侧栏，`detail` 区各页面均维持 1 层 `NavigationStack`，全局 Sheet 统一挂载于 `MacRootSplitView` 根部；支持 `⌘K`（闪回提词）、`⌘N`（新建联系人）、`⌘]`（切换档案）、`⌘S`（广播 `.seeCueSaveRequested` 触发当前页保存）与 `⌘,`（设置）快捷键。
+  - `apple/Sources/Shared/State/`：`AppStore`（`@Observable` 全局状态、`seecue://` 全路由与全局 Sheet 协调）、`AgentSessionController`（流式对话状态与卡片交互控制器）。
+  - `apple/Sources/Shared/Features/`：纯原生 SwiftUI 业务模块（`Agent/`［`AgentStageView`、`AgentEmptyStateView`、`AgentMessageRow`、`AgentMarkdownView`、`AgentToolTraceView`、`AgentComposerView`、`AgentConversationsDrawer`、`AgentSmartActionLinksView`、`AgentArtifactViews`］、`QuickCue/`、`Contacts/`、`SelfProfile/`、`Settings/`、`Workbench/`）。
+  - `apple/Sources/Shared/Social/`：`SocialURLParser`、`SocialCollectorService`、`SocialSnapshotBuilder`、`SocialLoginCollectorSheet`（**全工程唯一引入 `WebKit` / `WKWebView` 的模块**，使用隔离的 `WKWebsiteDataStore`、桌面端 User-Agent 与桌面主页 URL 归一化，仅在按需登录提取社媒主页 Sheet 中挂载；其余所有业务视图、弹窗、设置与风格学习器均为 0% WebView）。
+  - `apple/Sources/iOS/SeeCueiOSApp.swift`：iOS 26 原生 **5-Tab Liquid Glass `TabView`**（`问问`［默认］ / `提词` / `联系人` / `我的` / `设置`，每个 Tab 独立 `NavigationStack`，使用 `.tabBarMinimizeBehavior(.never)`），根部注册 `seecue://` `.onOpenURL` / `OpenURLAction` 分流与全局 Sheet。
+  - `apple/Sources/macOS/SeeCuemacOSApp.swift`：`NavigationSplitView` + `.inspector` 档案侧栏，顶部置顶可展开的「问问 SeeCue」区块（最近 5 条对话快捷切换 + 新建/全部历史），默认启动落于「问问 SeeCue」，底部固定「我的说话风格」与「设置」；支持 `⌘1..⌘5`（切换主视图）、`⌘N`（新对话）、`⌘⇧N`（新建联系人）、`⌘K`（闪回提词）、`⌘⇧H`（历史对话）、`Esc`（流式回复中停止生成）、`⌘]`（切换档案）、`⌘S`（保存）与 `⌘,`（设置）快捷键，并注册 `seecue://` URL Scheme（`CFBundleURLTypes`）。
 - **跨端数据互通**：与 Web/Windows（Next.js + `node:sqlite`）和 Android（Tauri + `rusqlite`）共享同一套 SQLite Schema v4（15 表 + FTS5）及 `.seecue`/`.newmeet` SHA-256 便携备份格式，并向后兼容 v1–v3 备份，可双向无缝迁移。
-- **便捷脚本**（`package.json`）：`pnpm apple:gen`、`pnpm apple:macos:build`、`pnpm apple:ios:sim`、`pnpm apple:ios:device`。
+- **便捷脚本**（`package.json`）：`pnpm apple:gen`、`pnpm apple:macos:build`、`pnpm apple:ios:sim`、`pnpm apple:ios:device`、`pnpm apple:ios:install`（调用 `scripts/ios/install-device.mjs`）。
 
 ## 12. 通用 Agent 引擎（问问 SeeCue）
 
 ### 12.1 跨端分层与 `AgentHostAdapter`
 
-- **零 `node:*` 核心层**：`src/lib/agent/{types,tools,engine,confirm,knowledge,links}.ts` 为纯 TypeScript 实现，不引入任何 `node:*`、`playwright-core` 或 `@tauri-apps/*` 依赖，在 Node.js 与移动端 WebView 间直接复用。
-- **宿主适配器（`AgentHostAdapter`）**：定义 `getRuntimePlatform`、`getBrowserStatus`、`getSocialCollectStatus`、`startSocialCollect` 四个方法；桌面/Web 由 `src/lib/agent/node-host.ts` 注入，移动端由 `src/runtime/mobile/mobile-agent-host.ts` 注入。
+- **零 `node:*` 核心层**：`src/lib/agent/{types,tools,engine,confirm,knowledge,links}.ts` 为纯 TypeScript 实现，不引入任何 `node:*`、`playwright-core` 或 `@tauri-apps/*` 依赖，在 Node.js（Web / Windows）与 Android WebView 间直接复用；Apple 原生端由 `apple/Sources/Shared/Agent/` 与 `OpenAIClient.swift` 对齐实现相同契约与 `seecue://` 路由。
+- **宿主适配器（`AgentHostAdapter`）**：定义 `getRuntimePlatform`、`getBrowserStatus`、`getSocialCollectStatus`、`startSocialCollect` 四个方法；Web / Windows 桌面端由 `src/lib/agent/node-host.ts` 注入，Android 移动端由 `src/runtime/mobile/mobile-agent-host.ts` 注入。
 - **前端界面组件**：位于 `src/components/agent/`（`AgentStage`、`AgentHeader`、`AgentEmptyState`、`AgentMessageList`、`AgentComposer`、`AgentMarkdown`、`SmartActionLinks`、`ToolTrace`、`ConversationsDrawer` 与 `artifacts/` 卡片组件）。
 
 ### 12.2 33 工具注册表与安全边界

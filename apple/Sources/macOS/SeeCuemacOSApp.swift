@@ -14,13 +14,24 @@ struct SeeCuemacOSApp: App {
                         .tint(SeeCueColor.accent)
                         .preferredColorScheme(store.preferredColorScheme)
                         .frame(minWidth: 960, minHeight: 640)
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard let scheme = url.scheme?.lowercased() else { return .discarded }
+                            if scheme == "seecue" {
+                                store.handleSeeCueLink(url)
+                                return .handled
+                            }
+                            if scheme == "http" || scheme == "https" {
+                                return .systemAction
+                            }
+                            return .discarded
+                        })
                         .task {
                             if !store.isBootstrapped {
                                 await store.bootstrap()
                             }
                             if let url = pendingIncomingURL {
                                 pendingIncomingURL = nil
-                                store.handleIncomingFileURL(url)
+                                routeIncomingURL(url, store: store)
                             }
                         }
                 } else if let bootstrapError {
@@ -44,7 +55,7 @@ struct SeeCuemacOSApp: App {
             }
             .onOpenURL { url in
                 if let store {
-                    store.handleIncomingFileURL(url)
+                    routeIncomingURL(url, store: store)
                 } else {
                     pendingIncomingURL = url
                 }
@@ -52,19 +63,60 @@ struct SeeCuemacOSApp: App {
         }
         .defaultSize(width: 1280, height: 820)
         .commands {
-            CommandGroup(after: .newItem) {
-                Button("闪回提词") {
-                    store?.activeTab = .cue
+            CommandGroup(replacing: .newItem) {
+                Button("新对话") {
+                    store?.startNewAgentConversation()
                 }
-                .keyboardShortcut("k", modifiers: .command)
+                .keyboardShortcut("n", modifiers: .command)
 
                 Button("新建联系人") {
                     store?.showNewContactSheet = true
                 }
-                .keyboardShortcut("n", modifiers: .command)
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("闪回提词") {
+                    store?.activeTab = .cue
+                }
+                .keyboardShortcut("k", modifiers: .command)
             }
 
             CommandGroup(after: .sidebar) {
+                Button("问问 SeeCue") {
+                    store?.activeTab = .agent
+                }
+                .keyboardShortcut("1", modifiers: .command)
+
+                Button("闪回提词") {
+                    store?.activeTab = .cue
+                }
+                .keyboardShortcut("2", modifiers: .command)
+
+                Button("常聊的人") {
+                    store?.activeTab = .contacts
+                }
+                .keyboardShortcut("3", modifiers: .command)
+
+                Button("我的说话风格") {
+                    store?.activeTab = .selfProfile
+                }
+                .keyboardShortcut("4", modifiers: .command)
+
+                Button("设置") {
+                    store?.activeTab = .settings
+                }
+                .keyboardShortcut("5", modifiers: .command)
+
+                Divider()
+
+                Button("历史对话") {
+                    guard let store else { return }
+                    store.activeTab = .agent
+                    store.showAgentConversationsSheet = true
+                }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+
                 Button("切换 TA 的档案") {
                     guard let store, store.selectedContactId != nil else { return }
                     store.showRelationArchive.toggle()
@@ -85,6 +137,15 @@ struct SeeCuemacOSApp: App {
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
+        }
+    }
+
+    @MainActor
+    private func routeIncomingURL(_ url: URL, store: AppStore) {
+        if url.scheme?.lowercased() == "seecue" {
+            store.handleSeeCueLink(url)
+        } else {
+            store.handleIncomingFileURL(url)
         }
     }
 
@@ -142,8 +203,12 @@ extension Notification.Name {
 
 struct MacRootSplitView: View {
     @Bindable var store: AppStore
+    @AppStorage("sidebar.agentExpanded") private var agentExpanded = true
     @State private var sidebarSearch = ""
     @State private var contactPendingDelete: ContactSummary?
+    @State private var conversationPendingRename: AgentConversationSummary?
+    @State private var conversationRenameDraft = ""
+    @State private var conversationPendingDelete: AgentConversationSummary?
 
     private var filteredContacts: [ContactSummary] {
         let query = sidebarSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -152,6 +217,10 @@ struct MacRootSplitView: View {
             $0.nickname.localizedCaseInsensitiveContains(query)
                 || $0.relationshipStage.displayName.localizedCaseInsensitiveContains(query)
         }
+    }
+
+    private var recentConversations: [AgentConversationSummary] {
+        Array(store.agentController.conversations.prefix(5))
     }
 
     var body: some View {
@@ -215,6 +284,65 @@ struct MacRootSplitView: View {
                 }
             }
         }
+        .sheet(isPresented: $store.showMacGuideSheet) {
+            NavigationStack {
+                GuideNativeView(store: store)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("完成") { store.showMacGuideSheet = false }
+                                .keyboardShortcut(.cancelAction)
+                        }
+                    }
+            }
+            .frame(width: 680, height: 640)
+        }
+        .sheet(isPresented: $store.showMacAboutSheet) {
+            NavigationStack {
+                AboutNativeView(initialTab: store.activeAboutTab)
+                    .id(store.activeAboutTab)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("完成") { store.showMacAboutSheet = false }
+                                .keyboardShortcut(.cancelAction)
+                        }
+                    }
+            }
+            .frame(width: 560, height: 560)
+        }
+        .alert("重命名对话", isPresented: Binding(
+            get: { conversationPendingRename != nil },
+            set: { if !$0 { conversationPendingRename = nil } }
+        )) {
+            TextField("输入新标题", text: $conversationRenameDraft)
+            Button("取消", role: .cancel) { conversationPendingRename = nil }
+            Button("保存") {
+                if let target = conversationPendingRename {
+                    let cleaned = String(conversationRenameDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+                    conversationPendingRename = nil
+                    if !cleaned.isEmpty {
+                        Task { await store.agentController.renameConversation(id: target.id, title: cleaned) }
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "删除「\(conversationPendingDelete?.title ?? "这段对话")」？",
+            isPresented: Binding(
+                get: { conversationPendingDelete != nil },
+                set: { if !$0 { conversationPendingDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let target = conversationPendingDelete {
+                Button("删除", role: .destructive) {
+                    Task { await store.agentController.deleteConversation(id: target.id) }
+                    conversationPendingDelete = nil
+                }
+            }
+            Button("取消", role: .cancel) { conversationPendingDelete = nil }
+        } message: {
+            Text("这段对话和里面的回复会一起删掉，删了就找不回来。")
+        }
         .confirmationDialog(
             "删除「\(contactPendingDelete?.nickname ?? "TA")」？",
             isPresented: Binding(
@@ -236,14 +364,66 @@ struct MacRootSplitView: View {
     private var sidebarContent: some View {
         List {
             Section {
-                sidebarNavButton(title: "闪回提词", icon: "sparkles", isActive: store.activeTab == .cue) {
+                DisclosureGroup(isExpanded: $agentExpanded) {
+                    ForEach(recentConversations) { conv in
+                        sidebarConversationRow(conv)
+                    }
+
+                    Button {
+                        store.activeTab = .agent
+                        store.showAgentConversationsSheet = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.caption)
+                                .foregroundStyle(SeeCueColor.fgSubtle)
+                            Text("全部对话…")
+                                .font(.caption)
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                            Spacer()
+                            Text("⌘⇧H")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(SeeCueColor.fgSubtle)
+                        }
+                        .padding(.vertical, 3)
+                        .padding(.horizontal, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } label: {
+                    HStack(spacing: 6) {
+                        Button {
+                            store.activeTab = .agent
+                        } label: {
+                            Label("问问 SeeCue", systemImage: "bubble.left.and.text.bubble.right")
+                                .font(.subheadline.weight(store.activeTab == .agent ? .semibold : .regular))
+                                .foregroundStyle(store.activeTab == .agent ? SeeCueColor.accentFg : SeeCueColor.fg)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            store.startNewAgentConversation()
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                        }
+                        .buttonStyle(.plain)
+                        .help("新对话 (⌘N)")
+                        .accessibilityLabel("新对话")
+                    }
+                    .padding(.vertical, 3)
+                    .padding(.horizontal, 4)
+                    .background(
+                        store.activeTab == .agent ? SeeCueColor.accentSoft : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                }
+
+                sidebarNavButton(title: "闪回提词", icon: "waveform", isActive: store.activeTab == .cue) {
                     store.activeTab = .cue
-                }
-                sidebarNavButton(title: "我的说话风格", icon: "person.text.rectangle", isActive: store.activeTab == .selfProfile) {
-                    store.activeTab = .selfProfile
-                }
-                sidebarNavButton(title: "设置", icon: "gearshape", isActive: store.activeTab == .settings) {
-                    store.activeTab = .settings
                 }
             }
 
@@ -305,8 +485,13 @@ struct MacRootSplitView: View {
                     }
                 }
             } header: {
-                HStack {
-                    Text("联系人")
+                HStack(spacing: 6) {
+                    Text("常聊的人")
+                    if !store.contacts.isEmpty {
+                        Text("\(store.contacts.count)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+                    }
                     Spacer()
                     Button {
                         store.showNewContactSheet = true
@@ -315,12 +500,79 @@ struct MacRootSplitView: View {
                             .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.plain)
-                    .help("新建联系人 (⌘N)")
+                    .help("新建联系人 (⌘⇧N)")
                 }
             }
         }
         .listStyle(.sidebar)
         .searchable(text: $sidebarSearch, placement: .sidebar, prompt: "筛选联系人")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                HairlineDivider()
+                VStack(spacing: 2) {
+                    sidebarNavButton(title: "我的说话风格", icon: "person.text.rectangle", isActive: store.activeTab == .selfProfile) {
+                        store.activeTab = .selfProfile
+                    }
+                    sidebarNavButton(title: "设置", icon: "gearshape", isActive: store.activeTab == .settings) {
+                        store.activeTab = .settings
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+            .background(.regularMaterial)
+        }
+    }
+
+    private func sidebarConversationRow(_ conv: AgentConversationSummary) -> some View {
+        let isSelected = store.activeTab == .agent && store.agentController.activeConversation?.id == conv.id
+        let isStreaming = store.agentController.streamingConversationId == conv.id
+        let titleText = conv.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Button {
+            store.activeTab = .agent
+            Task { await store.agentController.selectConversation(id: conv.id) }
+        } label: {
+            HStack(spacing: 6) {
+                if conv.pinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 8))
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                }
+                Text(titleText.isEmpty ? "新对话" : titleText)
+                    .font(.callout)
+                    .foregroundStyle(isSelected ? SeeCueColor.accentFg : SeeCueColor.fgSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if isStreaming {
+                    SeeCueDotsView(active: true, dotSize: 4)
+                } else {
+                    Text(ContactsFormatters.relativeTime(from: conv.updatedAt))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                }
+            }
+            .padding(.vertical, 3)
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+            .background(
+                isSelected ? SeeCueColor.accentSoft : Color.clear,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("重命名") {
+                conversationRenameDraft = conv.title
+                conversationPendingRename = conv
+            }
+            Button(conv.pinned ? "取消置顶" : "置顶") {
+                Task { await store.agentController.togglePinConversation(id: conv.id) }
+            }
+            Divider()
+            Button("删除", role: .destructive) {
+                conversationPendingDelete = conv
+            }
+        }
     }
 
     private func sidebarNavButton(
@@ -348,6 +600,46 @@ struct MacRootSplitView: View {
     @ViewBuilder
     private var detailContent: some View {
         switch store.activeTab {
+        case .agent:
+            NavigationStack {
+                AgentStageView(
+                    controller: store.agentController,
+                    contacts: store.contacts,
+                    aiStatus: store.aiStatus,
+                    lessonsForContact: { cid in
+                        store.activeBundles[cid]?.lessons ?? []
+                    },
+                    showConversationsSheet: $store.showAgentConversationsSheet,
+                    onOpenSeeCueLink: { url in
+                        store.handleSeeCueLink(url)
+                    },
+                    onOpenQuickKey: {
+                        store.showQuickKeySheet = true
+                    },
+                    onOpenAISettings: {
+                        store.navigate(to: .settings(settingsSection: "ai"))
+                    },
+                    onSaveQuickCueFromCoach: { artifact in
+                        store.prepareSaveQuickCueFromAgentCoach(artifact)
+                    },
+                    onSavePostmortemLesson: { cid, suggested in
+                        try await store.savePostmortemLessonIdempotent(contactId: cid, suggested: suggested)
+                    },
+                    onDeletePostmortemLesson: { cid, lessonId in
+                        try await store.deletePostmortemLessonForContact(contactId: cid, lessonId: lessonId)
+                    },
+                    onShowToast: { text, tone in
+                        store.showToast(text, tone: tone)
+                    }
+                )
+            }
+            .onKeyPress(.escape) {
+                guard store.agentController.isStreamingCurrentConversation else {
+                    return .ignored
+                }
+                Task { await store.agentController.stopStreaming() }
+                return .handled
+            }
         case .cue:
             NavigationStack {
                 QuickCueView(store: store)

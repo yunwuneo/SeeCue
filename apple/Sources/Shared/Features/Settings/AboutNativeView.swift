@@ -3,17 +3,20 @@ import SwiftUI
 // MARK: - About & Privacy Native View
 
 public struct AboutNativeView: View {
-    enum Tab: String, CaseIterable, Identifiable {
+    public enum Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case about = "关于 SeeCue"
         case privacy = "隐私声明"
 
-        var id: String { rawValue }
+        public var id: String { rawValue }
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var activeTab: Tab = .about
+    @Environment(\.dismiss) private var dismiss
+    @State private var activeTab: Tab
 
-    public init() {}
+    public init(initialTab: Tab = .about) {
+        self._activeTab = State(initialValue: initialTab)
+    }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -73,7 +76,8 @@ public struct AboutNativeView: View {
                 Text("核心能力")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(SeeCueColor.fgSecondary)
-                featureRow("闪回提词，贴过来就能回", detail: "粘贴文字或截图，3 秒看懂潜台词并拿到 3 档耳返回复。")
+                featureRow("问问 SeeCue，像发消息一样办完事", detail: "直接说需求、贴聊天截图或发主页链接，建议和卡片会送到对话里；删除或覆盖风格这类重要改动，会先请你点确认。")
+                featureRow("闪回提词，贴过来就能回", detail: "在「提词」粘贴文字或截图，几秒看懂潜台词并拿到 3 档回复。")
                 featureRow("TA 的档案抽屉", detail: "分清「待验证猜想」与「已实锤印象」，统一收纳记忆与提词记录。")
                 featureRow("三种实战场景", detail: "帮我回 / 发前看看 / 聊后复盘，贴合聊天前中后的真实节奏。")
                 featureRow("离线跨端备份", detail: "通过 .seecue 数据包搬家，兼容导入旧版 .newmeet 数据包。")
@@ -86,8 +90,8 @@ public struct AboutNativeView: View {
                 Text("本机存储位置")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(SeeCueColor.fgSecondary)
-                featureRow("本地记录库", detail: "存放说话习惯、联系人档案、印象、聊天记录与提词记录。")
-                featureRow("本地图片目录", detail: "存放主动粘贴的截图与精选图片，受限于应用私有目录。")
+                featureRow("本地记录库", detail: "存放「问问」对话、说话习惯、联系人档案、印象、聊天记录与提词记录。")
+                featureRow("本地图片目录", detail: "存放你在「问问」里发过的图片、主动粘贴的截图与精选图片，只放在应用私有目录里。")
                 featureRow("系统钥匙串", detail: "AI 钥匙加密保存于本机钥匙串，绝不随备份导出。")
             }
             .padding(14)
@@ -106,8 +110,8 @@ public struct AboutNativeView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SeeCueColor.fg)
                 }
-                tldrRow("联系人、印象、聊天记录与图片只存在你自己的设备上，没有云端账号与后台收集。")
-                tldrRow("导出的 .seecue 数据包内含私密聊天与印象，请妥善保管；AI 钥匙绝不会被打包导出。")
+                tldrRow("「问问」对话和发过的图片、联系人、印象与聊天记录，只存在你自己的设备上，没有云端账号与后台收集。")
+                tldrRow("导出的 .seecue 数据包会带上「问问」对话和私密资料，请妥善保管；AI 钥匙绝不会被打包导出。")
                 tldrRow("平台登录状态仅留在本机；运行记录默认隐藏，绝不上传至任何第三方服务器。")
             }
             .padding(14)
@@ -116,11 +120,11 @@ public struct AboutNativeView: View {
 
             privacySection(
                 "1. 你的数据存在哪里",
-                "SeeCue 是纯本地自用工具，没有注册登录体系，也没有开发者托管的云端数据库。联系人、印象、聊天记录、图片、平台登录态与 AI 钥匙全部保存在当前设备本地。"
+                "SeeCue 是纯本地自用工具，没有注册登录体系，也没有开发者托管的云端数据库。联系人、「问问」对话、印象、聊天记录、图片、平台登录状态与 AI 钥匙全部保存在当前设备本地。"
             )
             privacySection(
                 "2. 什么时候会联网",
-                "平时翻看档案和记录完全离线。只有当你主动发起提词、看图识别、读 TA 主页或测试连接时，程序才会将本次所需内容直接发往你自己填写的 AI 服务或对应平台。"
+                "平时翻看档案和记录完全离线。只有当你在「问问」里发消息或图片，或者主动发起提词、看图识别、读 TA 主页、测试连接时，才会把这一次需要的文字或截图，直接发往你自己填写的 AI 服务或对应平台。"
             )
             privacySection(
                 "3. 数据包与钥匙安全",
@@ -128,7 +132,7 @@ public struct AboutNativeView: View {
             )
             privacySection(
                 "4. 你的控制权",
-                "你可以在应用内随时删除单条印象、小事、经验或整位联系人；卸载应用或删除本地数据目录即可彻底清空。"
+                "你可以随时删除单段「问问」对话、单条印象、小事、经验或整位联系人；在「问问」里删除联系人或覆盖说话风格之前，都会先请你亲手确认。卸载应用或删除本地数据目录就能彻底清空。"
             )
         }
     }

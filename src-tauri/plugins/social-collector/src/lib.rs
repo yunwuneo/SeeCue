@@ -6,7 +6,7 @@ use models::{
     ClearSessionRequest, CollectorStatusResponse, FetchMediaImageRequest, FetchMediaImageResponse,
     GetCookiesRequest, GetCookiesResponse, JobIdRequest, OkResponse, OpenVisibleRequest,
     ResolveUrlRequest, ResolveUrlResponse, SaveBackupFileRequest, SaveBackupFileResponse,
-    SetAppearanceRequest, StartSessionRequest, SyncNativeChromeRequest,
+    StartSessionRequest,
 };
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
@@ -17,9 +17,6 @@ use tauri::ipc::Channel;
 
 #[cfg(target_os = "android")]
 const PLUGIN_IDENTIFIER: &str = "com.newmeet.socialcollector";
-
-#[cfg(target_os = "ios")]
-tauri::ios_plugin_binding!(init_plugin_social_collector);
 
 pub struct SocialCollectorState<R: Runtime> {
     #[cfg(mobile)]
@@ -258,54 +255,6 @@ async fn save_backup_file<R: Runtime>(
 }
 
 #[tauri::command]
-async fn set_appearance<R: Runtime>(
-    app: AppHandle<R>,
-    request: SetAppearanceRequest,
-) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
-    {
-        let handle = app.state::<SocialCollectorState<R>>().handle.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let _: serde_json::Value = handle
-                .run_mobile_plugin("setAppearance", request)
-                .map_err(|e| e.to_string())?;
-            Ok(())
-        })
-        .await
-        .map_err(|_| "set_appearance task failed".to_string())?
-    }
-    #[cfg(not(target_os = "ios"))]
-    {
-        let _ = (app, request);
-        Ok(())
-    }
-}
-
-#[tauri::command]
-async fn sync_native_chrome<R: Runtime>(
-    app: AppHandle<R>,
-    request: SyncNativeChromeRequest,
-) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
-    {
-        let handle = app.state::<SocialCollectorState<R>>().handle.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let _: serde_json::Value = handle
-                .run_mobile_plugin("syncNativeChrome", request)
-                .map_err(|e| e.to_string())?;
-            Ok(())
-        })
-        .await
-        .map_err(|_| "sync_native_chrome task failed".to_string())?
-    }
-    #[cfg(not(target_os = "ios"))]
-    {
-        let _ = (app, request);
-        Ok(())
-    }
-}
-
-#[tauri::command]
 async fn register_listener<R: Runtime>(
     app: AppHandle<R>,
     event: String,
@@ -372,8 +321,6 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .setup(|app, api| {
             #[cfg(target_os = "android")]
             let handle = api.register_android_plugin(PLUGIN_IDENTIFIER, "SocialCollectorPlugin")?;
-            #[cfg(target_os = "ios")]
-            let handle = api.register_ios_plugin(init_plugin_social_collector)?;
             #[cfg(not(mobile))]
             let _ = api;
 
@@ -397,8 +344,6 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             stop_session,
             clear_session,
             save_backup_file,
-            set_appearance,
-            sync_native_chrome,
             register_listener,
             remove_listener,
         ])

@@ -129,6 +129,21 @@ public struct QuickCueView: View {
         .sheet(isPresented: $showFollowUpSheet) {
             followUpSheet
         }
+        .onAppear {
+            consumePendingQuickCueMode()
+        }
+        .onChange(of: store.pendingQuickCueMode) { _, _ in
+            consumePendingQuickCueMode()
+        }
+    }
+
+    private func consumePendingQuickCueMode() {
+        guard let target = store.pendingQuickCueMode else { return }
+        store.pendingQuickCueMode = nil
+        if target == .coach || target == .sandbox {
+            quickMode = target
+            errorMessage = nil
+        }
     }
 
     // MARK: - Empty Hero State

@@ -354,14 +354,12 @@ fn current_target_triple_candidates() -> &'static [&'static str] {
     return &["newmeet-node.exe", "newmeet-node-x86_64-pc-windows-msvc.exe"];
     #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
     return &["newmeet-node.exe", "newmeet-node-aarch64-pc-windows-msvc.exe"];
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    return &["newmeet-node", "newmeet-node-aarch64-apple-darwin"];
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    return &["newmeet-node", "newmeet-node-x86_64-apple-darwin"];
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     return &["newmeet-node", "newmeet-node-x86_64-unknown-linux-gnu"];
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     return &["newmeet-node", "newmeet-node-aarch64-unknown-linux-gnu"];
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    return &["newmeet-node"];
 }
 
 fn resolve_node_binary() -> Result<PathBuf, String> {

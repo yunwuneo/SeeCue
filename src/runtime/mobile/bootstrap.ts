@@ -22,11 +22,7 @@ import {
 let bootstrapPromise: Promise<void> | null = null;
 
 export function resolveMobileMediaUrl(assetId: string): string {
-  const platform = detectMobilePlatform();
   const encoded = encodeURIComponent(assetId);
-  if (platform === "ios") {
-    return `nmmedia://localhost/${encoded}`;
-  }
   const protocol =
     typeof window !== "undefined" && window.location?.protocol === "https:"
       ? "https:"

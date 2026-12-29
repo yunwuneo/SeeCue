@@ -43,8 +43,6 @@ fn is_allowed_mobile_navigation(url: &Url) -> bool {
     false
 }
 
-#[cfg(target_os = "ios")]
-const MOBILE_OS_INIT_SCRIPT: &str = r#"(function(){window.__NEWMEET_MOBILE_OS__="ios";if(document.documentElement){document.documentElement.dataset.platform="ios";}else{document.addEventListener("DOMContentLoaded",function(){if(document.documentElement){document.documentElement.dataset.platform="ios";}},{once:true});}})();"#;
 #[cfg(target_os = "android")]
 const MOBILE_OS_INIT_SCRIPT: &str = r#"(function(){window.__NEWMEET_MOBILE_OS__="android";if(document.documentElement){document.documentElement.dataset.platform="android";}else{document.addEventListener("DOMContentLoaded",function(){if(document.documentElement){document.documentElement.dataset.platform="android";}},{once:true});}})();"#;
 

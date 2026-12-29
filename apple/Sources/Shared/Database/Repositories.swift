@@ -502,6 +502,36 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    public func fetchContactDeletionImpact(contactId: String) async throws -> ContactDeletionImpact {
+        try await database.execute { exec in
+            let row = try exec.queryOne(
+                """
+                SELECT
+                  (SELECT COUNT(*) FROM contact_traits WHERE contact_id = ?) AS traits,
+                  (SELECT COUNT(*) FROM chat_sessions WHERE contact_id = ?) AS sessions,
+                  (SELECT COUNT(*) FROM memory_facts WHERE contact_id = ?) AS facts,
+                  (SELECT COUNT(*) FROM episodic_lessons WHERE contact_id = ?) AS lessons,
+                  (SELECT COUNT(*) FROM profile_change_proposals WHERE contact_id = ?) AS proposals,
+                  (SELECT COUNT(*) FROM simulations WHERE contact_id = ?) AS simulations,
+                  (SELECT COUNT(*) FROM social_snapshots WHERE owner_type = 'contact' AND contact_id = ?) AS social_snapshots
+                """,
+                bindings: [
+                    .text(contactId), .text(contactId), .text(contactId), .text(contactId),
+                    .text(contactId), .text(contactId), .text(contactId),
+                ]
+            )
+            return ContactDeletionImpact(
+                traits: row?.int("traits") ?? 0,
+                sessions: row?.int("sessions") ?? 0,
+                facts: row?.int("facts") ?? 0,
+                lessons: row?.int("lessons") ?? 0,
+                proposals: row?.int("proposals") ?? 0,
+                simulations: row?.int("simulations") ?? 0,
+                socialSnapshots: row?.int("social_snapshots") ?? 0
+            )
+        }
+    }
+
     public func fetchContactBundle(contactId: String) async throws -> ContactBundle {
         try await database.execute { exec in
             guard let contactRow = try Self.fetchContactRow(id: contactId, exec: exec) else {
@@ -534,6 +564,18 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
     public func listTraits(contactId: String, status: TraitStatus?) async throws -> [ContactTraitRecord] {
         try await database.execute { exec in
             try Self.listTraitsSync(contactId: contactId, status: status, exec: exec)
+        }
+    }
+
+    public func fetchContactTrait(id: String) async throws -> ContactTraitRecord? {
+        try await database.execute { exec in
+            guard let row = try exec.queryOne(
+                "SELECT * FROM contact_traits WHERE id = ?",
+                bindings: [.text(id)]
+            ) else {
+                return nil
+            }
+            return Self.mapTrait(row)
         }
     }
 
@@ -631,6 +673,70 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    public func updateContactTraitForContact(
+        contactId: String,
+        traitId: String,
+        patch: ContactTraitPatch
+    ) async throws -> ContactTraitRecord? {
+        let now = Self.nowMs()
+        return try await database.execute { exec in
+            guard let row = try exec.queryOne(
+                "SELECT * FROM contact_traits WHERE id = ? AND contact_id = ?",
+                bindings: [.text(traitId), .text(contactId)]
+            ) else {
+                return nil
+            }
+            let existing = Self.mapTrait(row)
+            let nextEvidence: String?
+            switch patch.evidenceRef {
+            case .unchanged:
+                nextEvidence = existing.evidenceRef
+            case .set(let value):
+                nextEvidence = value
+            }
+            try exec.run(
+                """
+                UPDATE contact_traits
+                SET category = ?, trait_key = ?, trait_value = ?, confidence = ?, status = ?, source_type = ?, evidence_ref = ?, updated_at = ?
+                WHERE id = ? AND contact_id = ?
+                """,
+                bindings: [
+                    .text((patch.category ?? existing.category).rawValue),
+                    .text(patch.traitKey ?? existing.traitKey),
+                    .text(patch.traitValue ?? existing.traitValue),
+                    .text((patch.confidence ?? existing.confidence).rawValue),
+                    .text((patch.status ?? existing.status).rawValue),
+                    .text((patch.sourceType ?? existing.sourceType).rawValue),
+                    SQLiteValue(nextEvidence),
+                    .integer(now),
+                    .text(traitId),
+                    .text(contactId),
+                ]
+            )
+            try exec.run(
+                "UPDATE contacts SET updated_at = ? WHERE id = ?",
+                bindings: [.integer(now), .text(contactId)]
+            )
+            guard let updated = try exec.queryOne(
+                "SELECT * FROM contact_traits WHERE id = ? AND contact_id = ?",
+                bindings: [.text(traitId), .text(contactId)]
+            ) else {
+                return nil
+            }
+            return Self.mapTrait(updated)
+        }
+    }
+
+    public func deleteContactTraitForContact(contactId: String, traitId: String) async throws -> Bool {
+        try await database.execute { exec in
+            let changed = try exec.run(
+                "DELETE FROM contact_traits WHERE id = ? AND contact_id = ?",
+                bindings: [.text(traitId), .text(contactId)]
+            )
+            return changed > 0
+        }
+    }
+
     // MARK: - 4. Proposals (Human-in-the-loop Diff)
 
     public func listProposals(
@@ -639,6 +745,18 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
     ) async throws -> [ProfileChangeProposalRecord] {
         try await database.execute { exec in
             try Self.listProposalsSync(contactId: contactId, status: status, exec: exec)
+        }
+    }
+
+    public func fetchProposal(id: String) async throws -> ProfileChangeProposalRecord? {
+        try await database.execute { exec in
+            guard let row = try exec.queryOne(
+                "SELECT * FROM profile_change_proposals WHERE id = ?",
+                bindings: [.text(id)]
+            ) else {
+                return nil
+            }
+            return try Self.mapProposal(row)
         }
     }
 
@@ -847,6 +965,137 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    public func resolveProposalForContact(
+        contactId: String,
+        proposalId: String,
+        decision: ProposalDecision
+    ) async throws -> ProfileChangeProposalRecord? {
+        try await database.inTransaction { exec in
+            guard let row = try exec.queryOne(
+                "SELECT * FROM profile_change_proposals WHERE id = ? AND contact_id = ?",
+                bindings: [.text(proposalId), .text(contactId)]
+            ) else {
+                return nil
+            }
+            let proposal = try Self.mapProposal(row)
+            guard proposal.status == .pending else {
+                return proposal
+            }
+
+            let now = Self.nowMs()
+            if decision == .accepted {
+                let payload = proposal.proposedPayload
+                let evidenceRef = TraitEvidenceRef(
+                    sessionId: proposal.sourceSessionId,
+                    snippet: payload.evidenceSnippet ?? proposal.reasoning
+                )
+                let evidenceRefJSON = try Self.encodeJSON(evidenceRef)
+
+                switch proposal.action {
+                case .add:
+                    let newTraitId = Self.newId(prefix: "tr")
+                    try exec.run(
+                        """
+                        INSERT INTO contact_traits
+                        (id, contact_id, category, trait_key, trait_value, source_type, confidence, status, evidence_ref, supersedes_trait_id, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, 'real_chat', ?, ?, ?, NULL, ?, ?)
+                        """,
+                        bindings: [
+                            .text(newTraitId),
+                            .text(proposal.contactId),
+                            .text(payload.category.rawValue),
+                            .text(payload.traitKey),
+                            .text(payload.traitValue),
+                            .text(payload.confidence.rawValue),
+                            .text(payload.status.rawValue),
+                            .text(evidenceRefJSON),
+                            .integer(now),
+                            .integer(now),
+                        ]
+                    )
+
+                case .verify:
+                    if let targetId = proposal.targetTraitId {
+                        let upgradedConfidence: ConfidenceLevel = payload.confidence == .low ? .medium : payload.confidence
+                        try exec.run(
+                            """
+                            UPDATE contact_traits
+                            SET trait_value = ?, confidence = ?, status = 'verified', source_type = 'real_chat', evidence_ref = ?, updated_at = ?
+                            WHERE id = ? AND contact_id = ?
+                            """,
+                            bindings: [
+                                .text(payload.traitValue),
+                                .text(upgradedConfidence.rawValue),
+                                .text(evidenceRefJSON),
+                                .integer(now),
+                                .text(targetId),
+                                .text(contactId),
+                            ]
+                        )
+                    }
+
+                case .override:
+                    if let targetId = proposal.targetTraitId {
+                        try exec.run(
+                            "UPDATE contact_traits SET status = 'contradicted', updated_at = ? WHERE id = ? AND contact_id = ?",
+                            bindings: [.integer(now), .text(targetId), .text(contactId)]
+                        )
+                    }
+                    let isColdStartOverride = proposal.sourceSessionId == nil && payload.status == .hypothesis
+                    let effectiveSourceType: TraitSourceType = isColdStartOverride ? .coldStartSocial : .realChat
+                    let effectiveConfidence: ConfidenceLevel = isColdStartOverride ? .low : payload.confidence
+                    let effectiveStatus: TraitStatus = isColdStartOverride ? .hypothesis : .verified
+                    let newTraitId = Self.newId(prefix: "tr")
+                    try exec.run(
+                        """
+                        INSERT INTO contact_traits
+                        (id, contact_id, category, trait_key, trait_value, source_type, confidence, status, evidence_ref, supersedes_trait_id, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        bindings: [
+                            .text(newTraitId),
+                            .text(proposal.contactId),
+                            .text(payload.category.rawValue),
+                            .text(payload.traitKey),
+                            .text(payload.traitValue),
+                            .text(effectiveSourceType.rawValue),
+                            .text(effectiveConfidence.rawValue),
+                            .text(effectiveStatus.rawValue),
+                            .text(evidenceRefJSON),
+                            SQLiteValue(proposal.targetTraitId),
+                            .integer(now),
+                            .integer(now),
+                        ]
+                    )
+
+                case .contradict:
+                    if let targetId = proposal.targetTraitId {
+                        try exec.run(
+                            "UPDATE contact_traits SET status = 'contradicted', updated_at = ? WHERE id = ? AND contact_id = ?",
+                            bindings: [.integer(now), .text(targetId), .text(contactId)]
+                        )
+                    }
+                }
+            }
+
+            try exec.run(
+                "UPDATE profile_change_proposals SET status = ? WHERE id = ? AND contact_id = ?",
+                bindings: [.text(decision.rawValue), .text(proposalId), .text(contactId)]
+            )
+            try exec.run(
+                "UPDATE contacts SET updated_at = ? WHERE id = ?",
+                bindings: [.integer(now), .text(contactId)]
+            )
+            guard let updated = try exec.queryOne(
+                "SELECT * FROM profile_change_proposals WHERE id = ? AND contact_id = ?",
+                bindings: [.text(proposalId), .text(contactId)]
+            ) else {
+                return nil
+            }
+            return try Self.mapProposal(updated)
+        }
+    }
+
     // MARK: - 5. Memory Facts (Hybrid FTS5 + Keyword Overlap + Importance)
 
     public func listMemoryFacts(
@@ -1009,11 +1258,141 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    public func deleteMemoryFactForContact(contactId: String, factId: String) async throws -> Bool {
+        try await database.execute { exec in
+            let changed = try exec.run(
+                "DELETE FROM memory_facts WHERE id = ? AND contact_id = ?",
+                bindings: [.text(factId), .text(contactId)]
+            )
+            return changed > 0
+        }
+    }
+
+    public func searchMemoryFactsAcrossContacts(
+        query: String,
+        limit: Int
+    ) async throws -> [CrossContactMemoryFact] {
+        let safeLimit = min(100, max(1, limit))
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return try await database.execute { exec in
+            if trimmed.isEmpty {
+                let rows = try exec.query(
+                    """
+                    SELECT f.*, c.nickname AS contact_nickname
+                    FROM memory_facts f
+                    JOIN contacts c ON c.id = f.contact_id
+                    WHERE f.is_active = 1
+                    ORDER BY f.importance DESC, f.created_at DESC
+                    LIMIT ?
+                    """,
+                    bindings: [.integer(Int64(safeLimit))]
+                )
+                return rows.map(Self.mapCrossContactMemoryFact)
+            }
+
+            // 1. 优先尝试 FTS5 MATCH（3+ 字符分词）
+            let cleaned = trimmed
+                .unicodeScalars
+                .map { CharacterSet.alphanumerics.contains($0) ? String($0) : " " }
+                .joined()
+            let segments = cleaned
+                .split(whereSeparator: { $0.isWhitespace })
+                .map(String.init)
+                .filter { $0.count >= 3 }
+                .prefix(6)
+
+            var ftsHitsById: [String: CrossContactMemoryFact] = [:]
+            for seg in segments {
+                let escaped = seg.replacingOccurrences(of: "\"", with: "")
+                guard !escaped.isEmpty else { continue }
+                let ftsQuery = "\"\(escaped)\""
+                if let ftsRows = try? exec.query(
+                    """
+                    SELECT f.*, c.nickname AS contact_nickname
+                    FROM memory_facts_fts fts
+                    JOIN memory_facts f ON f.id = fts.fact_id
+                    JOIN contacts c ON c.id = f.contact_id
+                    WHERE f.is_active = 1
+                      AND memory_facts_fts MATCH ?
+                    ORDER BY f.importance DESC, f.created_at DESC
+                    LIMIT ?
+                    """,
+                    bindings: [.text(ftsQuery), .integer(Int64(safeLimit))]
+                ) {
+                    for row in ftsRows {
+                        let mapped = Self.mapCrossContactMemoryFact(row)
+                        ftsHitsById[mapped.id] = mapped
+                    }
+                }
+            }
+
+            if !ftsHitsById.isEmpty {
+                return ftsHitsById.values
+                    .sorted { lhs, rhs in
+                        if lhs.importance != rhs.importance { return lhs.importance > rhs.importance }
+                        return lhs.createdAt > rhs.createdAt
+                    }
+                    .prefix(safeLimit)
+                    .map { $0 }
+            }
+
+            // 2. 降级 LIKE 检索（覆盖 fact_text 与 contacts.nickname）
+            let exactPattern = "%\(Self.escapeSqlLikePattern(trimmed))%"
+            var seenTokens = Set<String>()
+            var tokens: [String] = []
+            for part in trimmed.split(whereSeparator: { $0.isWhitespace }) {
+                let t = String(part)
+                if !t.isEmpty, seenTokens.insert(t).inserted {
+                    tokens.append(t)
+                    if tokens.count >= 6 { break }
+                }
+            }
+            var clauses = ["f.fact_text LIKE ? ESCAPE '\\'", "c.nickname LIKE ? ESCAPE '\\'"]
+            var bindings: [SQLiteValue] = [.text(exactPattern), .text(exactPattern), .text(exactPattern)]
+            for tk in tokens {
+                let pat = "%\(Self.escapeSqlLikePattern(tk))%"
+                clauses.append("f.fact_text LIKE ? ESCAPE '\\'")
+                clauses.append("c.nickname LIKE ? ESCAPE '\\'")
+                bindings.append(.text(pat))
+                bindings.append(.text(pat))
+            }
+            bindings.append(.integer(Int64(safeLimit)))
+
+            let rows = try exec.query(
+                """
+                SELECT f.*, c.nickname AS contact_nickname,
+                  CASE WHEN f.fact_text LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END AS exact_match
+                FROM memory_facts f
+                JOIN contacts c ON c.id = f.contact_id
+                WHERE f.is_active = 1
+                  AND (\(clauses.joined(separator: " OR ")))
+                ORDER BY exact_match DESC, f.importance DESC, f.created_at DESC
+                LIMIT ?
+                """,
+                bindings: bindings
+            )
+            return rows.map(Self.mapCrossContactMemoryFact)
+        }
+    }
+
     // MARK: - 6. Episodic Lessons
 
     public func listEpisodicLessons(contactId: String) async throws -> [EpisodicLessonRecord] {
         try await database.execute { exec in
             try Self.listEpisodicLessonsSync(contactId: contactId, exec: exec)
+        }
+    }
+
+    public func fetchEpisodicLesson(id: String) async throws -> EpisodicLessonRecord? {
+        try await database.execute { exec in
+            guard let row = try exec.queryOne(
+                "SELECT * FROM episodic_lessons WHERE id = ?",
+                bindings: [.text(id)]
+            ) else {
+                return nil
+            }
+            return Self.mapEpisodicLesson(row)
         }
     }
 
@@ -1073,6 +1452,86 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    public func createEpisodicLessonIdempotent(
+        _ lesson: EpisodicLessonRecord
+    ) async throws -> (lesson: EpisodicLessonRecord, deduplicated: Bool) {
+        let fingerprint = ContextAssembler.normalizeLessonRuleFingerprint(
+            polarity: lesson.polarity,
+            actionableRule: lesson.actionableRule
+        )
+        let id = lesson.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.newId(prefix: "el")
+            : lesson.id
+        let now = Self.nowMs()
+
+        return try await database.inTransaction { exec in
+            let existingRows = try exec.query(
+                """
+                SELECT * FROM episodic_lessons
+                WHERE contact_id = ? AND polarity = ?
+                ORDER BY created_at DESC
+                """,
+                bindings: [.text(lesson.contactId), .text(lesson.polarity.rawValue)]
+            )
+            for row in existingRows {
+                let existing = Self.mapEpisodicLesson(row)
+                let existingFp = ContextAssembler.normalizeLessonRuleFingerprint(
+                    polarity: existing.polarity,
+                    actionableRule: existing.actionableRule
+                )
+                if existingFp == fingerprint {
+                    return (lesson: existing, deduplicated: true)
+                }
+            }
+
+            try exec.run(
+                """
+                INSERT INTO episodic_lessons
+                (id, contact_id, polarity, scenario_tag, trigger_action, target_reaction, actionable_rule, evidence_count, source_session_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                bindings: [
+                    .text(id),
+                    .text(lesson.contactId),
+                    .text(lesson.polarity.rawValue),
+                    .text(lesson.scenarioTag),
+                    .text(lesson.triggerAction),
+                    .text(lesson.targetReaction),
+                    .text(lesson.actionableRule),
+                    SQLiteValue(lesson.sourceSessionId),
+                    .integer(now),
+                ]
+            )
+            try exec.run(
+                "UPDATE contacts SET updated_at = ? WHERE id = ?",
+                bindings: [.integer(now), .text(lesson.contactId)]
+            )
+            let created = EpisodicLessonRecord(
+                id: id,
+                contactId: lesson.contactId,
+                polarity: lesson.polarity,
+                scenarioTag: lesson.scenarioTag,
+                triggerAction: lesson.triggerAction,
+                targetReaction: lesson.targetReaction,
+                actionableRule: lesson.actionableRule,
+                evidenceCount: 1,
+                sourceSessionId: lesson.sourceSessionId,
+                createdAt: now
+            )
+            return (lesson: created, deduplicated: false)
+        }
+    }
+
+    public func deleteEpisodicLessonForContact(contactId: String, lessonId: String) async throws -> Bool {
+        try await database.execute { exec in
+            let changed = try exec.run(
+                "DELETE FROM episodic_lessons WHERE id = ? AND contact_id = ?",
+                bindings: [.text(lessonId), .text(contactId)]
+            )
+            return changed > 0
+        }
+    }
+
     // MARK: - 7. Chat Sessions & Messages
 
     public func listChatSessions(contactId: String) async throws -> [ChatSessionRecord] {
@@ -1088,6 +1547,65 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
                 bindings: [.text(sessionId)]
             )
             return rows.map(Self.mapChatMessage)
+        }
+    }
+
+    public func searchContactChatMessages(
+        contactId: String,
+        query: String,
+        limit: Int
+    ) async throws -> [MatchedChatMessage] {
+        let safeLimit = min(100, max(1, limit))
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return try await database.execute { exec in
+            if trimmed.isEmpty {
+                let rows = try exec.query(
+                    """
+                    SELECT m.*, s.title AS session_title
+                    FROM chat_messages m
+                    JOIN chat_sessions s ON s.id = m.session_id
+                    WHERE m.contact_id = ?
+                    ORDER BY s.created_at DESC, m.seq_order DESC
+                    LIMIT ?
+                    """,
+                    bindings: [.text(contactId), .integer(Int64(safeLimit))]
+                )
+                return rows.map(Self.mapMatchedChatMessage)
+            }
+
+            let exactPattern = "%\(Self.escapeSqlLikePattern(trimmed))%"
+            var seenTokens = Set<String>()
+            var tokens: [String] = []
+            for part in trimmed.split(whereSeparator: { $0.isWhitespace }) {
+                let t = String(part)
+                if !t.isEmpty, seenTokens.insert(t).inserted {
+                    tokens.append(t)
+                    if tokens.count >= 6 { break }
+                }
+            }
+            var clauses = ["m.content LIKE ? ESCAPE '\\'"]
+            var bindings: [SQLiteValue] = [.text(exactPattern), .text(contactId), .text(exactPattern)]
+            for tk in tokens {
+                clauses.append("m.content LIKE ? ESCAPE '\\'")
+                bindings.append(.text("%\(Self.escapeSqlLikePattern(tk))%"))
+            }
+            bindings.append(.integer(Int64(safeLimit)))
+
+            let rows = try exec.query(
+                """
+                SELECT m.*, s.title AS session_title,
+                  CASE WHEN m.content LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END AS exact_match
+                FROM chat_messages m
+                JOIN chat_sessions s ON s.id = m.session_id
+                WHERE m.contact_id = ?
+                  AND (\(clauses.joined(separator: " OR ")))
+                ORDER BY exact_match DESC, s.created_at DESC, m.seq_order DESC
+                LIMIT ?
+                """,
+                bindings: bindings
+            )
+            return rows.map(Self.mapMatchedChatMessage)
         }
     }
 
@@ -1225,6 +1743,18 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    public func fetchSimulation(id: String) async throws -> SimulationRecord? {
+        try await database.execute { exec in
+            guard let row = try exec.queryOne(
+                "SELECT * FROM simulations WHERE id = ?",
+                bindings: [.text(id)]
+            ) else {
+                return nil
+            }
+            return try Self.mapSimulation(row)
+        }
+    }
+
     public func saveSimulation(_ simulation: SimulationRecord) async throws -> SimulationRecord {
         let id = simulation.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? Self.newId(prefix: "sm")
@@ -1308,6 +1838,61 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
     public func deleteSimulation(id: String) async throws {
         try await database.execute { exec in
             try exec.run("DELETE FROM simulations WHERE id = ?", bindings: [.text(id)])
+        }
+    }
+
+    public func updateSimulationFeedbackForContact(
+        contactId: String,
+        simulationId: String,
+        selectedOptionIdx: NullablePatch<Int>,
+        feedback: NullablePatch<SimulationFeedback>,
+        note: NullablePatch<String>
+    ) async throws -> SimulationRecord? {
+        try await database.execute { exec in
+            guard let existingRow = try exec.queryOne(
+                "SELECT * FROM simulations WHERE id = ? AND contact_id = ?",
+                bindings: [.text(simulationId), .text(contactId)]
+            ) else {
+                return nil
+            }
+            let existing = try Self.mapSimulation(existingRow)
+            let nextIdx: Int?
+            switch selectedOptionIdx {
+            case .unchanged: nextIdx = existing.selectedOptionIdx
+            case .set(let value): nextIdx = value
+            }
+            let nextFeedback: SimulationFeedback?
+            switch feedback {
+            case .unchanged: nextFeedback = existing.userFeedback
+            case .set(let value): nextFeedback = value
+            }
+            let nextNote: String?
+            switch note {
+            case .unchanged: nextNote = existing.feedbackNote
+            case .set(let value): nextNote = value
+            }
+
+            try exec.run(
+                """
+                UPDATE simulations
+                SET selected_option_idx = ?, user_feedback = ?, feedback_note = ?
+                WHERE id = ? AND contact_id = ?
+                """,
+                bindings: [
+                    SQLiteValue(nextIdx),
+                    SQLiteValue(nextFeedback?.rawValue),
+                    SQLiteValue(nextNote),
+                    .text(simulationId),
+                    .text(contactId),
+                ]
+            )
+            guard let updated = try exec.queryOne(
+                "SELECT * FROM simulations WHERE id = ? AND contact_id = ?",
+                bindings: [.text(simulationId), .text(contactId)]
+            ) else {
+                return nil
+            }
+            return try Self.mapSimulation(updated)
         }
     }
 
@@ -1427,6 +2012,160 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    public func commitSocialSnapshotBuildTransaction(
+        contactId: String,
+        snapshotId: String,
+        replaceExistingForSnapshot: Bool,
+        traits: [SocialSnapshotTraitDraftInput],
+        personaCautionNote: String,
+        suggestedIcebreakers: [IcebreakerIdea],
+        includedSections: [SocialSectionKey],
+        supplementaryNote: String?,
+        summaryKind: String?,
+        visualAnalysisStats: VisualAnalysisStats?,
+        archiveDigestStats: SocialArchiveDigestStats?
+    ) async throws -> SocialSnapshotBuildCommitResult {
+        let now = Self.nowMs()
+        let resolvedSummaryKind = summaryKind?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .nilIfEmpty ?? "contact_cold_start"
+
+        return try await database.inTransaction { exec in
+            guard let snapRow = try exec.queryOne(
+                "SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'contact' AND contact_id = ?",
+                bindings: [.text(snapshotId), .text(contactId)]
+            ) else {
+                throw AppError.recordNotFound("社媒快照")
+            }
+            let snapshotMeta = try Self.mapSocialSnapshot(snapRow)
+
+            var deletedCount = 0
+            if replaceExistingForSnapshot {
+                let existingRows = try exec.query(
+                    """
+                    SELECT id, evidence_ref FROM contact_traits
+                    WHERE contact_id = ?
+                      AND status = 'hypothesis'
+                      AND source_type = 'cold_start_social'
+                    """,
+                    bindings: [.text(contactId)]
+                )
+                var toDelete: [String] = []
+                for row in existingRows {
+                    if let ref = Self.decodeJSONOptional(TraitEvidenceRef.self, from: row.optionalString("evidence_ref")),
+                       ref.snapshotId == snapshotId {
+                        toDelete.append(row.string("id"))
+                    }
+                }
+                for traitId in toDelete {
+                    deletedCount += try exec.run(
+                        """
+                        DELETE FROM contact_traits
+                        WHERE id = ?
+                          AND contact_id = ?
+                          AND status = 'hypothesis'
+                          AND source_type = 'cold_start_social'
+                        """,
+                        bindings: [.text(traitId), .text(contactId)]
+                    )
+                }
+            }
+
+            var createdTraits: [ContactTraitRecord] = []
+            for trait in traits.prefix(8) {
+                let traitId = Self.newId(prefix: "trt")
+                var seenAssets = Set<String>()
+                var safeAssets: [String] = []
+                for rawId in trait.assetIds ?? [] {
+                    let trimmed = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty, seenAssets.insert(trimmed).inserted {
+                        safeAssets.append(trimmed)
+                        if safeAssets.count >= 4 { break }
+                    }
+                }
+                let evidenceRef = TraitEvidenceRef(
+                    snapshotId: snapshotId,
+                    platform: snapshotMeta.platform,
+                    sourceSection: trait.sourceSection,
+                    assetIds: safeAssets.isEmpty ? nil : safeAssets,
+                    snippet: trait.evidenceSnippet?.nilIfEmpty
+                )
+                let evidenceRefStr = try Self.encodeJSON(evidenceRef)
+
+                try exec.run(
+                    """
+                    INSERT INTO contact_traits
+                    (id, contact_id, category, trait_key, trait_value, source_type, confidence, status, evidence_ref, supersedes_trait_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, 'cold_start_social', 'low', 'hypothesis', ?, NULL, ?, ?)
+                    """,
+                    bindings: [
+                        .text(traitId),
+                        .text(contactId),
+                        .text(trait.category.rawValue),
+                        .text(trait.traitKey),
+                        .text(trait.traitValue),
+                        .text(evidenceRefStr),
+                        .integer(now),
+                        .integer(now),
+                    ]
+                )
+                createdTraits.append(ContactTraitRecord(
+                    id: traitId,
+                    contactId: contactId,
+                    category: trait.category,
+                    traitKey: trait.traitKey,
+                    traitValue: trait.traitValue,
+                    sourceType: .coldStartSocial,
+                    confidence: .low,
+                    status: .hypothesis,
+                    evidenceRef: evidenceRefStr,
+                    supersedesTraitId: nil,
+                    createdAt: now,
+                    updatedAt: now
+                ))
+            }
+
+            let createdTraitIds = createdTraits.map(\.id)
+            let summary = SocialSnapshotSummary(
+                summaryKind: resolvedSummaryKind,
+                personaCautionNote: personaCautionNote,
+                suggestedIcebreakers: suggestedIcebreakers,
+                createdTraitIds: createdTraitIds,
+                builtAt: now,
+                includedSections: includedSections,
+                supplementaryNote: supplementaryNote?.nilIfEmpty,
+                visualAnalysisStats: visualAnalysisStats,
+                archiveDigestStats: archiveDigestStats
+            )
+            let summaryJSON = try Self.encodeJSON(summary)
+
+            try exec.run(
+                """
+                UPDATE social_snapshots
+                SET summary_json = ?, status = 'built', updated_at = ?
+                WHERE id = ? AND owner_type = 'contact' AND contact_id = ?
+                """,
+                bindings: [.text(summaryJSON), .integer(now), .text(snapshotId), .text(contactId)]
+            )
+            try exec.run(
+                "UPDATE contacts SET updated_at = ? WHERE id = ?",
+                bindings: [.integer(now), .text(contactId)]
+            )
+            guard let updatedRow = try exec.queryOne(
+                "SELECT * FROM social_snapshots WHERE id = ? AND owner_type = 'contact' AND contact_id = ?",
+                bindings: [.text(snapshotId), .text(contactId)]
+            ) else {
+                throw AppError.databaseError("更新社媒快照后无法读取记录")
+            }
+            return SocialSnapshotBuildCommitResult(
+                snapshot: try Self.mapSocialSnapshot(updatedRow),
+                createdTraits: createdTraits,
+                createdTraitIds: createdTraitIds,
+                deletedCount: deletedCount
+            )
+        }
+    }
+
     // MARK: - 10. Media Assets
 
     public func listMediaAssets(contactId: String?) async throws -> [MediaAssetRecord] {
@@ -1453,6 +2192,44 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
                 return nil
             }
             return Self.mapMediaAsset(row)
+        }
+    }
+
+    public func fetchMediaAssets(ids: [String]) async throws -> [MediaAssetRecord] {
+        var seen = Set<String>()
+        var cleanIds: [String] = []
+        for raw in ids {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+                cleanIds.append(trimmed)
+            }
+        }
+        guard !cleanIds.isEmpty else { return [] }
+
+        return try await database.execute { exec in
+            var results: [MediaAssetRecord] = []
+            let chunkSize = 200
+            var offset = 0
+            while offset < cleanIds.count {
+                let slice = Array(cleanIds[offset..<min(offset + chunkSize, cleanIds.count)])
+                let placeholders = slice.map { _ in "?" }.joined(separator: ", ")
+                let rows = try exec.query(
+                    "SELECT * FROM media_assets WHERE id IN (\(placeholders))",
+                    bindings: slice.map { .text($0) }
+                )
+                results.append(contentsOf: rows.map(Self.mapMediaAsset))
+                offset += chunkSize
+            }
+            return results
+        }
+    }
+
+    public func updateMediaAssetVlmRaw(id: String, vlmRawJson: String?) async throws {
+        try await database.execute { exec in
+            try exec.run(
+                "UPDATE media_assets SET vlm_raw_json = ? WHERE id = ?",
+                bindings: [SQLiteValue(vlmRawJson), .text(id)]
+            )
         }
     }
 
@@ -1804,6 +2581,551 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
                 """,
                 bindings: [.text(key), .text(valueJSON), .integer(now)]
             )
+        }
+    }
+
+    private static let uiPreferencesKey = "ui_preferences"
+
+    public func fetchUiPreferences() async throws -> UiPreferences {
+        try await database.execute { exec in
+            Self.fetchUiPreferencesSync(exec: exec)
+        }
+    }
+
+    public func updateUiPreferences(
+        debugMode: Bool?,
+        lastBackupExportAt: NullablePatch<String>
+    ) async throws -> UiPreferences {
+        let now = Self.nowMs()
+        return try await database.inTransaction { exec in
+            let current = Self.fetchUiPreferencesSync(exec: exec)
+            let nextLastExport: String?
+            switch lastBackupExportAt {
+            case .unchanged:
+                nextLastExport = current.lastBackupExportAt
+            case .set(let value):
+                nextLastExport = value?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            }
+            let next = UiPreferences(
+                debugMode: debugMode ?? current.debugMode,
+                lastBackupExportAt: nextLastExport
+            )
+            let json = try Self.encodeJSON(next)
+            try exec.run(
+                """
+                INSERT INTO app_settings (key, value_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                  value_json = excluded.value_json,
+                  updated_at = excluded.updated_at
+                """,
+                bindings: [.text(Self.uiPreferencesKey), .text(json), .integer(now)]
+            )
+            return next
+        }
+    }
+
+    // MARK: - 12. Agent Conversations & Messages (Schema v4)
+
+    public func listAgentConversations(limit: Int) async throws -> [AgentConversationSummary] {
+        let safeLimit = min(200, max(1, limit))
+        return try await database.execute { exec in
+            let rows = try exec.query(
+                """
+                SELECT
+                  ac.*,
+                  c.nickname AS last_contact_nickname,
+                  (SELECT COUNT(*) FROM agent_messages m WHERE m.conversation_id = ac.id) AS message_count,
+                  (
+                    SELECT m.content
+                    FROM agent_messages m
+                    WHERE m.conversation_id = ac.id AND TRIM(m.content) != ''
+                    ORDER BY m.created_at DESC, m.rowid DESC
+                    LIMIT 1
+                  ) AS last_message_preview
+                FROM agent_conversations ac
+                LEFT JOIN contacts c ON c.id = ac.last_contact_id
+                ORDER BY ac.pinned DESC, ac.updated_at DESC
+                LIMIT ?
+                """,
+                bindings: [.integer(Int64(safeLimit))]
+            )
+            return rows.map { row in
+                let rawPreview = row.optionalString("last_message_preview") ?? ""
+                let preview = rawPreview.isEmpty ? nil : Self.truncate(rawPreview, maxLen: 120)
+                return AgentConversationSummary(
+                    id: row.string("id"),
+                    title: row.string("title", default: "新对话"),
+                    lastContactId: row.optionalString("last_contact_id"),
+                    pinned: row.bool("pinned", default: false),
+                    createdAt: row.int64("created_at"),
+                    updatedAt: row.int64("updated_at"),
+                    messageCount: row.int("message_count"),
+                    lastMessagePreview: preview?.nilIfEmpty,
+                    lastContactNickname: row.optionalString("last_contact_nickname")
+                )
+            }
+        }
+    }
+
+    public func fetchAgentConversation(id: String) async throws -> AgentConversationRecord? {
+        try await database.execute { exec in
+            guard let row = try exec.queryOne(
+                "SELECT * FROM agent_conversations WHERE id = ?",
+                bindings: [.text(id)]
+            ) else {
+                return nil
+            }
+            return Self.mapAgentConversation(row)
+        }
+    }
+
+    public func createAgentConversation(
+        title: String,
+        lastContactId: String?
+    ) async throws -> AgentConversationRecord {
+        let id = Self.newId(prefix: "acv")
+        let now = Self.nowMs()
+        let resolvedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "新对话"
+        let resolvedContactId = lastContactId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+
+        return try await database.execute { exec in
+            try exec.run(
+                """
+                INSERT INTO agent_conversations (id, title, last_contact_id, pinned, created_at, updated_at)
+                VALUES (?, ?, ?, 0, ?, ?)
+                """,
+                bindings: [
+                    .text(id),
+                    .text(resolvedTitle),
+                    SQLiteValue(resolvedContactId),
+                    .integer(now),
+                    .integer(now),
+                ]
+            )
+            return AgentConversationRecord(
+                id: id,
+                title: resolvedTitle,
+                lastContactId: resolvedContactId,
+                pinned: false,
+                createdAt: now,
+                updatedAt: now
+            )
+        }
+    }
+
+    public func updateAgentConversation(
+        id: String,
+        title: String?,
+        pinned: Bool?,
+        lastContactId: NullablePatch<String>
+    ) async throws -> AgentConversationRecord? {
+        let now = Self.nowMs()
+        return try await database.execute { exec in
+            guard let row = try exec.queryOne(
+                "SELECT * FROM agent_conversations WHERE id = ?",
+                bindings: [.text(id)]
+            ) else {
+                return nil
+            }
+            let existing = Self.mapAgentConversation(row)
+            let nextTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? existing.title
+            let nextPinned = pinned ?? existing.pinned
+            let nextLastContactId: String?
+            switch lastContactId {
+            case .unchanged:
+                nextLastContactId = existing.lastContactId
+            case .set(let value):
+                nextLastContactId = value?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            }
+
+            try exec.run(
+                """
+                UPDATE agent_conversations
+                SET title = ?, last_contact_id = ?, pinned = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                bindings: [
+                    .text(nextTitle),
+                    SQLiteValue(nextLastContactId),
+                    .integer(nextPinned ? 1 : 0),
+                    .integer(now),
+                    .text(id),
+                ]
+            )
+            return AgentConversationRecord(
+                id: existing.id,
+                title: nextTitle,
+                lastContactId: nextLastContactId,
+                pinned: nextPinned,
+                createdAt: existing.createdAt,
+                updatedAt: now
+            )
+        }
+    }
+
+    public func deleteAgentConversation(id: String) async throws -> Bool {
+        try await database.execute { exec in
+            let changed = try exec.run(
+                "DELETE FROM agent_conversations WHERE id = ?",
+                bindings: [.text(id)]
+            )
+            return changed > 0
+        }
+    }
+
+    public func listAgentMessages(
+        conversationId: String,
+        limit: Int?
+    ) async throws -> [AgentMessageRecord] {
+        try await database.execute { exec in
+            let rows: [SQLiteRow]
+            if let limit, limit > 0 {
+                let safeLimit = min(500, max(1, limit))
+                rows = try exec.query(
+                    """
+                    SELECT * FROM (
+                      SELECT *, rowid AS _rowid
+                      FROM agent_messages
+                      WHERE conversation_id = ?
+                      ORDER BY created_at DESC, rowid DESC
+                      LIMIT ?
+                    )
+                    ORDER BY created_at ASC, _rowid ASC
+                    """,
+                    bindings: [.text(conversationId), .integer(Int64(safeLimit))]
+                )
+            } else {
+                rows = try exec.query(
+                    """
+                    SELECT * FROM agent_messages
+                    WHERE conversation_id = ?
+                    ORDER BY created_at ASC, rowid ASC
+                    """,
+                    bindings: [.text(conversationId)]
+                )
+            }
+            return rows.map(Self.mapAgentMessage)
+        }
+    }
+
+    public func fetchAgentMessage(id: String) async throws -> AgentMessageRecord? {
+        try await database.execute { exec in
+            guard let row = try exec.queryOne(
+                "SELECT * FROM agent_messages WHERE id = ?",
+                bindings: [.text(id)]
+            ) else {
+                return nil
+            }
+            return Self.mapAgentMessage(row)
+        }
+    }
+
+    public func createAgentMessage(_ message: AgentMessageRecord) async throws -> AgentMessageRecord {
+        let id = message.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.newId(prefix: "amsg")
+            : message.id
+        let now = Self.nowMs()
+        let createdAt = message.createdAt > 0 ? message.createdAt : now
+        let updatedAt = max(now, createdAt)
+        let attachmentsJSON = AgentMessagePayloadLimits.encodeAttachments(message.attachments)
+        let toolCallsJSON = AgentMessagePayloadLimits.encodeToolCalls(message.toolCalls)
+        let artifactsJSON = AgentMessagePayloadLimits.encodeArtifacts(message.artifacts)
+        let linksJSON = AgentMessagePayloadLimits.encodeLinks(message.links)
+
+        return try await database.inTransaction { exec in
+            try exec.run(
+                """
+                INSERT INTO agent_messages
+                (id, conversation_id, role, content, status, attachments_json, tool_calls_json, artifacts_json, links_json, error_message, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                bindings: [
+                    .text(id),
+                    .text(message.conversationId),
+                    .text(message.role.rawValue),
+                    .text(message.content),
+                    .text(message.status.rawValue),
+                    SQLiteValue(attachmentsJSON),
+                    SQLiteValue(toolCallsJSON),
+                    SQLiteValue(artifactsJSON),
+                    SQLiteValue(linksJSON),
+                    SQLiteValue(message.errorMessage),
+                    .integer(createdAt),
+                    .integer(updatedAt),
+                ]
+            )
+            try exec.run(
+                "UPDATE agent_conversations SET updated_at = MAX(updated_at, ?) WHERE id = ?",
+                bindings: [.integer(updatedAt), .text(message.conversationId)]
+            )
+            var saved = message
+            saved.id = id
+            saved.createdAt = createdAt
+            saved.updatedAt = updatedAt
+            return saved
+        }
+    }
+
+    public func updateAgentMessage(
+        id: String,
+        patch: AgentMessagePatch
+    ) async throws -> AgentMessageRecord? {
+        try await database.inTransaction { exec in
+            try Self.updateAgentMessageSync(id: id, patch: patch, exec: exec)
+        }
+    }
+
+    public func recoverInterruptedStreamingMessages() async throws -> Int {
+        let now = Self.nowMs()
+        return try await database.execute { exec in
+            try exec.run(
+                """
+                UPDATE agent_messages
+                SET status = 'aborted',
+                    error_message = COALESCE(NULLIF(TRIM(error_message), ''), '应用在生成过程中退出，已保留已完成步骤'),
+                    updated_at = MAX(updated_at, ?)
+                WHERE status = 'streaming'
+                """,
+                bindings: [.integer(now)]
+            )
+        }
+    }
+
+    private enum ConfirmTxOutcome: Sendable {
+        case ok(AgentConfirmResult)
+        case notFound(String)
+        case alreadyResolved(String)
+        case expired
+        case invalidPayload(String)
+    }
+
+    public func executeAgentConfirmation(
+        conversationId: String,
+        messageId: String,
+        confirmationId: String,
+        decision: AgentConfirmationDecision
+    ) async throws -> AgentConfirmResult {
+        let now = Self.nowMs()
+
+        let outcome: ConfirmTxOutcome = try await database.inTransaction { exec in
+            guard let row = try exec.queryOne(
+                """
+                SELECT * FROM agent_messages
+                WHERE id = ? AND conversation_id = ? AND role = 'assistant'
+                """,
+                bindings: [.text(messageId), .text(conversationId)]
+            ) else {
+                return .notFound("助手消息")
+            }
+
+            var artifacts = LossyCodableArray<AgentArtifact>.decodeArray(from: row.optionalString("artifacts_json"))
+            guard let targetIdx = artifacts.firstIndex(where: { artifact in
+                if case .confirmation(let conf) = artifact {
+                    return conf.confirmationId == confirmationId
+                }
+                return false
+            }), case .confirmation(var target) = artifacts[targetIdx] else {
+                return .notFound("确认卡片")
+            }
+
+            if target.status != .pending {
+                return .alreadyResolved(target.status.rawValue)
+            }
+
+            // 过期校验：必须在事务内将 expired 状态写回并返回枚举值让事务正常 COMMIT，严禁事务内直接 throw！
+            if now > target.expiresAt {
+                target.status = .expired
+                target.resolvedAt = now
+                target.resolutionNote = "确认卡片已超过 15 分钟有效期，请重新发起请求。"
+                artifacts[targetIdx] = .confirmation(target)
+                _ = try Self.updateAgentMessageSync(
+                    id: messageId,
+                    patch: AgentMessagePatch(artifacts: .set(artifacts)),
+                    exec: exec
+                )
+                return .expired
+            }
+
+            var invalidatedScopes: [AgentInvalidatedScope] = []
+            var affectedContactIds: [String] = []
+            let resolutionNote: String
+
+            if decision == .cancel {
+                if case .deleteContact = target.actionType {
+                    resolutionNote = "已取消删除，联系人数据保持不变。"
+                } else {
+                    resolutionNote = "已取消应用，原有个人风格保持不变。"
+                }
+            } else {
+                switch target.actionType {
+                case .deleteContact:
+                    guard case .deleteContact(let rawContactId, let rawNickname) = target.payload else {
+                        return .invalidPayload("确认卡片缺少有效的删除联系人载荷。")
+                    }
+                    let contactId = rawContactId.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let nickname = rawNickname.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "联系人"
+                    guard !contactId.isEmpty else {
+                        return .invalidPayload("确认卡片缺少有效的 contactId。")
+                    }
+                    let deleted = try exec.run("DELETE FROM contacts WHERE id = ?", bindings: [.text(contactId)]) > 0
+                    invalidatedScopes.append(.contacts)
+                    invalidatedScopes.append(.contactBundle)
+                    affectedContactIds.append(contactId)
+                    resolutionNote = deleted
+                        ? "已永久删除「\(nickname)」及其关联数据。"
+                        : "「\(nickname)」已不存在或此前已被删除。"
+
+                case .applySelfStyleDistill:
+                    guard case .applySelfStyleDistill(let distilled) = target.payload else {
+                        return .invalidPayload("风格蒸馏数据校验失败，请重新生成。")
+                    }
+                    let seed = SchemaSQL.defaultSelfProfileSeed
+                    let current: SelfProfileRecord
+                    if let selfRow = try exec.queryOne("SELECT * FROM self_profiles WHERE id = 'default' LIMIT 1") {
+                        current = try Self.mapSelfProfile(selfRow)
+                    } else {
+                        current = SelfProfileRecord(
+                            id: "default",
+                            name: seed.name,
+                            surfaceStyle: seed.surfaceStyle,
+                            corePersona: seed.corePersona,
+                            antiPatterns: seed.antiPatterns,
+                            lifeProfile: .empty,
+                            updatedAt: now
+                        )
+                    }
+
+                    let nextSurface = SurfaceStyle(
+                        sentenceLength: distilled.surfaceStyle.sentenceLength.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? current.surfaceStyle.sentenceLength,
+                        punctuationHabit: distilled.surfaceStyle.punctuationHabit.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? current.surfaceStyle.punctuationHabit,
+                        catchphrases: Self.mergeUniqueStrings(current.surfaceStyle.catchphrases, distilled.surfaceStyle.catchphrases, maxItems: 20),
+                        emojiHabit: distilled.surfaceStyle.emojiHabit.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? current.surfaceStyle.emojiHabit,
+                        chunkingHabit: distilled.surfaceStyle.chunkingHabit.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? current.surfaceStyle.chunkingHabit
+                    )
+                    let nextPersona = CorePersona(
+                        humorStyle: distilled.corePersona.humorStyle.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? current.corePersona.humorStyle,
+                        expressionBoundary: distilled.corePersona.expressionBoundary.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? current.corePersona.expressionBoundary,
+                        socialVibe: distilled.corePersona.socialVibe.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? current.corePersona.socialVibe
+                    )
+                    let nextAntiPatterns = Self.mergeUniqueStrings(current.antiPatterns, distilled.antiPatterns, maxItems: 24)
+                    let preservedLife = Self.normalizeLifeProfile(current.lifeProfile)
+
+                    let surfaceJSON = try Self.encodeJSON(nextSurface)
+                    let coreJSON = try Self.encodeJSON(nextPersona)
+                    let antiJSON = try Self.encodeJSON(nextAntiPatterns)
+                    let lifeJSON = try Self.encodeJSON(preservedLife)
+
+                    try exec.run(
+                        """
+                        INSERT INTO self_profiles (id, name, surface_style, core_persona, anti_patterns, life_profile, updated_at)
+                        VALUES ('default', ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                          name = excluded.name,
+                          surface_style = excluded.surface_style,
+                          core_persona = excluded.core_persona,
+                          anti_patterns = excluded.anti_patterns,
+                          life_profile = excluded.life_profile,
+                          updated_at = excluded.updated_at
+                        """,
+                        bindings: [
+                            .text(current.name),
+                            .text(surfaceJSON),
+                            .text(coreJSON),
+                            .text(antiJSON),
+                            .text(lifeJSON),
+                            .integer(now),
+                        ]
+                    )
+
+                    var samplesAdded = 0
+                    for sample in distilled.suggestedSamples.prefix(6) {
+                        let tag = sample.scenarioTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let ctx = sample.contextPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let reply = sample.myActualReply.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !tag.isEmpty, !ctx.isEmpty, !reply.isEmpty else { continue }
+                        let sampleId = Self.newId(prefix: "smp")
+                        try exec.run(
+                            """
+                            INSERT INTO self_style_samples
+                            (id, profile_id, scenario_tag, context_prompt, my_actual_reply, why_it_works, created_at)
+                            VALUES (?, 'default', ?, ?, ?, ?, ?)
+                            """,
+                            bindings: [
+                                .text(sampleId),
+                                .text(tag),
+                                .text(ctx),
+                                .text(reply),
+                                SQLiteValue(sample.whyItWorks.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty),
+                                .integer(now),
+                            ]
+                        )
+                        samplesAdded += 1
+                    }
+
+                    try exec.run(
+                        """
+                        INSERT INTO app_settings (key, value_json, updated_at)
+                        VALUES ('self_profile_customized', 'true', ?)
+                        ON CONFLICT(key) DO UPDATE SET
+                          value_json = excluded.value_json,
+                          updated_at = excluded.updated_at
+                        """,
+                        bindings: [.integer(now)]
+                    )
+
+                    invalidatedScopes.append(.selfProfile)
+                    resolutionNote = samplesAdded > 0
+                        ? "已合入个人表达风格，并新增 \(samplesAdded) 条真实回复示例。"
+                        : "已合入个人表达风格。"
+
+                case .unknown:
+                    return .invalidPayload("未知的确认操作类型。")
+                }
+            }
+
+            target.status = decision == .confirm ? .confirmed : .cancelled
+            target.resolvedAt = now
+            target.resolutionNote = resolutionNote
+            artifacts[targetIdx] = .confirmation(target)
+
+            guard let updatedMessage = try Self.updateAgentMessageSync(
+                id: messageId,
+                patch: AgentMessagePatch(artifacts: .set(artifacts)),
+                exec: exec
+            ) else {
+                return .notFound("助手消息")
+            }
+
+            var dedupedScopes: [AgentInvalidatedScope] = []
+            for scope in invalidatedScopes where !dedupedScopes.contains(scope) {
+                dedupedScopes.append(scope)
+            }
+            var dedupedContacts: [String] = []
+            for cid in affectedContactIds where !dedupedContacts.contains(cid) {
+                dedupedContacts.append(cid)
+            }
+
+            return .ok(AgentConfirmResult(
+                ok: true,
+                message: updatedMessage,
+                artifact: target,
+                invalidatedScopes: dedupedScopes,
+                affectedContactIds: dedupedContacts
+            ))
+        }
+
+        switch outcome {
+        case .ok(let result):
+            return result
+        case .notFound(let what):
+            throw AppError.recordNotFound(what)
+        case .alreadyResolved(let status):
+            throw AppError.agentConfirmationAlreadyResolved(status: status)
+        case .expired:
+            throw AppError.agentConfirmationExpired("确认卡片已过期，请重新发起请求。")
+        case .invalidPayload(let detail):
+            throw AppError.agentInvalidPayload(detail)
         }
     }
 
@@ -2248,6 +3570,202 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
             sourceSessionId: row.optionalString("source_session_id"),
             createdAt: row.int64("created_at")
         )
+    }
+
+    private static func mapCrossContactMemoryFact(_ row: SQLiteRow) -> CrossContactMemoryFact {
+        CrossContactMemoryFact(
+            id: row.string("id"),
+            contactId: row.string("contact_id"),
+            contactNickname: row.string("contact_nickname"),
+            category: MemoryFactCategory(rawValue: row.string("category")) ?? .event,
+            factText: row.string("fact_text"),
+            importance: row.int("importance", default: 3),
+            isActive: row.bool("is_active", default: true),
+            sourceSessionId: row.optionalString("source_session_id"),
+            createdAt: row.int64("created_at")
+        )
+    }
+
+    private static func mapMatchedChatMessage(_ row: SQLiteRow) -> MatchedChatMessage {
+        MatchedChatMessage(
+            id: row.string("id"),
+            sessionId: row.string("session_id"),
+            sessionTitle: row.optionalString("session_title"),
+            contactId: row.string("contact_id"),
+            sender: ChatSender(rawValue: row.string("sender")) ?? .target,
+            msgType: ChatMessageType(rawValue: row.string("msg_type")) ?? .text,
+            content: row.string("content"),
+            quotedContent: row.optionalString("quoted_content"),
+            seqOrder: row.int("seq_order"),
+            sentAtLabel: row.optionalString("sent_at_label")
+        )
+    }
+
+    private static func mapAgentConversation(_ row: SQLiteRow) -> AgentConversationRecord {
+        AgentConversationRecord(
+            id: row.string("id"),
+            title: row.string("title", default: "新对话"),
+            lastContactId: row.optionalString("last_contact_id"),
+            pinned: row.bool("pinned", default: false),
+            createdAt: row.int64("created_at"),
+            updatedAt: row.int64("updated_at")
+        )
+    }
+
+    private static func mapAgentMessage(_ row: SQLiteRow) -> AgentMessageRecord {
+        let attachments = LossyCodableArray<AgentMessageAttachment>.decodeArray(from: row.optionalString("attachments_json"))
+            .filter { !$0.assetId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.mimeType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let toolCalls = LossyCodableArray<AgentToolTraceItem>.decodeArray(from: row.optionalString("tool_calls_json"))
+        let artifacts = LossyCodableArray<AgentArtifact>.decodeArray(from: row.optionalString("artifacts_json"))
+        let links = LossyCodableArray<AgentActionLink>.decodeArray(from: row.optionalString("links_json"))
+        return AgentMessageRecord(
+            id: row.string("id"),
+            conversationId: row.string("conversation_id"),
+            role: AgentMessageRole(rawValue: row.string("role")) ?? .assistant,
+            content: row.string("content"),
+            status: AgentMessageStatus(rawValue: row.string("status")) ?? .completed,
+            attachments: attachments,
+            toolCalls: toolCalls,
+            artifacts: artifacts,
+            links: links,
+            errorMessage: row.optionalString("error_message"),
+            createdAt: row.int64("created_at"),
+            updatedAt: row.int64("updated_at")
+        )
+    }
+
+    private static func updateAgentMessageSync(
+        id: String,
+        patch: AgentMessagePatch,
+        exec: SQLiteExecutor
+    ) throws -> AgentMessageRecord? {
+        guard let row = try exec.queryOne(
+            "SELECT * FROM agent_messages WHERE id = ?",
+            bindings: [.text(id)]
+        ) else {
+            return nil
+        }
+        let existing = mapAgentMessage(row)
+        let now = nowMs()
+        let nextUpdatedAt = max(now, existing.updatedAt)
+        let nextContent = patch.content ?? existing.content
+        let nextStatus = patch.status ?? existing.status
+
+        let nextToolCallsJSON: String?
+        let nextToolCalls: [AgentToolTraceItem]
+        switch patch.toolCalls {
+        case .unchanged:
+            nextToolCalls = existing.toolCalls
+            nextToolCallsJSON = row.optionalString("tool_calls_json")
+        case .set(let items):
+            nextToolCalls = items ?? []
+            nextToolCallsJSON = items.flatMap { AgentMessagePayloadLimits.encodeToolCalls($0) }
+        }
+
+        let nextArtifactsJSON: String?
+        let nextArtifacts: [AgentArtifact]
+        switch patch.artifacts {
+        case .unchanged:
+            nextArtifacts = existing.artifacts
+            nextArtifactsJSON = row.optionalString("artifacts_json")
+        case .set(let items):
+            nextArtifacts = items ?? []
+            nextArtifactsJSON = items.flatMap { AgentMessagePayloadLimits.encodeArtifacts($0) }
+        }
+
+        let nextLinksJSON: String?
+        let nextLinks: [AgentActionLink]
+        switch patch.links {
+        case .unchanged:
+            nextLinks = existing.links
+            nextLinksJSON = row.optionalString("links_json")
+        case .set(let items):
+            nextLinks = items ?? []
+            nextLinksJSON = items.flatMap { AgentMessagePayloadLimits.encodeLinks($0) }
+        }
+
+        let nextErrorMessage: String?
+        switch patch.errorMessage {
+        case .unchanged:
+            nextErrorMessage = existing.errorMessage
+        case .set(let value):
+            nextErrorMessage = value
+        }
+
+        try exec.run(
+            """
+            UPDATE agent_messages
+            SET content = ?, status = ?, tool_calls_json = ?, artifacts_json = ?, links_json = ?, error_message = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            bindings: [
+                .text(nextContent),
+                .text(nextStatus.rawValue),
+                SQLiteValue(nextToolCallsJSON),
+                SQLiteValue(nextArtifactsJSON),
+                SQLiteValue(nextLinksJSON),
+                SQLiteValue(nextErrorMessage),
+                .integer(nextUpdatedAt),
+                .text(id),
+            ]
+        )
+        try exec.run(
+            "UPDATE agent_conversations SET updated_at = MAX(updated_at, ?) WHERE id = ?",
+            bindings: [.integer(nextUpdatedAt), .text(existing.conversationId)]
+        )
+
+        return AgentMessageRecord(
+            id: existing.id,
+            conversationId: existing.conversationId,
+            role: existing.role,
+            content: nextContent,
+            status: nextStatus,
+            attachments: existing.attachments,
+            toolCalls: nextToolCalls,
+            artifacts: nextArtifacts,
+            links: nextLinks,
+            errorMessage: nextErrorMessage,
+            createdAt: existing.createdAt,
+            updatedAt: nextUpdatedAt
+        )
+    }
+
+    private static func fetchUiPreferencesSync(exec: SQLiteExecutor) -> UiPreferences {
+        guard let row = try? exec.queryOne(
+            "SELECT value_json FROM app_settings WHERE key = ?",
+            bindings: [.text(uiPreferencesKey)]
+        ),
+              let raw = row.optionalString("value_json"),
+              let decoded = decodeJSONOptional(UiPreferences.self, from: raw) else {
+            return .default
+        }
+        return decoded
+    }
+
+    private static func escapeSqlLikePattern(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+    }
+
+    private static func mergeUniqueStrings(
+        _ existing: [String],
+        _ incoming: [String],
+        maxItems: Int = 24
+    ) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in existing + incoming {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                out.append(trimmed)
+                if out.count >= maxItems { break }
+            }
+        }
+        return out
     }
 
     private static func mapEpisodicLesson(_ row: SQLiteRow) -> EpisodicLessonRecord {

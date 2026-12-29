@@ -640,6 +640,7 @@ public enum MediaAssetType: String, Codable, Sendable, Hashable {
     case chatScreenshot = "chat_screenshot"
     case socialItemImage = "social_item_image"
     case socialVideoFrame = "social_video_frame"
+    case agentAttachment = "agent_attachment"
 }
 
 public enum CoachRiskLevel: String, Codable, Sendable, Hashable {
@@ -2663,7 +2664,7 @@ public struct DatabaseStats: Codable, Sendable, Hashable {
     public var uploadsBytes: Int64
 
     public init(
-        schemaVersion: Int = 3,
+        schemaVersion: Int = 4,
         contactsCount: Int = 0,
         traitsCount: Int = 0,
         proposalsCount: Int = 0,
@@ -2902,7 +2903,7 @@ public struct BackupManifest: Codable, Sendable, Hashable {
 
     public init(
         formatVersion: Int = 1,
-        schemaVersion: Int = 3,
+        schemaVersion: Int = 4,
         appVersion: String = "0.1.0",
         sourcePlatform: RuntimePlatform,
         exportedAt: String,
@@ -2980,5 +2981,234 @@ public struct BackupImportResult: Codable, Sendable, Hashable {
         self.missingMediaCount = missingMediaCount
         self.safetyBackupPath = safetyBackupPath
         self.warnings = warnings
+    }
+}
+
+// MARK: - Repository Patch & Extension Models (Schema v4 / Agent)
+
+/// 区分“不修改字段”与“显式清空为 nil”的更新包装。
+public enum NullablePatch<T: Sendable & Hashable>: Sendable, Hashable {
+    case unchanged
+    case set(T?)
+
+    public static var clear: NullablePatch<T> { .set(nil) }
+}
+
+public enum ProposalDecision: String, Codable, Sendable, Hashable {
+    case accepted
+    case rejected
+}
+
+public struct ContactDeletionImpact: Codable, Sendable, Hashable {
+    public var traits: Int
+    public var sessions: Int
+    public var facts: Int
+    public var lessons: Int
+    public var proposals: Int
+    public var simulations: Int
+    public var socialSnapshots: Int
+
+    public var totalCount: Int {
+        traits + sessions + facts + lessons + proposals + simulations + socialSnapshots
+    }
+
+    public init(
+        traits: Int = 0,
+        sessions: Int = 0,
+        facts: Int = 0,
+        lessons: Int = 0,
+        proposals: Int = 0,
+        simulations: Int = 0,
+        socialSnapshots: Int = 0
+    ) {
+        self.traits = traits
+        self.sessions = sessions
+        self.facts = facts
+        self.lessons = lessons
+        self.proposals = proposals
+        self.simulations = simulations
+        self.socialSnapshots = socialSnapshots
+    }
+}
+
+public struct CrossContactMemoryFact: Identifiable, Codable, Sendable, Hashable {
+    public var id: String
+    public var contactId: String
+    public var contactNickname: String
+    public var category: MemoryFactCategory
+    public var factText: String
+    public var importance: Int
+    public var isActive: Bool
+    public var sourceSessionId: String?
+    public var createdAt: Int64
+
+    public init(
+        id: String,
+        contactId: String,
+        contactNickname: String,
+        category: MemoryFactCategory,
+        factText: String,
+        importance: Int = 3,
+        isActive: Bool = true,
+        sourceSessionId: String? = nil,
+        createdAt: Int64 = .nowUnixMilliseconds()
+    ) {
+        self.id = id
+        self.contactId = contactId
+        self.contactNickname = contactNickname
+        self.category = category
+        self.factText = factText
+        self.importance = importance
+        self.isActive = isActive
+        self.sourceSessionId = sourceSessionId
+        self.createdAt = createdAt
+    }
+
+    public var asMemoryFact: MemoryFactRecord {
+        MemoryFactRecord(
+            id: id,
+            contactId: contactId,
+            category: category,
+            factText: factText,
+            importance: importance,
+            isActive: isActive,
+            sourceSessionId: sourceSessionId,
+            createdAt: createdAt
+        )
+    }
+}
+
+public struct MatchedChatMessage: Identifiable, Codable, Sendable, Hashable {
+    public var id: String
+    public var sessionId: String
+    public var sessionTitle: String?
+    public var contactId: String
+    public var sender: ChatSender
+    public var msgType: ChatMessageType
+    public var content: String
+    public var quotedContent: String?
+    public var seqOrder: Int
+    public var sentAtLabel: String?
+
+    public init(
+        id: String,
+        sessionId: String,
+        sessionTitle: String? = nil,
+        contactId: String,
+        sender: ChatSender,
+        msgType: ChatMessageType = .text,
+        content: String,
+        quotedContent: String? = nil,
+        seqOrder: Int,
+        sentAtLabel: String? = nil
+    ) {
+        self.id = id
+        self.sessionId = sessionId
+        self.sessionTitle = sessionTitle
+        self.contactId = contactId
+        self.sender = sender
+        self.msgType = msgType
+        self.content = content
+        self.quotedContent = quotedContent
+        self.seqOrder = seqOrder
+        self.sentAtLabel = sentAtLabel
+    }
+
+    public var asChatMessage: ChatMessageRecord {
+        ChatMessageRecord(
+            id: id,
+            sessionId: sessionId,
+            contactId: contactId,
+            sender: sender,
+            msgType: msgType,
+            content: content,
+            quotedContent: quotedContent,
+            seqOrder: seqOrder,
+            sentAtLabel: sentAtLabel
+        )
+    }
+}
+
+public struct UiPreferences: Codable, Sendable, Hashable {
+    public var debugMode: Bool
+    public var lastBackupExportAt: String?
+
+    public init(debugMode: Bool = false, lastBackupExportAt: String? = nil) {
+        self.debugMode = debugMode
+        self.lastBackupExportAt = lastBackupExportAt
+    }
+
+    public static let `default` = UiPreferences()
+}
+
+public struct ContactTraitPatch: Sendable, Hashable {
+    public var category: TraitCategory?
+    public var traitKey: String?
+    public var traitValue: String?
+    public var confidence: ConfidenceLevel?
+    public var status: TraitStatus?
+    public var sourceType: TraitSourceType?
+    public var evidenceRef: NullablePatch<String>
+
+    public init(
+        category: TraitCategory? = nil,
+        traitKey: String? = nil,
+        traitValue: String? = nil,
+        confidence: ConfidenceLevel? = nil,
+        status: TraitStatus? = nil,
+        sourceType: TraitSourceType? = nil,
+        evidenceRef: NullablePatch<String> = .unchanged
+    ) {
+        self.category = category
+        self.traitKey = traitKey
+        self.traitValue = traitValue
+        self.confidence = confidence
+        self.status = status
+        self.sourceType = sourceType
+        self.evidenceRef = evidenceRef
+    }
+}
+
+public struct SocialSnapshotTraitDraftInput: Sendable, Hashable {
+    public var category: TraitCategory
+    public var traitKey: String
+    public var traitValue: String
+    public var sourceSection: SocialSourceSection
+    public var evidenceSnippet: String?
+    public var assetIds: [String]?
+
+    public init(
+        category: TraitCategory,
+        traitKey: String,
+        traitValue: String,
+        sourceSection: SocialSourceSection,
+        evidenceSnippet: String? = nil,
+        assetIds: [String]? = nil
+    ) {
+        self.category = category
+        self.traitKey = traitKey
+        self.traitValue = traitValue
+        self.sourceSection = sourceSection
+        self.evidenceSnippet = evidenceSnippet
+        self.assetIds = assetIds
+    }
+}
+
+public struct SocialSnapshotBuildCommitResult: Sendable, Hashable {
+    public var snapshot: SocialSnapshotRecord
+    public var createdTraits: [ContactTraitRecord]
+    public var createdTraitIds: [String]
+    public var deletedCount: Int
+
+    public init(
+        snapshot: SocialSnapshotRecord,
+        createdTraits: [ContactTraitRecord],
+        createdTraitIds: [String],
+        deletedCount: Int
+    ) {
+        self.snapshot = snapshot
+        self.createdTraits = createdTraits
+        self.createdTraitIds = createdTraitIds
+        self.deletedCount = deletedCount
     }
 }

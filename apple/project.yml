@@ -50,6 +50,7 @@ targets:
         CFBundleDisplayName: SeeCue
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         UILaunchScreen: {}
@@ -81,6 +82,10 @@ targets:
             sinaimg.cn:
               NSIncludesSubdomains: true
               NSExceptionAllowsInsecureHTTPLoads: true
+        CFBundleURLTypes:
+          - CFBundleURLName: cn.neo7.seecue
+            CFBundleURLSchemes:
+              - seecue
         CFBundleDocumentTypes:
           - CFBundleTypeName: SeeCue 备份文件
             CFBundleTypeRole: Viewer
@@ -126,6 +131,7 @@ targets:
         CFBundleDisplayName: SeeCue
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         LSApplicationCategoryType: public.app-category.social-networking
         NSCameraUsageDescription: 用于拍摄照片或截图，帮助你整理联系人印象和沟通素材。所有图片仅保存在本机。
@@ -145,6 +151,10 @@ targets:
             sinaimg.cn:
               NSIncludesSubdomains: true
               NSExceptionAllowsInsecureHTTPLoads: true
+        CFBundleURLTypes:
+          - CFBundleURLName: cn.neo7.seecue
+            CFBundleURLSchemes:
+              - seecue
         CFBundleDocumentTypes:
           - CFBundleTypeName: SeeCue 备份文件
             CFBundleTypeRole: Viewer

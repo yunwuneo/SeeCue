@@ -96,10 +96,103 @@ public enum OpenAIImageEncoder {
     }
 }
 
+// MARK: - Agent Tool Calling Types
+
+public struct AgentLLMToolCall: Codable, Sendable, Hashable {
+    public var id: String
+    public var name: String
+    public var argumentsJson: String
+
+    public init(id: String, name: String, argumentsJson: String) {
+        self.id = id
+        self.name = name
+        self.argumentsJson = argumentsJson
+    }
+}
+
+public struct AgentLLMMessage: Sendable, Hashable {
+    public enum Role: String, Sendable, Hashable {
+        case system
+        case user
+        case assistant
+        case tool
+    }
+
+    public var role: Role
+    public var content: String?
+    public var name: String?
+    public var toolCallId: String?
+    public var toolCalls: [AgentLLMToolCall]?
+    public var reasoningContent: String?
+
+    public init(
+        role: Role,
+        content: String? = nil,
+        name: String? = nil,
+        toolCallId: String? = nil,
+        toolCalls: [AgentLLMToolCall]? = nil,
+        reasoningContent: String? = nil
+    ) {
+        self.role = role
+        self.content = content
+        self.name = name
+        self.toolCallId = toolCallId
+        self.toolCalls = toolCalls
+        self.reasoningContent = reasoningContent
+    }
+}
+
+public struct AgentToolDefinition: Sendable {
+    public var name: String
+    public var description: String
+    public var parameters: [String: AnyJSONValue]
+
+    public init(
+        name: String,
+        description: String,
+        parameters: [String: AnyJSONValue]
+    ) {
+        self.name = name
+        self.description = description
+        self.parameters = parameters
+    }
+}
+
+public struct AgentChatCompletionResult: Sendable {
+    public enum Mode: String, Sendable {
+        case nativeTools = "native_tools"
+        case jsonReact = "json_react"
+    }
+
+    public var mode: Mode
+    public var content: String
+    public var reasoningContent: String?
+    public var toolCalls: [AgentLLMToolCall]
+    public var rawAssistantMessage: AgentLLMMessage
+
+    public init(
+        mode: Mode,
+        content: String,
+        reasoningContent: String? = nil,
+        toolCalls: [AgentLLMToolCall] = [],
+        rawAssistantMessage: AgentLLMMessage
+    ) {
+        self.mode = mode
+        self.content = content
+        self.reasoningContent = reasoningContent
+        self.toolCalls = toolCalls
+        self.rawAssistantMessage = rawAssistantMessage
+    }
+}
+
 // MARK: - OpenAI-Compatible Native URLSession Client
 
 /// 基于 `URLSession(configuration: .ephemeral)` 的纯原生 OpenAI 兼容 API 客户端。
 public final class OpenAICompatibleClient: Sendable {
+    private static let reactFallbackTTLSeconds: TimeInterval = 10 * 60
+    private static let fallbackCacheLock = NSLock()
+    private static var jsonReActFallbackCache: [String: Date] = [:]
+
     private let session: URLSession
     private let defaultTimeoutSeconds: TimeInterval
 
@@ -328,6 +421,206 @@ public final class OpenAICompatibleClient: Sendable {
         }
     }
 
+    // MARK: - Agent Dual-Mode Tool Calling Completion
+
+    /// 双模式 Agent 对话补全：优先 Native Tools，若上游不支持工具调用则自动降级为 JSON ReAct 并缓存 10 分钟。
+    public func runAgentChatCompletion(
+        config: ResolvedAIClientConfig,
+        messages: [AgentLLMMessage],
+        tools: [AgentToolDefinition] = [],
+        temperature: Double = 0.4,
+        forceJSONReAct: Bool = false,
+        timeoutSeconds: TimeInterval? = 90
+    ) async throws -> AgentChatCompletionResult {
+        try Task.checkCancellation()
+
+        let isReasoner = Self.isReasonerModel(config.model)
+        let hasTools = !tools.isEmpty
+        let allowedToolNames = Set(tools.map(\.name))
+
+        let shouldUseJSONReAct = forceJSONReAct
+            || (hasTools && Self.isReactFallbackCached(baseURL: config.baseURL, model: config.model))
+
+        if shouldUseJSONReAct {
+            return try await runJSONReActCompletion(
+                config: config,
+                messages: messages,
+                tools: tools,
+                allowedToolNames: allowedToolNames,
+                isReasoner: isReasoner,
+                temperature: temperature,
+                timeoutSeconds: timeoutSeconds
+            )
+        }
+
+        let nativeMessages = messages.map {
+            Self.toOpenAIChatMessage($0, includeReasoningContent: isReasoner)
+        }
+        var extraBody: [String: Any] = [:]
+        if hasTools {
+            extraBody["tools"] = tools.map { tool -> [String: Any] in
+                [
+                    "type": "function",
+                    "function": [
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parameters.mapValues { $0.toFoundationObject() },
+                    ],
+                ]
+            }
+        }
+
+        let rawResponse: (message: [String: Any]?, statusCode: Int, rawData: Data)
+        do {
+            rawResponse = try await sendRawChatCompletion(
+                config: config,
+                messages: nativeMessages,
+                temperature: isReasoner ? nil : temperature,
+                forceJSONObject: false,
+                extraBody: extraBody,
+                timeoutSeconds: timeoutSeconds
+            )
+        } catch let appError as AppError {
+            if appError == .cancelled || Task.isCancelled {
+                throw AppError.cancelled
+            }
+            throw appError
+        } catch is CancellationError {
+            throw AppError.cancelled
+        }
+
+        if Task.isCancelled {
+            throw AppError.cancelled
+        }
+
+        guard (200...299).contains(rawResponse.statusCode) else {
+            if hasTools && Self.shouldFallbackToJSONReAct(statusCode: rawResponse.statusCode, bodyData: rawResponse.rawData) {
+                Self.setReactFallbackCached(baseURL: config.baseURL, model: config.model)
+                try Task.checkCancellation()
+                return try await runJSONReActCompletion(
+                    config: config,
+                    messages: messages,
+                    tools: tools,
+                    allowedToolNames: allowedToolNames,
+                    isReasoner: isReasoner,
+                    temperature: temperature,
+                    timeoutSeconds: timeoutSeconds
+                )
+            }
+            throw Self.mapHTTPError(statusCode: rawResponse.statusCode, data: rawResponse.rawData)
+        }
+
+        guard let message = rawResponse.message else {
+            throw AppError.aiInvalidResponse("AI 返回的数据结构不完整，请重试。")
+        }
+
+        let rawContent = Self.extractMessageTextContent(from: message)
+        let reasoningContent = message["reasoning_content"] as? String
+        let normalizedToolCalls = Self.parseNativeToolCalls(from: message)
+
+        let rawAssistantMessage = AgentLLMMessage(
+            role: .assistant,
+            content: rawContent,
+            toolCalls: normalizedToolCalls.isEmpty ? nil : normalizedToolCalls,
+            reasoningContent: reasoningContent
+        )
+
+        return AgentChatCompletionResult(
+            mode: .nativeTools,
+            content: rawContent,
+            reasoningContent: reasoningContent,
+            toolCalls: normalizedToolCalls,
+            rawAssistantMessage: rawAssistantMessage
+        )
+    }
+
+    private func runJSONReActCompletion(
+        config: ResolvedAIClientConfig,
+        messages: [AgentLLMMessage],
+        tools: [AgentToolDefinition],
+        allowedToolNames: Set<String>,
+        isReasoner: Bool,
+        temperature: Double,
+        timeoutSeconds: TimeInterval?
+    ) async throws -> AgentChatCompletionResult {
+        try Task.checkCancellation()
+        let reactMessages = Self.buildJSONReActMessages(messages: messages, tools: tools)
+
+        let rawResponse = try await sendRawChatCompletion(
+            config: config,
+            messages: reactMessages,
+            temperature: isReasoner ? nil : temperature,
+            forceJSONObject: !isReasoner,
+            timeoutSeconds: timeoutSeconds
+        )
+
+        if Task.isCancelled {
+            throw AppError.cancelled
+        }
+
+        guard (200...299).contains(rawResponse.statusCode) else {
+            throw Self.mapHTTPError(statusCode: rawResponse.statusCode, data: rawResponse.rawData)
+        }
+
+        guard let message = rawResponse.message else {
+            throw AppError.aiInvalidResponse("AI 返回的数据结构不完整，请重试。")
+        }
+
+        let rawContent = Self.extractMessageTextContent(from: message)
+        let reasoningContent = message["reasoning_content"] as? String
+        let parsed = Self.parseJSONReActEnvelope(rawText: rawContent, allowedToolNames: allowedToolNames)
+
+        let rawAssistantMessage = AgentLLMMessage(
+            role: .assistant,
+            content: parsed.content,
+            toolCalls: parsed.toolCalls.isEmpty ? nil : parsed.toolCalls,
+            reasoningContent: reasoningContent
+        )
+
+        return AgentChatCompletionResult(
+            mode: .jsonReact,
+            content: parsed.content,
+            reasoningContent: reasoningContent,
+            toolCalls: parsed.toolCalls,
+            rawAssistantMessage: rawAssistantMessage
+        )
+    }
+
+    /// 便捷多模态图片识读接口（返回纯文本或 JSON 字符串，支持任务取消）。
+    public func inspectImagesWithVision(
+        config: ResolvedAIClientConfig,
+        imageDataURLs: [String],
+        prompt: String,
+        systemPrompt: String? = nil,
+        timeoutSeconds: TimeInterval? = nil
+    ) async throws -> String {
+        try Task.checkCancellation()
+        var contentParts: [[String: Any]] = [
+            ["type": "text", "text": prompt],
+        ]
+        for dataURL in imageDataURLs {
+            contentParts.append([
+                "type": "image_url",
+                "image_url": ["url": dataURL],
+            ])
+        }
+
+        var messages: [[String: Any]] = []
+        if let systemPrompt, !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            messages.append(["role": "system", "content": systemPrompt])
+        }
+        messages.append(["role": "user", "content": contentParts])
+
+        let isReasoner = Self.isReasonerModel(config.model)
+        return try await sendChatCompletion(
+            config: config,
+            messages: messages,
+            temperature: isReasoner ? nil : 0.2,
+            forceJSONObject: false,
+            timeoutSeconds: timeoutSeconds
+        )
+    }
+
     // MARK: - Connection Test
 
     public func testConnection(
@@ -382,14 +675,18 @@ public final class OpenAICompatibleClient: Sendable {
 
     // MARK: - Low-level HTTP Transport
 
-    private func sendChatCompletion(
+    /// 低层原始聊天补全传输：保留 HTTP 状态码与原始响应体，且允许 `tool_calls` 存在时 `content` 为 `null` 或 `""`。
+    public func sendRawChatCompletion(
         config: ResolvedAIClientConfig,
         messages: [[String: Any]],
         temperature: Double?,
         forceJSONObject: Bool,
         maxTokens: Int? = nil,
+        extraBody: [String: Any] = [:],
         timeoutSeconds: TimeInterval? = nil
-    ) async throws -> String {
+    ) async throws -> (message: [String: Any]?, statusCode: Int, rawData: Data) {
+        try Task.checkCancellation()
+
         let endpointURL = try Self.normalizeChatCompletionsURL(from: config.baseURL)
         var request = URLRequest(url: endpointURL)
         request.httpMethod = "POST"
@@ -411,6 +708,9 @@ public final class OpenAICompatibleClient: Sendable {
         if let maxTokens {
             body["max_tokens"] = maxTokens
         }
+        for (key, value) in extraBody {
+            body[key] = value
+        }
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
 
@@ -419,7 +719,7 @@ public final class OpenAICompatibleClient: Sendable {
         do {
             (data, response) = try await session.data(for: request)
         } catch let urlError as URLError {
-            if urlError.code == .cancelled {
+            if urlError.code == .cancelled || Task.isCancelled {
                 throw AppError.cancelled
             }
             if urlError.code == .timedOut {
@@ -429,7 +729,14 @@ public final class OpenAICompatibleClient: Sendable {
         } catch is CancellationError {
             throw AppError.cancelled
         } catch {
+            if Task.isCancelled {
+                throw AppError.cancelled
+            }
             throw AppError.aiNetworkError(error.localizedDescription)
+        }
+
+        if Task.isCancelled {
+            throw AppError.cancelled
         }
 
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -437,13 +744,41 @@ public final class OpenAICompatibleClient: Sendable {
         }
 
         guard (200...299).contains(httpResponse.statusCode) else {
-            throw Self.mapHTTPError(statusCode: httpResponse.statusCode, data: data)
+            return (message: nil, statusCode: httpResponse.statusCode, rawData: data)
         }
 
         guard let jsonObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = jsonObject["choices"] as? [[String: Any]],
               let firstChoice = choices.first,
               let message = firstChoice["message"] as? [String: Any] else {
+            return (message: nil, statusCode: httpResponse.statusCode, rawData: data)
+        }
+
+        return (message: message, statusCode: httpResponse.statusCode, rawData: data)
+    }
+
+    private func sendChatCompletion(
+        config: ResolvedAIClientConfig,
+        messages: [[String: Any]],
+        temperature: Double?,
+        forceJSONObject: Bool,
+        maxTokens: Int? = nil,
+        timeoutSeconds: TimeInterval? = nil
+    ) async throws -> String {
+        let raw = try await sendRawChatCompletion(
+            config: config,
+            messages: messages,
+            temperature: temperature,
+            forceJSONObject: forceJSONObject,
+            maxTokens: maxTokens,
+            timeoutSeconds: timeoutSeconds
+        )
+
+        guard (200...299).contains(raw.statusCode) else {
+            throw Self.mapHTTPError(statusCode: raw.statusCode, data: raw.rawData)
+        }
+
+        guard let message = raw.message else {
             throw AppError.aiInvalidResponse("AI 返回的数据结构不完整，请重试。")
         }
 
@@ -466,6 +801,336 @@ public final class OpenAICompatibleClient: Sendable {
         }
 
         throw AppError.aiInvalidResponse("AI 未返回可解析的文本内容。")
+    }
+
+    // MARK: - ReAct Fallback Cache & Serialization Helpers
+
+    private static func makeFallbackKey(baseURL: String, model: String) -> String {
+        var trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmedBase.hasSuffix("/") {
+            trimmedBase.removeLast()
+        }
+        return "\(trimmedBase.lowercased())::\(model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    private static func isReactFallbackCached(baseURL: String, model: String) -> Bool {
+        let key = makeFallbackKey(baseURL: baseURL, model: model)
+        let now = Date()
+        fallbackCacheLock.lock()
+        defer { fallbackCacheLock.unlock() }
+        guard let expiresAt = jsonReActFallbackCache[key] else {
+            return false
+        }
+        if now > expiresAt {
+            jsonReActFallbackCache.removeValue(forKey: key)
+            return false
+        }
+        return true
+    }
+
+    private static func setReactFallbackCached(baseURL: String, model: String) {
+        let key = makeFallbackKey(baseURL: baseURL, model: model)
+        let expiresAt = Date().addingTimeInterval(reactFallbackTTLSeconds)
+        fallbackCacheLock.lock()
+        jsonReActFallbackCache[key] = expiresAt
+        fallbackCacheLock.unlock()
+    }
+
+    private static func shouldFallbackToJSONReAct(statusCode: Int, bodyData: Data) -> Bool {
+        guard statusCode == 400 || statusCode == 404 || statusCode == 422 || statusCode == 501 else {
+            return false
+        }
+        var errParts: [String] = []
+        if let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] {
+            if let message = json["message"] as? String {
+                errParts.append(message)
+            }
+            if let inner = json["error"] as? [String: Any] {
+                if let msg = inner["message"] as? String { errParts.append(msg) }
+                if let code = inner["code"] as? String { errParts.append(code) }
+                if let type = inner["type"] as? String { errParts.append(type) }
+            }
+        }
+        if errParts.isEmpty, let rawText = String(data: bodyData, encoding: .utf8) {
+            errParts.append(rawText)
+        }
+        let combined = errParts.joined(separator: " ").lowercased()
+        return combined.contains("tool")
+            || combined.contains("function")
+            || combined.contains("unsupported")
+            || combined.contains("not support")
+    }
+
+    private static func randomCallId(prefix: String) -> String {
+        let hex = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        return "\(prefix)_\(hex.prefix(16))"
+    }
+
+    private static func extractMessageTextContent(from message: [String: Any]) -> String {
+        if let text = message["content"] as? String {
+            return text
+        }
+        if let contentArray = message["content"] as? [[String: Any]] {
+            return contentArray.compactMap { part -> String? in
+                guard (part["type"] as? String) == "text" else { return nil }
+                return part["text"] as? String
+            }.joined(separator: "\n")
+        }
+        return ""
+    }
+
+    private static func parseNativeToolCalls(from message: [String: Any]) -> [AgentLLMToolCall] {
+        guard let rawCalls = message["tool_calls"] as? [[String: Any]] else {
+            return []
+        }
+        var out: [AgentLLMToolCall] = []
+        out.reserveCapacity(rawCalls.count)
+        for tc in rawCalls {
+            guard (tc["type"] as? String) == "function",
+                  let fn = tc["function"] as? [String: Any],
+                  let name = (fn["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty else {
+                continue
+            }
+            let rawId = (tc["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let id = rawId.isEmpty ? randomCallId(prefix: "tcall") : rawId
+            let argumentsJson: String
+            if let strArgs = fn["arguments"] as? String {
+                argumentsJson = strArgs.isEmpty ? "{}" : strArgs
+            } else if let objArgs = fn["arguments"],
+                      JSONSerialization.isValidJSONObject(objArgs),
+                      let data = try? JSONSerialization.data(withJSONObject: objArgs, options: []),
+                      let str = String(data: data, encoding: .utf8) {
+                argumentsJson = str
+            } else {
+                argumentsJson = "{}"
+            }
+            out.append(AgentLLMToolCall(id: id, name: name, argumentsJson: argumentsJson))
+        }
+        return out
+    }
+
+    private static func toOpenAIChatMessage(
+        _ msg: AgentLLMMessage,
+        includeReasoningContent: Bool
+    ) -> [String: Any] {
+        switch msg.role {
+        case .system:
+            return [
+                "role": "system",
+                "content": msg.content ?? "",
+            ]
+        case .user:
+            return [
+                "role": "user",
+                "content": msg.content ?? "",
+            ]
+        case .tool:
+            return [
+                "role": "tool",
+                "tool_call_id": msg.toolCallId ?? "unknown_call",
+                "content": msg.content ?? "",
+            ]
+        case .assistant:
+            var dict: [String: Any] = [
+                "role": "assistant",
+                "content": msg.content ?? "",
+            ]
+            if let toolCalls = msg.toolCalls, !toolCalls.isEmpty {
+                dict["tool_calls"] = toolCalls.map { tc -> [String: Any] in
+                    [
+                        "id": tc.id,
+                        "type": "function",
+                        "function": [
+                            "name": tc.name,
+                            "arguments": tc.argumentsJson,
+                        ],
+                    ]
+                }
+            }
+            if includeReasoningContent, let reasoning = msg.reasoningContent {
+                dict["reasoning_content"] = reasoning
+            }
+            return dict
+        }
+    }
+
+    private static func buildJSONReActToolSummary(_ tools: [AgentToolDefinition]) -> String {
+        let specs: [[String: Any]] = tools.map { tool in
+            [
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.parameters.mapValues { $0.toFoundationObject() },
+            ]
+        }
+        guard JSONSerialization.isValidJSONObject(specs),
+              let data = try? JSONSerialization.data(withJSONObject: specs, options: []),
+              let str = String(data: data, encoding: .utf8) else {
+            return "[]"
+        }
+        return str
+    }
+
+    private static func buildJSONReActMessages(
+        messages: [AgentLLMMessage],
+        tools: [AgentToolDefinition]
+    ) -> [[String: Any]] {
+        let protocolNote: String
+        if !tools.isEmpty {
+            protocolNote = """
+
+
+            【工具调用 JSON 协议（当前模型通道兼容模式）】
+            如需调用工具，你必须只输出如下严格 JSON 对象，不要包含额外文字：
+            {"type":"tool_calls","calls":[{"name":"工具名","arguments":{}}]}
+            如无需调用工具、可以直接回答用户，你必须只输出如下严格 JSON 对象：
+            {"type":"final","reply":"给用户的自然语言 Markdown 回复"}
+            可用工具定义（JSON）：
+            \(buildJSONReActToolSummary(tools))
+            """
+        } else {
+            protocolNote = """
+
+
+            【输出协议（当前模型通道兼容模式）】
+            你必须只输出严格 JSON 对象：
+            {"type":"final","reply":"给用户的自然语言 Markdown 回复"}
+            """
+        }
+
+        var out: [[String: Any]] = []
+        var injectedProtocol = false
+
+        for msg in messages {
+            if msg.role == .system {
+                if !injectedProtocol {
+                    out.append([
+                        "role": "system",
+                        "content": "\(msg.content ?? "")\(protocolNote)",
+                    ])
+                    injectedProtocol = true
+                } else {
+                    out.append([
+                        "role": "system",
+                        "content": msg.content ?? "",
+                    ])
+                }
+                continue
+            }
+
+            if msg.role == .assistant, let toolCalls = msg.toolCalls, !toolCalls.isEmpty {
+                let calls: [[String: Any]] = toolCalls.map { tc in
+                    var parsedArgs: Any = [String: Any]()
+                    if let data = (tc.argumentsJson.isEmpty ? "{}" : tc.argumentsJson).data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: data) {
+                        parsedArgs = obj
+                    }
+                    return [
+                        "name": tc.name,
+                        "arguments": parsedArgs,
+                    ]
+                }
+                let envelope: [String: Any] = [
+                    "type": "tool_calls",
+                    "calls": calls,
+                ]
+                let serialized: String
+                if let data = try? JSONSerialization.data(withJSONObject: envelope, options: []),
+                   let str = String(data: data, encoding: .utf8) {
+                    serialized = str
+                } else {
+                    serialized = #"{"type":"tool_calls","calls":[]}"#
+                }
+                out.append([
+                    "role": "assistant",
+                    "content": serialized,
+                ])
+                continue
+            }
+
+            if msg.role == .tool {
+                out.append([
+                    "role": "user",
+                    "content": "[TOOL_RESULT name=\(msg.name ?? "unknown") call_id=\(msg.toolCallId ?? "")]\n\(msg.content ?? "")",
+                ])
+                continue
+            }
+
+            out.append([
+                "role": msg.role.rawValue,
+                "content": msg.content ?? "",
+            ])
+        }
+
+        if !injectedProtocol {
+            out.insert([
+                "role": "system",
+                "content": protocolNote.trimmingCharacters(in: .whitespacesAndNewlines),
+            ], at: 0)
+        }
+        return out
+    }
+
+    private static func parseJSONReActEnvelope(
+        rawText: String,
+        allowedToolNames: Set<String>
+    ) -> (content: String, toolCalls: [AgentLLMToolCall]) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return (content: "", toolCalls: [])
+        }
+
+        let extracted = extractJSONObject(from: trimmed)
+        guard let data = extracted.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            // Non-JSON prose fallback: show readable content instead of failing the turn
+            return (content: trimmed, toolCalls: [])
+        }
+
+        if (parsed["type"] as? String) == "tool_calls",
+           let calls = parsed["calls"] as? [Any] {
+            var toolCalls: [AgentLLMToolCall] = []
+            for item in calls {
+                guard let call = item as? [String: Any],
+                      let name = (call["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !name.isEmpty,
+                      allowedToolNames.contains(name) else {
+                    continue
+                }
+                let argsJson: String
+                if let str = call["arguments"] as? String {
+                    argsJson = str
+                } else if let obj = call["arguments"] as? [String: Any],
+                          JSONSerialization.isValidJSONObject(obj),
+                          let argData = try? JSONSerialization.data(withJSONObject: obj, options: []),
+                          let argStr = String(data: argData, encoding: .utf8) {
+                    argsJson = argStr
+                } else {
+                    argsJson = "{}"
+                }
+                toolCalls.append(
+                    AgentLLMToolCall(
+                        id: randomCallId(prefix: "rcall"),
+                        name: name,
+                        argumentsJson: argsJson
+                    )
+                )
+            }
+            if !toolCalls.isEmpty {
+                return (content: "", toolCalls: toolCalls)
+            }
+        }
+
+        if (parsed["type"] as? String) == "final",
+           let reply = parsed["reply"] as? String {
+            return (content: reply, toolCalls: [])
+        }
+
+        if let reply = parsed["reply"] as? String {
+            return (content: reply, toolCalls: [])
+        }
+
+        return (content: trimmed, toolCalls: [])
     }
 
     private func decodeJSON<T: Decodable>(_ type: T.Type, from raw: String) throws -> T {

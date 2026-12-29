@@ -12,8 +12,6 @@ permissions = [
   "allow-stop-session",
   "allow-clear-session",
   "allow-save-backup-file",
-  "allow-set-appearance",
-  "allow-sync-native-chrome",
   "allow-register-listener",
   "allow-remove-listener",
 ]

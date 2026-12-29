@@ -19,34 +19,34 @@ public struct OnboardingSheet: View {
     private let pages: [PageItem] = [
         PageItem(
             id: 0,
-            mood: .idle,
-            badge: "闪回提词",
-            title: "贴进来，3 秒读懂潜台词",
-            subtitle: "直接粘贴聊天文字或微信截图，马上看到 TA 的语气温度，并拿到 3 档贴合你口吻的回复。",
-            icon: "ear"
+            mood: .observing,
+            badge: "问问 SeeCue",
+            title: "有事直接问，像发消息一样",
+            subtitle: "说一句需求、贴张聊天截图或发个主页链接，建议和结果卡片会直接出现在对话里。",
+            icon: "bubble.left.and.text.bubble.right"
         ),
         PageItem(
             id: 1,
-            mood: .observing,
-            badge: "TA 的档案",
-            title: "分清猜想与已实锤印象",
-            subtitle: "读 TA 主页得来的内容先标为「待验证」，聊天核对后右滑实锤、左滑推翻，越聊越准。",
-            icon: "checkmark.seal"
+            mood: .idle,
+            badge: "闪回提词",
+            title: "只想快点回？贴进来就行",
+            subtitle: "在「提词」粘贴聊天文字或截图，马上看到 TA 的语气温度，并拿到 3 档贴合你口吻的回复。",
+            icon: "waveform"
         ),
         PageItem(
             id: 2,
             mood: .thinking,
-            badge: "学习我的风格",
-            title: "让每句建议都像你本人",
-            subtitle: "贴几段旧聊天或截图，勾选合入你的口头禅和好句子，告别生硬的 AI 腔。",
-            icon: "sparkles"
+            badge: "越聊越懂",
+            title: "记住 TA，也学会你的口吻",
+            subtitle: "读 TA 主页得来的印象先标成「待验证」，聊天核对后再实锤；贴几段你的旧聊天，建议就会更像你本人。",
+            icon: "checkmark.seal"
         ),
         PageItem(
             id: 3,
             mood: .idle,
             badge: "纯本地私密",
             title: "记录只留在你自己的设备",
-            subtitle: "没有云端账号，AI 钥匙保存在系统钥匙串。填好一把 DeepSeek 钥匙就能立刻开始。",
+            subtitle: "「问问」对话、档案和截图都存在本机，AI 钥匙保存在系统钥匙串。填好一把 DeepSeek 钥匙就能开始。",
             icon: "lock.shield"
         ),
     ]
@@ -104,7 +104,8 @@ public struct OnboardingSheet: View {
                         }
                         .buttonStyle(.glassProminent)
                     } else {
-                        Button(store.needsAIKey ? "去填 AI 钥匙" : "开始使用") {
+                        Button(store.needsAIKey ? "去填 AI 钥匙" : "开始问问") {
+                            store.activeTab = .agent
                             if store.needsAIKey {
                                 store.openQuickKeyAfterOnboardingDismiss = true
                             }

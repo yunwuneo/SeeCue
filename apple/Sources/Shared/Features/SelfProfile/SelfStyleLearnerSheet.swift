@@ -761,7 +761,7 @@ public struct SelfStyleLearnerSheet: View {
                 summary = existingSummary
             } else {
                 summary = SocialSnapshotSummary(
-                    summaryKind: "self_style_merge",
+                    summaryKind: "self_merge",
                     personaCautionNote: result.summaryNote,
                     builtAt: now
                 )

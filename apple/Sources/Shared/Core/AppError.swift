@@ -39,6 +39,12 @@ public enum AppError: LocalizedError, Sendable, Equatable {
     case backupExportFailed(String)
     case backupImportFailed(String)
 
+    // MARK: - 随身参谋（Agent）
+    case agentBusy(String)
+    case agentConfirmationAlreadyResolved(status: String)
+    case agentConfirmationExpired(String)
+    case agentInvalidPayload(String)
+
     // MARK: - 通用
     case cancelled
     case unknown(String)
@@ -112,6 +118,15 @@ public enum AppError: LocalizedError, Sendable, Equatable {
             return detail.isEmpty ? "导出备份失败，请检查存储空间后重试。" : "导出备份失败：\(detail)"
         case .backupImportFailed(let detail):
             return detail.isEmpty ? "恢复备份失败，原数据已保留未改动。" : "恢复备份失败：\(detail)"
+
+        case .agentBusy(let detail):
+            return detail.isEmpty ? "当前对话正在生成回复，请等待完成或先点击停止。" : detail
+        case .agentConfirmationAlreadyResolved(let status):
+            return "该确认卡片已处理（状态：\(status)），不能重复执行。"
+        case .agentConfirmationExpired(let detail):
+            return detail.isEmpty ? "确认卡片已过期，请重新发起请求。" : detail
+        case .agentInvalidPayload(let detail):
+            return detail.isEmpty ? "操作数据校验失败，请重新发起请求。" : detail
 
         case .cancelled:
             return "操作已取消。"

@@ -53,6 +53,8 @@ public enum SeeCueColor {
     public static let bubbleCueBg = adaptive(light: 0xFFFFFF, dark: 0x26211D)
     /// 左侧对方模拟反应气泡底色：Light `#EFEAE3` / Dark `#1F1B18`
     public static let bubbleOtherBg = adaptive(light: 0xEFEAE3, dark: 0x1F1B18)
+    /// 问问 SeeCue 用户消息气泡：Light `#F3EFE9` / Dark `#26221E`
+    public static let bubbleUserBg = adaptive(light: 0xF3EFE9, dark: 0x26221E)
 
     // MARK: - Semantic Status
     /// 成功态：Light `#2B6B4F` / Dark `#6FC29A`
@@ -193,6 +195,44 @@ public enum SeeCueMotion {
     public static func slideEdge(_ edge: Edge, reduceMotion: Bool) -> AnyTransition {
         reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
     }
+}
+
+// MARK: - Spacing Tokens
+
+/// SeeCue 统一间距尺度（与既有视图字面量对齐）。
+public enum SeeCueSpace {
+    public static let xxs: CGFloat = 4
+    public static let xs: CGFloat = 6
+    public static let sm: CGFloat = 8
+    public static let md: CGFloat = 12
+    public static let lg: CGFloat = 16
+    public static let xl: CGFloat = 20
+    public static let xxl: CGFloat = 24
+    public static let messageGap: CGFloat = 28
+}
+
+// MARK: - Corner Radius Tokens
+
+/// SeeCue 统一圆角尺度（continuous）。
+public enum SeeCueRadius {
+    public static let row: CGFloat = 8
+    public static let field: CGFloat = 10
+    public static let thumb: CGFloat = 12
+    public static let card: CGFloat = 16
+    public static let composer: CGFloat = 20
+    public static let bubble: CGFloat = 16
+    public static let bubbleTail: CGFloat = 4
+}
+
+// MARK: - Layout Tokens
+
+/// SeeCue 统一排版与容器宽度常量。
+public enum SeeCueLayout {
+    public static let readableWidth: CGFloat = 740
+    public static let bubbleMaxFraction: CGFloat = 0.85
+    public static let bubbleMaxWidthMac: CGFloat = 560
+    public static let replyBubbleMaxWidth: CGFloat = 420
+    public static let artifactBarHeight: CGFloat = 40
 }
 
 // MARK: - Shared View Modifiers

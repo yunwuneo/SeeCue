@@ -79,37 +79,63 @@ public protocol DatabaseRepositoryProtocol: Sendable {
     ) async throws -> ContactRecord
     func deleteContact(id: String) async throws
     func fetchContactBundle(contactId: String) async throws -> ContactBundle
+    func fetchContactDeletionImpact(contactId: String) async throws -> ContactDeletionImpact
 
     // Traits
     func listTraits(contactId: String, status: TraitStatus?) async throws -> [ContactTraitRecord]
+    func fetchContactTrait(id: String) async throws -> ContactTraitRecord?
     func upsertTrait(_ trait: ContactTraitRecord) async throws -> ContactTraitRecord
     func updateTraitStatus(
         id: String,
         status: TraitStatus,
         confidence: ConfidenceLevel?
     ) async throws -> ContactTraitRecord
+    func updateContactTraitForContact(
+        contactId: String,
+        traitId: String,
+        patch: ContactTraitPatch
+    ) async throws -> ContactTraitRecord?
     func deleteTrait(id: String) async throws
+    func deleteContactTraitForContact(contactId: String, traitId: String) async throws -> Bool
 
     // Proposals
     func listProposals(contactId: String?, status: ProposalStatus?) async throws -> [ProfileChangeProposalRecord]
+    func fetchProposal(id: String) async throws -> ProfileChangeProposalRecord?
     func createProposal(_ proposal: ProfileChangeProposalRecord) async throws -> ProfileChangeProposalRecord
     func acceptProposal(id: String) async throws -> ContactTraitRecord?
     func rejectProposal(id: String) async throws
+    func resolveProposalForContact(
+        contactId: String,
+        proposalId: String,
+        decision: ProposalDecision
+    ) async throws -> ProfileChangeProposalRecord?
 
     // Memory Facts (Hybrid FTS5)
     func listMemoryFacts(contactId: String, includeInactive: Bool) async throws -> [MemoryFactRecord]
     func searchMemoryFacts(contactId: String, query: String, limit: Int) async throws -> [MemoryFactRecord]
+    func searchMemoryFactsAcrossContacts(query: String, limit: Int) async throws -> [CrossContactMemoryFact]
     func upsertMemoryFact(_ fact: MemoryFactRecord) async throws -> MemoryFactRecord
     func deleteMemoryFact(id: String) async throws
+    func deleteMemoryFactForContact(contactId: String, factId: String) async throws -> Bool
 
     // Episodic Lessons
     func listEpisodicLessons(contactId: String) async throws -> [EpisodicLessonRecord]
+    func fetchEpisodicLesson(id: String) async throws -> EpisodicLessonRecord?
     func upsertEpisodicLesson(_ lesson: EpisodicLessonRecord) async throws -> EpisodicLessonRecord
+    func createEpisodicLessonIdempotent(
+        _ lesson: EpisodicLessonRecord
+    ) async throws -> (lesson: EpisodicLessonRecord, deduplicated: Bool)
     func deleteEpisodicLesson(id: String) async throws
+    func deleteEpisodicLessonForContact(contactId: String, lessonId: String) async throws -> Bool
 
     // Chat Sessions & Messages
     func listChatSessions(contactId: String) async throws -> [ChatSessionRecord]
     func fetchChatMessages(sessionId: String) async throws -> [ChatMessageRecord]
+    func searchContactChatMessages(
+        contactId: String,
+        query: String,
+        limit: Int
+    ) async throws -> [MatchedChatMessage]
     func saveChatSession(
         session: ChatSessionRecord,
         messages: [ChatMessageRecord]
@@ -125,6 +151,7 @@ public protocol DatabaseRepositoryProtocol: Sendable {
 
     // Simulations
     func listSimulations(contactId: String, limit: Int) async throws -> [SimulationRecord]
+    func fetchSimulation(id: String) async throws -> SimulationRecord?
     func saveSimulation(_ simulation: SimulationRecord) async throws -> SimulationRecord
     func updateSimulationFeedback(
         id: String,
@@ -132,6 +159,13 @@ public protocol DatabaseRepositoryProtocol: Sendable {
         feedback: SimulationFeedback?,
         note: String?
     ) async throws -> SimulationRecord
+    func updateSimulationFeedbackForContact(
+        contactId: String,
+        simulationId: String,
+        selectedOptionIdx: NullablePatch<Int>,
+        feedback: NullablePatch<SimulationFeedback>,
+        note: NullablePatch<String>
+    ) async throws -> SimulationRecord?
     func deleteSimulation(id: String) async throws
 
     // Social Snapshots
@@ -142,12 +176,27 @@ public protocol DatabaseRepositoryProtocol: Sendable {
     func fetchSocialSnapshot(id: String) async throws -> SocialSnapshotRecord?
     func saveSocialSnapshot(_ snapshot: SocialSnapshotRecord) async throws -> SocialSnapshotRecord
     func deleteSocialSnapshot(id: String) async throws
+    func commitSocialSnapshotBuildTransaction(
+        contactId: String,
+        snapshotId: String,
+        replaceExistingForSnapshot: Bool,
+        traits: [SocialSnapshotTraitDraftInput],
+        personaCautionNote: String,
+        suggestedIcebreakers: [IcebreakerIdea],
+        includedSections: [SocialSectionKey],
+        supplementaryNote: String?,
+        summaryKind: String?,
+        visualAnalysisStats: VisualAnalysisStats?,
+        archiveDigestStats: SocialArchiveDigestStats?
+    ) async throws -> SocialSnapshotBuildCommitResult
 
     // Media Assets
     func listMediaAssets(contactId: String?) async throws -> [MediaAssetRecord]
     func fetchMediaAsset(id: String) async throws -> MediaAssetRecord?
+    func fetchMediaAssets(ids: [String]) async throws -> [MediaAssetRecord]
     func fetchMediaAsset(bySha256 sha256: String) async throws -> MediaAssetRecord?
     func saveMediaAsset(_ asset: MediaAssetRecord) async throws -> MediaAssetRecord
+    func updateMediaAssetVlmRaw(id: String, vlmRawJson: String?) async throws
     func deleteMediaAsset(id: String) async throws
     func allReferencedMediaFilePaths() async throws -> Set<String>
 
@@ -155,7 +204,44 @@ public protocol DatabaseRepositoryProtocol: Sendable {
     func fetchWorkspaceOverview() async throws -> WorkspaceOverview
     func fetchAppSetting(key: String) async throws -> String?
     func saveAppSetting(key: String, valueJSON: String) async throws
+    func fetchUiPreferences() async throws -> UiPreferences
+    func updateUiPreferences(
+        debugMode: Bool?,
+        lastBackupExportAt: NullablePatch<String>
+    ) async throws -> UiPreferences
     func databaseStats() async throws -> DatabaseStats
+
+    // Agent Conversations & Messages (Schema v4)
+    func listAgentConversations(limit: Int) async throws -> [AgentConversationSummary]
+    func fetchAgentConversation(id: String) async throws -> AgentConversationRecord?
+    func createAgentConversation(
+        title: String,
+        lastContactId: String?
+    ) async throws -> AgentConversationRecord
+    func updateAgentConversation(
+        id: String,
+        title: String?,
+        pinned: Bool?,
+        lastContactId: NullablePatch<String>
+    ) async throws -> AgentConversationRecord?
+    func deleteAgentConversation(id: String) async throws -> Bool
+    func listAgentMessages(
+        conversationId: String,
+        limit: Int?
+    ) async throws -> [AgentMessageRecord]
+    func fetchAgentMessage(id: String) async throws -> AgentMessageRecord?
+    func createAgentMessage(_ message: AgentMessageRecord) async throws -> AgentMessageRecord
+    func updateAgentMessage(
+        id: String,
+        patch: AgentMessagePatch
+    ) async throws -> AgentMessageRecord?
+    func recoverInterruptedStreamingMessages() async throws -> Int
+    func executeAgentConfirmation(
+        conversationId: String,
+        messageId: String,
+        confirmationId: String,
+        decision: AgentConfirmationDecision
+    ) async throws -> AgentConfirmResult
 }
 
 // MARK: - Media Store Protocol
@@ -175,6 +261,12 @@ public protocol BackupServiceProtocol: Sendable {
     func exportBackup(includeMedia: Bool) async throws -> URL
     func inspectBackup(at url: URL) async throws -> BackupInspectSummary
     func importBackup(from url: URL) async throws -> BackupImportResult
+    @discardableResult
+    func registerBeforeRestoreHook(_ hook: @escaping @Sendable () async -> Void) -> UUID
+    func unregisterBeforeRestoreHook(id: UUID)
+    @discardableResult
+    func registerAfterRestoreHook(_ hook: @escaping @Sendable () async -> Void) -> UUID
+    func unregisterAfterRestoreHook(id: UUID)
 }
 
 // MARK: - Secret Store & AI Config Protocols
@@ -239,6 +331,29 @@ public protocol AIWorkflowServiceProtocol: Sendable {
         contactId: String,
         supplementaryNote: String?
     ) async throws -> ColdStartExtractionResult
+    func inspectAttachedImages(
+        imageDataURLs: [String],
+        focusQuestion: String?
+    ) async throws -> AgentImageInspectionResult
+    func analyzeSnapshotMedia(
+        snapshot: SocialSnapshotRecord,
+        includedSections: Set<SocialSectionKey>?,
+        excludedItemIds: Set<String>
+    ) async throws -> (updatedVisualInsights: [String: CachedSocialItemVisualInsight], stats: VisualAnalysisStats)
+    func extractColdStartFromSnapshot(
+        contactNickname: String,
+        snapshot: SocialSnapshotRecord,
+        visualInsights: [String: CachedSocialItemVisualInsight],
+        existingTraitKeys: [String],
+        supplementaryNote: String?
+    ) async throws -> ColdStartExtractionResult
+    func extractSelfFusionFromSnapshot(
+        currentProfile: SelfProfileRecord,
+        snapshot: SocialSnapshotRecord,
+        visualInsights: [String: CachedSocialItemVisualInsight],
+        visualStats: VisualAnalysisStats,
+        supplementaryNote: String?
+    ) async throws -> SelfSocialFusionDraft
 }
 
 // MARK: - Social Collector Service Protocol

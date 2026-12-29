@@ -11,26 +11,57 @@ public enum SelfStyleSourceMode: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+/// iOS 设置页 `NavigationStack(path:)` 路由目的地。
+public enum SettingsRoute: Hashable, Sendable {
+    case ai
+    case deepDive
+    case backup
+    case storage
+    case guide(section: String?)
+    case about(tab: AboutNativeView.Tab)
+}
+
 /// SeeCue 全局单向数据流状态仓库。
 @Observable
 @MainActor
 public final class AppStore {
     private static let selfProfileCustomizedKey = "self_profile_customized"
 
+    @MainActor
+    private final class WeakSelfBox {
+        weak var store: AppStore?
+    }
+
     // MARK: - Navigation
 
     public enum MainTab: String, CaseIterable, Hashable, Sendable {
+        case agent
         case cue
         case contacts
         case selfProfile
         case settings
     }
 
-    public var activeTab: MainTab = .cue
+    public var activeTab: MainTab = .agent
     public var isBootstrapped: Bool = false
     public var themePreference: ThemePreference = .system
     /// iOS 跨 Tab 跳转目标联系人 ID（消费后立即置空，避免返回列表后死循环重进）。
     public var pendingPushContactId: String?
+
+    // MARK: - Agent & Deep-Link Routing State
+
+    public var showAgentConversationsSheet: Bool = false
+    public var pendingQuickCueMode: SimulationMode?
+    public var pendingContactSimulationId: String?
+    public var pendingContactCueMode: SimulationMode?
+    public var pendingOpenProposalsContactId: String?
+    public var pendingOpenSocialCollectorContactId: String?
+    public var activeSettingsSection: SettingsRootView.SectionTab = .ai
+    public var settingsNavigationPath: [SettingsRoute] = []
+    public var activeGuideSection: String?
+    public var activeAboutTab: AboutNativeView.Tab = .about
+    public var showMacGuideSheet: Bool = false
+    public var showMacAboutSheet: Bool = false
 
     public var preferredColorScheme: ColorScheme? {
         switch themePreference {
@@ -89,10 +120,16 @@ public final class AppStore {
     public let configStore: any AIConfigStoreProtocol
     public let aiService: any AIWorkflowServiceProtocol
     public let socialCollector: any SocialCollectorServiceProtocol
+    public let socialSnapshotBuilder: SocialSnapshotBuilder
+    public let socialCollectCoordinator: AppleSocialCollectJobCoordinator
+    public let agentEngine: AgentEngine
+    public let agentController: AgentSessionController
 
     // MARK: - Private Tasks
 
     private var toastDismissTask: Task<Void, Never>?
+    private let beforeRestoreHookId: UUID
+    private let afterRestoreHookId: UUID
 
     // MARK: - Init
 
@@ -124,6 +161,75 @@ public final class AppStore {
         self.aiStatus = initialStatus
         self.deepDivePolicy = initialDeepDivePolicy
         self.selfProfile = initialSelfProfile
+
+        let weakBox = WeakSelfBox()
+        let liveWorkflows: LiveAIWorkflowService = (aiService as? LiveAIWorkflowService) ?? LiveAIWorkflowService(
+            repository: repository,
+            mediaStore: mediaStore,
+            secretStore: secretStore,
+            configStore: configStore
+        )
+        let snapshotBuilder = SocialSnapshotBuilder(
+            repository: repository,
+            mediaStore: mediaStore,
+            aiService: aiService
+        )
+        let collectCoordinator = AppleSocialCollectJobCoordinator(
+            repository: repository,
+            socialCollector: socialCollector
+        )
+        let hostAdapter = AppleAgentHostAdapter(
+            coordinator: collectCoordinator,
+            socialCollector: socialCollector,
+            snapshotBuilder: snapshotBuilder,
+            configStore: configStore,
+            themeDidChange: { pref in
+                await MainActor.run {
+                    weakBox.store?.themePreference = pref
+                }
+            }
+        )
+        let engine = AgentEngine(
+            repository: repository,
+            mediaStore: mediaStore,
+            configStore: configStore,
+            aiWorkflows: liveWorkflows,
+            host: hostAdapter
+        )
+        let controller = AgentSessionController(
+            repository: repository,
+            mediaStore: mediaStore,
+            engine: engine,
+            socialCollectCoordinator: collectCoordinator,
+            socialSnapshotBuilder: snapshotBuilder,
+            onDataInvalidated: { scopes, affectedIds in
+                await weakBox.store?.handleAgentInvalidation(
+                    scopes: scopes,
+                    affectedContactIds: affectedIds
+                )
+            },
+            onShowToast: { text in
+                weakBox.store?.showToast(text, tone: .info)
+            }
+        )
+
+        self.socialSnapshotBuilder = snapshotBuilder
+        self.socialCollectCoordinator = collectCoordinator
+        self.agentEngine = engine
+        self.agentController = controller
+        self.beforeRestoreHookId = backupService.registerBeforeRestoreHook {
+            await engine.abortAllForBackupRestore()
+        }
+        self.afterRestoreHookId = backupService.registerAfterRestoreHook {
+            await engine.finishBackupRestore()
+        }
+
+        weakBox.store = self
+    }
+
+    deinit {
+        backupService.unregisterBeforeRestoreHook(id: beforeRestoreHookId)
+        backupService.unregisterAfterRestoreHook(id: afterRestoreHookId)
     }
 
     // MARK: - Computed Properties
@@ -163,7 +269,9 @@ public final class AppStore {
     // MARK: - Lifecycle & Loading
 
     public func bootstrap() async {
+        _ = try? await repository.recoverInterruptedStreamingMessages()
         await refreshAll()
+        await agentController.bootstrapIfNeeded()
         isBootstrapped = true
     }
 
@@ -218,8 +326,271 @@ public final class AppStore {
         activeSimulationByContact.removeAll()
         runningContactSimIds.removeAll()
         pendingPushContactId = nil
+        pendingContactSimulationId = nil
+        pendingContactCueMode = nil
+        pendingOpenProposalsContactId = nil
+        pendingOpenSocialCollectorContactId = nil
         await refreshAll()
+        await agentController.resetAfterBackupRestore()
         selfProfileExternalSyncToken += 1
+    }
+
+    // MARK: - Agent Invalidation, Actions & Deep Links
+
+    public func handleAgentInvalidation(
+        scopes: [AgentInvalidatedScope],
+        affectedContactIds: [String]
+    ) async {
+        let scopeSet = Set(scopes)
+        let affectedSet = Set(affectedContactIds.filter { !$0.isEmpty })
+
+        if scopeSet.contains(.contacts) {
+            if let reloaded = try? await repository.listContacts() {
+                contacts = reloaded
+                let aliveIds = Set(reloaded.map(\.id))
+                activeBundles = activeBundles.filter { aliveIds.contains($0.key) }
+                activeSimulationByContact = activeSimulationByContact.filter { aliveIds.contains($0.key) }
+                if let currentId = selectedContactId, !aliveIds.contains(currentId) {
+                    selectedContactId = nil
+                    pendingPushContactId = nil
+                    showRelationArchive = false
+                }
+            }
+        }
+
+        if scopeSet.contains(.contactBundle) || !affectedSet.isEmpty {
+            let targets: [String]
+            if !affectedSet.isEmpty {
+                targets = Array(affectedSet)
+            } else if let currentId = selectedContactId {
+                targets = [currentId]
+            } else {
+                targets = []
+            }
+            for cid in targets {
+                if (try? await repository.fetchContact(id: cid)) != nil {
+                    await loadContactBundle(contactId: cid, force: true)
+                } else {
+                    activeBundles.removeValue(forKey: cid)
+                    activeSimulationByContact.removeValue(forKey: cid)
+                    contacts.removeAll { $0.id == cid }
+                    if selectedContactId == cid {
+                        selectedContactId = nil
+                        pendingPushContactId = nil
+                        showRelationArchive = false
+                    }
+                }
+            }
+        }
+
+        if scopeSet.contains(.selfProfile) {
+            if let loadedProfile = try? await repository.fetchSelfProfile() {
+                selfProfile = loadedProfile
+                styleSamples = (try? await repository.fetchStyleSamples(profileId: loadedProfile.id)) ?? styleSamples
+                selfSnapshots = (try? await repository.listSocialSnapshots(ownerType: .selfProfile, ownerId: loadedProfile.id)) ?? selfSnapshots
+            }
+            if let customizedRaw = try? await repository.fetchAppSetting(key: Self.selfProfileCustomizedKey) {
+                hasMarkedSelfProfileCustomized = (customizedRaw.trimmingCharacters(in: .whitespacesAndNewlines) == "true")
+            }
+            selfProfileExternalSyncToken += 1
+        }
+
+        if scopeSet.contains(.settings) {
+            if let loadedConfig = try? await configStore.loadConfiguration() { aiConfig = loadedConfig }
+            if let loadedStatus = try? await configStore.computeRuntimeStatus() { aiStatus = loadedStatus }
+            if let loadedPolicy = try? await configStore.loadDeepDivePolicy() { deepDivePolicy = loadedPolicy }
+            if let loadedTheme = try? await configStore.loadThemePreference() { themePreference = loadedTheme }
+        }
+    }
+
+    public func startNewAgentConversation(focusContactId: String? = nil) {
+        activeTab = .agent
+        agentController.startNewConversation(focusContactId: focusContactId)
+    }
+
+    public func prepareSaveQuickCueFromAgentCoach(_ artifact: AgentCoachArtifact) {
+        let context = artifact.inputSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedContext = context.isEmpty ? "来自「问问 SeeCue」的回复建议" : context
+        lastQuickCueRequest = QuickCueRequest(
+            mode: .coach,
+            inputContext: resolvedContext,
+            userGoal: nil,
+            relationshipStage: artifact.stageSnapshot
+        )
+        quickCueResult = QuickCueResult(
+            mode: .coach,
+            stageSnapshot: artifact.stageSnapshot,
+            userGoal: nil,
+            resolvedInputContext: resolvedContext,
+            parsedTranscript: nil,
+            output: .coach(artifact.output),
+            usedVision: false,
+            selfStyleApplied: true,
+            latencyMs: 0,
+            generatedAt: .nowUnixMilliseconds()
+        )
+        showSaveQuickCueSheet = true
+    }
+
+    public func savePostmortemLessonIdempotent(contactId: String, suggested: SuggestedLesson) async throws {
+        let lesson = EpisodicLessonRecord(
+            contactId: contactId,
+            polarity: suggested.polarity,
+            scenarioTag: suggested.scenarioTag,
+            triggerAction: suggested.triggerAction,
+            targetReaction: suggested.targetReaction,
+            actionableRule: suggested.actionableRule
+        )
+        let (saved, deduplicated) = try await repository.createEpisodicLessonIdempotent(lesson)
+        if var bundle = activeBundles[contactId] {
+            if !bundle.lessons.contains(where: { $0.id == saved.id }) {
+                bundle.lessons.insert(saved, at: 0)
+            }
+            activeBundles[contactId] = bundle
+        } else {
+            await loadContactBundle(contactId: contactId, force: true)
+        }
+        PlatformHaptics.success()
+        showToast(deduplicated ? "这条经验已经记过了" : "已记住这条经验", tone: .success)
+    }
+
+    public func deletePostmortemLessonForContact(contactId: String, lessonId: String) async throws {
+        let deleted = try await repository.deleteEpisodicLessonForContact(contactId: contactId, lessonId: lessonId)
+        if deleted, var bundle = activeBundles[contactId] {
+            bundle.lessons.removeAll { $0.id == lessonId }
+            activeBundles[contactId] = bundle
+        }
+        showToast("已撤回这条经验", tone: .info)
+    }
+
+    public func handleSeeCueLink(_ url: URL) {
+        guard let target = AgentLinks.parseSeeCueHref(url.absoluteString) else {
+            return
+        }
+        navigate(to: target)
+    }
+
+    public func navigate(to target: AgentActionLinkTarget) {
+        switch target {
+        case .agent(let conversationId):
+            activeTab = .agent
+            if let conversationId, !conversationId.isEmpty {
+                Task { await agentController.selectConversation(id: conversationId) }
+            }
+
+        case .cue(let cueMode):
+            if let cueMode, (cueMode == .coach || cueMode == .sandbox) {
+                pendingQuickCueMode = cueMode
+            }
+            activeTab = .cue
+
+        case .selfProfile:
+            activeTab = .selfProfile
+
+        case .contact(
+            let contactId,
+            let openRelationDrawer,
+            let relationTab,
+            let simulationId,
+            let openProposals,
+            let cueMode,
+            let openSocialCollector
+        ):
+            Task { @MainActor in
+                let existsInMemory = contacts.contains(where: { $0.id == contactId })
+                var existsInDB = existsInMemory
+                if !existsInDB {
+                    existsInDB = (try? await repository.fetchContact(id: contactId)) != nil
+                }
+                guard existsInDB else {
+                    showToast("该联系人已不存在或被删除", tone: .warning)
+                    return
+                }
+                if !existsInMemory, let refreshed = try? await repository.listContacts() {
+                    contacts = refreshed
+                }
+
+                selectedContactId = contactId
+                pendingPushContactId = contactId
+                activeTab = .contacts
+                await loadContactBundle(contactId: contactId)
+
+                if let simulationId, !simulationId.isEmpty {
+                    pendingContactSimulationId = simulationId
+                    if let matched = activeBundles[contactId]?.simulations.first(where: { $0.id == simulationId }) {
+                        activeSimulationByContact[contactId] = matched
+                        pendingContactCueMode = cueMode ?? matched.mode
+                    } else if let cueMode {
+                        pendingContactCueMode = cueMode
+                    }
+                } else if let cueMode {
+                    pendingContactCueMode = cueMode
+                }
+
+                if openProposals == true {
+                    relationArchiveInitialTab = 0
+                    showRelationArchive = true
+                    pendingOpenProposalsContactId = contactId
+                } else if openSocialCollector == true {
+                    relationArchiveInitialTab = 0
+                    showRelationArchive = true
+                    pendingOpenSocialCollectorContactId = contactId
+                } else if openRelationDrawer == true || relationTab != nil {
+                    switch relationTab?.lowercased() {
+                    case "memory": relationArchiveInitialTab = 1
+                    case "history": relationArchiveInitialTab = 2
+                    default: relationArchiveInitialTab = 0
+                    }
+                    showRelationArchive = true
+                }
+            }
+
+        case .settings(let rawSection):
+            let normalized = AgentLinks.normalizeSettingsAlias(rawSection)
+            let sectionTab: SettingsRootView.SectionTab
+            let route: SettingsRoute
+            switch normalized {
+            case "collector":
+                sectionTab = .deepDive
+                route = .deepDive
+            case "data":
+                sectionTab = .backup
+                route = .backup
+            case "advanced":
+                sectionTab = .storage
+                route = .storage
+            default:
+                sectionTab = .ai
+                route = .ai
+            }
+            activeSettingsSection = sectionTab
+            activeTab = .settings
+            #if os(iOS)
+            settingsNavigationPath = [route]
+            #endif
+
+        case .guide(let guideSection):
+            activeGuideSection = guideSection
+            #if os(iOS)
+            activeTab = .settings
+            settingsNavigationPath = [.guide(section: guideSection)]
+            #else
+            showMacGuideSheet = true
+            #endif
+
+        case .about(let aboutTabRaw):
+            let tab: AboutNativeView.Tab = (aboutTabRaw?.lowercased() == "privacy") ? .privacy : .about
+            activeAboutTab = tab
+            #if os(iOS)
+            activeTab = .settings
+            settingsNavigationPath = [.about(tab: tab)]
+            #else
+            showMacAboutSheet = true
+            #endif
+
+        case .unknown:
+            break
+        }
     }
 
     public func loadContactBundle(contactId: String, force: Bool = false) async {
@@ -804,6 +1175,7 @@ public final class AppStore {
     // MARK: - Incoming File Import (.newmeet / .seecue)
 
     public func handleIncomingFileURL(_ url: URL) {
+        guard url.isFileURL else { return }
         let ext = url.pathExtension.lowercased()
         guard ext == "newmeet" || ext == "seecue" else {
             showToast("暂不支持该文件格式，请选择 .seecue 或 .newmeet 备份包", tone: .warning)

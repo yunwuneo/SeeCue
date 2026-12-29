@@ -100,14 +100,18 @@ public struct ContactCueWorkspaceView: View {
         .background(SeeCueColor.canvas)
         .task(id: contactId) {
             await store.loadContactBundle(contactId: contactId)
-            if let pinned = store.activeSimulationByContact[contactId] {
-                activeMode = pinned.mode
-            }
+            consumePendingDeepLinkState()
         }
         .onChange(of: store.activeSimulationByContact[contactId]?.id) { _, _ in
             if let pinned = store.activeSimulationByContact[contactId] {
                 activeMode = pinned.mode
             }
+        }
+        .onChange(of: store.pendingContactCueMode) { _, _ in
+            consumePendingDeepLinkState()
+        }
+        .onChange(of: store.pendingContactSimulationId) { _, _ in
+            consumePendingDeepLinkState()
         }
         .confirmationDialog(
             "确认删除「\(nickname)」？",
@@ -646,5 +650,23 @@ public struct ContactCueWorkspaceView: View {
         #if os(iOS)
         showCompactComposerSheet = true
         #endif
+    }
+
+    private func consumePendingDeepLinkState() {
+        if let targetSimId = store.pendingContactSimulationId {
+            if let matched = bundle?.simulations.first(where: { $0.id == targetSimId }) {
+                store.pendingContactSimulationId = nil
+                store.activeSimulationByContact[contactId] = matched
+                activeMode = store.pendingContactCueMode ?? matched.mode
+                store.pendingContactCueMode = nil
+                return
+            }
+        }
+        if let targetMode = store.pendingContactCueMode {
+            store.pendingContactCueMode = nil
+            activeMode = targetMode
+        } else if let pinned = store.activeSimulationByContact[contactId] {
+            activeMode = pinned.mode
+        }
     }
 }

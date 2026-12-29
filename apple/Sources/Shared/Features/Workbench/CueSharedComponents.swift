@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 
 // MARK: - Draft Models
@@ -633,5 +634,527 @@ private struct OptionalGlassCapsuleModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+// MARK: - Shared Result Subviews (Reused by Result Views & Ask SeeCue Cards)
+
+/// 统一的「复制 → 对勾弹跳 → 1.6 秒后复原」反馈控制器。
+@Observable
+@MainActor
+public final class CueCopyFeedback {
+    public private(set) var copiedKey: String?
+    public private(set) var bounceToken: Int = 0
+
+    public init() {}
+
+    public func isCopied(_ key: String) -> Bool {
+        copiedKey == key
+    }
+
+    public func copy(
+        key: String,
+        messages: [String],
+        onCopied: ((String) -> Void)? = nil
+    ) {
+        let joined = messages.joined(separator: "\n")
+        PlatformClipboard.copyText(joined)
+        PlatformHaptics.success()
+        bounceToken += 1
+        withAnimation(.snappy(duration: 0.2)) {
+            copiedKey = key
+        }
+        onCopied?(joined)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1600))
+            if self.copiedKey == key {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    self.copiedKey = nil
+                }
+            }
+        }
+    }
+}
+
+/// 风险等级小圆点（稳妥 / 自然 / 推进）。
+public struct CueRiskDot: View {
+    public let level: CoachRiskLevel
+
+    public init(level: CoachRiskLevel) {
+        self.level = level
+    }
+
+    public static func color(for level: CoachRiskLevel) -> Color {
+        switch level {
+        case .conservative: return SeeCueColor.success
+        case .balanced: return SeeCueColor.accent
+        case .bold: return SeeCueColor.warning
+        }
+    }
+
+    public var body: some View {
+        Circle()
+            .fill(Self.color(for: level))
+            .frame(width: 6, height: 6)
+            .accessibilityHidden(true)
+    }
+}
+
+/// 发前看看风险分级胶囊（比较稳妥 / 稍微留意 / 容易踩雷）。
+public struct CueSandboxRiskPill: View {
+    public let risk: OverallRiskLevel
+    public var showsAlertCat: Bool
+
+    public init(risk: OverallRiskLevel, showsAlertCat: Bool = false) {
+        self.risk = risk
+        self.showsAlertCat = showsAlertCat
+    }
+
+    public static func tone(for risk: OverallRiskLevel) -> ToastTone {
+        switch risk {
+        case .low: return .success
+        case .medium: return .warning
+        case .high: return .error
+        }
+    }
+
+    public static func label(for risk: OverallRiskLevel) -> String {
+        switch risk {
+        case .low: return "比较稳妥"
+        case .medium: return "稍微留意"
+        case .high: return "容易踩雷"
+        }
+    }
+
+    public var body: some View {
+        HStack(spacing: 6) {
+            if showsAlertCat && risk == .high {
+                SeeCueCatHeadView(mood: .alert, size: 20)
+            }
+            WarmTagPill(text: Self.label(for: risk), tone: Self.tone(for: risk))
+        }
+    }
+}
+
+/// 轻量的「复制 / 已复制」按钮。
+public struct CueCopyChip: View {
+    public let isCopied: Bool
+    public let bounceToken: Int
+    public var horizontalPadding: CGFloat
+    public var verticalPadding: CGFloat
+    public var iconTextSpacing: CGFloat
+    public let action: () -> Void
+
+    public init(
+        isCopied: Bool,
+        bounceToken: Int = 0,
+        horizontalPadding: CGFloat = 0,
+        verticalPadding: CGFloat = 0,
+        iconTextSpacing: CGFloat = 4,
+        action: @escaping () -> Void
+    ) {
+        self.isCopied = isCopied
+        self.bounceToken = bounceToken
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
+        self.iconTextSpacing = iconTextSpacing
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            HStack(spacing: iconTextSpacing) {
+                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 11, weight: isCopied ? .bold : .regular))
+                    .symbolEffect(.bounce, value: bounceToken)
+                Text(isCopied ? "已复制" : "复制")
+                    .font(.caption)
+            }
+            .foregroundStyle(isCopied ? SeeCueColor.success : SeeCueColor.fgMuted)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 右对齐「我方拟回复」气泡（轻点复制）。
+public struct CueReplyBubble: View {
+    public let text: String
+    public let isCopied: Bool
+    public var showsTrailingCheckmark: Bool
+    public var bounceToken: Int
+    public var cornerRadius: CGFloat
+    public var horizontalPadding: CGFloat
+    public var verticalPadding: CGFloat
+    public var maxWidth: CGFloat?
+    public let onTap: () -> Void
+
+    public init(
+        text: String,
+        isCopied: Bool = false,
+        showsTrailingCheckmark: Bool = false,
+        bounceToken: Int = 0,
+        cornerRadius: CGFloat = SeeCueRadius.bubble,
+        horizontalPadding: CGFloat = 14,
+        verticalPadding: CGFloat = 10,
+        maxWidth: CGFloat? = SeeCueLayout.replyBubbleMaxWidth,
+        onTap: @escaping () -> Void
+    ) {
+        self.text = text
+        self.isCopied = isCopied
+        self.showsTrailingCheckmark = showsTrailingCheckmark
+        self.bounceToken = bounceToken
+        self.cornerRadius = cornerRadius
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
+        self.maxWidth = maxWidth
+        self.onTap = onTap
+    }
+
+    public var body: some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: cornerRadius,
+            bottomLeadingRadius: cornerRadius,
+            bottomTrailingRadius: SeeCueRadius.bubbleTail,
+            topTrailingRadius: cornerRadius
+        )
+        let button = Button(action: onTap) {
+            HStack(alignment: .bottom, spacing: 6) {
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(SeeCueColor.fg)
+                    .multilineTextAlignment(.leading)
+                    .lineSpacing(3)
+
+                if showsTrailingCheckmark {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(SeeCueColor.success)
+                        .symbolEffect(.bounce, value: bounceToken)
+                }
+            }
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .background(SeeCueColor.bubbleCueBg, in: shape)
+            .overlay(
+                shape.strokeBorder(
+                    isCopied ? SeeCueColor.successBorder : SeeCueColor.lineStrong,
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("轻点复制这句话")
+
+        if let maxWidth {
+            button.frame(maxWidth: maxWidth, alignment: .trailing)
+        } else {
+            button
+        }
+    }
+}
+
+/// 左对齐「模拟对方会怎么回」气泡。
+public struct CueOtherBubble: View {
+    public let text: String
+    public var maxWidth: CGFloat?
+
+    public init(text: String, maxWidth: CGFloat? = SeeCueLayout.replyBubbleMaxWidth) {
+        self.text = text
+        self.maxWidth = maxWidth
+    }
+
+    public var body: some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: SeeCueRadius.bubble,
+            bottomLeadingRadius: SeeCueRadius.bubbleTail,
+            bottomTrailingRadius: SeeCueRadius.bubble,
+            topTrailingRadius: SeeCueRadius.bubble
+        )
+        let bubble = Text(text)
+            .font(.subheadline)
+            .foregroundStyle(SeeCueColor.fgSecondary)
+            .lineSpacing(3)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background(SeeCueColor.bubbleOtherBg, in: shape)
+            .overlay(shape.strokeBorder(SeeCueColor.line, lineWidth: 1))
+
+        if let maxWidth {
+            bubble.frame(maxWidth: maxWidth, alignment: .leading)
+        } else {
+            bubble
+        }
+    }
+}
+
+/// 单档回复建议块（风险圆点 + 策略名 + 复制 + 分条右对齐气泡 + 可选理由展开）。
+public struct CueReplyOptionBlock: View {
+    public let option: CoachReplyOption
+    public let index: Int
+    public let keyPrefix: String
+    public let copyFeedback: CueCopyFeedback
+    public let showsReason: Bool
+    public let showsHeaderTestButton: Bool
+    public let onTestDraft: ((CoachReplyOption) -> Void)?
+    public let onCopied: ((String) -> Void)?
+    public var bubbleMaxWidth: CGFloat?
+
+    @State private var isReasonExpanded = false
+
+    public init(
+        option: CoachReplyOption,
+        index: Int,
+        keyPrefix: String = "coach",
+        copyFeedback: CueCopyFeedback,
+        showsReason: Bool = true,
+        showsHeaderTestButton: Bool = true,
+        bubbleMaxWidth: CGFloat? = SeeCueLayout.replyBubbleMaxWidth,
+        onTestDraft: ((CoachReplyOption) -> Void)? = nil,
+        onCopied: ((String) -> Void)? = nil
+    ) {
+        self.option = option
+        self.index = index
+        self.keyPrefix = keyPrefix
+        self.copyFeedback = copyFeedback
+        self.showsReason = showsReason
+        self.showsHeaderTestButton = showsHeaderTestButton
+        self.bubbleMaxWidth = bubbleMaxWidth
+        self.onTestDraft = onTestDraft
+        self.onCopied = onCopied
+    }
+
+    public var body: some View {
+        let groupKey = "\(keyPrefix)-\(index)"
+        let isGroupCopied = copyFeedback.isCopied(groupKey)
+
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 7) {
+                CueRiskDot(level: option.riskLevel)
+
+                Text(option.riskLabel.isEmpty ? option.riskLevel.displayName : option.riskLabel)
+                    .font(.caption)
+                    .foregroundStyle(SeeCueColor.fgMuted)
+
+                Text("·")
+                    .font(.caption)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+
+                Text(option.strategyName)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(SeeCueColor.fg)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                CueCopyChip(
+                    isCopied: isGroupCopied,
+                    bounceToken: copyFeedback.bounceToken,
+                    horizontalPadding: 8,
+                    verticalPadding: 4
+                ) {
+                    copyFeedback.copy(key: groupKey, messages: option.messages, onCopied: onCopied)
+                }
+
+                if showsHeaderTestButton, let onTestDraft {
+                    Button {
+                        PlatformHaptics.selection()
+                        onTestDraft(option)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "shield.lefthalf.filled.badge.checkmark")
+                                .font(.system(size: 11))
+                            Text("发前看看")
+                                .font(.caption)
+                        }
+                        .foregroundStyle(SeeCueColor.fgMuted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            VStack(alignment: .trailing, spacing: 7) {
+                ForEach(Array(option.messages.enumerated()), id: \.offset) { mIdx, msg in
+                    let bubbleKey = "\(groupKey)-msg-\(mIdx)"
+                    let isBubbleExact = copyFeedback.isCopied(bubbleKey)
+                    let isCopied = isBubbleExact || isGroupCopied
+
+                    CueReplyBubble(
+                        text: msg,
+                        isCopied: isCopied,
+                        showsTrailingCheckmark: isBubbleExact,
+                        bounceToken: copyFeedback.bounceToken,
+                        maxWidth: bubbleMaxWidth
+                    ) {
+                        copyFeedback.copy(key: bubbleKey, messages: [msg], onCopied: onCopied)
+                    }
+                    .contextMenu {
+                        Button {
+                            copyFeedback.copy(key: bubbleKey, messages: [msg], onCopied: onCopied)
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                        }
+                        if let onTestDraft {
+                            Button {
+                                PlatformHaptics.selection()
+                                onTestDraft(
+                                    CoachReplyOption(
+                                        riskLevel: option.riskLevel,
+                                        riskLabel: option.riskLabel,
+                                        strategyName: option.strategyName,
+                                        strategicIntent: option.strategicIntent,
+                                        pitfallCheck: option.pitfallCheck,
+                                        messages: [msg],
+                                        toneNotes: option.toneNotes
+                                    )
+                                )
+                            } label: {
+                                Label("拿这句发前看看", systemImage: "checkmark.shield")
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+
+            if showsReason {
+                DisclosureGroup("为什么这样说", isExpanded: $isReasonExpanded) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Rectangle()
+                            .fill(SeeCueColor.lineStrong)
+                            .frame(width: 1)
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            reasonRow(label: "意图", value: option.strategicIntent)
+                            reasonRow(label: "语气", value: option.toneNotes)
+                            reasonRow(label: "避开", value: option.pitfallCheck)
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.caption)
+                .foregroundStyle(SeeCueColor.fgSubtle)
+                .tint(SeeCueColor.fgSubtle)
+            }
+        }
+    }
+
+    private func reasonRow(label: String, value: String) -> some View {
+        Text("\(Text("\(label)：").foregroundStyle(SeeCueColor.fgSubtle))\(Text(value).foregroundStyle(SeeCueColor.fgMuted))")
+            .font(.caption)
+            .lineSpacing(3)
+    }
+}
+
+/// 复盘单条「建议记住的经验」行（支持记住 / 已记住撤回 / 可选失败提示）。
+public struct CueLessonRow: View {
+    public let item: SuggestedLesson
+    public let matched: EpisodicLessonRecord?
+    public let isSaving: Bool
+    public var negativeDotColor: Color
+    public var compactAction: Bool
+    public var errorText: String?
+    public let onSave: () -> Void
+    public let onDelete: ((String) -> Void)?
+
+    public init(
+        item: SuggestedLesson,
+        matched: EpisodicLessonRecord?,
+        isSaving: Bool,
+        negativeDotColor: Color = SeeCueColor.danger,
+        compactAction: Bool = false,
+        errorText: String? = nil,
+        onSave: @escaping () -> Void,
+        onDelete: ((String) -> Void)? = nil
+    ) {
+        self.item = item
+        self.matched = matched
+        self.isSaving = isSaving
+        self.negativeDotColor = negativeDotColor
+        self.compactAction = compactAction
+        self.errorText = errorText
+        self.onSave = onSave
+        self.onDelete = onDelete
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 10) {
+                Circle()
+                    .fill(item.polarity == .positive ? SeeCueColor.success : negativeDotColor)
+                    .frame(width: 6, height: 6)
+                    .padding(.top, 6)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.actionableRule)
+                        .font(.subheadline)
+                        .foregroundStyle(SeeCueColor.fg)
+                        .lineSpacing(3)
+                    Text("\(item.triggerAction) → \(item.targetReaction)")
+                        .font(.caption)
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let matched {
+                    Menu {
+                        if let onDelete {
+                            Button(role: .destructive) {
+                                onDelete(matched.id)
+                            } label: {
+                                Label("撤回这条经验", systemImage: "trash")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("已记住")
+                                .font(.caption)
+                        }
+                        .foregroundStyle(SeeCueColor.success)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                    }
+                    #if os(macOS)
+                    .menuStyle(.borderlessButton)
+                    #endif
+                } else {
+                    Button(action: onSave) {
+                        if isSaving {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else if compactAction {
+                            Label("记住这条", systemImage: "bookmark")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                        } else {
+                            Label("记住这条", systemImage: "bookmark.fill")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(SeeCueColor.accentFg)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(SeeCueColor.accentSoft, in: Capsule())
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSaving)
+                }
+            }
+
+            if let errorText, !errorText.isEmpty {
+                Text(errorText)
+                    .font(.caption2)
+                    .foregroundStyle(SeeCueColor.danger)
+                    .padding(.leading, 16)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

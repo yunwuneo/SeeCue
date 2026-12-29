@@ -15,6 +15,50 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
     public let appPaths: AppPaths
     public let appVersion: String
 
+    private actor RestoreBarrier {
+        private var isRestoring = false
+
+        func tryBegin() -> Bool {
+            guard !isRestoring else { return false }
+            isRestoring = true
+            return true
+        }
+
+        func end() {
+            isRestoring = false
+        }
+    }
+
+    private final class RestoreHookRegistry: @unchecked Sendable {
+        private let lock = NSLock()
+        private var hooks: [(id: UUID, handler: @Sendable () async -> Void)] = []
+
+        func register(_ hook: @escaping @Sendable () async -> Void) -> UUID {
+            let id = UUID()
+            lock.lock()
+            hooks.append((id: id, handler: hook))
+            lock.unlock()
+            return id
+        }
+
+        func unregister(id: UUID) {
+            lock.lock()
+            hooks.removeAll { $0.id == id }
+            lock.unlock()
+        }
+
+        func snapshot() -> [@Sendable () async -> Void] {
+            lock.lock()
+            let copy = hooks.map(\.handler)
+            lock.unlock()
+            return copy
+        }
+    }
+
+    private let restoreBarrier = RestoreBarrier()
+    private let beforeRestoreHookRegistry = RestoreHookRegistry()
+    private let afterRestoreHookRegistry = RestoreHookRegistry()
+
     private static var currentSourcePlatform: RuntimePlatform {
         #if os(iOS)
         return .ios
@@ -179,7 +223,46 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
         )
     }
 
+    @discardableResult
+    public func registerBeforeRestoreHook(_ hook: @escaping @Sendable () async -> Void) -> UUID {
+        beforeRestoreHookRegistry.register(hook)
+    }
+
+    public func unregisterBeforeRestoreHook(id: UUID) {
+        beforeRestoreHookRegistry.unregister(id: id)
+    }
+
+    @discardableResult
+    public func registerAfterRestoreHook(_ hook: @escaping @Sendable () async -> Void) -> UUID {
+        afterRestoreHookRegistry.register(hook)
+    }
+
+    public func unregisterAfterRestoreHook(id: UUID) {
+        afterRestoreHookRegistry.unregister(id: id)
+    }
+
+    private func runAfterRestoreHooks() async {
+        let hooks = afterRestoreHookRegistry.snapshot()
+        for hook in hooks {
+            await hook()
+        }
+    }
+
     public func importBackup(from url: URL) async throws -> BackupImportResult {
+        guard await restoreBarrier.tryBegin() else {
+            throw AppError.backupImportFailed("正在执行另一项备份恢复，请稍后再试。")
+        }
+        do {
+            let result = try await performImportBackup(from: url)
+            await restoreBarrier.end()
+            return result
+        } catch {
+            await restoreBarrier.end()
+            throw error
+        }
+    }
+
+    private func performImportBackup(from url: URL) async throws -> BackupImportResult {
         let didAccess = url.startAccessingSecurityScopedResource()
         defer {
             if didAccess {
@@ -187,89 +270,101 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
             }
         }
 
-        // 1. 写入前全量校验（ZIP 结构 / CRC32 / SHA-256 / 魔数 / Schema）
+        // 1. 写入前全量校验（纯只读：ZIP 结构 / CRC32 / SHA-256 / 魔数 / Schema；失败不打断当前对话）
         let verified = try verifyPackage(at: url)
 
-        // 2. 恢复前自动执行 SQLite `VACUUM INTO` 安全备份（保留最新 3 份）
-        let safetyBackupURL = try await database.createPreRestoreBackup(
-            in: appPaths.backupsDirectory,
-            keepLatest: 3
-        )
+        // 2. 触发恢复前钩子（例如中断活跃的 Agent 生成任务并等待落停），防止后台写污染恢复后的数据库
+        let beforeHooks = beforeRestoreHookRegistry.snapshot()
+        for hook in beforeHooks {
+            await hook()
+        }
 
-        // 3. 先落盘已校验的媒体文件（内容寻址去重，不会覆盖已有有效文件）
-        var restoredPathByEntry: [String: String] = [:]
-        var restoredPathByBasename: [String: String] = [:]
-        var restoredMediaCount = 0
-
-        for (entryPath, payload) in verified.mediaFiles {
-            let saved = try await mediaStore.saveImage(
-                data: payload.data,
-                preferredExtension: payload.detected.fileExtension
+        do {
+            // 3. 恢复前自动执行 SQLite `VACUUM INTO` 安全备份（保留最新 3 份）
+            let safetyBackupURL = try await database.createPreRestoreBackup(
+                in: appPaths.backupsDirectory,
+                keepLatest: 3
             )
-            restoredPathByEntry[entryPath] = saved.relativePath
-            let baseName = String(entryPath.dropFirst("media/".count)).lowercased()
-            restoredPathByBasename[baseName] = saved.relativePath
-            restoredMediaCount += 1
-        }
 
-        // 4. 重写 media_assets.file_path 为本机相对路径，并向后兼容 v1-v3 缺失的 v4 Agent 表与 v1 social_snapshots.owner_type
-        var tablesToRestore = verified.dump.tables
-        if var socialSnapshots = tablesToRestore["social_snapshots"] {
-            for idx in socialSnapshots.indices {
-                if socialSnapshots[idx]["owner_type"] == nil || socialSnapshots[idx]["owner_type"] == .null {
-                    socialSnapshots[idx]["owner_type"] = .string("contact")
-                }
+            // 4. 先落盘已校验的媒体文件（内容寻址去重，不会覆盖已有有效文件）
+            var restoredPathByEntry: [String: String] = [:]
+            var restoredPathByBasename: [String: String] = [:]
+            var restoredMediaCount = 0
+
+            for (entryPath, payload) in verified.mediaFiles {
+                let saved = try await mediaStore.saveImage(
+                    data: payload.data,
+                    preferredExtension: payload.detected.fileExtension
+                )
+                restoredPathByEntry[entryPath] = saved.relativePath
+                let baseName = String(entryPath.dropFirst("media/".count)).lowercased()
+                restoredPathByBasename[baseName] = saved.relativePath
+                restoredMediaCount += 1
             }
-            tablesToRestore["social_snapshots"] = socialSnapshots
-        }
-        if tablesToRestore["agent_conversations"] == nil {
-            tablesToRestore["agent_conversations"] = []
-        }
-        if var agentMessages = tablesToRestore["agent_messages"] {
-            for idx in agentMessages.indices {
-                if agentMessages[idx]["status"]?.stringValue == "streaming" {
-                    agentMessages[idx]["status"] = .string("aborted")
+
+            // 4. 重写 media_assets.file_path 为本机相对路径，并向后兼容 v1-v3 缺失的 v4 Agent 表与 v1 social_snapshots.owner_type
+            var tablesToRestore = verified.dump.tables
+            if var socialSnapshots = tablesToRestore["social_snapshots"] {
+                for idx in socialSnapshots.indices {
+                    if socialSnapshots[idx]["owner_type"] == nil || socialSnapshots[idx]["owner_type"] == .null {
+                        socialSnapshots[idx]["owner_type"] = .string("contact")
+                    }
                 }
+                tablesToRestore["social_snapshots"] = socialSnapshots
             }
-            tablesToRestore["agent_messages"] = agentMessages
-        } else {
-            tablesToRestore["agent_messages"] = []
-        }
-
-        var missingMediaCount = 0
-        if var mediaRows = tablesToRestore["media_assets"] {
-            for idx in mediaRows.indices {
-                let rawPath = mediaRows[idx]["file_path"]?.stringValue ?? ""
-                let normalizedEntry = ZipArchive.normalizeMediaEntryPath(rawPath)
-                let baseName = Self.extractSafeMediaBasename(rawPath)
-
-                if let entry = normalizedEntry, let mapped = restoredPathByEntry[entry] {
-                    mediaRows[idx]["file_path"] = .string(mapped)
-                } else if let base = baseName, let mapped = restoredPathByBasename[base] {
-                    mediaRows[idx]["file_path"] = .string(mapped)
-                } else {
-                    missingMediaCount += 1
-                    mediaRows[idx]["file_path"] = .string(baseName.map { "uploads/\($0)" } ?? "")
+            if tablesToRestore["agent_conversations"] == nil {
+                tablesToRestore["agent_conversations"] = []
+            }
+            if var agentMessages = tablesToRestore["agent_messages"] {
+                for idx in agentMessages.indices {
+                    if agentMessages[idx]["status"]?.stringValue == "streaming" {
+                        agentMessages[idx]["status"] = .string("aborted")
+                    }
                 }
+                tablesToRestore["agent_messages"] = agentMessages
+            } else {
+                tablesToRestore["agent_messages"] = []
             }
-            tablesToRestore["media_assets"] = mediaRows
+
+            var missingMediaCount = 0
+            if var mediaRows = tablesToRestore["media_assets"] {
+                for idx in mediaRows.indices {
+                    let rawPath = mediaRows[idx]["file_path"]?.stringValue ?? ""
+                    let normalizedEntry = ZipArchive.normalizeMediaEntryPath(rawPath)
+                    let baseName = Self.extractSafeMediaBasename(rawPath)
+
+                    if let entry = normalizedEntry, let mapped = restoredPathByEntry[entry] {
+                        mediaRows[idx]["file_path"] = .string(mapped)
+                    } else if let base = baseName, let mapped = restoredPathByBasename[base] {
+                        mediaRows[idx]["file_path"] = .string(mapped)
+                    } else {
+                        missingMediaCount += 1
+                        mediaRows[idx]["file_path"] = .string(baseName.map { "uploads/\($0)" } ?? "")
+                    }
+                }
+                tablesToRestore["media_assets"] = mediaRows
+            }
+
+            // 5. 单同步事务内原子替换全部 15 张表并重建 FTS5 全文索引
+            try await repository.restoreAllTablesAtomically(tablesToRestore)
+
+            let counts = Self.computeCounts(for: tablesToRestore)
+            await runAfterRestoreHooks()
+            return BackupImportResult(
+                ok: true,
+                importedAt: Self.iso8601String(from: Date()),
+                mode: "replace",
+                manifest: verified.manifest,
+                counts: counts,
+                restoredMediaCount: restoredMediaCount,
+                missingMediaCount: missingMediaCount,
+                safetyBackupPath: safetyBackupURL.path,
+                warnings: verified.warnings
+            )
+        } catch {
+            await runAfterRestoreHooks()
+            throw error
         }
-
-        // 5. 单同步事务内原子替换全部 15 张表并重建 FTS5 全文索引
-        try await repository.restoreAllTablesAtomically(tablesToRestore)
-
-        let counts = Self.computeCounts(for: tablesToRestore)
-        return BackupImportResult(
-            ok: true,
-            importedAt: Self.iso8601String(from: Date()),
-            mode: "replace",
-            manifest: verified.manifest,
-            counts: counts,
-            restoredMediaCount: restoredMediaCount,
-            missingMediaCount: missingMediaCount,
-            safetyBackupPath: safetyBackupURL.path,
-            warnings: verified.warnings
-        )
     }
 
     // MARK: - Verification
@@ -418,8 +513,14 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
 
         // 校验 agent_conversations / agent_messages 行级字段约束（对齐 TS 端 Zod 校验）
         for row in dump.tables["agent_conversations"] ?? [] {
+            let lastContactOk: Bool
+            switch row["last_contact_id"] {
+            case .none, .some(.null), .some(.string): lastContactOk = true
+            default: lastContactOk = false
+            }
             guard let id = row["id"]?.stringValue, !id.isEmpty,
-                  let title = row["title"]?.stringValue, !title.isEmpty,
+                  row["title"]?.stringValue != nil,
+                  lastContactOk,
                   case .some(.int(let pinned)) = row["pinned"], (pinned == 0 || pinned == 1),
                   case .some(.int(_)) = row["created_at"],
                   case .some(.int(_)) = row["updated_at"] else {

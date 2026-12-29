@@ -8,12 +8,12 @@ public struct TargetMaterialImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    enum ImportTab: String, CaseIterable, Identifiable {
+    public enum ImportTab: String, CaseIterable, Identifiable {
         case socialLink = "社交主页链接"
         case text = "贴文字动态"
         case screenshots = "选截图"
 
-        var id: String { rawValue }
+        public var id: String { rawValue }
     }
 
     enum DepthPreset: String, CaseIterable, Identifiable {
@@ -36,7 +36,7 @@ public struct TargetMaterialImportSheet: View {
         }
     }
 
-    @State private var activeTab: ImportTab = .socialLink
+    @State private var activeTab: ImportTab
     @State private var linkInput = ""
     @State private var rawText = ""
     @State private var selectedImages: [Data] = []
@@ -66,9 +66,10 @@ public struct TargetMaterialImportSheet: View {
     @State private var pendingSocialPayload: SocialCollectedPayload?
     @FocusState private var isCustomCountFocused: Bool
 
-    public init(store: AppStore, contactId: String) {
+    public init(store: AppStore, contactId: String, initialTab: ImportTab = .socialLink) {
         self.store = store
         self.contactId = contactId
+        self._activeTab = State(initialValue: initialTab)
     }
 
     private var parsedLink: ParsedSocialLink? {

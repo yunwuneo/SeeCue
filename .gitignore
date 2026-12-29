@@ -18,11 +18,12 @@ src-tauri/binaries/
 src-tauri/resources/
 src-tauri/gen/
 src-tauri/plugins/*/.tauri/
-src-tauri/plugins/*/ios/.build/
+src-tauri/plugins/*/target/
 dist-mobile/
 
 # Apple native build outputs
 apple/DerivedData/
+apple/DerivedData-*/
 apple/build/
 apple/*.xcodeproj/xcuserdata/
 apple/*.xcodeproj/project.xcworkspace/xcuserdata/

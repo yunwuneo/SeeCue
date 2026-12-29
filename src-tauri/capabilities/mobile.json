@@ -3,7 +3,7 @@
   "identifier": "mobile-capability",
   "description": "Capabilities for NewMeet mobile local runtime.",
   "windows": ["main"],
-  "platforms": ["android", "iOS"],
+  "platforms": ["android"],
   "permissions": [
     "core:default",
     "opener:allow-open-url",

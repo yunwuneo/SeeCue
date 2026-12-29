@@ -13,13 +13,24 @@ struct SeeCueiOSApp: App {
                     iOSRootTabView(store: store)
                         .tint(SeeCueColor.accent)
                         .preferredColorScheme(store.preferredColorScheme)
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard let scheme = url.scheme?.lowercased() else { return .discarded }
+                            if scheme == "seecue" {
+                                store.handleSeeCueLink(url)
+                                return .handled
+                            }
+                            if scheme == "http" || scheme == "https" {
+                                return .systemAction
+                            }
+                            return .discarded
+                        })
                         .task {
                             if !store.isBootstrapped {
                                 await store.bootstrap()
                             }
                             if let url = pendingIncomingURL {
                                 pendingIncomingURL = nil
-                                store.handleIncomingFileURL(url)
+                                routeIncomingURL(url, store: store)
                             }
                         }
                 } else if let bootstrapError {
@@ -43,11 +54,20 @@ struct SeeCueiOSApp: App {
             }
             .onOpenURL { url in
                 if let store {
-                    store.handleIncomingFileURL(url)
+                    routeIncomingURL(url, store: store)
                 } else {
                     pendingIncomingURL = url
                 }
             }
+        }
+    }
+
+    @MainActor
+    private func routeIncomingURL(_ url: URL, store: AppStore) {
+        if url.scheme?.lowercased() == "seecue" {
+            store.handleSeeCueLink(url)
+        } else {
+            store.handleIncomingFileURL(url)
         }
     }
 
@@ -105,7 +125,42 @@ struct iOSRootTabView: View {
     var body: some View {
         ZStack {
             TabView(selection: $store.activeTab) {
-                Tab("提词", systemImage: "sparkles", value: AppStore.MainTab.cue) {
+                Tab("问问", systemImage: "bubble.left.and.text.bubble.right", value: AppStore.MainTab.agent) {
+                    NavigationStack {
+                        AgentStageView(
+                            controller: store.agentController,
+                            contacts: store.contacts,
+                            aiStatus: store.aiStatus,
+                            lessonsForContact: { cid in
+                                store.activeBundles[cid]?.lessons ?? []
+                            },
+                            showConversationsSheet: $store.showAgentConversationsSheet,
+                            onOpenSeeCueLink: { url in
+                                store.handleSeeCueLink(url)
+                            },
+                            onOpenQuickKey: {
+                                store.showQuickKeySheet = true
+                            },
+                            onOpenAISettings: {
+                                store.navigate(to: .settings(settingsSection: "ai"))
+                            },
+                            onSaveQuickCueFromCoach: { artifact in
+                                store.prepareSaveQuickCueFromAgentCoach(artifact)
+                            },
+                            onSavePostmortemLesson: { cid, suggested in
+                                try await store.savePostmortemLessonIdempotent(contactId: cid, suggested: suggested)
+                            },
+                            onDeletePostmortemLesson: { cid, lessonId in
+                                try await store.deletePostmortemLessonForContact(contactId: cid, lessonId: lessonId)
+                            },
+                            onShowToast: { text, tone in
+                                store.showToast(text, tone: tone)
+                            }
+                        )
+                    }
+                }
+
+                Tab("提词", systemImage: "waveform", value: AppStore.MainTab.cue) {
                     NavigationStack {
                         QuickCueView(store: store)
                     }

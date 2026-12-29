@@ -178,15 +178,22 @@ public struct RelationArchiveView: View {
             }
             .task(id: contactId) {
                 await store.loadContactBundle(contactId: contactId, force: false)
+                consumePendingArchiveActions()
             }
             .task(id: memoryQuery) {
                 await performFactSearch()
+            }
+            .onChange(of: store.pendingOpenProposalsContactId) { _, _ in
+                consumePendingArchiveActions()
+            }
+            .onChange(of: store.pendingOpenSocialCollectorContactId) { _, _ in
+                consumePendingArchiveActions()
             }
             .sheet(isPresented: $showProposalReview) {
                 ProposalReviewSheet(store: store, contactId: contactId)
             }
             .sheet(isPresented: $showImportTargetSheet) {
-                TargetMaterialImportSheet(store: store, contactId: contactId)
+                TargetMaterialImportSheet(store: store, contactId: contactId, initialTab: .socialLink)
             }
             .sheet(isPresented: $showAddTraitSheet) {
                 AddManualTraitSheet(store: store, contactId: contactId)
@@ -200,6 +207,18 @@ public struct RelationArchiveView: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(SeeCueColor.canvas)
         #endif
+    }
+
+    private func consumePendingArchiveActions() {
+        if store.pendingOpenProposalsContactId == contactId {
+            store.pendingOpenProposalsContactId = nil
+            activeTab = .traits
+            showProposalReview = true
+        } else if store.pendingOpenSocialCollectorContactId == contactId {
+            store.pendingOpenSocialCollectorContactId = nil
+            activeTab = .traits
+            showImportTargetSheet = true
+        }
     }
 
     #if os(macOS)

@@ -10,8 +10,6 @@ const COMMANDS: &[&str] = &[
     "stop_session",
     "clear_session",
     "save_backup_file",
-    "set_appearance",
-    "sync_native_chrome",
     "register_listener",
     "remove_listener",
 ];
@@ -19,6 +17,5 @@ const COMMANDS: &[&str] = &[
 fn main() {
     tauri_plugin::Builder::new(COMMANDS)
         .android_path("android")
-        .ios_path("ios")
         .build();
 }

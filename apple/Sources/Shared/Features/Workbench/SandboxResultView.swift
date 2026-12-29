@@ -6,8 +6,7 @@ public struct SandboxResultView: View {
     public let onRetestRewrite: (([String]) -> Void)?
     public let onCopied: ((String) -> Void)?
 
-    @State private var copiedKey: String?
-    @State private var copyBounceToken: Int = 0
+    @State private var copyFeedback = CueCopyFeedback()
 
     public init(
         output: SandboxAnalysisResult,
@@ -36,16 +35,6 @@ public struct SandboxResultView: View {
 
     private var diagnosisSection: some View {
         let diagnosis = output.draftDiagnosis
-        let riskTone: ToastTone = switch diagnosis.overallRisk {
-        case .low: .success
-        case .medium: .warning
-        case .high: .error
-        }
-        let riskLabel: String = switch diagnosis.overallRisk {
-        case .low: "比较稳妥"
-        case .medium: "稍微留意"
-        case .high: "容易踩雷"
-        }
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
@@ -59,7 +48,7 @@ public struct SandboxResultView: View {
                     SeeCueCatHeadView(mood: .alert, size: 24)
                 }
 
-                WarmTagPill(text: riskLabel, tone: riskTone)
+                CueSandboxRiskPill(risk: diagnosis.overallRisk)
             }
 
             Text("\(Text("听起来：").foregroundStyle(SeeCueColor.fgSubtle))\(Text(diagnosis.oocCheck).foregroundStyle(SeeCueColor.fg))")
@@ -156,31 +145,7 @@ public struct SandboxResultView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(branch.likelyReplies.enumerated()), id: \.offset) { _, reply in
-                            Text(reply)
-                                .font(.subheadline)
-                                .foregroundStyle(SeeCueColor.fgSecondary)
-                                .lineSpacing(3)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 9)
-                                .background(
-                                    SeeCueColor.bubbleOtherBg,
-                                    in: UnevenRoundedRectangle(
-                                        topLeadingRadius: 16,
-                                        bottomLeadingRadius: 4,
-                                        bottomTrailingRadius: 16,
-                                        topTrailingRadius: 16
-                                    )
-                                )
-                                .overlay(
-                                    UnevenRoundedRectangle(
-                                        topLeadingRadius: 16,
-                                        bottomLeadingRadius: 4,
-                                        bottomTrailingRadius: 16,
-                                        topTrailingRadius: 16
-                                    )
-                                    .strokeBorder(SeeCueColor.line, lineWidth: 1)
-                                )
-                                .frame(maxWidth: 420, alignment: .leading)
+                            CueOtherBubble(text: reply)
                         }
                     }
 
@@ -207,7 +172,7 @@ public struct SandboxResultView: View {
     // MARK: - 3. 右对齐更顺口改法
 
     private func rewriteSection(_ lines: [String]) -> some View {
-        let isAllCopied = copiedKey == "sandbox-safer"
+        let isAllCopied = copyFeedback.isCopied("sandbox-safer")
         return VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 Text("更顺口的改法")
@@ -216,19 +181,12 @@ public struct SandboxResultView: View {
 
                 Spacer(minLength: 8)
 
-                Button {
-                    copyMessages(key: "sandbox-safer", messages: lines)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: isAllCopied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 11, weight: isAllCopied ? .bold : .regular))
-                            .symbolEffect(.bounce, value: copyBounceToken)
-                        Text(isAllCopied ? "已复制" : "复制")
-                            .font(.caption)
-                    }
-                    .foregroundStyle(isAllCopied ? SeeCueColor.success : SeeCueColor.fgMuted)
+                CueCopyChip(
+                    isCopied: isAllCopied,
+                    bounceToken: copyFeedback.bounceToken
+                ) {
+                    copyFeedback.copy(key: "sandbox-safer", messages: lines, onCopied: onCopied)
                 }
-                .buttonStyle(.plain)
 
                 if let onRetestRewrite {
                     Button {
@@ -250,73 +208,20 @@ public struct SandboxResultView: View {
             VStack(alignment: .trailing, spacing: 7) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { idx, line in
                     let key = "sandbox-safer-\(idx)"
-                    let isCopied = copiedKey == key || isAllCopied
+                    let isExact = copyFeedback.isCopied(key)
+                    let isCopied = isExact || isAllCopied
 
-                    Button {
-                        copyMessages(key: key, messages: [line])
-                    } label: {
-                        HStack(alignment: .bottom, spacing: 6) {
-                            Text(line)
-                                .font(.subheadline)
-                                .foregroundStyle(SeeCueColor.fg)
-                                .multilineTextAlignment(.leading)
-                                .lineSpacing(3)
-
-                            if copiedKey == key {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(SeeCueColor.success)
-                                    .symbolEffect(.bounce, value: copyBounceToken)
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            SeeCueColor.bubbleCueBg,
-                            in: UnevenRoundedRectangle(
-                                topLeadingRadius: 16,
-                                bottomLeadingRadius: 16,
-                                bottomTrailingRadius: 4,
-                                topTrailingRadius: 16
-                            )
-                        )
-                        .overlay(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: 16,
-                                bottomLeadingRadius: 16,
-                                bottomTrailingRadius: 4,
-                                topTrailingRadius: 16
-                            )
-                            .strokeBorder(
-                                isCopied ? SeeCueColor.successBorder : SeeCueColor.lineStrong,
-                                lineWidth: 1
-                            )
-                        )
+                    CueReplyBubble(
+                        text: line,
+                        isCopied: isCopied,
+                        showsTrailingCheckmark: isExact,
+                        bounceToken: copyFeedback.bounceToken
+                    ) {
+                        copyFeedback.copy(key: key, messages: [line], onCopied: onCopied)
                     }
-                    .buttonStyle(.plain)
-                    .frame(maxWidth: 420, alignment: .trailing)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-    }
-
-    private func copyMessages(key: String, messages: [String]) {
-        let joined = messages.joined(separator: "\n")
-        PlatformClipboard.copyText(joined)
-        PlatformHaptics.success()
-        copyBounceToken += 1
-        withAnimation(.snappy(duration: 0.2)) {
-            copiedKey = key
-        }
-        onCopied?(joined)
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1600))
-            if copiedKey == key {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    copiedKey = nil
-                }
-            }
         }
     }
 }

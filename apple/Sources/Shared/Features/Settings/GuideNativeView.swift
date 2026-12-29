@@ -17,6 +17,7 @@ public struct GuideNativeView: View {
     }
 
     enum DiagramKind {
+        case askLoop
         case quickLoop
         case workbenchModes
         case profileEvolution
@@ -26,14 +27,31 @@ public struct GuideNativeView: View {
 
     private let sections: [GuideSectionItem] = [
         GuideSectionItem(
+            id: "ask-seecue",
+            group: "开始使用",
+            title: "打开就能聊，有事直接「问问 SeeCue」",
+            summary: "不知道先点哪，或者想一次把事办完，就像给朋友发消息一样直接说。它会参考你存过的联系人档案、记忆和说话风格，把建议和结果卡片送到对话里。",
+            diagram: .askLoop,
+            diagramCaption: "说一句或贴张图 → 它翻你的档案想办法 → 结果卡片和直达入口出现在对话里。",
+            steps: [
+                ("像发消息一样说", "打开 SeeCue 默认就在「问问」（iPhone 底栏第一个，Mac 左侧栏最上面）。直接说「小林说周末约饭，我怎么回」，也可以贴聊天截图（一次最多 4 张）或发 TA 的主页链接。"),
+                ("结果直接变成卡片", "回复建议、发前看看、聊后复盘、读主页的进度都会以卡片出现在对话里。点气泡就能复制，点卡片底部就能跳到 TA 的档案。"),
+                ("重要改动先问你", "删除联系人、覆盖你的说话风格这类改动，会先出现一张确认卡片，15 分钟内由你亲手点「确认」才会执行，过期就自动作废。"),
+            ],
+            tips: [
+                "聊过的内容和发过的图片只存在这台设备上。点左上角的时钟按钮可以翻历史对话，左滑可以置顶或删除。",
+                "Mac 上按 ⌘N 开新对话，⌘⇧H 翻历史对话，正在回复时按 Esc 可以停下来。",
+            ]
+        ),
+        GuideSectionItem(
             id: "quick-start",
             group: "开始使用",
-            title: "打开就能用，先来一次「闪回」",
-            summary: "贴一段聊天，读懂 TA 的潜台词，拿到贴合你口吻的回复；常聊的人顺手存进档案，越聊越懂你们。",
+            title: "只想快点回？用「闪回提词」",
+            summary: "在「提词」（Mac 左侧栏「闪回提词」）贴一段聊天，读懂 TA 的潜台词，拿到贴合你口吻的回复；常聊的人顺手存进档案，越聊越懂你们。",
             diagram: .quickLoop,
             diagramCaption: "贴图或贴字 → 读懂潜台词 → 3 档顺口回 → 想长期记再存进档案。",
             steps: [
-                ("闪回提词：贴进来就能回", "打开第一屏直接粘贴文字或截图，几秒钟看懂 TA 的潜台词和语气温度，并拿到 3 档可直接发的耳返回复。"),
+                ("闪回提词：贴进来就能回", "在「提词」页直接粘贴文字或截图，几秒钟看懂 TA 的潜台词和语气温度，并拿到 3 档可以直接发的回复。"),
                 ("想长期跟进，顺手收进联系人", "在结果里点「归给已有联系人」或「新建 TA 并保存」，以后续聊会自动带上背景。"),
                 ("补一下「我的」说话风格", "写几句你平时的聊天习惯，或者贴几段原话，建议就会越来越像你自己。"),
             ],
@@ -97,7 +115,7 @@ public struct GuideNativeView: View {
             id: "privacy",
             group: "设置与隐私",
             title: "隐私边界与换设备备份",
-            summary: "所有数据只留在当前设备；导出 .seecue 数据包可离线搬家，也兼容导入旧版 .newmeet 包。",
+            summary: "「问问」对话和所有记录只留在当前设备；导出 .seecue 数据包可以离线搬家，也兼容导入旧版 .newmeet 包。",
             diagram: .privacyBoundary,
             diagramCaption: "只有主动分析、读主页或手动导出时，数据才会离开本机。",
             steps: [
@@ -113,85 +131,105 @@ public struct GuideNativeView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                ForEach(sections) { section in
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(section.group)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(SeeCueColor.accent)
-                        Text(section.title)
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(SeeCueColor.fg)
-                        Text(section.summary)
-                            .font(.subheadline)
-                            .foregroundStyle(SeeCueColor.fgSecondary)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    ForEach(sections) { section in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(section.group)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SeeCueColor.accent)
+                            Text(section.title)
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(SeeCueColor.fg)
+                            Text(section.summary)
+                                .font(.subheadline)
+                                .foregroundStyle(SeeCueColor.fgSecondary)
 
-                        if let diagram = section.diagram {
-                            GuideVectorDiagram(kind: diagram)
-                            if let caption = section.diagramCaption {
-                                Text(caption)
-                                    .font(.caption)
-                                    .foregroundStyle(SeeCueColor.fgSubtle)
+                            if let diagram = section.diagram {
+                                GuideVectorDiagram(kind: diagram)
+                                if let caption = section.diagramCaption {
+                                    Text(caption)
+                                        .font(.caption)
+                                        .foregroundStyle(SeeCueColor.fgSubtle)
+                                }
                             }
-                        }
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(section.steps.enumerated()), id: \.offset) { idx, step in
-                                HStack(alignment: .top, spacing: 10) {
-                                    Text("\(idx + 1)")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(SeeCueColor.onAccent)
-                                        .monospacedDigit()
-                                        .frame(width: 18, height: 18)
-                                        .background(SeeCueColor.accent, in: Circle())
-                                        .padding(.top, 2)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(step.0)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(SeeCueColor.fg)
-                                        Text(step.1)
-                                            .font(.footnote)
-                                            .foregroundStyle(SeeCueColor.fgMuted)
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(Array(section.steps.enumerated()), id: \.offset) { idx, step in
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Text("\(idx + 1)")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(SeeCueColor.onAccent)
+                                            .monospacedDigit()
+                                            .frame(width: 18, height: 18)
+                                            .background(SeeCueColor.accent, in: Circle())
+                                            .padding(.top, 2)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(step.0)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(SeeCueColor.fg)
+                                            Text(step.1)
+                                                .font(.footnote)
+                                                .foregroundStyle(SeeCueColor.fgMuted)
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        ForEach(section.tips, id: \.self) { tip in
-                            HStack(alignment: .top, spacing: 6) {
-                                Image(systemName: "lightbulb")
-                                    .font(.caption)
-                                    .foregroundStyle(SeeCueColor.warning)
-                                    .padding(.top, 2)
-                                Text(tip)
-                                    .font(.caption)
-                                    .foregroundStyle(SeeCueColor.fgMuted)
+                            ForEach(section.tips, id: \.self) { tip in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: "lightbulb")
+                                        .font(.caption)
+                                        .foregroundStyle(SeeCueColor.warning)
+                                        .padding(.top, 2)
+                                    Text(tip)
+                                        .font(.caption)
+                                        .foregroundStyle(SeeCueColor.fgMuted)
+                                }
                             }
                         }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(SeeCueColor.line, lineWidth: 1)
+                        )
+                        .id(section.id)
                     }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(SeeCueColor.line, lineWidth: 1)
-                    )
-                }
 
-                Button {
-                    store.showOnboardingSheet = true
-                } label: {
-                    Label("重看新手引导", systemImage: "sparkles")
-                        .frame(maxWidth: .infinity)
+                    Button {
+                        store.showOnboardingSheet = true
+                    } label: {
+                        Label("重看新手引导", systemImage: "sparkles")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glass)
                 }
-                .buttonStyle(.glass)
+                .padding(16)
             }
-            .padding(16)
+            .background(SeeCueColor.canvas)
+            .navigationTitle("使用文档")
+            .inlineNavigationTitle()
+            .onAppear {
+                scrollToTarget(proxy: proxy)
+            }
+            .onChange(of: store.activeGuideSection) { _, _ in
+                scrollToTarget(proxy: proxy)
+            }
         }
-        .background(SeeCueColor.canvas)
-        .navigationTitle("使用文档")
-        .inlineNavigationTitle()
+    }
+
+    private func scrollToTarget(proxy: ScrollViewProxy) {
+        guard let target = store.activeGuideSection, !target.isEmpty else { return }
+        store.activeGuideSection = nil
+        guard sections.contains(where: { $0.id == target }) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                proxy.scrollTo(target, anchor: .top)
+            }
+        }
     }
 }
 
@@ -201,6 +239,12 @@ private struct GuideVectorDiagram: View {
     var body: some View {
         HStack(spacing: 6) {
             switch kind {
+            case .askLoop:
+                node("说或贴图", icon: "text.bubble")
+                arrow
+                node("翻档案", icon: "person.text.rectangle")
+                arrow
+                node("卡片 / 直达", icon: "rectangle.stack")
             case .quickLoop:
                 node("贴图 / 字", icon: "doc.on.clipboard")
                 arrow
