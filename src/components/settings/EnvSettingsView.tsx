@@ -67,7 +67,7 @@ export interface EnvSettingsViewProps {
   debugMode?: boolean;
   lastBackupExportAt?: string | null;
   onAppSettingsChanged?: (next: AppSettingsSnapshot) => void;
-  onBackupChanged?: () => Promise<void> | void;
+  onBackupChanged?: (kind: "export" | "import") => Promise<void> | void;
   onOpenGuide?: () => void;
   onOpenAbout?: () => void;
   onReplayTour?: () => void;
@@ -1620,9 +1620,9 @@ export function EnvSettingsView({
               <BackupMigrationSection
                 lastBackupExportAt={effectiveLastBackupExportAt}
                 runtimePlatform={effectivePlatform}
-                onBackupChanged={async () => {
+                onBackupChanged={async (kind) => {
                   await fetchAppSettings();
-                  await onBackupChanged?.();
+                  await onBackupChanged?.(kind);
                 }}
                 onToast={showInlineToast}
               />

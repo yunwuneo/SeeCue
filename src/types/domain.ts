@@ -113,7 +113,8 @@ export interface MediaAssetRecord {
     | "moments"
     | "chat_screenshot"
     | "social_item_image"
-    | "social_video_frame";
+    | "social_video_frame"
+    | "agent_attachment";
   filePath: string;
   sha256: string;
   vlmRawJson: string | null;
@@ -941,4 +942,46 @@ export interface SaveQuickCueResponse {
   contact: ContactRecord;
   simulation: SimulationRecord;
   createdContact: boolean;
+}
+
+// ==========================================
+// Agent Conversations & Messages (Schema v4)
+// ==========================================
+
+export type AgentMessageRole = "user" | "assistant" | "system";
+export type AgentMessageStatus = "streaming" | "completed" | "aborted" | "error";
+
+export interface AgentConversationRecord {
+  id: string;
+  title: string;
+  lastContactId: string | null;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AgentConversationSummary extends AgentConversationRecord {
+  messageCount: number;
+  lastMessagePreview: string | null;
+  lastContactNickname: string | null;
+}
+
+export interface AgentMessageAttachment {
+  assetId: string;
+  mimeType: string;
+}
+
+export interface AgentMessageStoredRecord {
+  id: string;
+  conversationId: string;
+  role: AgentMessageRole;
+  content: string;
+  status: AgentMessageStatus;
+  attachments: AgentMessageAttachment[];
+  toolCallsJson: string | null;
+  artifactsJson: string | null;
+  linksJson: string | null;
+  errorMessage: string | null;
+  createdAt: number;
+  updatedAt: number;
 }

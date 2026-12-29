@@ -33,6 +33,36 @@ import {
 } from "./schema";
 import { extractAndValidateBackupZip } from "./zip";
 
+export type BeforeBackupRestoreHook = () => void | Promise<void>;
+
+declare global {
+  var __newMeetBeforeBackupRestoreHooks:
+    | Set<BeforeBackupRestoreHook>
+    | undefined;
+}
+
+function getBeforeBackupRestoreHooks(): Set<BeforeBackupRestoreHook> {
+  if (!globalThis.__newMeetBeforeBackupRestoreHooks) {
+    globalThis.__newMeetBeforeBackupRestoreHooks = new Set();
+  }
+  return globalThis.__newMeetBeforeBackupRestoreHooks;
+}
+
+/**
+ * Registers a callback executed before backup restore clears the database.
+ * Pure JS (zero `node:*` imports) so engines like the Agent runtime can abort
+ * active runs before restore begins. Returns an unsubscribe function.
+ */
+export function registerBeforeBackupRestoreHook(
+  fn: BeforeBackupRestoreHook
+): () => void {
+  const hooks = getBeforeBackupRestoreHooks();
+  hooks.add(fn);
+  return () => {
+    hooks.delete(fn);
+  };
+}
+
 export interface VerifiedBackupPackage {
   manifest: BackupManifest;
   dump: BackupDatabaseDump;
@@ -276,7 +306,9 @@ export async function readExistingTableCounts(
     (counts.episodic_lessons ?? 0) +
     (counts.profile_change_proposals ?? 0) +
     (counts.simulations ?? 0) +
-    (counts.social_snapshots ?? 0);
+    (counts.social_snapshots ?? 0) +
+    (counts.agent_conversations ?? 0) +
+    (counts.agent_messages ?? 0);
   return counts;
 }
 
@@ -387,11 +419,21 @@ export async function importBackupArchive(
     return { ...row, file_path: sanitizedFallback };
   });
 
+  // Normalize any stale in-flight agent messages to `aborted` so restored chats never spin indefinitely
+  const agentMessagesToInsert = verified.dump.tables.agent_messages.map((row) =>
+    row.status === "streaming" ? { ...row, status: "aborted" as const } : row
+  );
+
+  // Run registered pre-restore hooks (e.g. abort active Agent runs) before clearing the database
+  for (const hook of Array.from(getBeforeBackupRestoreHooks())) {
+    await hook();
+  }
+
   // 4. Atomic transactional restore with deferred FK checks (for self-referencing contact_traits)
   await db.transaction(async (tx) => {
     await tx.exec("PRAGMA defer_foreign_keys = ON;");
 
-    // Clear all 13 tables in reverse FK dependency order
+    // Clear all 15 tables in reverse FK dependency order
     const settingsPlaceholders = APP_SETTINGS_ALLOWLIST.map(() => "?").join(
       ", "
     );
@@ -414,7 +456,9 @@ export async function importBackupArchive(
       const rows =
         table === "media_assets"
           ? mediaAssetsToInsert
-          : (verified.dump.tables[table] as Record<string, unknown>[]);
+          : table === "agent_messages"
+            ? agentMessagesToInsert
+            : (verified.dump.tables[table] as Record<string, unknown>[]);
       await insertTableRows(tx, table, rows);
     }
 

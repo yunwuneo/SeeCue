@@ -14,6 +14,12 @@ import {
 } from "@/lib/simulation-utils";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
+  AgentConversationRecord,
+  AgentConversationSummary,
+  AgentMessageAttachment,
+  AgentMessageRole,
+  AgentMessageStatus,
+  AgentMessageStoredRecord,
   AiRuntimeStatus,
   AppSettingsSnapshot,
   CachedSocialArchiveBatchDigest,
@@ -170,10 +176,10 @@ function parseSelfLifeProfileColumn(raw: unknown): SelfLifeProfile {
   }
 }
 
-export async function getSelfProfile(
+async function getSelfProfileWithDb(
+  db: DbAdapter,
   profileId = "default"
 ): Promise<SelfProfileRecord> {
-  const db = getDbAdapter();
   const row = await db.get<Record<string, unknown>>(
     "SELECT * FROM self_profiles WHERE id = ?",
     [profileId]
@@ -202,6 +208,12 @@ export async function getSelfProfile(
   return mapSelfProfile(row);
 }
 
+export async function getSelfProfile(
+  profileId = "default"
+): Promise<SelfProfileRecord> {
+  return getSelfProfileWithDb(getDbAdapter(), profileId);
+}
+
 function mapSelfProfile(row: Record<string, unknown>): SelfProfileRecord {
   return {
     id: String(row.id),
@@ -214,15 +226,17 @@ function mapSelfProfile(row: Record<string, unknown>): SelfProfileRecord {
   };
 }
 
-export async function upsertSelfProfile(input: {
-  id?: string;
-  name: string;
-  surfaceStyle: SurfaceStyle;
-  corePersona: CorePersona;
-  antiPatterns: string[];
-  lifeProfile?: SelfLifeProfile;
-}): Promise<SelfProfileRecord> {
-  const db = getDbAdapter();
+export async function applySelfProfileWithDb(
+  db: DbAdapter,
+  input: {
+    id?: string;
+    name: string;
+    surfaceStyle: SurfaceStyle;
+    corePersona: CorePersona;
+    antiPatterns: string[];
+    lifeProfile?: SelfLifeProfile;
+  }
+): Promise<SelfProfileRecord> {
   const id = input.id || "default";
   const now = Date.now();
   let resolvedLifeProfile: SelfLifeProfile;
@@ -256,7 +270,18 @@ export async function upsertSelfProfile(input: {
       now,
     ]
   );
-  return getSelfProfile(id);
+  return getSelfProfileWithDb(db, id);
+}
+
+export async function upsertSelfProfile(input: {
+  id?: string;
+  name: string;
+  surfaceStyle: SurfaceStyle;
+  corePersona: CorePersona;
+  antiPatterns: string[];
+  lifeProfile?: SelfLifeProfile;
+}): Promise<SelfProfileRecord> {
+  return applySelfProfileWithDb(getDbAdapter(), input);
 }
 
 // ==========================================
@@ -493,14 +518,16 @@ export async function listStyleSamples(
   }));
 }
 
-export async function createStyleSample(input: {
-  profileId?: string;
-  scenarioTag: string;
-  contextPrompt: string;
-  myActualReply: string;
-  whyItWorks?: string;
-}): Promise<StyleSampleRecord> {
-  const db = getDbAdapter();
+export async function createStyleSampleWithDb(
+  db: DbAdapter,
+  input: {
+    profileId?: string;
+    scenarioTag: string;
+    contextPrompt: string;
+    myActualReply: string;
+    whyItWorks?: string;
+  }
+): Promise<StyleSampleRecord> {
   const id = newId("smp");
   const now = Date.now();
   const profileId = input.profileId || "default";
@@ -526,6 +553,16 @@ export async function createStyleSample(input: {
     whyItWorks: input.whyItWorks || null,
     createdAt: now,
   };
+}
+
+export async function createStyleSample(input: {
+  profileId?: string;
+  scenarioTag: string;
+  contextPrompt: string;
+  myActualReply: string;
+  whyItWorks?: string;
+}): Promise<StyleSampleRecord> {
+  return createStyleSampleWithDb(getDbAdapter(), input);
 }
 
 export async function deleteStyleSample(id: string): Promise<void> {
@@ -637,9 +674,48 @@ export async function updateContact(
   return getContactById(id);
 }
 
+export async function deleteContactWithDb(
+  db: DbAdapter,
+  id: string
+): Promise<boolean> {
+  const res = await db.run("DELETE FROM contacts WHERE id = ?", [id]);
+  return Number(res.changes ?? 0) > 0;
+}
+
 export async function deleteContact(id: string): Promise<void> {
+  await deleteContactWithDb(getDbAdapter(), id);
+}
+
+export async function getContactDeletionImpact(contactId: string): Promise<{
+  traits: number;
+  sessions: number;
+  facts: number;
+  lessons: number;
+  proposals: number;
+  simulations: number;
+  socialSnapshots: number;
+}> {
   const db = getDbAdapter();
-  await db.run("DELETE FROM contacts WHERE id = ?", [id]);
+  const row = await db.get<Record<string, unknown>>(
+    `SELECT
+      (SELECT COUNT(*) FROM contact_traits WHERE contact_id = ?) AS traits,
+      (SELECT COUNT(*) FROM chat_sessions WHERE contact_id = ?) AS sessions,
+      (SELECT COUNT(*) FROM memory_facts WHERE contact_id = ?) AS facts,
+      (SELECT COUNT(*) FROM episodic_lessons WHERE contact_id = ?) AS lessons,
+      (SELECT COUNT(*) FROM profile_change_proposals WHERE contact_id = ?) AS proposals,
+      (SELECT COUNT(*) FROM simulations WHERE contact_id = ?) AS simulations,
+      (SELECT COUNT(*) FROM social_snapshots WHERE owner_type = 'contact' AND contact_id = ?) AS social_snapshots`,
+    [contactId, contactId, contactId, contactId, contactId, contactId, contactId]
+  );
+  return {
+    traits: Number(row?.traits ?? 0),
+    sessions: Number(row?.sessions ?? 0),
+    facts: Number(row?.facts ?? 0),
+    lessons: Number(row?.lessons ?? 0),
+    proposals: Number(row?.proposals ?? 0),
+    simulations: Number(row?.simulations ?? 0),
+    socialSnapshots: Number(row?.social_snapshots ?? 0),
+  };
 }
 
 export async function listContactTraits(
@@ -779,6 +855,62 @@ async function updateContactTraitWithDb(
   return mapTrait(updated!);
 }
 
+export async function getContactTraitById(
+  id: string
+): Promise<ContactTraitRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM contact_traits WHERE id = ?",
+    [id]
+  );
+  return row ? mapTrait(row) : null;
+}
+
+export async function updateContactTraitForContact(
+  contactId: string,
+  traitId: string,
+  patch: Partial<{
+    category: TraitCategory;
+    traitKey: string;
+    traitValue: string;
+    confidence: ConfidenceLevel;
+    status: TraitStatus;
+    sourceType: TraitSourceType;
+    evidenceRef: string | null;
+  }>
+): Promise<ContactTraitRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM contact_traits WHERE id = ? AND contact_id = ?",
+    [traitId, contactId]
+  );
+  if (!row) return null;
+  const existing = mapTrait(row);
+  const now = Date.now();
+  await db.run(
+    `UPDATE contact_traits
+     SET category = ?, trait_key = ?, trait_value = ?, confidence = ?, status = ?, source_type = ?, evidence_ref = ?, updated_at = ?
+     WHERE id = ? AND contact_id = ?`,
+    [
+      patch.category ?? existing.category,
+      patch.traitKey ?? existing.traitKey,
+      patch.traitValue ?? existing.traitValue,
+      patch.confidence ?? existing.confidence,
+      patch.status ?? existing.status,
+      patch.sourceType ?? existing.sourceType,
+      patch.evidenceRef !== undefined ? patch.evidenceRef : existing.evidenceRef,
+      now,
+      traitId,
+      contactId,
+    ]
+  );
+  const updated = await db.get<Record<string, unknown>>(
+    "SELECT * FROM contact_traits WHERE id = ? AND contact_id = ?",
+    [traitId, contactId]
+  );
+  return updated ? mapTrait(updated) : null;
+}
+
 export async function updateContactTrait(
   id: string,
   patch: Partial<{
@@ -792,6 +924,18 @@ export async function updateContactTrait(
   }>
 ): Promise<ContactTraitRecord | null> {
   return updateContactTraitWithDb(getDbAdapter(), id, patch);
+}
+
+export async function deleteContactTraitForContact(
+  contactId: string,
+  traitId: string
+): Promise<boolean> {
+  const db = getDbAdapter();
+  const res = await db.run(
+    "DELETE FROM contact_traits WHERE id = ? AND contact_id = ?",
+    [traitId, contactId]
+  );
+  return Number(res.changes ?? 0) > 0;
 }
 
 export async function deleteContactTrait(id: string): Promise<void> {
@@ -861,6 +1005,17 @@ export async function createProposal(input: {
     [id]
   );
   return mapProposal(row!);
+}
+
+export async function getProposalById(
+  id: string
+): Promise<ProfileChangeProposalRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM profile_change_proposals WHERE id = ?",
+    [id]
+  );
+  return row ? mapProposal(row) : null;
 }
 
 export async function resolveProposal(
@@ -1083,6 +1238,40 @@ export async function getMediaAssetById(
   return row ? mapMediaAsset(row) : null;
 }
 
+export async function getMediaAssetsByIds(
+  ids: string[]
+): Promise<MediaAssetRecord[]> {
+  const uniqueIds = Array.from(
+    new Set(ids.map((id) => id.trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) return [];
+  const db = getDbAdapter();
+  const placeholders = uniqueIds.map(() => "?").join(", ");
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM media_assets WHERE id IN (${placeholders})`,
+    uniqueIds
+  );
+  const byId = new Map<string, MediaAssetRecord>();
+  for (const row of rows) {
+    const asset = mapMediaAsset(row);
+    byId.set(asset.id, asset);
+  }
+  return uniqueIds
+    .map((id) => byId.get(id))
+    .filter((a): a is MediaAssetRecord => Boolean(a));
+}
+
+export async function updateMediaAssetVlmRaw(
+  id: string,
+  vlmRawJson: string
+): Promise<void> {
+  const db = getDbAdapter();
+  await db.run("UPDATE media_assets SET vlm_raw_json = ? WHERE id = ?", [
+    vlmRawJson,
+    id,
+  ]);
+}
+
 export async function readMediaAssetAsDataUrl(
   assetId: string
 ): Promise<string | null> {
@@ -1249,6 +1438,24 @@ export async function listChatSessions(
   }));
 }
 
+function mapChatMessage(row: Record<string, unknown>): ChatMessageRecord {
+  return {
+    id: String(row.id),
+    sessionId: String(row.session_id),
+    contactId: String(row.contact_id),
+    sender: String(row.sender) as ChatMessageRecord["sender"],
+    msgType: String(row.msg_type) as ChatMessageRecord["msgType"],
+    content: String(row.content),
+    quotedContent: row.quoted_content ? String(row.quoted_content) : null,
+    seqOrder: Number(row.seq_order),
+    sentAtLabel: row.sent_at_label ? String(row.sent_at_label) : null,
+  };
+}
+
+function escapeSqlLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 export async function getRecentMessages(
   contactId: string,
   limit = 16
@@ -1264,19 +1471,63 @@ export async function getRecentMessages(
     [contactId, limit]
   );
 
-  return rows
-    .reverse()
-    .map((row) => ({
-      id: String(row.id),
-      sessionId: String(row.session_id),
-      contactId: String(row.contact_id),
-      sender: String(row.sender) as ChatMessageRecord["sender"],
-      msgType: String(row.msg_type) as ChatMessageRecord["msgType"],
-      content: String(row.content),
-      quotedContent: row.quoted_content ? String(row.quoted_content) : null,
-      seqOrder: Number(row.seq_order),
-      sentAtLabel: row.sent_at_label ? String(row.sent_at_label) : null,
+  return rows.reverse().map(mapChatMessage);
+}
+
+export async function searchContactChatMessages(
+  contactId: string,
+  query: string,
+  limit = 20
+): Promise<Array<ChatMessageRecord & { sessionTitle: string | null }>> {
+  const db = getDbAdapter();
+  const safeLimit = Math.min(100, Math.max(1, Math.floor(limit)));
+  const trimmed = query.trim();
+
+  if (!trimmed) {
+    const rows = await db.all<Record<string, unknown>>(
+      `SELECT m.*, s.title AS session_title
+       FROM chat_messages m
+       JOIN chat_sessions s ON s.id = m.session_id
+       WHERE m.contact_id = ?
+       ORDER BY s.created_at DESC, m.seq_order DESC
+       LIMIT ?`,
+      [contactId, safeLimit]
+    );
+    return rows.map((row) => ({
+      ...mapChatMessage(row),
+      sessionTitle: row.session_title ? String(row.session_title) : null,
     }));
+  }
+
+  const tokens = Array.from(
+    new Set(
+      trimmed
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 6);
+
+  const exactPattern = `%${escapeSqlLikePattern(trimmed)}%`;
+  const tokenClauses = tokens.map(() => "m.content LIKE ? ESCAPE '\\'");
+  const tokenParams = tokens.map((tk) => `%${escapeSqlLikePattern(tk)}%`);
+
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT m.*, s.title AS session_title,
+       CASE WHEN m.content LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END AS exact_match
+     FROM chat_messages m
+     JOIN chat_sessions s ON s.id = m.session_id
+     WHERE m.contact_id = ?
+       AND (m.content LIKE ? ESCAPE '\\' OR ${tokenClauses.join(" OR ")})
+     ORDER BY exact_match DESC, s.created_at DESC, m.seq_order DESC
+     LIMIT ?`,
+    [exactPattern, contactId, exactPattern, ...tokenParams, safeLimit]
+  );
+
+  return rows.map((row) => ({
+    ...mapChatMessage(row),
+    sessionTitle: row.session_title ? String(row.session_title) : null,
+  }));
 }
 
 // ==========================================
@@ -1436,6 +1687,106 @@ export async function searchRelevantFacts(
 
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, limit).map((s) => s.fact);
+}
+
+export async function searchRelevantFactsAcrossContacts(
+  query: string,
+  limit = 12
+): Promise<Array<MemoryFactRecord & { contactNickname: string }>> {
+  const db = getDbAdapter();
+  const safeLimit = Math.min(100, Math.max(1, Math.floor(limit)));
+  const trimmed = query.trim();
+
+  if (!trimmed) {
+    const rows = await db.all<Record<string, unknown>>(
+      `SELECT f.*, c.nickname AS contact_nickname
+       FROM memory_facts f
+       JOIN contacts c ON c.id = f.contact_id
+       WHERE f.is_active = 1
+       ORDER BY f.importance DESC, f.created_at DESC
+       LIMIT ?`,
+      [safeLimit]
+    );
+    return rows.map((row) => ({
+      ...mapFact(row),
+      contactNickname: String(row.contact_nickname),
+    }));
+  }
+
+  // 1) Try FTS5 trigram match for 3+ char segments
+  const cleaned = trimmed.replace(/[^\p{L}\p{N}\s]/gu, " ").trim();
+  const segments = cleaned.split(/\s+/).filter((s) => s.length >= 3).slice(0, 6);
+  const ftsRowsById = new Map<string, MemoryFactRecord & { contactNickname: string }>();
+
+  for (const seg of segments) {
+    try {
+      const ftsRows = await db.all<Record<string, unknown>>(
+        `SELECT f.*, c.nickname AS contact_nickname
+         FROM memory_facts_fts fts
+         JOIN memory_facts f ON f.id = fts.fact_id
+         JOIN contacts c ON c.id = f.contact_id
+         WHERE f.is_active = 1
+           AND memory_facts_fts MATCH ?
+         ORDER BY f.importance DESC, f.created_at DESC
+         LIMIT ?`,
+        [`"${seg.replace(/"/g, "")}"`, safeLimit]
+      );
+      for (const row of ftsRows) {
+        const mapped = {
+          ...mapFact(row),
+          contactNickname: String(row.contact_nickname),
+        };
+        ftsRowsById.set(mapped.id, mapped);
+      }
+    } catch {
+      // Ignore invalid FTS query syntax safely and fall back to LIKE
+    }
+  }
+
+  if (ftsRowsById.size > 0) {
+    return Array.from(ftsRowsById.values())
+      .sort((a, b) => {
+        if (b.importance !== a.importance) return b.importance - a.importance;
+        return b.createdAt - a.createdAt;
+      })
+      .slice(0, safeLimit);
+  }
+
+  // 2) Graceful fallback to LIKE query across fact_text and contact nickname
+  const exactPattern = `%${escapeSqlLikePattern(trimmed)}%`;
+  const tokens = Array.from(
+    new Set(
+      trimmed
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 6);
+  const likeClauses = tokens.flatMap(() => [
+    "f.fact_text LIKE ? ESCAPE '\\'",
+    "c.nickname LIKE ? ESCAPE '\\'",
+  ]);
+  const likeParams = tokens.flatMap((tk) => {
+    const p = `%${escapeSqlLikePattern(tk)}%`;
+    return [p, p];
+  });
+
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT f.*, c.nickname AS contact_nickname,
+       CASE WHEN f.fact_text LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END AS exact_match
+     FROM memory_facts f
+     JOIN contacts c ON c.id = f.contact_id
+     WHERE f.is_active = 1
+       AND (f.fact_text LIKE ? ESCAPE '\\' OR c.nickname LIKE ? ESCAPE '\\' OR ${likeClauses.join(" OR ")})
+     ORDER BY exact_match DESC, f.importance DESC, f.created_at DESC
+     LIMIT ?`,
+    [exactPattern, exactPattern, exactPattern, ...likeParams, safeLimit]
+  );
+
+  return rows.map((row) => ({
+    ...mapFact(row),
+    contactNickname: String(row.contact_nickname),
+  }));
 }
 
 // ==========================================
@@ -1621,6 +1972,29 @@ export async function createEpisodicLessonIdempotent(input: {
   };
 }
 
+export async function getEpisodicLessonById(
+  id: string
+): Promise<EpisodicLessonRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM episodic_lessons WHERE id = ?",
+    [id]
+  );
+  return row ? mapLesson(row) : null;
+}
+
+export async function deleteEpisodicLessonForContact(
+  contactId: string,
+  lessonId: string
+): Promise<boolean> {
+  const db = getDbAdapter();
+  const res = await db.run(
+    "DELETE FROM episodic_lessons WHERE id = ? AND contact_id = ?",
+    [lessonId, contactId]
+  );
+  return Number(res.changes ?? 0) > 0;
+}
+
 export async function deleteEpisodicLesson(
   id: string,
   contactId?: string
@@ -1685,20 +2059,8 @@ export async function createSimulation(input: {
   };
 }
 
-export async function listSimulations(
-  contactId: string,
-  limit = 15
-): Promise<SimulationRecord[]> {
-  const db = getDbAdapter();
-  const rows = await db.all<Record<string, unknown>>(
-    `SELECT * FROM simulations
-     WHERE contact_id = ?
-     ORDER BY created_at DESC
-     LIMIT ?`,
-    [contactId, limit]
-  );
-
-  return rows.map((row) => ({
+function mapSimulation(row: Record<string, unknown>): SimulationRecord {
+  return {
     id: String(row.id),
     contactId: String(row.contact_id),
     mode: String(row.mode) as SimulationMode,
@@ -1716,7 +2078,34 @@ export async function listSimulations(
       : null,
     feedbackNote: row.feedback_note ? String(row.feedback_note) : null,
     createdAt: Number(row.created_at),
-  }));
+  };
+}
+
+export async function getSimulationById(
+  id: string
+): Promise<SimulationRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM simulations WHERE id = ?",
+    [id]
+  );
+  return row ? mapSimulation(row) : null;
+}
+
+export async function listSimulations(
+  contactId: string,
+  limit = 15
+): Promise<SimulationRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM simulations
+     WHERE contact_id = ?
+     ORDER BY created_at DESC
+     LIMIT ?`,
+    [contactId, limit]
+  );
+
+  return rows.map(mapSimulation);
 }
 
 export async function updateSimulationFeedback(
@@ -1748,6 +2137,55 @@ export async function updateSimulationFeedback(
   const db = getDbAdapter();
   params.push(id);
   await db.run(`UPDATE simulations SET ${sets.join(", ")} WHERE id = ?`, params);
+}
+
+export async function updateSimulationFeedbackForContact(
+  contactId: string,
+  simulationId: string,
+  patch: {
+    selectedOptionIdx?: number | null;
+    userFeedback?: SimulationFeedback | null;
+    feedbackNote?: string | null;
+  }
+): Promise<SimulationRecord | null> {
+  const db = getDbAdapter();
+  const existing = await db.get<Record<string, unknown>>(
+    "SELECT * FROM simulations WHERE id = ? AND contact_id = ?",
+    [simulationId, contactId]
+  );
+  if (!existing) return null;
+
+  const sets: string[] = [];
+  const params: Array<string | number | null> = [];
+
+  if (patch.selectedOptionIdx !== undefined) {
+    sets.push("selected_option_idx = ?");
+    params.push(patch.selectedOptionIdx);
+  }
+  if (patch.userFeedback !== undefined) {
+    sets.push("user_feedback = ?");
+    params.push(patch.userFeedback);
+  }
+  if (patch.feedbackNote !== undefined) {
+    sets.push("feedback_note = ?");
+    params.push(patch.feedbackNote);
+  }
+
+  if (sets.length === 0) {
+    return mapSimulation(existing);
+  }
+
+  params.push(simulationId, contactId);
+  await db.run(
+    `UPDATE simulations SET ${sets.join(", ")} WHERE id = ? AND contact_id = ?`,
+    params
+  );
+
+  const updated = await db.get<Record<string, unknown>>(
+    "SELECT * FROM simulations WHERE id = ? AND contact_id = ?",
+    [simulationId, contactId]
+  );
+  return updated ? mapSimulation(updated) : null;
 }
 
 export interface SaveQuickCueInput {
@@ -3227,4 +3665,410 @@ export async function getWorkspaceOverview(
     recentActivities,
     generatedAt: now,
   };
+}
+
+// ==========================================
+// 10. Agent Conversations & Messages (Schema v4)
+// ==========================================
+
+function mapAgentConversation(
+  row: Record<string, unknown>
+): AgentConversationRecord {
+  return {
+    id: String(row.id),
+    title: String(row.title ?? "新对话"),
+    lastContactId:
+      row.last_contact_id !== null && row.last_contact_id !== undefined
+        ? String(row.last_contact_id)
+        : null,
+    pinned: Number(row.pinned ?? 0) === 1,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+function parseAgentMessageAttachments(raw: unknown): AgentMessageAttachment[] {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: AgentMessageAttachment[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const obj = item as Record<string, unknown>;
+      if (typeof obj.assetId === "string" && typeof obj.mimeType === "string") {
+        const assetId = obj.assetId.trim();
+        const mimeType = obj.mimeType.trim();
+        if (assetId && mimeType) {
+          out.push({ assetId, mimeType });
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function mapAgentMessage(
+  row: Record<string, unknown>
+): AgentMessageStoredRecord {
+  return {
+    id: String(row.id),
+    conversationId: String(row.conversation_id),
+    role: String(row.role) as AgentMessageRole,
+    content: String(row.content ?? ""),
+    status: String(row.status ?? "completed") as AgentMessageStatus,
+    attachments: parseAgentMessageAttachments(row.attachments_json),
+    toolCallsJson:
+      row.tool_calls_json !== null && row.tool_calls_json !== undefined
+        ? String(row.tool_calls_json)
+        : null,
+    artifactsJson:
+      row.artifacts_json !== null && row.artifacts_json !== undefined
+        ? String(row.artifacts_json)
+        : null,
+    linksJson:
+      row.links_json !== null && row.links_json !== undefined
+        ? String(row.links_json)
+        : null,
+    errorMessage:
+      row.error_message !== null && row.error_message !== undefined
+        ? String(row.error_message)
+        : null,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export async function listAgentConversations(
+  limit = 50
+): Promise<AgentConversationSummary[]> {
+  const db = getDbAdapter();
+  const safeLimit = Math.min(200, Math.max(1, Math.floor(limit)));
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT
+       ac.*,
+       c.nickname AS last_contact_nickname,
+       (SELECT COUNT(*) FROM agent_messages m WHERE m.conversation_id = ac.id) AS message_count,
+       (
+         SELECT m.content
+         FROM agent_messages m
+         WHERE m.conversation_id = ac.id AND TRIM(m.content) != ''
+         ORDER BY m.created_at DESC, m.rowid DESC
+         LIMIT 1
+       ) AS last_message_preview
+     FROM agent_conversations ac
+     LEFT JOIN contacts c ON c.id = ac.last_contact_id
+     ORDER BY ac.pinned DESC, ac.updated_at DESC
+     LIMIT ?`,
+    [safeLimit]
+  );
+
+  return rows.map((row) => {
+    const rawPreview =
+      typeof row.last_message_preview === "string"
+        ? row.last_message_preview
+        : "";
+    const preview = rawPreview
+      ? truncateOverviewSummary(rawPreview, 120)
+      : null;
+    return {
+      ...mapAgentConversation(row),
+      messageCount: Number(row.message_count ?? 0),
+      lastMessagePreview: preview || null,
+      lastContactNickname:
+        row.last_contact_nickname !== null &&
+        row.last_contact_nickname !== undefined
+          ? String(row.last_contact_nickname)
+          : null,
+    };
+  });
+}
+
+export async function getAgentConversationById(
+  id: string
+): Promise<AgentConversationRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM agent_conversations WHERE id = ?",
+    [id]
+  );
+  return row ? mapAgentConversation(row) : null;
+}
+
+export async function createAgentConversation(input?: {
+  title?: string;
+  lastContactId?: string | null;
+}): Promise<AgentConversationRecord> {
+  const db = getDbAdapter();
+  const id = newId("acv");
+  const now = Date.now();
+  const title = input?.title?.trim() || "新对话";
+  const lastContactId = input?.lastContactId?.trim() || null;
+
+  await db.run(
+    `INSERT INTO agent_conversations (id, title, last_contact_id, pinned, created_at, updated_at)
+     VALUES (?, ?, ?, 0, ?, ?)`,
+    [id, title, lastContactId, now, now]
+  );
+
+  return {
+    id,
+    title,
+    lastContactId,
+    pinned: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export async function updateAgentConversation(
+  id: string,
+  patch: {
+    title?: string;
+    pinned?: boolean;
+    lastContactId?: string | null;
+  }
+): Promise<AgentConversationRecord | null> {
+  const db = getDbAdapter();
+  const existingRow = await db.get<Record<string, unknown>>(
+    "SELECT * FROM agent_conversations WHERE id = ?",
+    [id]
+  );
+  if (!existingRow) return null;
+  const existing = mapAgentConversation(existingRow);
+
+  const nextTitle =
+    patch.title !== undefined
+      ? patch.title.trim() || existing.title
+      : existing.title;
+  const nextPinned =
+    patch.pinned !== undefined ? patch.pinned : existing.pinned;
+  const nextLastContactId =
+    patch.lastContactId !== undefined
+      ? patch.lastContactId
+        ? patch.lastContactId.trim()
+        : null
+      : existing.lastContactId;
+  const now = Date.now();
+
+  await db.run(
+    `UPDATE agent_conversations
+     SET title = ?, last_contact_id = ?, pinned = ?, updated_at = ?
+     WHERE id = ?`,
+    [nextTitle, nextLastContactId, nextPinned ? 1 : 0, now, id]
+  );
+
+  return {
+    ...existing,
+    title: nextTitle,
+    lastContactId: nextLastContactId,
+    pinned: nextPinned,
+    updatedAt: now,
+  };
+}
+
+export async function deleteAgentConversation(id: string): Promise<boolean> {
+  const db = getDbAdapter();
+  const res = await db.run("DELETE FROM agent_conversations WHERE id = ?", [id]);
+  return Number(res.changes ?? 0) > 0;
+}
+
+export async function listAgentMessages(
+  conversationId: string,
+  limit?: number
+): Promise<AgentMessageStoredRecord[]> {
+  const db = getDbAdapter();
+  if (typeof limit === "number" && Number.isFinite(limit) && limit > 0) {
+    const safeLimit = Math.min(500, Math.max(1, Math.floor(limit)));
+    const rows = await db.all<Record<string, unknown>>(
+      `SELECT * FROM (
+         SELECT *, rowid AS _rowid
+         FROM agent_messages
+         WHERE conversation_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?
+       )
+       ORDER BY created_at ASC, _rowid ASC`,
+      [conversationId, safeLimit]
+    );
+    return rows.map(mapAgentMessage);
+  }
+
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM agent_messages
+     WHERE conversation_id = ?
+     ORDER BY created_at ASC, rowid ASC`,
+    [conversationId]
+  );
+  return rows.map(mapAgentMessage);
+}
+
+export async function getAgentMessageById(
+  id: string
+): Promise<AgentMessageStoredRecord | null> {
+  const db = getDbAdapter();
+  const row = await db.get<Record<string, unknown>>(
+    "SELECT * FROM agent_messages WHERE id = ?",
+    [id]
+  );
+  return row ? mapAgentMessage(row) : null;
+}
+
+export async function createAgentMessage(input: {
+  conversationId: string;
+  role: AgentMessageRole;
+  content: string;
+  status?: AgentMessageStatus;
+  attachments?: AgentMessageAttachment[];
+  toolCallsJson?: string | null;
+  artifactsJson?: string | null;
+  linksJson?: string | null;
+  errorMessage?: string | null;
+  createdAt?: number;
+}): Promise<AgentMessageStoredRecord> {
+  const db = getDbAdapter();
+  const id = newId("amsg");
+  const now = Date.now();
+  const createdAt =
+    typeof input.createdAt === "number" && Number.isFinite(input.createdAt)
+      ? Math.trunc(input.createdAt)
+      : now;
+  const updatedAt = Math.max(now, createdAt);
+  const status: AgentMessageStatus = input.status ?? "completed";
+  const attachments = input.attachments ?? [];
+  const attachmentsJson =
+    attachments.length > 0 ? JSON.stringify(attachments) : null;
+
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `INSERT INTO agent_messages
+       (id, conversation_id, role, content, status, attachments_json, tool_calls_json, artifacts_json, links_json, error_message, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.conversationId,
+        input.role,
+        input.content,
+        status,
+        attachmentsJson,
+        input.toolCallsJson ?? null,
+        input.artifactsJson ?? null,
+        input.linksJson ?? null,
+        input.errorMessage ?? null,
+        createdAt,
+        updatedAt,
+      ]
+    );
+    await tx.run(
+      `UPDATE agent_conversations
+       SET updated_at = MAX(updated_at, ?)
+       WHERE id = ?`,
+      [updatedAt, input.conversationId]
+    );
+  });
+
+  return {
+    id,
+    conversationId: input.conversationId,
+    role: input.role,
+    content: input.content,
+    status,
+    attachments,
+    toolCallsJson: input.toolCallsJson ?? null,
+    artifactsJson: input.artifactsJson ?? null,
+    linksJson: input.linksJson ?? null,
+    errorMessage: input.errorMessage ?? null,
+    createdAt,
+    updatedAt,
+  };
+}
+
+export async function updateAgentMessageWithDb(
+  db: DbAdapter,
+  id: string,
+  patch: {
+    content?: string;
+    status?: AgentMessageStatus;
+    toolCallsJson?: string | null;
+    artifactsJson?: string | null;
+    linksJson?: string | null;
+    errorMessage?: string | null;
+  }
+): Promise<AgentMessageStoredRecord | null> {
+  const existingRow = await db.get<Record<string, unknown>>(
+    "SELECT * FROM agent_messages WHERE id = ?",
+    [id]
+  );
+  if (!existingRow) return null;
+  const existing = mapAgentMessage(existingRow);
+
+  const now = Date.now();
+  const nextUpdatedAt = Math.max(now, existing.updatedAt);
+  const nextContent =
+    patch.content !== undefined ? patch.content : existing.content;
+  const nextStatus =
+    patch.status !== undefined ? patch.status : existing.status;
+  const nextToolCallsJson =
+    patch.toolCallsJson !== undefined
+      ? patch.toolCallsJson
+      : existing.toolCallsJson;
+  const nextArtifactsJson =
+    patch.artifactsJson !== undefined
+      ? patch.artifactsJson
+      : existing.artifactsJson;
+  const nextLinksJson =
+    patch.linksJson !== undefined ? patch.linksJson : existing.linksJson;
+  const nextErrorMessage =
+    patch.errorMessage !== undefined
+      ? patch.errorMessage
+      : existing.errorMessage;
+
+  await db.run(
+    `UPDATE agent_messages
+     SET content = ?, status = ?, tool_calls_json = ?, artifacts_json = ?, links_json = ?, error_message = ?, updated_at = ?
+     WHERE id = ?`,
+    [
+      nextContent,
+      nextStatus,
+      nextToolCallsJson,
+      nextArtifactsJson,
+      nextLinksJson,
+      nextErrorMessage,
+      nextUpdatedAt,
+      id,
+    ]
+  );
+  await db.run(
+    `UPDATE agent_conversations
+     SET updated_at = MAX(updated_at, ?)
+     WHERE id = ?`,
+    [nextUpdatedAt, existing.conversationId]
+  );
+
+  return {
+    ...existing,
+    content: nextContent,
+    status: nextStatus,
+    toolCallsJson: nextToolCallsJson,
+    artifactsJson: nextArtifactsJson,
+    linksJson: nextLinksJson,
+    errorMessage: nextErrorMessage,
+    updatedAt: nextUpdatedAt,
+  };
+}
+
+export async function updateAgentMessage(
+  id: string,
+  patch: {
+    content?: string;
+    status?: AgentMessageStatus;
+    toolCallsJson?: string | null;
+    artifactsJson?: string | null;
+    linksJson?: string | null;
+    errorMessage?: string | null;
+  }
+): Promise<AgentMessageStoredRecord | null> {
+  return updateAgentMessageWithDb(getDbAdapter(), id, patch);
 }

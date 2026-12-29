@@ -1,6 +1,12 @@
 "use client";
 
-import { AudioLines, Settings2, UserCircle2, Users } from "lucide-react";
+import {
+  AudioLines,
+  MessageCircleMore,
+  Settings2,
+  UserCircle2,
+  Users,
+} from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { AppView } from "@/lib/app-nav";
 
@@ -8,6 +14,7 @@ export interface MobileBottomNavProps {
   activeView: AppView;
   hasAnyPendingProposals: boolean;
   needsKey: boolean;
+  onSelectAgent: () => void;
   onSelectCue: () => void;
   onSelectContacts: () => void;
   onSelectSelf: () => void;
@@ -18,14 +25,25 @@ export function MobileBottomNav({
   activeView,
   hasAnyPendingProposals,
   needsKey,
+  onSelectAgent,
   onSelectCue,
   onSelectContacts,
   onSelectSelf,
   onSelectSettings,
 }: MobileBottomNavProps) {
-  const isCueActive = activeView === "cue" || activeView === "home";
+  const isAgentActive = activeView === "agent" || activeView === "home";
+  const isCueActive = activeView === "cue";
 
   const items = [
+    {
+      key: "agent",
+      label: "问问",
+      icon: MessageCircleMore,
+      active: isAgentActive,
+      dot: false,
+      tour: "nav-agent",
+      onClick: onSelectAgent,
+    },
     {
       key: "cue",
       label: "提词",
@@ -69,7 +87,7 @@ export function MobileBottomNav({
       aria-label="底部导航"
       className="flex shrink-0 items-center border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
     >
-      <div className="grid h-14 w-full grid-cols-4">
+      <div className="grid h-14 w-full grid-cols-5">
         {items.map((item) => {
           const Icon = item.icon;
           return (

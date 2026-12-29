@@ -61,6 +61,7 @@ const BANNED_PATH_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /\/src\/lib\/backup\/node-service(\.[cm]?[jt]sx?)?$/, reason: "Node-only backup service (src/lib/backup/node-service.ts)" },
   { pattern: /\/src\/lib\/social\/browser-manager(\.[cm]?[jt]sx?)?$/, reason: "Node-only Playwright browser manager (src/lib/social/browser-manager.ts)" },
   { pattern: /\/src\/lib\/social\/url-server(\.[cm]?[jt]sx?)?$/, reason: "Node-only DNS URL resolver (src/lib/social/url-server.ts)" },
+  { pattern: /\/src\/lib\/agent\/node-host(\.[cm]?[jt]sx?)?$/, reason: "Node-only Agent host adapter (src/lib/agent/node-host.ts)" },
   { pattern: /\/src\/lib\/http(\.[cm]?[jt]sx?)?$/, reason: "Next.js server HTTP helper (src/lib/http.ts)" },
 ];
 
@@ -104,6 +105,9 @@ function checkBannedSpecifier(rawId: string): string | null {
   }
   if (id === "@/lib/social/url-server" || id === "@/lib/social/url-server.ts") {
     return `Node-only URL resolver "${id}"`;
+  }
+  if (id === "@/lib/agent/node-host" || id === "@/lib/agent/node-host.ts") {
+    return `Node-only Agent host adapter "${id}"`;
   }
   if (id === "@/lib/http" || id === "@/lib/http.ts") {
     return `Next.js server HTTP helper "${id}"`;

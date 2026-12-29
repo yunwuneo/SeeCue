@@ -1835,7 +1835,7 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
 
     // MARK: - Backup Snapshot / Atomic Replace Helpers
 
-    /// 在单个读事务内导出全部 13 张表的原始行数据（仅导出 `app_settings` 白名单键）。
+    /// 在单个读事务内导出全部 15 张表的原始行数据（仅导出 `app_settings` 白名单键）。
     public func exportAllTablesForBackup() async throws -> [String: [[String: BackupJSONValue]]] {
         try await database.inTransaction { exec in
             var result: [String: [[String: BackupJSONValue]]] = [:]
@@ -1870,7 +1870,7 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
-    /// 读取当前数据库中 13 张表计数（另附 `records` 汇总键，与 `src/lib/backup/importer.ts` 对齐）。
+    /// 读取当前数据库中 15 张表计数（另附 `records` 汇总键，与 `src/lib/backup/importer.ts` 对齐）。
     public func readBackupTableCounts() async throws -> [String: Int] {
         try await database.execute { exec in
             var counts: [String: Int] = [:]
@@ -1894,11 +1894,13 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
                 + (counts["profile_change_proposals"] ?? 0)
                 + (counts["simulations"] ?? 0)
                 + (counts["social_snapshots"] ?? 0)
+                + (counts["agent_conversations"] ?? 0)
+                + (counts["agent_messages"] ?? 0)
             return counts
         }
     }
 
-    /// 在单个同步事务内原子清空并恢复全部 13 张表，重建 FTS5 索引并校验外键完整性。
+    /// 在单个同步事务内原子清空并恢复全部 15 张表，重建 FTS5 索引并校验外键完整性。
     public func restoreAllTablesAtomically(_ tables: [String: [[String: BackupJSONValue]]]) async throws {
         let seedJSON = try SchemaSQL.defaultSelfProfileSeedJSON()
         let seed = SchemaSQL.defaultSelfProfileSeed

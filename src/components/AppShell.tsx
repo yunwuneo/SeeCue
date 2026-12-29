@@ -23,13 +23,17 @@ import {
   type SocialMediaAnalysisSettings,
 } from "@/types/domain";
 import {
+  AGENT_DATA_INVALIDATED_EVENT,
   NAVIGATE_EVENT,
+  notifySelfProfileUpdated,
   START_TOUR_EVENT,
   type AboutTabKey,
+  type AgentDataInvalidatedDetail,
   type AppView,
   type NavigateDetail,
   type RelationDrawerTab,
 } from "@/lib/app-nav";
+import type { SimulationMode } from "@/types/domain";
 import {
   APP_SETTINGS_UPDATED_EVENT,
   normalizeSettingsSectionId,
@@ -64,6 +68,7 @@ import { GuideView } from "./guide/GuideView";
 import { AboutView } from "./about/AboutView";
 import { OnboardingTour } from "./onboarding/OnboardingTour";
 import { CueStage } from "./cue/CueStage";
+import { AgentStage } from "./agent/AgentStage";
 import { RelationDrawer } from "./relation/RelationDrawer";
 import { DesktopSidebar } from "./shell/DesktopSidebar";
 import { MobileBottomNav } from "./shell/MobileBottomNav";
@@ -107,8 +112,9 @@ const THEME_ICON_MAP: Record<ThemeMode, LucideIcon> = {
   dark: Moon,
 };
 
-function normalizeView(view: AppView): AppView {
-  return view === "home" ? "cue" : view;
+function normalizeView(view: AppView | string): AppView {
+  if (view === "home" || view === "ask") return "agent";
+  return view as AppView;
 }
 
 const VIEW_HISTORY_LIMIT = 20;
@@ -126,7 +132,7 @@ export function AppShell() {
   );
 
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
-  const [activeView, setActiveView] = useState<AppView>("cue");
+  const [activeView, setActiveView] = useState<AppView>("agent");
   const viewHistoryRef = useRef<AppView[]>([]);
   const [settingsFocus, setSettingsFocus] = useState<SettingsSectionId | null>(null);
   const [settingsMobileInDetail, setSettingsMobileInDetail] = useState(false);
@@ -158,8 +164,35 @@ export function AppShell() {
   const [loadingBundle, setLoadingBundle] = useState(false);
   const [bundleError, setBundleError] = useState<string | null>(null);
   const bundleReqSeqRef = useRef(0);
+  const bundleCompletedSeqRef = useRef(0);
+  const loadingBundleRef = useRef(false);
   const [openProposalsSignal, setOpenProposalsSignal] = useState(0);
   const pendingOpenProposalsRef = useRef<string | null>(null);
+  const pendingSelectSimRef = useRef<{
+    contactId: string;
+    simId: string;
+    seqAtSet: number;
+    refreshTriggered?: boolean;
+  } | null>(null);
+  const pendingCueModeRef = useRef<{ contactId: string; mode: SimulationMode } | null>(
+    null
+  );
+  const pendingOpenSocialCollectorRef = useRef<string | null>(null);
+  const [deepLinkNonce, setDeepLinkNonce] = useState(0);
+  const [backupGeneration, setBackupGeneration] = useState(0);
+  const [openSocialCollectorSignal, setOpenSocialCollectorSignal] = useState(0);
+  const [quickCueRequestedMode, setQuickCueRequestedMode] =
+    useState<SimulationMode | null>(null);
+  const [quickCueRequestedModeSignal, setQuickCueRequestedModeSignal] =
+    useState(0);
+  const [contactRequestedMode, setContactRequestedMode] =
+    useState<SimulationMode | null>(null);
+  const [contactRequestedModeSignal, setContactRequestedModeSignal] =
+    useState(0);
+  const [agentRequestedConversationId, setAgentRequestedConversationId] =
+    useState<string | null>(null);
+  const [agentRequestedConversationSignal, setAgentRequestedConversationSignal] =
+    useState(0);
 
   // Guide, About & Tour states
   const [guideSectionId, setGuideSectionId] = useState<string | null>(null);
@@ -236,6 +269,15 @@ export function AppShell() {
     };
   }, []);
 
+  // Sync soft keyboard state onto documentElement for iOS safe-area CSS inset handling
+  useEffect(() => {
+    const rootEl = document.documentElement;
+    rootEl.dataset.keyboard = keyboardOpen ? "open" : "closed";
+    return () => {
+      delete rootEl.dataset.keyboard;
+    };
+  }, [keyboardOpen]);
+
   // Detect native glass shell & track overlay/composer/viewport state for iOS 26 floating tab bar
   useEffect(() => {
     const syncGlassMode = () => {
@@ -247,7 +289,14 @@ export function AppShell() {
       setOverlayOpen(hasOpenOverlay());
     });
     const handleComposerFocus = (event: Event) => {
-      const custom = event as CustomEvent<{ focused?: boolean }>;
+      const custom = event as CustomEvent<{
+        focused?: boolean;
+        source?: "agent" | "cue";
+      }>;
+      const source = custom.detail?.source;
+      const view = activeViewRef.current;
+      if (source === "agent" && view !== "agent" && view !== "home") return;
+      if (source === "cue" && view !== "cue") return;
       setComposerFocused(Boolean(custom.detail?.focused));
     };
     const mql = window.matchMedia("(max-width: 767px)");
@@ -280,6 +329,7 @@ export function AppShell() {
 
   const fetchBundle = useCallback(async (contactId: string) => {
     const seq = ++bundleReqSeqRef.current;
+    loadingBundleRef.current = true;
     setLoadingBundle(true);
     setBundleError(null);
     try {
@@ -312,6 +362,8 @@ export function AppShell() {
       );
     } finally {
       if (bundleReqSeqRef.current === seq) {
+        bundleCompletedSeqRef.current = seq;
+        loadingBundleRef.current = false;
         setLoadingBundle(false);
       }
     }
@@ -396,7 +448,7 @@ export function AppShell() {
     while (stack.length > 0 && stack[stack.length - 1] === current) {
       stack.pop();
     }
-    return stack.pop() ?? "cue";
+    return stack.pop() ?? "agent";
   }, []);
 
   const openSettingsView = useCallback(
@@ -406,6 +458,9 @@ export function AppShell() {
       }
       setRelationDrawerOpen(false);
       pendingOpenProposalsRef.current = null;
+      pendingSelectSimRef.current = null;
+      pendingCueModeRef.current = null;
+      pendingOpenSocialCollectorRef.current = null;
       if (section) {
         setSettingsFocus(normalizeSettingsSectionId(section));
         setSettingsMobileInDetail(true);
@@ -436,22 +491,49 @@ export function AppShell() {
           pushViewHistory(prevView);
         }
 
-        if (detail.view === "cue") {
+        if (detail.view === "agent") {
           setRelationDrawerOpen(false);
           pendingOpenProposalsRef.current = null;
+          pendingSelectSimRef.current = null;
+          pendingCueModeRef.current = null;
+          pendingOpenSocialCollectorRef.current = null;
+          if (detail.conversationId) {
+            setAgentRequestedConversationId(detail.conversationId);
+            setAgentRequestedConversationSignal((n) => n + 1);
+          }
+          setActiveView("agent");
+        } else if (detail.view === "cue") {
+          setRelationDrawerOpen(false);
+          pendingOpenProposalsRef.current = null;
+          pendingSelectSimRef.current = null;
+          pendingCueModeRef.current = null;
+          pendingOpenSocialCollectorRef.current = null;
+          if (detail.cueMode) {
+            setQuickCueRequestedMode(detail.cueMode);
+            setQuickCueRequestedModeSignal((n) => n + 1);
+          }
           setActiveView("cue");
         } else if (detail.view === "self") {
           setRelationDrawerOpen(false);
           pendingOpenProposalsRef.current = null;
+          pendingSelectSimRef.current = null;
+          pendingCueModeRef.current = null;
+          pendingOpenSocialCollectorRef.current = null;
           setActiveView("self");
         } else if (detail.view === "guide") {
           setRelationDrawerOpen(false);
           pendingOpenProposalsRef.current = null;
+          pendingSelectSimRef.current = null;
+          pendingCueModeRef.current = null;
+          pendingOpenSocialCollectorRef.current = null;
           setGuideSectionId(detail.guideSection ?? null);
           setActiveView("guide");
         } else if (detail.view === "about") {
           setRelationDrawerOpen(false);
           pendingOpenProposalsRef.current = null;
+          pendingSelectSimRef.current = null;
+          pendingCueModeRef.current = null;
+          pendingOpenSocialCollectorRef.current = null;
           setAboutTab(detail.aboutTab ?? "about");
           setActiveView("about");
         } else if (detail.view === "contact") {
@@ -462,17 +544,70 @@ export function AppShell() {
             ) {
               pendingOpenProposalsRef.current = null;
             }
+            if (
+              pendingSelectSimRef.current &&
+              pendingSelectSimRef.current.contactId !== detail.contactId
+            ) {
+              pendingSelectSimRef.current = null;
+            }
+            if (
+              pendingCueModeRef.current &&
+              pendingCueModeRef.current.contactId !== detail.contactId
+            ) {
+              pendingCueModeRef.current = null;
+            }
+            if (
+              pendingOpenSocialCollectorRef.current &&
+              pendingOpenSocialCollectorRef.current !== detail.contactId
+            ) {
+              pendingOpenSocialCollectorRef.current = null;
+            }
             if (detail.contactId !== prevContactId) {
               setRelationDrawerOpen(false);
             }
             setSelectedContactId(detail.contactId);
             setMobileContactsListOpen(false);
+
+            let hasDeferredDeepLink = false;
+            if (detail.openProposals) {
+              pendingOpenProposalsRef.current = detail.contactId;
+              hasDeferredDeepLink = true;
+            }
+            if (detail.simulationId) {
+              pendingSelectSimRef.current = {
+                contactId: detail.contactId,
+                simId: detail.simulationId,
+                seqAtSet: bundleReqSeqRef.current,
+              };
+              hasDeferredDeepLink = true;
+            }
+            if (detail.cueMode) {
+              pendingCueModeRef.current = {
+                contactId: detail.contactId,
+                mode: detail.cueMode,
+              };
+              hasDeferredDeepLink = true;
+            }
+            if (detail.openSocialCollector) {
+              pendingOpenSocialCollectorRef.current = detail.contactId;
+              hasDeferredDeepLink = true;
+            }
+            if (hasDeferredDeepLink) {
+              setDeepLinkNonce((n) => n + 1);
+            }
           } else {
             setRelationDrawerOpen(false);
             setMobileContactsListOpen(true);
+            pendingOpenProposalsRef.current = null;
+            pendingSelectSimRef.current = null;
+            pendingCueModeRef.current = null;
+            pendingOpenSocialCollectorRef.current = null;
           }
 
-          if (detail.openRelationDrawer) {
+          if (detail.openSocialCollector || detail.openProposals) {
+            setRelationDrawerTab("profile");
+            setRelationDrawerOpen(true);
+          } else if (detail.openRelationDrawer) {
             setRelationDrawerTab(detail.relationTab ?? "profile");
             setRelationDrawerOpen(true);
           } else if (detail.contactTab === "profile") {
@@ -514,9 +649,12 @@ export function AppShell() {
       autoTourCheckedRef.current = true;
       setRelationDrawerOpen(false);
       pendingOpenProposalsRef.current = null;
-      if (activeViewRef.current !== "cue") {
-        setActiveView("cue");
-        emitNavigateEvent({ view: "cue" });
+      pendingSelectSimRef.current = null;
+      pendingCueModeRef.current = null;
+      pendingOpenSocialCollectorRef.current = null;
+      if (activeViewRef.current !== "agent") {
+        setActiveView("agent");
+        emitNavigateEvent({ view: "agent" });
       }
       setTourOpen(true);
     });
@@ -534,13 +672,22 @@ export function AppShell() {
     setTheme(NEXT_THEME_MODE[themeMode]);
   }, [setTheme, themeMode]);
 
-  const handleBackupChanged = useCallback(async () => {
-    await refreshHealth();
-    await fetchContacts();
-    if (selectedContactIdRef.current) {
-      await fetchBundle(selectedContactIdRef.current);
-    }
-  }, [refreshHealth, fetchContacts, fetchBundle]);
+  const handleBackupChanged = useCallback(
+    async (kind: "export" | "import" = "import") => {
+      if (kind === "export") {
+        await refreshHealth();
+        return;
+      }
+      await refreshHealth();
+      await fetchContacts();
+      notifySelfProfileUpdated();
+      setBackupGeneration((n) => n + 1);
+      if (selectedContactIdRef.current) {
+        await fetchBundle(selectedContactIdRef.current);
+      }
+    },
+    [refreshHealth, fetchContacts, fetchBundle]
+  );
 
   useEffect(() => {
     void refreshHealth();
@@ -552,6 +699,8 @@ export function AppShell() {
       void fetchBundle(selectedContactId);
     } else if (!selectedContactId) {
       bundleReqSeqRef.current += 1;
+      bundleCompletedSeqRef.current = bundleReqSeqRef.current;
+      loadingBundleRef.current = false;
       setLoadingBundle(false);
       setBundle(null);
       setBundleError(null);
@@ -621,20 +770,73 @@ export function AppShell() {
     const handleStartTour = () => {
       handleReplayTour();
     };
+    const handleAgentDataInvalidated = (event: Event) => {
+      const custom = event as CustomEvent<AgentDataInvalidatedDetail>;
+      const scopes = custom.detail?.scopes;
+      if (!Array.isArray(scopes) || scopes.length === 0) return;
+      const affectedIds = custom.detail?.affectedContactIds;
+
+      if (scopes.includes("contacts")) {
+        void fetchContacts().then((list) => {
+          const currId = selectedContactIdRef.current;
+          if (currId && !list.some((c) => c.id === currId)) {
+            setRelationDrawerOpen(false);
+            setBundle(null);
+            setBundleError(null);
+            setPendingSavedSim((prev) =>
+              prev && prev.contactId === currId ? null : prev
+            );
+            setSelectedContactId(list[0]?.id ?? null);
+            if (!list.length) {
+              setMobileContactsListOpen(true);
+            }
+          }
+        });
+      }
+
+      if (scopes.includes("contact_bundle")) {
+        const currId = selectedContactIdRef.current;
+        if (
+          currId &&
+          (!affectedIds || affectedIds.length === 0 || affectedIds.includes(currId))
+        ) {
+          void fetchBundle(currId);
+        }
+      }
+
+      if (scopes.includes("self")) {
+        notifySelfProfileUpdated();
+      }
+
+      if (scopes.includes("settings")) {
+        void refreshHealth();
+        void refreshAppSettings();
+      }
+    };
 
     window.addEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
     window.addEventListener(OPEN_QUICK_KEY_EVENT, handleOpenQuickKey);
     window.addEventListener(APP_SETTINGS_UPDATED_EVENT, handleAppSettings);
     window.addEventListener(NAVIGATE_EVENT, handleNavigate);
     window.addEventListener(START_TOUR_EVENT, handleStartTour);
+    window.addEventListener(AGENT_DATA_INVALIDATED_EVENT, handleAgentDataInvalidated);
     return () => {
       window.removeEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
       window.removeEventListener(OPEN_QUICK_KEY_EVENT, handleOpenQuickKey);
       window.removeEventListener(APP_SETTINGS_UPDATED_EVENT, handleAppSettings);
       window.removeEventListener(NAVIGATE_EVENT, handleNavigate);
       window.removeEventListener(START_TOUR_EVENT, handleStartTour);
+      window.removeEventListener(AGENT_DATA_INVALIDATED_EVENT, handleAgentDataInvalidated);
     };
-  }, [openSettingsView, refreshAppSettings, navigateTo, handleReplayTour]);
+  }, [
+    openSettingsView,
+    refreshAppSettings,
+    refreshHealth,
+    fetchContacts,
+    fetchBundle,
+    navigateTo,
+    handleReplayTour,
+  ]);
 
   // Global Android hardware-back handler hook (precise LIFO stack)
   useEffect(() => {
@@ -665,7 +867,7 @@ export function AppShell() {
         handleBackFromHistory();
         return true;
       }
-      if (view !== "cue" && view !== "home") {
+      if (view !== "agent" && view !== "home") {
         handleBackFromHistory();
         return true;
       }
@@ -676,12 +878,12 @@ export function AppShell() {
     };
   }, [handleBackFromHistory]);
 
-  // Auto-start onboarding tour once on first visit when CueStage is ready
+  // Auto-start onboarding tour once on first visit when AgentStage is ready
   useEffect(() => {
     if (
       autoTourCheckedRef.current ||
       !healthLoaded ||
-      activeView !== "cue" ||
+      activeView !== "agent" ||
       settingsDirtyRef.current
     ) {
       return;
@@ -693,7 +895,7 @@ export function AppShell() {
     const timer = window.setTimeout(() => {
       if (autoTourCheckedRef.current) return;
       if (
-        activeViewRef.current !== "cue" ||
+        activeViewRef.current !== "agent" ||
         hasOpenOverlay() ||
         settingsDirtyRef.current ||
         !shouldAutoStartOnboarding()
@@ -766,7 +968,75 @@ export function AppShell() {
       pendingOpenProposalsRef.current = null;
       setOpenProposalsSignal((n) => n + 1);
     }
-  }, [activeView, relationDrawerOpen, relationDrawerTab, activeBundle?.contact.id]);
+  }, [
+    activeView,
+    relationDrawerOpen,
+    relationDrawerTab,
+    activeBundle?.contact.id,
+    deepLinkNonce,
+  ]);
+
+  useEffect(() => {
+    const pendingSim = pendingSelectSimRef.current;
+    if (!pendingSim) return;
+    if (activeView !== "contact" || activeBundle?.contact.id !== pendingSim.contactId) {
+      return;
+    }
+    const found = activeBundle.simulations.some(
+      (s) => s.id === pendingSim.simId
+    );
+    if (found) {
+      pendingSelectSimRef.current = null;
+      setDrawerSelectedSimId(pendingSim.simId);
+      setDrawerSelectedSimSignal((n) => n + 1);
+      return;
+    }
+    if (!loadingBundle && !loadingBundleRef.current) {
+      if (bundleCompletedSeqRef.current > pendingSim.seqAtSet) {
+        pendingSelectSimRef.current = null;
+      } else if (!pendingSim.refreshTriggered) {
+        pendingSim.refreshTriggered = true;
+        void fetchBundle(pendingSim.contactId);
+      }
+    }
+  }, [
+    activeView,
+    activeBundle?.contact.id,
+    activeBundle?.simulations,
+    loadingBundle,
+    fetchBundle,
+    deepLinkNonce,
+  ]);
+
+  useEffect(() => {
+    const pendingMode = pendingCueModeRef.current;
+    if (!pendingMode) return;
+    if (activeView === "contact" && activeBundle?.contact.id === pendingMode.contactId) {
+      pendingCueModeRef.current = null;
+      setContactRequestedMode(pendingMode.mode);
+      setContactRequestedModeSignal((n) => n + 1);
+    }
+  }, [activeView, activeBundle?.contact.id, deepLinkNonce]);
+
+  useEffect(() => {
+    const targetId = pendingOpenSocialCollectorRef.current;
+    if (!targetId) return;
+    if (
+      activeView === "contact" &&
+      relationDrawerOpen &&
+      relationDrawerTab === "profile" &&
+      activeBundle?.contact.id === targetId
+    ) {
+      pendingOpenSocialCollectorRef.current = null;
+      setOpenSocialCollectorSignal((n) => n + 1);
+    }
+  }, [
+    activeView,
+    relationDrawerOpen,
+    relationDrawerTab,
+    activeBundle?.contact.id,
+    deepLinkNonce,
+  ]);
 
   const handleUpdateStage = async (stage: RelationshipStage) => {
     if (!activeBundle) return;
@@ -838,6 +1108,7 @@ export function AppShell() {
 
   // Bottom nav visible ONLY on root mobile screens & when keyboard is closed
   const isMobileRootScreen =
+    activeView === "agent" ||
     activeView === "cue" ||
     activeView === "home" ||
     activeView === "self" ||
@@ -847,19 +1118,19 @@ export function AppShell() {
   const nativeBottomNavVisible =
     isMobileViewport && showMobileBottomNav && !overlayOpen && !composerFocused;
   const nativeActiveTab: NativeNavTab =
-    activeView === "contact"
-      ? "contact"
-      : activeView === "self"
-        ? "self"
-        : activeView === "settings"
-          ? "settings"
-          : "cue";
+    activeView === "cue"
+      ? "cue"
+      : activeView === "contact"
+        ? "contact"
+        : activeView === "self"
+          ? "self"
+          : activeView === "settings"
+            ? "settings"
+            : "agent";
 
-  // Reset composer focus when switching away from Quick Cue screen
+  // Reset composer focus whenever switching views so focus state never bleeds across tabs
   useEffect(() => {
-    if (activeView !== "cue" && activeView !== "home") {
-      setComposerFocused(false);
-    }
+    setComposerFocused(false);
   }, [activeView]);
 
   // Sync iOS 26 native glass bottom tab bar visibility & active tab
@@ -938,10 +1209,33 @@ export function AppShell() {
             "max-md:pb-safe"
         )}
       >
+        {/* Keep-alive: Ask SeeCue Agent Stage */}
+        <div
+          className={
+            activeView === "agent" || activeView === "home"
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+              : "hidden"
+          }
+        >
+          <AgentStage
+            contacts={contacts}
+            deepseekConfigured={deepseekConfigured}
+            visionConfigured={visionConfigured}
+            healthLoaded={healthLoaded}
+            runtimePlatform={runtimePlatform}
+            isVisible={activeView === "agent" || activeView === "home"}
+            backupGeneration={backupGeneration}
+            requestedConversationId={agentRequestedConversationId}
+            requestedConversationSignal={agentRequestedConversationSignal}
+            onNavigate={navigateTo}
+            onQuickCueSaved={handleQuickCueSaved}
+          />
+        </div>
+
         {/* Keep-alive: Quick Cue Flash Stage */}
         <div
           className={
-            activeView === "cue" || activeView === "home"
+            activeView === "cue"
               ? "flex min-h-0 flex-1 flex-col overflow-hidden"
               : "hidden"
           }
@@ -957,6 +1251,8 @@ export function AppShell() {
             }
             onOpenSelf={() => navigateTo({ view: "self" })}
             onQuickCueSaved={handleQuickCueSaved}
+            requestedMode={quickCueRequestedMode}
+            requestedModeSignal={quickCueRequestedModeSignal}
           />
         </div>
 
@@ -1013,6 +1309,7 @@ export function AppShell() {
         >
           <SelfProfileView
             isVisible={activeView === "self"}
+            backupGeneration={backupGeneration}
             deepDivePolicy={deepDivePolicy}
             visionConfigured={visionConfigured}
             debugMode={debugMode}
@@ -1127,18 +1424,21 @@ export function AppShell() {
                 selectedSimIdFromDrawer={drawerSelectedSimId}
                 selectedSimSignal={drawerSelectedSimSignal}
                 onActiveSimChange={setDrawerActiveSimId}
+                requestedMode={contactRequestedMode}
+                requestedModeSignal={contactRequestedModeSignal}
               />
             ) : null}
           </div>
         </div>
       </main>
 
-      {/* Mobile Fixed 4-Item Bottom Navigation Bar (hidden on iOS 26 native glass shell) */}
+      {/* Mobile Fixed 5-Item Bottom Navigation Bar (hidden on iOS 26 native glass shell) */}
       {showMobileBottomNav && nativeGlass !== "ios" && (
         <MobileBottomNav
           activeView={activeView}
           hasAnyPendingProposals={hasAnyPendingProposals}
           needsKey={needsKey}
+          onSelectAgent={() => navigateTo({ view: "agent" })}
           onSelectCue={() => navigateTo({ view: "cue" })}
           onSelectContacts={() => navigateTo({ view: "contact" })}
           onSelectSelf={() => navigateTo({ view: "self" })}
@@ -1176,6 +1476,7 @@ export function AppShell() {
           navigateTo({ view: "self" });
         }}
         openProposalsSignal={openProposalsSignal}
+        openSocialCollectorSignal={openSocialCollectorSignal}
         onOpenProposals={handleOpenProposals}
       />
 

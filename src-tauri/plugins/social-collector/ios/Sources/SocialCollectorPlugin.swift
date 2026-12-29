@@ -133,7 +133,7 @@ public final class SocialCollectorPlugin: Plugin {
 
     private var nativeGlassTabBarObj: AnyObject?
     private var chromeVisible = false
-    private var chromeActiveTab = "cue"
+    private var chromeActiveTab = "agent"
     private var chromeHasPendingProposals = false
     private var chromeNeedsKey = false
     private var isKeyboardVisible = false

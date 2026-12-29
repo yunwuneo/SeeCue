@@ -10,6 +10,7 @@ final class NativeGlassTabBarView: UIView {
     }
 
     static let items: [TabItem] = [
+        TabItem(key: "agent", title: "问问", symbolName: "ellipsis.bubble"),
         TabItem(key: "cue", title: "提词", symbolName: "waveform"),
         TabItem(key: "contact", title: "联系人", symbolName: "person.2"),
         TabItem(key: "self", title: "我的", symbolName: "person"),
@@ -27,7 +28,7 @@ final class NativeGlassTabBarView: UIView {
     private var indicatorLeadingConstraint: NSLayoutConstraint?
     private var indicatorWidthConstraint: NSLayoutConstraint?
 
-    private var activeTab: String = "cue"
+    private var activeTab: String = "agent"
     private var hasPendingProposals: Bool = false
     private var needsKey: Bool = false
     private var targetVisible: Bool = false

@@ -2,6 +2,7 @@ import type { AboutTabKey, AppView } from "@/lib/app-nav";
 import type { SettingsSectionId } from "@/lib/settings-nav";
 
 export type GuideDiagramId =
+  | "ask-loop"
   | "quick-loop"
   | "workbench-modes"
   | "profile-evolution"
@@ -51,7 +52,7 @@ export interface GuideSection {
 
 export const USER_GUIDE_META = {
   version: "0.1.0",
-  updatedAt: "2026-12-24",
+  updatedAt: "2026-12-29",
 } as const;
 
 export const GUIDE_GROUPS: GuideGroup[] = [
@@ -63,10 +64,54 @@ export const GUIDE_GROUPS: GuideGroup[] = [
 
 export const USER_GUIDE_SECTIONS: GuideSection[] = [
   {
+    id: "ask-seecue",
+    group: "start",
+    navLabel: "问问 SeeCue",
+    title: "打开就能聊，有事直接「问问 SeeCue」",
+    summary:
+      "不知道先点哪，或者想一次把事办完，直接在「问问 SeeCue」里像和朋友发消息一样说就行。它会结合你存过的联系人档案、记忆和说话风格，把建议和卡片直接送到对话里。",
+    updatedAt: USER_GUIDE_META.updatedAt,
+    diagramId: "ask-loop",
+    diagramCaption:
+      "自然说、贴图或发链接 → 结合档案与风格给出卡片 → 一键直达对应板块。",
+    steps: [
+      {
+        title: "直接说需求，或者贴聊天截图",
+        detail:
+          "你可以直接打字说「我要和某某聊周末约饭，怎么回」，也可以直接粘贴或选择微信聊天截图。它会自动翻出对方以前的印象、记住的小事和你平时的口吻，马上给出读心解读和顺口回复。",
+        tip: "首次使用前，只需在「设置 → AI 连接」填好一把 DeepSeek 钥匙并测试通过，文字对话和看懂截图都能用。",
+      },
+      {
+        title: "发一条主页链接，让它帮你读懂对方",
+        detail:
+          "把对方的抖音、小红书或微博主页链接直接发进对话里，它会帮你检查链接并开始读取公开内容，整理出初始印象和参考卡片。遇到需要登录或验证时，也会轻轻提醒你亲手完成。",
+      },
+      {
+        title: "一句话记住细节、更新印象或调整风格",
+        detail:
+          "聊完想顺手归档时，可以直接告诉它「帮我记住 TA 不吃香菜」「把刚才那条印象更新一下」或者「照着这几段聊天调整我的说话风格」，一句话就能直达对应板块或办完事。",
+      },
+      {
+        title: "结果直接变成可点的卡片和直达链接",
+        detail:
+          "提词结果、档案变更和各种操作都会以清晰卡片出现在对话里。点句子里的链接或卡片底部的入口，就能一键跳到对应的联系人、TA 的印象档案、记忆本或设置页。",
+      },
+    ],
+    tips: [
+      "涉及删除联系人或覆盖你的说话风格这类重要改动前，都会先弹出确认卡片请你点确认再执行。",
+      "打开软件默认就在「问问」（电脑端左侧栏首位「问问 SeeCue」，手机端底栏首位「问问」），旁边就是专注快速贴图提词的「闪回提词」。",
+      "你在「问问」里聊过的内容和发给它的图片同样只保存在你自己的设备本地。",
+    ],
+    action: {
+      label: "去问问 SeeCue",
+      target: "agent",
+    },
+  },
+  {
     id: "quick-start",
     group: "start",
     navLabel: "快速上手",
-    title: "打开就能用，先来一次「闪回」",
+    title: "打开就能用，也可以直接来一次「闪回」",
     summary:
       "SeeCue 的核心很简单：贴一段聊天，读懂 TA 的潜台词，拿到贴合你口吻的回复；常聊的人还可以顺手存进档案，越聊越懂你们。",
     updatedAt: USER_GUIDE_META.updatedAt,
@@ -76,7 +121,7 @@ export const USER_GUIDE_SECTIONS: GuideSection[] = [
       {
         title: "闪回提词：贴进来就能回",
         detail:
-          "打开 SeeCue 第一屏（手机端在底部点「提词」），直接粘贴聊天文字或微信截图。几秒钟就能帮你读出 TA 这句话的潜台词和语气温度，并给出 3 档不同分寸、可以直接发出去的耳返回复。",
+          "打开软件默认在「问问」（电脑端左侧栏首位「问问 SeeCue」，手机端底栏首位「问问」），旁边就是「闪回提词」（手机端在底部点「提词」）。直接粘贴聊天文字或微信截图，几秒钟就能帮你读出 TA 这句话的潜台词和语气温度，并给出 3 档不同分寸、可以直接发出去的耳返回复。",
         tip: "首次使用前，只需在「设置 → AI 连接」填好一把 DeepSeek 钥匙并测试通过；文字读心和看截图一把钥匙就能同时搞定。",
       },
       {
@@ -91,8 +136,8 @@ export const USER_GUIDE_SECTIONS: GuideSection[] = [
       },
     ],
     tips: [
-      "手机端（Android / iOS）底部固定有 4 项入口：「提词 / 联系人 / 我的 / 设置」，点进去后会展开详情页，点左上角返回按钮或使用系统返回手势即可回到上一层。",
-      "所有聊天记录、截图和笔记都只留在你自己的设备里，没有云端账号，也不用担心别人看见。",
+      "手机端（Android / iOS）底部固定有 5 项入口：「问问 / 提词 / 联系人 / 我的 / 设置」，点进去后会展开详情页，点左上角返回按钮或使用系统返回手势即可回到上一层。",
+      "所有聊天记录、截图、问问对话和笔记都只留在你自己的设备里，没有云端账号，也不用担心别人看见。",
       "随时想重新过一遍新手引导：电脑端可点本页右上角「重新播放新手引导」或侧边栏底部的指南针图标；手机端可在「设置」里点「重看新手引导」，或在本页右上角点「重播引导」。",
     ],
     action: {
@@ -349,12 +394,12 @@ export const USER_GUIDE_SECTIONS: GuideSection[] = [
       {
         question: "不想先建联系人，能直接问怎么回吗？",
         answer:
-          "可以。打开第一屏就是「闪回提词」，手机端在底部点「提词」，直接粘贴聊天文字或截图就能拿到潜台词解读和 3 档耳返回复。觉得以后还会常聊，再一键归给已有联系人或新建 TA 并保存。",
+          "可以。打开软件默认在「问问」（桌面侧栏首位「问问 SeeCue」，移动底栏首位「问问」），直接打字、贴截图或发链接就能问；旁边就是「闪回提词」（手机端底栏点「提词」），粘贴聊天文字或截图就能拿到潜台词解读和 3 档耳返回复。觉得以后还会常聊，再一键归给已有联系人或新建 TA 并保存。",
       },
       {
         question: "手机端怎么切换页面和返回？",
         answer:
-          "Android / iOS 手机端底部固定有 4 项入口：「提词 / 联系人 / 我的 / 设置」。点进某位联系人、某项设置或帮助页面后会进入详情页，点左上角返回按钮或使用系统返回键 / 边缘返回手势就能退回上一层。",
+          "Android / iOS 手机端底部固定有 5 项入口：「问问 / 提词 / 联系人 / 我的 / 设置」。点进某位联系人、某项设置或帮助页面后会进入详情页，点左上角返回按钮或使用系统返回键 / 边缘返回手势就能退回上一层。",
       },
       {
         question: "为什么给出来的回复不够像我平时说话？",
@@ -399,7 +444,7 @@ export const USER_GUIDE_SECTIONS: GuideSection[] = [
     ],
     action: {
       label: "重新看新手引导",
-      target: "home",
+      target: "agent",
       triggerTour: true,
     },
   },

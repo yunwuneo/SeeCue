@@ -484,7 +484,7 @@ public actor SQLiteDatabase {
     }
 
     private static func bootstrapSchema(using executor: SQLiteExecutor) throws -> Bool {
-        // 1. 13 张实体表与全部索引
+        // 1. 15 张实体表与全部索引
         for statement in SchemaSQL.tableAndIndexDDLStatements {
             try executor.exec(statement)
         }

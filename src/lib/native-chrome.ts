@@ -9,7 +9,7 @@ import type { ThemeMode } from "@/lib/theme";
 
 export type NativeShellPlatform = "macos" | "windows" | "ios" | "android" | "web";
 export type NativeGlassMode = "macos" | "ios" | "none";
-export type NativeNavTab = "cue" | "contact" | "self" | "settings";
+export type NativeNavTab = "agent" | "cue" | "contact" | "self" | "settings";
 
 export interface NativeShellInfo {
   platform: NativeShellPlatform;
@@ -25,6 +25,7 @@ export interface NativeBottomNavState {
 }
 
 const VALID_NATIVE_NAV_TABS = new Set<NativeNavTab>([
+  "agent",
   "cue",
   "contact",
   "self",

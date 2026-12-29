@@ -53,11 +53,18 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
 
 const TOUR_STEPS: TourStep[] = [
   {
-    target: "cue-composer",
+    target: "agent-composer",
+    title: "想做什么，直接问",
+    description:
+      "回消息、读 TA 的主页、整理印象，都可以直接跟 SeeCue 说，它会带你去对应的地方。",
+    fallbackHint: "点左侧栏或底部的「问问」就能看到输入框。",
+  },
+  {
+    target: "nav-cue",
     title: "贴进来，立刻拿到回法",
     description:
-      "把 TA 发来的话或聊天截图直接贴到这里，马上看懂潜台词，拿到 3 句顺口的回法。",
-    fallbackHint: "打开「闪回提词」即可在中间看到输入框。",
+      "急着回消息时，在「闪回提词」粘贴原话或截图，马上拿到 3 句顺口的回法。",
+    fallbackHint: "位于左侧栏「问问 SeeCue」下方，或手机底部的「提词」。",
   },
   {
     target: "nav-new-contact",

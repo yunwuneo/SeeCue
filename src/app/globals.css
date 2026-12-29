@@ -178,6 +178,9 @@
 html[data-native-glass="ios"][data-native-bottom-nav="active"] {
   --nm-native-bottom-inset: calc(env(safe-area-inset-bottom) + 78px);
 }
+html[data-native-glass="ios"][data-native-bottom-nav="hidden"]:not([data-keyboard="open"]) {
+  --nm-native-bottom-inset: env(safe-area-inset-bottom);
+}
 
 html[data-native-glass="macos"] {
   --nm-glass-border-outer: rgb(42 35 28 / 0.11);
