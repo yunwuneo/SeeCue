@@ -189,7 +189,7 @@ public enum CloudKitCapabilityProbe {
         let startMarker = Data("<plist".utf8)
         let endMarker = Data("</plist>".utf8)
         guard let startRange = data.range(of: startMarker),
-              let endRange = data.range(of: endMarker, range: startRange.lowerBound..<data.endIndex) else {
+              let endRange = data.range(of: endMarker, in: startRange.lowerBound..<data.endIndex) else {
             return nil
         }
         return data.subdata(in: startRange.lowerBound..<endRange.upperBound)
