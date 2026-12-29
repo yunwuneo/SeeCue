@@ -7,6 +7,7 @@ import AppKit
 
 public struct SettingsRootView: View {
     @Bindable var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public enum SectionTab: String, CaseIterable, Identifiable, Hashable {
         case ai = "AI 连接"
@@ -63,10 +64,12 @@ public struct SettingsRootView: View {
                     }
 
                     NavigationLink(value: SettingsRoute.backup) {
+                        let backupStatus = backupNavStatus
                         settingsNavRow(
                             title: "数据与备份",
-                            subtitle: "导出或导入 .seecue 数据包",
-                            icon: "externaldrive"
+                            subtitle: backupStatus.subtitle,
+                            icon: "externaldrive",
+                            badgeColor: backupStatus.badgeColor
                         )
                     }
 
@@ -114,6 +117,8 @@ public struct SettingsRootView: View {
                         Label("重看新手引导", systemImage: "sparkles")
                             .foregroundStyle(SeeCueColor.accent)
                     }
+                } footer: {
+                    CopyableVersionFooter()
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(SeeCueColor.line)
@@ -145,6 +150,41 @@ public struct SettingsRootView: View {
         }
     }
 
+    private var backupNavStatus: (subtitle: String, badgeColor: Color?) {
+        let coordinator = store.syncCoordinator
+        if !coordinator.capabilityStatus.isAvailable {
+            return ("仅本机 · 支持 .seecue 备份", nil)
+        }
+        switch coordinator.snapshot.phase {
+        case .disabled:
+            return ("仅本机 · 支持 .seecue 备份", nil)
+        case .initialMerging, .syncing:
+            return ("iCloud 正在同步…", SeeCueColor.accent)
+        case .synced(let date):
+            let rel = ICloudSyncCopyFormatter.relativeTime(from: date)
+            return ("iCloud 已同步 · \(rel)", SeeCueColor.success)
+        case .pending(let count, let isOffline):
+            if isOffline && count > 0 {
+                return ("iCloud 离线 · 有待同步改动", SeeCueColor.warning)
+            } else if isOffline {
+                return ("iCloud 当前离线", SeeCueColor.warning)
+            } else if count > 0 {
+                return ("iCloud 有待同步改动", SeeCueColor.warning)
+            } else {
+                return ("iCloud 已就绪", SeeCueColor.success)
+            }
+        case .unavailable:
+            return ("iCloud 暂不可用", SeeCueColor.warning)
+        case .failed(let failure):
+            switch failure.kind {
+            case .quotaExceeded, .network, .rateLimited, .localBusy:
+                return ("iCloud 同步异常", SeeCueColor.warning)
+            case .credentialsExpired, .schemaMismatch, .other:
+                return ("iCloud 同步异常", SeeCueColor.danger)
+            }
+        }
+    }
+
     private func settingsNavRow(
         title: String,
         subtitle: String,
@@ -168,7 +208,7 @@ public struct SettingsRootView: View {
                     }
                 }
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(SeeCueColor.fgMuted)
             }
         }
@@ -194,9 +234,10 @@ public struct SettingsRootView: View {
         }
         .background(SeeCueColor.canvas)
         .navigationTitle("设置")
+        .navigationSubtitle(AppVersionInfo.current.compactDisplay)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Picker("设置分区", selection: $store.activeSettingsSection.animation(.snappy(duration: 0.22))) {
+                Picker("设置分区", selection: $store.activeSettingsSection.animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22))) {
                     ForEach(SectionTab.allCases) { tab in
                         Text(tab.rawValue).tag(tab)
                     }
@@ -625,6 +666,11 @@ struct DeepDiveSettingsView: View {
             guard hasHydrated, newValue != store.deepDivePolicy else { return }
             Task { await store.saveDeepDivePolicy(newValue) }
         }
+        .onChange(of: store.deepDivePolicy) { _, newValue in
+            if policy != newValue {
+                policy = newValue
+            }
+        }
     }
 }
 
@@ -677,7 +723,7 @@ struct StorageMoreSettingsView: View {
             .listRowSeparatorTint(SeeCueColor.line)
 
             #if os(macOS)
-            Section("帮助与信息") {
+            Section {
                 Button {
                     store.showOnboardingSheet = true
                 } label: {
@@ -695,6 +741,10 @@ struct StorageMoreSettingsView: View {
                 } label: {
                     Label("关于与隐私", systemImage: "hand.raised")
                 }
+            } header: {
+                Text("帮助与信息")
+            } footer: {
+                CopyableVersionFooter()
             }
             .listRowBackground(Color.clear)
             .listRowSeparatorTint(SeeCueColor.line)

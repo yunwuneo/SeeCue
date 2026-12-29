@@ -1,4 +1,11 @@
-export const APP_VERSION = "0.1.0";
+import {
+  APP_BUILD,
+  APP_VERSION,
+  APP_VERSION_COMPACT,
+  APP_VERSION_FULL,
+} from "@/lib/app-version";
+
+export { APP_BUILD, APP_VERSION, APP_VERSION_COMPACT, APP_VERSION_FULL };
 
 export interface AboutFeatureItem {
   title: string;
@@ -15,6 +22,7 @@ export interface AboutInfo {
   name: string;
   subtitle: string;
   version: string;
+  build: string;
   description: string;
   features: AboutFeatureItem[];
   storageLocations: StorageLocationItem[];
@@ -37,6 +45,7 @@ export const ABOUT_INFO: AboutInfo = {
   name: "SeeCue",
   subtitle: "读懂 TA，顺口回——本地私密的聊天读心与耳返提词工具",
   version: APP_VERSION,
+  build: APP_BUILD,
   description:
     "面向个人长期自用的本地私密工具，支持 Windows / macOS 桌面版、Android / iOS 手机版与本机网页版。帮你 3 秒看懂 TA 的潜台词，按你自己的口吻给出顺口回复，并把聊过的点滴稳稳留在你自己的设备里。",
   features: [
@@ -61,9 +70,9 @@ export const ABOUT_INFO: AboutInfo = {
         "收到消息问怎么接、写好了怕说错先预演、聊完一段复盘情绪拐点并存下可用经验，顶栏直切，贴合聊天前中后的真实节奏。",
     },
     {
-      title: "本地私有化与 .seecue 离线跨端搬家",
+      title: "本地私有化、可选 iCloud 与离线搬家",
       description:
-        "联系人、印象、聊天记录与图片全部保存在你自己的设备里，没有云端账号。通过 .seecue 数据包在电脑与手机间离线搬家，也兼容导入旧版 .newmeet 数据包。",
+        "联系人、印象、聊天记录与图片默认仅保存在你自己的设备里，没有开发者云端账号。Apple 设备（iPhone / iPad / Mac）可按需开启个人 iCloud 同步（默认关闭，AI 钥匙与平台登录绝不上传）；跨平台通过 .seecue 数据包离线搬家，也兼容导入旧版 .newmeet 数据包。",
     },
     {
       title: "温润浅色 / 深色双主题",
@@ -85,6 +94,12 @@ export const ABOUT_INFO: AboutInfo = {
         "存放你在「问问」里发过的图片、主动粘贴或上传的聊天截图和朋友圈截图，以及读 TA 主页时保存的精选图片和视频画面。",
     },
     {
+      path: "仅 Apple 端可选 · 默认关闭",
+      label: "你的私人 iCloud 空间",
+      description:
+        "iPhone、iPad 与 Mac 版可在「设置 → 数据与备份」中手动开启个人 iCloud 同步。开启后，资料只会同步到你本人的 Apple iCloud 空间，不经过任何开发者服务器；AI 钥匙和平台登录状态绝不上传。",
+    },
+    {
       path: "仅留在本机的社媒登录状态",
       label: "平台登录会话",
       description:
@@ -102,21 +117,22 @@ export const ABOUT_INFO: AboutInfo = {
 export const PRIVACY_POLICY: PrivacyPolicy = {
   updatedAt: "2026-12-29",
   tldr: [
-    "你在「问问」里聊过的内容与发给它的图片，以及联系人、印象和聊天记录，全部只存在你自己的设备上，没有云端账号与后台收集。",
-    "导出 .seecue 数据包（兼容导入旧版 .newmeet）可连同「问问」对话与私密资料一起迁移，请妥善保管；AI 钥匙仍绝不会被打包导出。",
-    "平台登录状态仅留在本机；运行记录默认隐藏，仅在你手动开启「调试模式」时才在本地显示。",
+    "你在「问问」里聊过的内容与发给它的图片，以及联系人、印象和聊天记录，默认只存在你自己的设备上；没有开发者服务器，也不会偷偷收集任何信息。",
+    "在 Apple 设备（iPhone / iPad / Mac）上，你可以按需开启个人 iCloud 同步（默认关闭，只存进你自己的私人 iCloud 空间）；网页、Windows 与 Android 版仍为纯本机保存，通过 .seecue 数据包离线搬家（兼容旧版 .newmeet）。",
+    "无论是否开启同步或导出数据包，你的 AI 钥匙与平台登录状态都绝不会离开当前设备；运行记录默认隐藏，仅在你手动开启「调试模式」时才在本地显示。",
   ],
   sections: [
     {
       id: "storage",
       title: "1. 你的数据存在哪里",
       paragraphs: [
-        "SeeCue 是纯本地自用工具，没有注册登录体系，没有开发者托管的云端数据库或同步服务器，也没有任何使用统计、错误上报或用户行为收集。",
-        "无论你使用 Windows / macOS 桌面版、Android / iOS 手机版还是本机网页版，全部资料都严格保存在当前设备上：",
+        "SeeCue 是以本地保存为主的个人自用工具，没有注册登录体系，没有开发者托管的云端数据库或同步服务器，也没有任何使用统计、错误上报或用户行为收集。",
+        "网页、Windows 与 Android 版的所有资料都严格保存在当前设备本地；Apple 端（iPhone / iPad / Mac）默认同样只存本机，仅在你手动开启后才会通过你自己的私人 iCloud 空间在多台 Apple 设备间同步：",
       ],
       bullets: [
         "「问问」对话、联系人、印象、聊天记录与记忆：保存在本机应用数据目录（Windows / macOS 桌面版与网页版）或应用私有存储（Android / iOS 手机版）中。",
         "截图与精选图片：你在「问问」里发送或在其他页面上传的截图，以及读 TA 主页时截取的公开图片或视频画面，仅保存在本机的本地图片目录或应用私有存储中。",
+        "可选的个人 iCloud 同步（仅限 Apple 端）：iPhone、iPad 与 Mac 版提供默认关闭的 iCloud 同步开关。开启后，你的档案、记忆、对话和相关图片只会同步到你本人 Apple 账号下的私人 iCloud 空间，不经过任何开发者服务器；AI 钥匙与社交平台登录状态绝不上传。",
         "平台登录状态：你在抖音、小红书或微博的登录状态仅留在本机——Mac、iPhone 与 Android 客户端保存在各自的应用私有存储中，Windows 桌面版与网页版保存在独立的本机浏览器配置目录中，不读取你的日常浏览器数据。",
         "本机 AI 钥匙与界面偏好：你填写的 AI 钥匙、服务地址、浅色/深色主题、新手引导记录和调试模式开关，均只保存在当前设备本地。",
       ],
@@ -125,12 +141,13 @@ export const PRIVACY_POLICY: PrivacyPolicy = {
       id: "network",
       title: "2. 什么时候会联网、数据发给谁",
       paragraphs: [
-        "平时翻看已有档案、聊天记录和记忆时，数据只在你本机读写，不会向外发送。只有当你主动操作时，程序才会发起必要的网络连接：",
+        "平时翻看已有档案、聊天记录和记忆时，数据只在你本机读写，不会向外发送。只有当你主动操作（或手动开启了 Apple 端 iCloud 同步）时，程序才会发起必要的网络连接：",
       ],
       bullets: [
         "在「问问」里发消息或发图片，或发起闪回提词、帮我回、发前看看、聊后复盘、整理说话习惯、看图识别时：仅将本次操作所需的文字或截图，直接发往你自己填写的 AI 服务（默认 DeepSeek 官方服务，或你自定义的兼容地址），不会经过任何第三方中转。",
         "主动点击「读 TA 主页」时：程序默认在后台安静访问你填写的抖音、小红书或微博链接；只有遇到登录墙、扫码或安全验证时，才会轻轻提醒你点开独立浏览器窗口或应用内网页亲手操作。程序不会绕过验证，也不会收集或上传你的账号密码。",
         "读取主页配图或视频画面时：仅从对应平台允许的地址下载你选中的公开内容，并在本地完成压缩与画面截取。",
+        "手动开启 Apple 端 iCloud 同步时：仅在你的 iPhone、iPad 与 Mac 与你自己的私人 iCloud 空间之间同步资料，不会发往开发者或任何第三方，也不会包含 AI 钥匙与平台登录状态。",
         "手动点击「测试连接」时：仅向你已保存的服务地址发送最小检测请求，用于确认钥匙和服务可用。",
       ],
     },

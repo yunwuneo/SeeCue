@@ -10,6 +10,8 @@ const appleDir = path.join(repoRoot, "apple");
 const xcodeProjDir = path.join(appleDir, "SeeCue.xcodeproj");
 const derivedDataDir = path.join(appleDir, "DerivedData-device");
 
+const versionJsonPath = path.join(repoRoot, "version.json");
+const versionSyncScriptPath = path.join(repoRoot, "scripts", "version-sync.mjs");
 const SCHEME = "SeeCue-iOS";
 const APP_NAME = "SeeCue.app";
 const DEFAULT_DEVICE_NAME = "iPhone 18 Pro Max";
@@ -34,6 +36,36 @@ function run(cmd, args, options = {}) {
 function isCommandAvailable(cmd) {
   const res = spawnSync("which", [cmd], { stdio: "ignore" });
   return res.status === 0;
+}
+
+function readVersionMeta() {
+  const raw = fs.readFileSync(versionJsonPath, "utf8");
+  const parsed = JSON.parse(raw);
+  return {
+    version: String(parsed.version || "").trim(),
+    build: String(parsed.build ?? "").trim(),
+  };
+}
+
+function readAppPlistVersion(appPath) {
+  const plistPath = path.join(appPath, "Info.plist");
+  const plistBuddy = "/usr/libexec/PlistBuddy";
+  if (!fs.existsSync(plistPath) || !fs.existsSync(plistBuddy)) {
+    return null;
+  }
+  const readKey = (key) => {
+    const res = spawnSync(plistBuddy, ["-c", `Print :${key}`, plistPath], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (res.status !== 0) return "";
+    return String(res.stdout || "").trim();
+  };
+  const version = readKey("CFBundleShortVersionString");
+  const build = readKey("CFBundleVersion");
+  if (!version) return null;
+  return { version, build };
 }
 
 function resolveTargetDevice() {
@@ -108,11 +140,24 @@ function main() {
   ).trim();
   const skipBuild = process.env.SKIP_BUILD === "1";
   const skipXcodegen = process.env.SKIP_XCODEGEN === "1";
+  const shouldBumpBuild =
+    process.argv.includes("--bump-build") || process.env.BUMP_BUILD === "1";
 
   const device = resolveTargetDevice();
   console.log(`[apple:ios:install] Target device: ${device.name} (${device.udid})`);
 
   if (!skipBuild) {
+    if (shouldBumpBuild) {
+      console.log("[apple:ios:install] Bumping build number...");
+      run(process.execPath, [versionSyncScriptPath, "--bump-build", "--no-apple-gen"]);
+    }
+
+    const targetMeta = readVersionMeta();
+    const targetLabel = targetMeta.build
+      ? `v${targetMeta.version} (${targetMeta.build})`
+      : `v${targetMeta.version}`;
+    console.log(`[apple:ios:install] Target version: ${targetLabel}`);
+
     if (!skipXcodegen && isCommandAvailable("xcodegen")) {
       console.log("[apple:ios:install] Generating Xcode project via xcodegen...");
       run("xcodegen", ["generate"], { cwd: appleDir });
@@ -156,7 +201,17 @@ function main() {
     throw new Error(`Expected built app not found at ${appPath}`);
   }
 
-  console.log(`[apple:ios:install] Installing ${appPath} to ${device.name}...`);
+  const builtMeta = readAppPlistVersion(appPath);
+  if (builtMeta) {
+    const builtLabel = builtMeta.build
+      ? `v${builtMeta.version} (${builtMeta.build})`
+      : `v${builtMeta.version}`;
+    console.log(
+      `[apple:ios:install] Built & installing SeeCue ${builtLabel} to ${device.name}`
+    );
+  } else {
+    console.log(`[apple:ios:install] Installing ${appPath} to ${device.name}...`);
+  }
   run("xcrun", [
     "devicectl",
     "device",

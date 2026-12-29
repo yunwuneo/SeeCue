@@ -94,6 +94,7 @@ public final class AgentSessionController {
     public let socialSnapshotBuilder: SocialSnapshotBuilder
     private let onDataInvalidated: @MainActor ([AgentInvalidatedScope], [String]) async -> Void
     private let onShowToast: @MainActor (String) -> Void
+    public var onStreamFinished: ((String) -> Void)?
 
     // MARK: Conversation & Message State
 
@@ -170,6 +171,14 @@ public final class AgentSessionController {
         streamingConversationId != nil
     }
 
+    public func isBusy(conversationId: String) -> Bool {
+        streamingConversationId == conversationId
+    }
+
+    public var hasAnyBusyConversation: Bool {
+        streamingConversationId != nil
+    }
+
     public var isStreamingCurrentConversation: Bool {
         guard let activeId = activeConversation?.id else {
             return streamingConversationId != nil && messages.last?.status == .streaming
@@ -240,6 +249,35 @@ public final class AgentSessionController {
             }
         } catch {
             onShowToast("读取历史对话失败，请稍后重试")
+        }
+    }
+
+    /// 从 iCloud 增量同步结果安全刷新会话列表与当前打开会话的消息；
+    /// 绝不打断正在流式输出的会话，也不重置输入框焦点或草稿。
+    public func refreshFromSync() async {
+        guard let reloadedConversations = try? await repository.listAgentConversations(limit: 80) else {
+            return
+        }
+        conversations = reloadedConversations
+
+        guard let activeId = activeConversation?.id else { return }
+        if isBusy(conversationId: activeId) {
+            return
+        }
+
+        if let updatedRecord = try? await repository.fetchAgentConversation(id: activeId) {
+            activeConversation = updatedRecord
+            focusContactId = updatedRecord.lastContactId
+            if let reloadedMessages = try? await repository.listAgentMessages(conversationId: activeId, limit: nil) {
+                messages = reloadedMessages
+                hydrateSocialCollectAnalysisStates(in: reloadedMessages)
+            }
+        } else if !reloadedConversations.contains(where: { $0.id == activeId }) {
+            activeConversation = nil
+            messages = []
+            focusContactId = nil
+            confirmErrorsById.removeAll()
+            socialCollectAnalysisByArtifactId.removeAll()
         }
     }
 
@@ -615,6 +653,7 @@ public final class AgentSessionController {
                     self.streamingConversationId = nil
                 }
                 await self.loadConversations()
+                self.onStreamFinished?(convId)
             }
         } catch {
             // 回滚乐观消息并恢复草稿
@@ -626,6 +665,7 @@ public final class AgentSessionController {
                 if draftImages.isEmpty { draftImages = attachments }
             }
             onShowToast(Self.friendlyErrorMessage(error))
+            onStreamFinished?(convId)
         }
     }
 

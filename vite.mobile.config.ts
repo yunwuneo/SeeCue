@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
@@ -8,6 +9,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = path.resolve(__dirname, "src");
 const MOBILE_INDEX_HTML = path.resolve(__dirname, "mobile", "index.html");
 const DIST_MOBILE_DIR = path.resolve(__dirname, "dist-mobile");
+const versionJson = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, "version.json"), "utf8")
+) as { version: string; build: number };
 
 const BANNED_NODE_BUILTINS = new Set([
   "assert",
@@ -223,6 +227,12 @@ export default defineConfig({
   },
   define: {
     __NEWMEET_RUNTIME__: JSON.stringify("mobile"),
+    __SEECUE_APP_VERSION__: JSON.stringify(
+      process.env.SEECUE_APP_VERSION?.trim() || versionJson.version
+    ),
+    __SEECUE_APP_BUILD__: JSON.stringify(
+      process.env.SEECUE_APP_BUILD?.trim() || String(versionJson.build)
+    ),
   },
   server: {
     port: 1420,

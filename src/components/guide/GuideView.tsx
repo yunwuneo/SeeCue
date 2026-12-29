@@ -10,6 +10,7 @@ import {
   USER_GUIDE_SECTIONS,
   type GuideActionLink,
 } from "@/content/user-guide";
+import { formatVersionCompact } from "@/lib/app-version";
 import { cn } from "@/lib/cn";
 
 export interface GuideViewProps {
@@ -117,7 +118,7 @@ export function GuideView({
           />
           <h1 className="truncate text-sm font-medium text-fg">使用文档</h1>
           <span className="hidden text-[11px] tabular-nums text-fg-subtle sm:inline">
-            v{USER_GUIDE_META.version} · {USER_GUIDE_META.updatedAt}
+            {formatVersionCompact(USER_GUIDE_META.version, USER_GUIDE_META.build)} · {USER_GUIDE_META.updatedAt}
           </span>
         </div>
 

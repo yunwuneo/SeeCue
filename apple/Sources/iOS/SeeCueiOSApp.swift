@@ -1,7 +1,23 @@
 import SwiftUI
+import UIKit
+
+final class SeeCueiOSAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        Task { @MainActor in
+            let handled = await ICloudPushBridge.shared.handleRemoteNotification(userInfo)
+            completionHandler(handled ? .newData : .noData)
+        }
+    }
+}
 
 @main
 struct SeeCueiOSApp: App {
+    @UIApplicationDelegateAdaptor(SeeCueiOSAppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store: AppStore?
     @State private var bootstrapError: String?
     @State private var pendingIncomingURL: URL?
@@ -59,6 +75,27 @@ struct SeeCueiOSApp: App {
                     pendingIncomingURL = url
                 }
             }
+            .onChange(of: scenePhase) { _, newPhase in
+                guard let store else { return }
+                switch newPhase {
+                case .active:
+                    Task { await store.syncCoordinator.handleScenePhaseActive() }
+                case .background:
+                    flushICloudInBackground(store.syncCoordinator)
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func flushICloudInBackground(_ coordinator: ICloudSyncCoordinator) {
+        let token = BackgroundTaskToken(name: "SeeCueICloudFlush")
+        guard token.isValid else { return }
+        Task { @MainActor in
+            await coordinator.handleScenePhaseBackground()
+            token.end()
         }
     }
 
@@ -102,6 +139,12 @@ struct SeeCueiOSApp: App {
                 repository: repository,
                 mediaStore: mediaStore
             )
+            let syncCoordinator = ICloudSyncCoordinator(
+                database: database,
+                appPaths: paths,
+                backupService: backupService
+            )
+            ICloudPushBridge.shared.coordinator = syncCoordinator
             self.store = AppStore(
                 repository: repository,
                 mediaStore: mediaStore,
@@ -109,11 +152,43 @@ struct SeeCueiOSApp: App {
                 secretStore: secretStore,
                 configStore: configStore,
                 aiService: aiService,
-                socialCollector: socialCollector
+                socialCollector: socialCollector,
+                syncCoordinator: syncCoordinator
             )
         } catch {
             self.bootstrapError = error.localizedDescription
         }
+    }
+}
+
+// MARK: - Background Flush Task Guard
+
+private final class BackgroundTaskToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        let taskID = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+        lock.lock()
+        self.id = taskID
+        lock.unlock()
+    }
+
+    var isValid: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return id != .invalid
+    }
+
+    func end() {
+        lock.lock()
+        let current = id
+        id = .invalid
+        lock.unlock()
+        guard current != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(current)
     }
 }
 

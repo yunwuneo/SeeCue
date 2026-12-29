@@ -42,6 +42,7 @@ export async function GET(request: Request) {
       exportedAt: manifest.exportedAt,
       schemaVersion: manifest.schemaVersion,
       appVersion: manifest.appVersion,
+      appBuild: manifest.appBuild,
       includeMediaAssets: manifest.includeMediaAssets,
       contacts: manifest.counts.contacts ?? 0,
       records: manifest.counts.records ?? 0,

@@ -1,30 +1,36 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArchiveRestore,
-  AudioLines,
   BookOpen,
+  BookUser,
+  Check,
   ChevronLeft,
+  Copy,
   FileText,
   Globe,
   HardDrive,
-  MessagesSquare,
+  Layers,
+  MessageSquare,
   RotateCcw,
   Settings2,
   ShieldCheck,
   Sparkles,
   SunMoon,
   Trash2,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { Button, IconButton, SegmentedControl, type TabItem } from "@/components/ui";
+import { ABOUT_INFO, PRIVACY_POLICY } from "@/content/about-privacy";
+import { cn } from "@/lib/cn";
 import {
-  ABOUT_INFO,
+  APP_BUILD,
   APP_VERSION,
-  PRIVACY_POLICY,
-} from "@/content/about-privacy";
+  formatVersionClipboard,
+} from "@/lib/app-version";
 import type { AboutTabKey } from "@/lib/app-nav";
 import type { SettingsSectionId } from "@/lib/settings-nav";
 
@@ -39,13 +45,14 @@ export interface AboutViewProps {
 
 const ABOUT_TABS: Array<TabItem<AboutTabKey>> = [
   { value: "about", label: "关于 SeeCue" },
-  { value: "privacy", label: "隐私政策" },
+  { value: "privacy", label: "隐私声明" },
 ];
 
 const FEATURE_ICONS: LucideIcon[] = [
-  AudioLines,
-  Sparkles,
-  MessagesSquare,
+  MessageSquare,
+  Zap,
+  BookUser,
+  Layers,
   HardDrive,
   SunMoon,
 ];
@@ -67,10 +74,68 @@ export function AboutView({
   onOpenSettings,
 }: AboutViewProps) {
   const [tab, setTab] = useState<AboutTabKey>(initialTab);
+  const [versionCopied, setVersionCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyVersion = useCallback(async () => {
+    const text = formatVersionClipboard();
+    let ok = false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok && typeof document !== "undefined") {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        ok = document.execCommand("copy");
+        textarea.remove();
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok || !mountedRef.current) return;
+    setVersionCopied(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) {
+        setVersionCopied(false);
+      }
+      copyTimerRef.current = null;
+    }, 1800);
+  }, []);
+
+  const versionAriaLabel = versionCopied
+    ? "已复制版本信息"
+    : APP_BUILD
+      ? `SeeCue 版本 ${APP_VERSION}，第 ${APP_BUILD} 次构建，点击复制版本信息`
+      : `SeeCue 版本 ${APP_VERSION}，点击复制版本信息`;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas text-fg">
@@ -91,8 +156,9 @@ export function AboutView({
             items={ABOUT_TABS}
           />
         </div>
-        <span className="shrink-0 text-xs tabular-nums text-fg-subtle">
-          SeeCue v{APP_VERSION}
+        <span className="shrink-0 text-xs tabular-nums">
+          <span className="text-fg-muted">v{APP_VERSION}</span>
+          {APP_BUILD && <span className="text-fg-subtle"> ({APP_BUILD})</span>}
         </span>
       </header>
 
@@ -107,9 +173,55 @@ export function AboutView({
                     <h1 className="text-xl font-medium text-fg">
                       {ABOUT_INFO.name}
                     </h1>
-                    <span className="rounded-md border border-line-strong bg-surface-2 px-2 py-0.5 text-[11px] font-medium tabular-nums text-fg-muted">
-                      SeeCue v{APP_VERSION}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyVersion()}
+                      aria-label={versionAriaLabel}
+                      title={versionCopied ? "已复制版本信息" : "点击复制版本信息"}
+                      className={cn(
+                        "group inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+                        versionCopied
+                          ? "border-success-border bg-success-bg"
+                          : "border-line-strong bg-surface-2 hover:bg-hover"
+                      )}
+                    >
+                      {versionCopied ? (
+                        <>
+                          <Check
+                            className="size-3 shrink-0 text-success-fg"
+                            strokeWidth={2}
+                            aria-hidden="true"
+                          />
+                          <span className="font-medium text-success-fg">已复制</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="font-medium text-fg-secondary">
+                              v{APP_VERSION}
+                            </span>
+                            {APP_BUILD && (
+                              <>
+                                <span
+                                  className="text-fg-subtle/60"
+                                  aria-hidden="true"
+                                >
+                                  ·
+                                </span>
+                                <span className="font-normal text-fg-subtle">
+                                  Build {APP_BUILD}
+                                </span>
+                              </>
+                            )}
+                          </span>
+                          <Copy
+                            className="size-3 shrink-0 text-fg-subtle opacity-45 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
                 <p className="text-sm text-fg-secondary">{ABOUT_INFO.subtitle}</p>

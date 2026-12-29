@@ -8,6 +8,7 @@ import { utf8ToBytes } from "@/lib/bytes";
 import type { BackupManifest, RuntimePlatform } from "@/types/domain";
 import {
   APP_SETTINGS_ALLOWLIST,
+  BACKUP_APP_BUILD,
   BACKUP_APP_VERSION,
   BACKUP_CURRENT_SCHEMA_VERSION,
   BACKUP_FORMAT_VERSION,
@@ -123,6 +124,7 @@ export async function buildBackupArchive(
     formatVersion: BACKUP_FORMAT_VERSION,
     schemaVersion: BACKUP_CURRENT_SCHEMA_VERSION,
     appVersion: BACKUP_APP_VERSION,
+    ...(BACKUP_APP_BUILD ? { appBuild: BACKUP_APP_BUILD } : {}),
     sourcePlatform,
     exportedAt,
     includeMediaAssets,

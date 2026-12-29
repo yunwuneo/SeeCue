@@ -6,10 +6,12 @@ import {
   ArchiveRestore,
   ArrowLeft,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Compass,
+  Copy,
   ExternalLink,
   FolderOpen,
   Globe,
@@ -20,7 +22,12 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { APP_VERSION } from "@/content/about-privacy";
+import {
+  APP_BUILD,
+  APP_VERSION,
+  formatVersionClipboard,
+  formatVersionCompact,
+} from "@/lib/app-version";
 import { apiFetch, getClientRuntimePlatform, isMobilePlatform } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { openExternalUrl } from "@/lib/external-url";
@@ -218,6 +225,7 @@ export function EnvSettingsView({
     string | null
   >(propLastBackupExportAt ?? null);
   const [inlineToast, setInlineToast] = useState<string | null>(null);
+  const [versionCopied, setVersionCopied] = useState(false);
 
   // Connection test states
   const [testingTarget, setTestingTarget] = useState<
@@ -241,6 +249,7 @@ export function EnvSettingsView({
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
   const saveToastTimerRef = useRef<number | null>(null);
   const inlineToastTimerRef = useRef<number | null>(null);
+  const copyVersionTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
   const effectivePlatform: RuntimePlatform =
@@ -269,7 +278,49 @@ export function EnvSettingsView({
       if (inlineToastTimerRef.current) {
         window.clearTimeout(inlineToastTimerRef.current);
       }
+      if (copyVersionTimerRef.current !== null) {
+        window.clearTimeout(copyVersionTimerRef.current);
+      }
     };
+  }, []);
+
+  const handleCopyVersion = useCallback(async () => {
+    const text = formatVersionClipboard();
+    let ok = false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok && typeof document !== "undefined") {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        ok = document.execCommand("copy");
+        textarea.remove();
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok || !mountedRef.current) return;
+    setVersionCopied(true);
+    if (copyVersionTimerRef.current !== null) {
+      window.clearTimeout(copyVersionTimerRef.current);
+    }
+    copyVersionTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) {
+        setVersionCopied(false);
+      }
+      copyVersionTimerRef.current = null;
+    }, 1800);
   }, []);
 
   useEffect(() => {
@@ -885,7 +936,9 @@ export function EnvSettingsView({
           id: "advanced",
           label: "存储与更多",
           Icon: SlidersHorizontal,
-          statusText: effectiveDebugMode ? "调试模式已开启" : `v${APP_VERSION}`,
+          statusText: effectiveDebugMode
+            ? `调试模式 · ${formatVersionCompact()}`
+            : formatVersionCompact(),
         },
       ]
     : [];
@@ -1004,9 +1057,10 @@ export function EnvSettingsView({
           aria-label="设置分区"
           className="hidden w-52 shrink-0 flex-col space-y-0.5 border-r border-line bg-surface/40 p-2 md:flex"
         >
-          {navItems.map(({ id, label, Icon, warning }) => {
+          {navItems.map(({ id, label, Icon, statusText, warning }) => {
             const active = activeSection === id;
             const dirtyCount = dirtyStats.sectionDirtyCounts[id];
+            const showDesktopSubtitle = id === "advanced";
             return (
               <button
                 key={id}
@@ -1014,32 +1068,39 @@ export function EnvSettingsView({
                 aria-current={active ? "page" : undefined}
                 onClick={() => setActiveSection(id)}
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+                  "flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
                   active
                     ? "bg-hover font-medium text-fg"
                     : "text-fg-muted hover:bg-hover-subtle hover:text-fg-secondary"
                 )}
               >
-                <span className="flex min-w-0 items-center gap-2">
-                  <Icon
-                    className={cn(
-                      "size-4 shrink-0",
-                      active ? "text-fg-secondary" : "text-fg-subtle"
-                    )}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{label}</span>
-                  {warning && (
-                    <span
-                      className="size-1.5 shrink-0 rounded-full bg-warning-fg"
+                <span className="flex w-full items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Icon
+                      className={cn(
+                        "size-4 shrink-0",
+                        active ? "text-fg-secondary" : "text-fg-subtle"
+                      )}
+                      strokeWidth={1.75}
                       aria-hidden="true"
                     />
+                    <span className="truncate">{label}</span>
+                    {warning && (
+                      <span
+                        className="size-1.5 shrink-0 rounded-full bg-warning-fg"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
+                  {dirtyCount > 0 && (
+                    <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
+                      {dirtyCount}
+                    </span>
                   )}
                 </span>
-                {dirtyCount > 0 && (
-                  <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
-                    {dirtyCount}
+                {showDesktopSubtitle && (
+                  <span className="truncate pl-6 text-[11px] font-normal tabular-nums text-fg-subtle">
+                    {statusText}
                   </span>
                 )}
               </button>
@@ -1805,8 +1866,58 @@ export function EnvSettingsView({
                 )}
               </div>
 
-              <div className="pt-1 text-xs tabular-nums text-fg-subtle">
-                SeeCue v{APP_VERSION}
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyVersion()}
+                  aria-label={
+                    versionCopied
+                      ? "已复制版本信息"
+                      : APP_BUILD
+                        ? `SeeCue 版本 ${APP_VERSION}，第 ${APP_BUILD} 次构建，点击复制版本信息`
+                        : `SeeCue 版本 ${APP_VERSION}，点击复制版本信息`
+                  }
+                  title={versionCopied ? "已复制版本信息" : "点击复制版本信息"}
+                  className="group inline-flex items-center gap-1.5 rounded py-1.5 text-xs tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                >
+                  {versionCopied ? (
+                    <>
+                      <Check
+                        className="size-3 shrink-0 text-success-fg"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                      <span className="text-success-fg">已复制</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="text-fg-subtle">SeeCue</span>
+                        <span className="font-medium text-fg-muted">
+                          v{APP_VERSION}
+                        </span>
+                        {APP_BUILD && (
+                          <>
+                            <span
+                              className="text-fg-subtle/60"
+                              aria-hidden="true"
+                            >
+                              ·
+                            </span>
+                            <span className="text-fg-subtle">
+                              Build {APP_BUILD}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                      <Copy
+                        className="size-3 shrink-0 text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    </>
+                  )}
+                </button>
               </div>
             </div>
           </div>
