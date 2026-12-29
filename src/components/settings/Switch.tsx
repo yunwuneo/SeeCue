@@ -69,7 +69,7 @@ export function Switch({
         }`}
       >
         {label && (
-          <div className="text-xs font-medium text-fg">{label}</div>
+          <div className="text-[13px] font-medium text-fg">{label}</div>
         )}
         {description && (
           <div

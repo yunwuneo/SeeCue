@@ -19,7 +19,7 @@ export function getPlainConnectionError(
     case "auth_failed":
       return "钥匙不对，检查是否复制完整";
     case "model_not_found":
-      return "没找到对应的模型名称，请检查「更多选项」里的模型设置";
+      return "没找到对应的模型名称，请检查「高级模型配置」里的模型设置";
     case "timeout":
       return "连接超时，检查网络后再试";
     case "network_error":

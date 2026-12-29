@@ -230,22 +230,25 @@ export function BackupMigrationSection({
   const recordsCount = pendingInspect?.manifest.counts.records ?? 0;
 
   return (
-    <div className="space-y-2">
-      <div className="divide-y divide-line border-y border-line">
+    <div className="space-y-1.5">
+      <div className="px-1 text-[11px] font-medium text-fg-subtle">
+        离线数据包
+      </div>
+      <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-elevated shadow-[0_1px_2px_rgb(42_35_28/0.03)] dark:shadow-none">
         {/* Export Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-          <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+          <div className="min-w-0 flex-1 space-y-0.5">
             <div className="text-[13px] font-medium text-fg">导出数据包</div>
-            <p className="text-xs text-fg-muted">
+            <p className="text-[11px] leading-relaxed text-fg-muted">
               导出为 SeeCue 数据包（.seecue，兼容导入旧版 .newmeet）· 换设备或留底时使用
               {lastBackupExportAt && (
-                <span className="ml-2 tabular-nums text-fg-subtle">
+                <span className="ml-1.5 inline-block tabular-nums text-fg-subtle">
                   上次导出：{formatDateLabel(lastBackupExportAt)}
                 </span>
               )}
             </p>
             {exportResult && (
-              <p className="inline-flex items-center gap-1.5 text-xs tabular-nums text-success-fg">
+              <p className="inline-flex items-center gap-1.5 pt-0.5 text-[11px] tabular-nums text-success-fg">
                 <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>{exportResult}</span>
               </p>
@@ -253,6 +256,7 @@ export function BackupMigrationSection({
           </div>
           <Button
             variant="primary"
+            size="sm"
             icon={Download}
             onClick={() => {
               setExportError(null);
@@ -264,20 +268,20 @@ export function BackupMigrationSection({
         </div>
 
         {/* Import Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-          <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+          <div className="min-w-0 flex-1 space-y-0.5">
             <div className="text-[13px] font-medium text-fg">导入数据包</div>
-            <p className="text-xs text-fg-muted">
+            <p className="text-[11px] leading-relaxed text-fg-muted">
               支持 SeeCue 数据包（.seecue，兼容导入旧版 .newmeet）
             </p>
             {inspectError && (
-              <p className="inline-flex items-center gap-1.5 text-xs text-danger-fg">
+              <p className="inline-flex items-center gap-1.5 pt-0.5 text-[11px] text-danger-fg">
                 <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>{inspectError}</span>
               </p>
             )}
             {importError && (
-              <p className="inline-flex items-center gap-1.5 text-xs text-danger-fg">
+              <p className="inline-flex items-center gap-1.5 pt-0.5 text-[11px] text-danger-fg">
                 <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>{importError}</span>
               </p>
@@ -285,10 +289,12 @@ export function BackupMigrationSection({
           </div>
           <Button
             variant="ghost"
+            size="sm"
             icon={Upload}
             loading={inspecting}
             disabled={importing}
             onClick={handlePickImportFile}
+            className="border border-line-strong bg-surface text-fg hover:bg-surface-2"
           >
             {inspecting ? "正在读取…" : "导入"}
           </Button>

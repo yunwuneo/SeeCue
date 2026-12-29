@@ -48,59 +48,69 @@ public struct BackupMigrationView: View {
             ICloudSyncSectionView(store: store)
 
             Section {
-                Toggle("打包时包含聊天截图与精选图片", isOn: $includeMedia)
-                    .tint(SeeCueColor.accent)
+                Toggle(isOn: $includeMedia) {
+                    Text("打包时包含聊天截图与精选图片")
+                        .font(SettingsFont.rowTitle)
+                        .foregroundStyle(SeeCueColor.fg)
+                }
+                .tint(SeeCueColor.accent)
 
                 Button {
                     Task { await prepareExport() }
                 } label: {
-                    HStack {
+                    HStack(spacing: 6) {
                         if isExporting {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "square.and.arrow.up")
+                                .font(SettingsFont.valueMedium)
                         }
                         Text("导出 .seecue 数据包")
+                            .font(SettingsFont.rowTitleMedium)
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassProminent)
                 .disabled(isExporting)
             } header: {
-                Text("离线导出备份")
+                SettingsSectionHeader(title: "离线导出备份")
             } footer: {
                 Text("为保护安全，AI 钥匙和社交平台登录状态绝不会被打包进导出文件。")
-                    .font(.caption)
+                    .font(SettingsFont.caption)
                     .foregroundStyle(SeeCueColor.fgSubtle)
             }
-            .listRowBackground(Color.clear)
+            .listRowBackground(SeeCueColor.elevated)
             .listRowSeparatorTint(SeeCueColor.line)
 
             Section {
                 Button {
                     showImporter = true
                 } label: {
-                    HStack {
+                    HStack(spacing: 6) {
                         Image(systemName: "square.and.arrow.down")
+                            .font(SettingsFont.valueMedium)
                         Text("选择 .seecue / .newmeet 文件导入")
+                            .font(SettingsFont.rowTitleMedium)
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glass)
             } header: {
-                Text("离线导入恢复")
+                SettingsSectionHeader(title: "离线导入恢复")
             } footer: {
                 Text("导入会替换当前设备数据；覆盖前程序会自动备份一份原有数据（保留最近 3 份）。")
-                    .font(.caption)
+                    .font(SettingsFont.caption)
                     .foregroundStyle(SeeCueColor.fgSubtle)
             }
-            .listRowBackground(Color.clear)
+            .listRowBackground(SeeCueColor.elevated)
             .listRowSeparatorTint(SeeCueColor.line)
         }
         .formStyle(.grouped)
         .warmPaperCanvas()
+        #if os(iOS)
         .navigationTitle("数据与备份")
         .inlineNavigationTitle()
+        #endif
         .fileExporter(
             isPresented: $showExporter,
             document: exportDocument,
@@ -190,7 +200,7 @@ public struct BackupImportConfirmSheet: View {
                     VStack(spacing: 12) {
                         ProgressView()
                         Text("正在校验备份包…")
-                            .font(.footnote)
+                            .font(SettingsFont.value)
                             .foregroundStyle(SeeCueColor.fgMuted)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -204,61 +214,70 @@ public struct BackupImportConfirmSheet: View {
                     .warmPaperCanvas()
                 } else if let summary {
                     Form {
-                        Section("备份包摘要") {
-                            LabeledContent("文件", value: url.lastPathComponent)
-                            LabeledContent("版本") {
+                        Section {
+                            importSummaryRow("文件", value: url.lastPathComponent)
+                            LabeledContent {
                                 HStack(spacing: 4) {
                                     Text(AppVersionInfo.formatCompact(version: summary.manifest.appVersion, build: summary.manifest.appBuild))
+                                        .font(SettingsFont.value)
                                         .foregroundStyle(SeeCueColor.fgSecondary)
                                     Text("· 格式 v\(summary.manifest.formatVersion)")
-                                        .font(.caption)
+                                        .font(SettingsFont.caption)
                                         .foregroundStyle(SeeCueColor.fgSubtle)
                                 }
                                 .monospacedDigit()
+                            } label: {
+                                Text("版本")
+                                    .font(SettingsFont.rowTitle)
+                                    .foregroundStyle(SeeCueColor.fg)
                             }
-                            LabeledContent("导出时间", value: BackupFormatters.dateTime(summary.manifest.exportedAt))
-                                .monospacedDigit()
-                            LabeledContent("联系人", value: "\(summary.manifest.counts["contacts"] ?? 0) 位")
-                                .monospacedDigit()
-                            LabeledContent("印象条目", value: "\(summary.manifest.counts["contact_traits"] ?? 0) 条")
-                                .monospacedDigit()
-                            LabeledContent("聊天会话", value: "\(summary.manifest.counts["chat_sessions"] ?? 0) 段")
-                                .monospacedDigit()
-                            LabeledContent("含图片附件", value: summary.manifest.includeMediaAssets ? "\(summary.manifest.mediaCount) 张 (\(BackupFormatters.bytes(summary.manifest.totalMediaBytes)))" : "不含图片")
-                                .monospacedDigit()
+                            importSummaryRow("导出时间", value: BackupFormatters.dateTime(summary.manifest.exportedAt))
+                            importSummaryRow("联系人", value: "\(summary.manifest.counts["contacts"] ?? 0) 位")
+                            importSummaryRow("印象条目", value: "\(summary.manifest.counts["contact_traits"] ?? 0) 条")
+                            importSummaryRow("聊天会话", value: "\(summary.manifest.counts["chat_sessions"] ?? 0) 段")
+                            importSummaryRow("含图片附件", value: summary.manifest.includeMediaAssets ? "\(summary.manifest.mediaCount) 张 (\(BackupFormatters.bytes(summary.manifest.totalMediaBytes)))" : "不含图片")
+                        } header: {
+                            SettingsSectionHeader(title: "备份包摘要")
                         }
-                        .listRowBackground(Color.clear)
+                        .listRowBackground(SeeCueColor.elevated)
                         .listRowSeparatorTint(SeeCueColor.line)
 
                         if !summary.warnings.isEmpty {
-                            Section("提醒") {
+                            Section {
                                 ForEach(summary.warnings, id: \.self) { warning in
                                     Text(warning)
-                                        .font(.caption)
+                                        .font(SettingsFont.caption)
                                         .foregroundStyle(SeeCueColor.warning)
                                 }
+                            } header: {
+                                SettingsSectionHeader(title: "提醒")
                             }
-                            .listRowBackground(Color.clear)
+                            .listRowBackground(SeeCueColor.elevated)
+                            .listRowSeparatorTint(SeeCueColor.line)
                         }
 
                         if !summary.errors.isEmpty {
-                            Section("校验问题") {
+                            Section {
                                 ForEach(summary.errors, id: \.self) { err in
                                     Text(err)
-                                        .font(.caption)
+                                        .font(SettingsFont.caption)
                                         .foregroundStyle(SeeCueColor.danger)
                                 }
+                            } header: {
+                                SettingsSectionHeader(title: "校验问题")
                             }
-                            .listRowBackground(Color.clear)
+                            .listRowBackground(SeeCueColor.elevated)
+                            .listRowSeparatorTint(SeeCueColor.line)
                         }
 
                         if let importError, !importError.isEmpty {
                             Section {
                                 Text(importError)
-                                    .font(.footnote)
+                                    .font(SettingsFont.value)
                                     .foregroundStyle(SeeCueColor.danger)
                             }
-                            .listRowBackground(Color.clear)
+                            .listRowBackground(SeeCueColor.elevated)
+                            .listRowSeparatorTint(SeeCueColor.line)
                         }
 
                         if summary.valid {
@@ -266,19 +285,23 @@ public struct BackupImportConfirmSheet: View {
                                 if store.syncCoordinator.isEnabled {
                                     HStack(alignment: .top, spacing: 8) {
                                         Image(systemName: "icloud.and.arrow.up")
-                                            .font(.caption)
+                                            .font(SettingsFont.caption)
                                             .foregroundStyle(SeeCueColor.warning)
                                             .padding(.top, 2)
                                         Text("你已开启 iCloud 云同步，恢复完成后也会同步到你的其他 Apple 设备。")
-                                            .font(.caption)
+                                            .font(SettingsFont.caption)
                                             .foregroundStyle(SeeCueColor.warning)
                                     }
                                 }
-                                Toggle("我已知晓导入会替换当前设备数据（覆盖前会自动备份一份）", isOn: $acknowledged)
-                                    .font(.subheadline)
-                                    .tint(SeeCueColor.accent)
+                                Toggle(isOn: $acknowledged) {
+                                    Text("我已知晓导入会替换当前设备数据（覆盖前会自动备份一份）")
+                                        .font(SettingsFont.rowTitle)
+                                        .foregroundStyle(SeeCueColor.fg)
+                                }
+                                .tint(SeeCueColor.accent)
                             }
-                            .listRowBackground(Color.clear)
+                            .listRowBackground(SeeCueColor.elevated)
+                            .listRowSeparatorTint(SeeCueColor.line)
                         }
                     }
                     .formStyle(.grouped)
@@ -319,6 +342,20 @@ public struct BackupImportConfirmSheet: View {
         #else
         .frame(width: 500, height: 520)
         #endif
+    }
+
+    private func importSummaryRow(_ title: String, value: String) -> some View {
+        LabeledContent {
+            Text(value)
+                .font(SettingsFont.valueDigits)
+                .foregroundStyle(SeeCueColor.fgMuted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        } label: {
+            Text(title)
+                .font(SettingsFont.rowTitle)
+                .foregroundStyle(SeeCueColor.fg)
+        }
     }
 
     private func inspectFile() async {

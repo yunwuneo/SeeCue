@@ -6,9 +6,9 @@ import {
   AlertTriangle,
   ArrowUp,
   CheckCircle2,
-  Database,
   Loader2,
   RefreshCw,
+  RotateCcw,
   ScanEye,
   Undo2,
   X,
@@ -423,96 +423,100 @@ export function SocialDeepDiveSection({
     </>
   );
 
-  return (
-    <>
-      <SettingsSection
-        id="collector"
-        variant={variant}
-        sectionRef={sectionRef}
-        icon={<ScanEye className="h-4 w-4 text-accent-fg" strokeWidth={1.75} />}
-        title="读懂作品配图"
-        subtitle={
-          loading && !snapshot
-            ? "读取本地偏好…"
-            : formatSummarySubtitle(settings)
-        }
-        badge={badges}
-        expanded={expanded}
-        onToggle={onToggle}
-        highlighted={highlighted}
-        canResetSection={canResetSection}
-        onResetSection={handleResetSection}
+  const saveStatusNode =
+    saveState === "saving" ? (
+      <span className="inline-flex items-center gap-1 text-[11px] text-accent-fg">
+        <Loader2 className="size-3 motion-safe:animate-spin" strokeWidth={1.75} />
+        保存中…
+      </span>
+    ) : saveState === "saved" ? (
+      <span className="inline-flex items-center gap-1 text-[11px] text-success-fg">
+        <CheckCircle2 className="size-3" strokeWidth={1.75} />
+        已自动保存
+      </span>
+    ) : saveState === "error" ? (
+      <button
+        type="button"
+        onClick={() => {
+          if (pendingRetryPatch) {
+            void persistSettings(pendingRetryPatch);
+          }
+        }}
+        className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-bg px-2 py-0.5 text-[11px] font-medium text-danger-fg transition-opacity hover:opacity-85"
+        title={saveError || "保存失败"}
       >
-        {loading && !snapshot ? (
-          <div className="flex items-center gap-2 py-4 text-xs text-fg-muted">
-            <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
-            正在读取应用偏好…
-          </div>
-        ) : loadError && !snapshot ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-danger-border bg-danger-bg px-3.5 py-2.5 text-xs text-danger-fg">
-            <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 text-danger-fg" strokeWidth={1.75} />
-              <span>{loadError}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void fetchAppSettings()}
-              className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-bg px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-85"
-            >
-              <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
-              重试
-            </button>
-          </div>
-        ) : (
-          <div className="divide-y divide-line border-b border-line">
-            {/* Storage note bar + live save status */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 text-[11px]">
-              <div className="flex min-w-0 items-center gap-2 text-fg-muted">
-                <Database className="h-3.5 w-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} />
-                <span>保存在本机，修改后立即生效</span>
-              </div>
-              <div className="shrink-0">
-                {saveState === "saving" ? (
-                  <span className="inline-flex items-center gap-1 text-accent-fg">
-                    <Loader2 className="h-3 w-3 motion-safe:animate-spin" strokeWidth={1.75} />
-                    保存中…
-                  </span>
-                ) : saveState === "saved" ? (
-                  <span className="inline-flex items-center gap-1 text-success-fg">
-                    <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
-                    已自动保存
-                  </span>
-                ) : saveState === "error" ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (pendingRetryPatch) {
-                        void persistSettings(pendingRetryPatch);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-bg px-2 py-0.5 font-medium text-danger-fg transition-opacity hover:opacity-85"
-                    title={saveError || "保存失败"}
-                  >
-                    <AlertCircle className="h-3 w-3" strokeWidth={1.75} />
-                    保存失败 · 重试
-                  </button>
-                ) : (
-                  <span className="text-fg-subtle">即时生效</span>
-                )}
-              </div>
-            </div>
+        <AlertCircle className="size-3" strokeWidth={1.75} />
+        保存失败 · 重试
+      </button>
+    ) : (
+      <span className="text-[11px] text-fg-subtle">即时生效</span>
+    );
 
-            {saveState === "error" && saveError && (
-              <div
-                role="alert"
-                className="py-2.5 text-[11px] text-danger-fg"
-              >
-                {saveError}（已恢复上次保存的值）
-              </div>
-            )}
+  const bodyContent =
+    loading && !snapshot ? (
+      <div className="flex items-center gap-2 rounded-xl border border-line bg-elevated px-3.5 py-3 text-[12px] text-fg-muted shadow-[0_1px_2px_rgb(42_35_28/0.03)] dark:shadow-none">
+        <Loader2 className="size-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
+        正在读取应用偏好…
+      </div>
+    ) : loadError && !snapshot ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[12px] text-danger-fg">
+        <div className="flex items-center gap-2">
+          <AlertCircle className="size-4 shrink-0 text-danger-fg" strokeWidth={1.75} />
+          <span>{loadError}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => void fetchAppSettings()}
+          className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-bg px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-85"
+        >
+          <RefreshCw className="size-3" strokeWidth={1.75} />
+          重试
+        </button>
+      </div>
+    ) : (
+      <div className="space-y-4">
+        {saveState === "error" && saveError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2 text-[11px] text-danger-fg"
+          >
+            {saveError}（已恢复上次保存的值）
+          </div>
+        )}
 
+        {/* Card 1: Strategy & Item Count */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="text-[11px] font-medium text-fg-subtle">
+                细读策略
+              </span>
+              {variant === "panel" && snapshot && !aiVisionAvailable && (
+                <span className="rounded-full border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium leading-none text-warning-fg">
+                  看图未就绪
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {(variant === "panel" || saveState !== "idle") && saveStatusNode}
+              {variant === "panel" && canResetSection && (
+                <button
+                  type="button"
+                  onClick={handleResetSection}
+                  aria-label="本组恢复默认：读懂作品配图"
+                  title="本组恢复默认"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-elevated px-2 py-0.5 text-[10.5px] text-fg-muted transition-colors hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                >
+                  <RotateCcw className="size-2.5" strokeWidth={1.75} />
+                  <span>恢复默认</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-elevated shadow-[0_1px_2px_rgb(42_35_28/0.03)] dark:shadow-none">
             {/* 1. Master switch */}
-            <div className="py-4">
+            <div className="px-3.5 py-3">
               <Switch
                 id="social-deepdive-enabled"
                 checked={settings.enabled}
@@ -526,7 +530,7 @@ export function SocialDeepDiveSection({
 
             {/* 2. maxItemsPerSnapshot */}
             <div
-              className={`space-y-2.5 py-4 transition-opacity ${
+              className={`space-y-2.5 px-3.5 py-3 transition-opacity ${
                 !settings.enabled ? "opacity-45" : ""
               }`}
             >
@@ -534,7 +538,7 @@ export function SocialDeepDiveSection({
                 <div>
                   <label
                     htmlFor="social-deepdive-max-items"
-                    className="text-xs font-medium text-fg"
+                    className="text-[13px] font-medium text-fg"
                   >
                     每次最多看几条作品
                   </label>
@@ -582,10 +586,10 @@ export function SocialDeepDiveSection({
                           maxItemsPerSnapshot: preset.value,
                         }))
                       }
-                      className={`rounded-md border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors disabled:cursor-not-allowed ${
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors disabled:cursor-not-allowed ${
                         active
-                          ? "border-accent/45 bg-accent/15 text-accent-fg"
-                          : "border-line bg-hover-subtle text-fg-muted hover:border-line-strong hover:text-fg-secondary"
+                          ? "border-accent-border bg-accent-soft text-accent-fg"
+                          : "border-line bg-surface text-fg-muted hover:border-line-strong hover:text-fg"
                       }`}
                     >
                       {preset.label}
@@ -595,9 +599,9 @@ export function SocialDeepDiveSection({
                 {!isPresetMatch && (
                   <span
                     aria-live="polite"
-                    className="ml-1 inline-flex items-center gap-1 rounded-full bg-accent/12 px-2 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg"
+                    className="ml-0.5 inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg"
                   >
-                    <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+                    <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
                     当前自定义：{settings.maxItemsPerSnapshot} 条
                   </span>
                 )}
@@ -610,185 +614,225 @@ export function SocialDeepDiveSection({
               )}
               {settings.enabled && settings.maxItemsPerSnapshot >= 8 && (
                 <p className="flex items-center gap-1.5 text-[11px] text-warning-fg/90">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                  <AlertTriangle className="size-3.5 shrink-0" strokeWidth={1.75} />
                   深度档位会明显增加耗时和看图次数
                 </p>
               )}
             </div>
+          </div>
+        </div>
 
-            {/* 3-5. Linked sub-settings */}
-            <fieldset
-              disabled={subFieldsDisabled}
-              className="divide-y divide-line transition-opacity disabled:opacity-45"
-            >
-              {/* 3. maxImagesPerItem */}
-              <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-                <div>
-                  <div className="text-xs font-medium text-fg">
-                    单条图文最多看几张
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-fg-muted">
-                    多图内容每条最多保存前几张图片
-                  </div>
+        {/* Card 2: Linked sub-settings */}
+        <div className="space-y-1.5">
+          <div className="px-1 text-[11px] font-medium text-fg-subtle">
+            画面与筛选
+          </div>
+          <fieldset
+            disabled={subFieldsDisabled}
+            className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-elevated shadow-[0_1px_2px_rgb(42_35_28/0.03)] transition-opacity disabled:opacity-45 dark:shadow-none"
+          >
+            {/* 3. maxImagesPerItem */}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+              <div>
+                <div className="text-[13px] font-medium text-fg">
+                  单条图文最多看几张
                 </div>
-                <div
-                  role="group"
-                  aria-label="单条图文最多看几张"
-                  className="inline-flex overflow-hidden rounded-md border border-line-strong bg-surface-2"
-                >
-                  {[1, 2, 3, 4].map((num) => {
-                    const active = settings.maxImagesPerItem === num;
-                    return (
-                      <button
-                        key={num}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          commitImmediate((prev) => ({
-                            ...prev,
-                            maxImagesPerItem: num,
-                          }))
-                        }
-                        className={`h-8 w-9 border-r border-line text-xs font-medium tabular-nums transition-colors last:border-r-0 ${
-                          active
-                            ? "bg-accent/20 text-accent-fg"
-                            : "text-fg-muted hover:bg-hover hover:text-fg-secondary"
-                        }`}
-                      >
-                        {num}
-                      </button>
-                    );
-                  })}
+                <div className="mt-0.5 text-[11px] text-fg-muted">
+                  多图内容每条最多保存前几张图片
                 </div>
               </div>
-
-              {/* 4. Video frame capture */}
-              <div className="space-y-3 py-4">
-                <Switch
-                  id="social-deepdive-video"
-                  checked={settings.enableVideoFrameCapture}
-                  disabled={subFieldsDisabled}
-                  onChange={(next) =>
-                    commitImmediate((prev) => ({
-                      ...prev,
-                      enableVideoFrameCapture: next,
-                    }))
-                  }
-                  label="视频作品截取画面"
-                  description="开启后抽取多张视频画面，避免只看封面漏掉穿搭与场景线索。"
-                />
-                {settings.enableVideoFrameCapture && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <span className="text-[11px] text-fg-muted">
-                      每条视频最多截几张
-                    </span>
-                    <div
-                      role="group"
-                      aria-label="每条视频最多截几张"
-                      className="inline-flex overflow-hidden rounded-md border border-line-strong bg-surface-2"
-                    >
-                      {[1, 2, 3, 4].map((num) => {
-                        const active = settings.maxFramesPerVideo === num;
-                        return (
-                          <button
-                            key={num}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() =>
-                              commitImmediate((prev) => ({
-                                ...prev,
-                                maxFramesPerVideo: num,
-                              }))
-                            }
-                            className={`h-7 w-9 border-r border-line text-xs font-medium tabular-nums transition-colors last:border-r-0 ${
-                              active
-                                ? "bg-accent/20 text-accent-fg"
-                                : "text-fg-muted hover:bg-hover hover:text-fg-secondary"
-                            }`}
-                          >
-                            {num}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 5. AI rerank */}
-              <div className="py-4">
-                <Switch
-                  id="social-deepdive-ai-select"
-                  checked={settings.useAiSelection}
-                  disabled={subFieldsDisabled}
-                  onChange={(next) =>
-                    commitImmediate((prev) => ({
-                      ...prev,
-                      useAiSelection: next,
-                    }))
-                  }
-                  label="自动挑很能反映 TA 的作品"
-                  description="开启后会自动挑信息量高、文案较短的作品；关闭则按置顶与热度顺序挑选。"
-                />
-              </div>
-            </fieldset>
-
-            {/* Bottom estimation summary */}
-            <div className="space-y-2.5 py-4 text-xs">
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <div className="text-[10px] text-fg-muted">单次画面总数上限</div>
-                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-fg">
-                    {estimate.maxAssets} 张
-                    <span className="ml-1 text-[10px] font-normal text-fg-subtle">
-                      （最多 24）
-                    </span>
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-fg-muted">看图调用上限</div>
-                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-fg">
-                    ≤ {estimate.maxVisionCalls} 次
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-fg-muted">预估额外耗时</div>
-                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-fg">
-                    {estimate.timeRange}
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-fg-subtle">
-                    读主页阶段耗时，整理印象时另算
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 text-[11px]">
-                {aiVisionAvailable ? (
-                  <span className="inline-flex items-center gap-1.5 text-success-fg">
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                    看图功能已就绪
-                  </span>
-                ) : (
-                  <>
-                    <span className="inline-flex items-center gap-1.5 text-warning-fg">
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} />
-                      看图功能未就绪：仍会保存画面，整理印象时先按文字分析。
-                    </span>
+              <div
+                role="group"
+                aria-label="单条图文最多看几张"
+                className="inline-flex overflow-hidden rounded-lg border border-line-strong bg-surface"
+              >
+                {[1, 2, 3, 4].map((num) => {
+                  const active = settings.maxImagesPerItem === num;
+                  return (
                     <button
+                      key={num}
                       type="button"
-                      onClick={onJumpToVision}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-warning-border bg-warning-bg px-2.5 py-1 font-medium text-warning-fg transition-opacity hover:opacity-85"
+                      aria-pressed={active}
+                      onClick={() =>
+                        commitImmediate((prev) => ({
+                          ...prev,
+                          maxImagesPerItem: num,
+                        }))
+                      }
+                      className={`h-7 w-8 border-r border-line text-[12px] font-medium tabular-nums transition-colors last:border-r-0 ${
+                        active
+                          ? "bg-accent-soft text-accent-fg"
+                          : "text-fg-muted hover:bg-hover hover:text-fg"
+                      }`}
                     >
-                      去检查 AI 设置
-                      <ArrowUp className="h-3 w-3" strokeWidth={1.75} />
+                      {num}
                     </button>
-                  </>
-                )}
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 4. Video frame capture */}
+            <div className="space-y-2.5 px-3.5 py-3">
+              <Switch
+                id="social-deepdive-video"
+                checked={settings.enableVideoFrameCapture}
+                disabled={subFieldsDisabled}
+                onChange={(next) =>
+                  commitImmediate((prev) => ({
+                    ...prev,
+                    enableVideoFrameCapture: next,
+                  }))
+                }
+                label="视频作品截取画面"
+                description="开启后抽取多张视频画面，避免只看封面漏掉穿搭与场景线索。"
+              />
+              {settings.enableVideoFrameCapture && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                  <span className="text-[11px] text-fg-muted">
+                    每条视频最多截几张
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="每条视频最多截几张"
+                    className="inline-flex overflow-hidden rounded-lg border border-line-strong bg-surface"
+                  >
+                    {[1, 2, 3, 4].map((num) => {
+                      const active = settings.maxFramesPerVideo === num;
+                      return (
+                        <button
+                          key={num}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            commitImmediate((prev) => ({
+                              ...prev,
+                              maxFramesPerVideo: num,
+                            }))
+                          }
+                          className={`h-7 w-8 border-r border-line text-[12px] font-medium tabular-nums transition-colors last:border-r-0 ${
+                            active
+                              ? "bg-accent-soft text-accent-fg"
+                              : "text-fg-muted hover:bg-hover hover:text-fg"
+                          }`}
+                        >
+                          {num}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 5. AI rerank */}
+            <div className="px-3.5 py-3">
+              <Switch
+                id="social-deepdive-ai-select"
+                checked={settings.useAiSelection}
+                disabled={subFieldsDisabled}
+                onChange={(next) =>
+                  commitImmediate((prev) => ({
+                    ...prev,
+                    useAiSelection: next,
+                  }))
+                }
+                label="自动挑很能反映 TA 的作品"
+                description="开启后会自动挑信息量高、文案较短的作品；关闭则按置顶与热度顺序挑选。"
+              />
+            </div>
+          </fieldset>
+        </div>
+
+        {/* Card 3: Estimate bar */}
+        <div className="space-y-2.5 rounded-xl border border-line bg-elevated px-3.5 py-3 shadow-[0_1px_2px_rgb(42_35_28/0.03)] dark:shadow-none">
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="min-w-0">
+              <div className="text-[10.5px] text-fg-subtle">单次画面上限</div>
+              <div className="mt-0.5 text-[13px] font-semibold tabular-nums text-fg">
+                {estimate.maxAssets} 张
+                <span className="ml-0.5 text-[10px] font-normal text-fg-subtle">
+                  / 24
+                </span>
+              </div>
+            </div>
+            <div className="min-w-0 border-l border-line pl-2.5">
+              <div className="text-[10.5px] text-fg-subtle">看图调用上限</div>
+              <div className="mt-0.5 text-[13px] font-semibold tabular-nums text-fg">
+                ≤ {estimate.maxVisionCalls} 次
+              </div>
+            </div>
+            <div className="min-w-0 border-l border-line pl-2.5">
+              <div className="text-[10.5px] text-fg-subtle">预估额外耗时</div>
+              <div className="mt-0.5 text-[13px] font-semibold tabular-nums text-fg">
+                {estimate.timeRange}
               </div>
             </div>
           </div>
-        )}
-      </SettingsSection>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-[11px]">
+            {aiVisionAvailable ? (
+              <span className="inline-flex items-center gap-1.5 text-success-fg">
+                <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={1.75} />
+                看图功能已就绪
+              </span>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1.5 text-warning-fg">
+                  <AlertTriangle className="size-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} />
+                  看图功能未就绪：仍会保存画面，整理印象时先按文字分析。
+                </span>
+                <button
+                  type="button"
+                  onClick={onJumpToVision}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-warning-border bg-warning-bg px-2 py-0.5 text-[11px] font-medium text-warning-fg transition-opacity hover:opacity-85"
+                >
+                  去检查 AI 设置
+                  <ArrowUp className="size-3" strokeWidth={1.75} />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+
+  return (
+    <>
+      {variant === "panel" ? (
+        <section
+          ref={sectionRef}
+          id="settings-section-collector"
+          className={`scroll-mt-4 transition-colors duration-500 ${
+            highlighted
+              ? "rounded-xl ring-1 ring-accent/45 ring-offset-4 ring-offset-canvas"
+              : ""
+          }`}
+        >
+          {bodyContent}
+        </section>
+      ) : (
+        <SettingsSection
+          id="collector"
+          variant={variant}
+          sectionRef={sectionRef}
+          icon={<ScanEye className="h-4 w-4 text-accent-fg" strokeWidth={1.75} />}
+          title="读懂作品配图"
+          subtitle={
+            loading && !snapshot
+              ? "读取本地偏好…"
+              : formatSummarySubtitle(settings)
+          }
+          badge={badges}
+          expanded={expanded}
+          onToggle={onToggle}
+          highlighted={highlighted}
+          canResetSection={canResetSection}
+          onResetSection={handleResetSection}
+        >
+          {bodyContent}
+        </SettingsSection>
+      )}
 
       {undoToast && (
         <div
@@ -817,7 +861,7 @@ export function SocialDeepDiveSection({
               scheduleUndoDismiss();
             }
           }}
-          className="fixed bottom-5 right-5 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-lg border border-line-strong bg-surface-2 px-4 py-2.5 text-xs text-fg motion-safe:animate-fade-up"
+          className="fixed bottom-[calc(1.25rem+max(env(safe-area-inset-bottom),var(--nm-native-bottom-inset)))] right-5 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-lg border border-line-strong bg-surface-2 px-4 py-2.5 text-xs text-fg motion-safe:animate-fade-up"
         >
           <span>已将读懂作品配图设置恢复为默认值</span>
           <button
