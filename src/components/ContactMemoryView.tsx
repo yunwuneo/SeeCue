@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, Trash2, Upload, X } from "lucide-react";
 import { apiFetch, isMobileLocalRuntime } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
@@ -31,6 +31,7 @@ interface ContactMemoryViewProps {
   isVisible?: boolean;
   onRefresh: () => Promise<void>;
   onOpenProposals?: () => void;
+  openChatImportSignal?: number;
 }
 
 interface ParsedDraftMessage {
@@ -79,6 +80,7 @@ export function ContactMemoryView({
   isVisible = true,
   onRefresh,
   onOpenProposals,
+  openChatImportSignal,
 }: ContactMemoryViewProps) {
   const [activeTab, setActiveTab] = useState<MemoryTab>("lessons");
   const [lessonFilter, setLessonFilter] = useState<LessonFilter>("all");
@@ -99,6 +101,18 @@ export function ContactMemoryView({
 
   // Import chat drawer state
   const [importDrawerOpen, setImportDrawerOpen] = useState(false);
+  const prevChatImportSignalRef = useRef(openChatImportSignal ?? 0);
+
+  // Open import chat drawer when signal increments
+  useEffect(() => {
+    const next = openChatImportSignal ?? 0;
+    if (next > 0 && next !== prevChatImportSignalRef.current) {
+      setActiveTab("sessions");
+      setError("");
+      setImportDrawerOpen(true);
+    }
+    prevChatImportSignalRef.current = next;
+  }, [openChatImportSignal]);
 
   const closeAllOverlays = useCallback(() => {
     setImportDrawerOpen(false);

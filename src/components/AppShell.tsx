@@ -58,6 +58,8 @@ import { AboutView } from "./about/AboutView";
 import { OnboardingTour } from "./onboarding/OnboardingTour";
 import { CueStage } from "./cue/CueStage";
 import { AgentStage } from "./agent/AgentStage";
+import { ContactOverviewView } from "./contact/ContactOverviewView";
+import { EditContactModal } from "./contact/EditContactModal";
 import { RelationDrawer } from "./relation/RelationDrawer";
 import { DesktopSidebar } from "./shell/DesktopSidebar";
 import { MobileBottomNav } from "./shell/MobileBottomNav";
@@ -121,6 +123,7 @@ export function AppShell() {
   );
 
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
+  const [contactsLoaded, setContactsLoaded] = useState(false);
   const [activeView, setActiveView] = useState<AppView>("agent");
   const viewHistoryRef = useRef<AppView[]>([]);
   const [settingsFocus, setSettingsFocus] = useState<SettingsSectionId | null>(null);
@@ -135,6 +138,16 @@ export function AppShell() {
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
   const selectedContactIdRef = useRef<string | null>(selectedContactId);
   selectedContactIdRef.current = selectedContactId;
+  const [contactSubView, setContactSubView] = useState<"overview" | "workspace">(
+    "overview"
+  );
+  const contactSubViewRef = useRef<"overview" | "workspace">(contactSubView);
+  contactSubViewRef.current = contactSubView;
+  const [workspaceInitMode, setWorkspaceInitMode] =
+    useState<SimulationMode>("coach");
+  const [workspaceInitSimId, setWorkspaceInitSimId] = useState<string | null>(
+    null
+  );
   const [mobileContactsListOpen, setMobileContactsListOpen] = useState(true);
   const mobileContactsListOpenRef = useRef(mobileContactsListOpen);
   mobileContactsListOpenRef.current = mobileContactsListOpen;
@@ -151,11 +164,15 @@ export function AppShell() {
 
   const [bundle, setBundle] = useState<ContactBundle | null>(null);
   const [loadingBundle, setLoadingBundle] = useState(false);
-  const [bundleError, setBundleError] = useState<string | null>(null);
+  const [bundleError, setBundleError] = useState<{
+    contactId: string;
+    message: string;
+  } | null>(null);
   const bundleReqSeqRef = useRef(0);
   const bundleCompletedSeqRef = useRef(0);
   const loadingBundleRef = useRef(false);
   const [openProposalsSignal, setOpenProposalsSignal] = useState(0);
+  const [openChatImportSignal, setOpenChatImportSignal] = useState(0);
   const pendingOpenProposalsRef = useRef<string | null>(null);
   const pendingSelectSimRef = useRef<{
     contactId: string;
@@ -167,6 +184,7 @@ export function AppShell() {
     null
   );
   const pendingOpenSocialCollectorRef = useRef<string | null>(null);
+  const pendingOpenChatImportRef = useRef<string | null>(null);
   const [deepLinkNonce, setDeepLinkNonce] = useState(0);
   const [backupGeneration, setBackupGeneration] = useState(0);
   const [openSocialCollectorSignal, setOpenSocialCollectorSignal] = useState(0);
@@ -182,6 +200,10 @@ export function AppShell() {
     useState<string | null>(null);
   const [agentRequestedConversationSignal, setAgentRequestedConversationSignal] =
     useState(0);
+  const [agentFocusContactId, setAgentFocusContactId] = useState<string | null>(
+    null
+  );
+  const [agentFocusContactSignal, setAgentFocusContactSignal] = useState(0);
 
   // Guide, About & Tour states
   const [guideSectionId, setGuideSectionId] = useState<string | null>(null);
@@ -202,6 +224,8 @@ export function AppShell() {
 
   // Modals
   const [newContactOpen, setNewContactOpen] = useState(false);
+  const [editContactTarget, setEditContactTarget] =
+    useState<ContactRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ContactRecord | null>(null);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const pendingLeaveActionRef = useRef<(() => void) | null>(null);
@@ -262,15 +286,19 @@ export function AppShell() {
   }, [keyboardOpen]);
 
   const fetchContacts = useCallback(async (): Promise<ContactRecord[]> => {
-    const res = await apiFetch("/api/contacts");
-    const data = await res.json();
-    const list: ContactRecord[] = data.contacts || [];
-    setContacts(list);
-    setSelectedContactId((prev) => {
-      if (prev && list.some((c) => c.id === prev)) return prev;
-      return list[0]?.id || null;
-    });
-    return list;
+    try {
+      const res = await apiFetch("/api/contacts");
+      const data = await res.json();
+      const list: ContactRecord[] = data.contacts || [];
+      setContacts(list);
+      setSelectedContactId((prev) => {
+        if (prev && list.some((c) => c.id === prev)) return prev;
+        return list[0]?.id || null;
+      });
+      return list;
+    } finally {
+      setContactsLoaded(true);
+    }
   }, []);
 
   const fetchBundle = useCallback(async (contactId: string) => {
@@ -303,9 +331,11 @@ export function AppShell() {
       setPendingSavedSim((prev) =>
         prev && prev.contactId === contactId ? null : prev
       );
-      setBundleError(
-        err instanceof Error && err.message ? err.message : "联系人数据加载失败"
-      );
+      setBundleError({
+        contactId,
+        message:
+          err instanceof Error && err.message ? err.message : "联系人数据加载失败",
+      });
     } finally {
       if (bundleReqSeqRef.current === seq) {
         bundleCompletedSeqRef.current = seq;
@@ -397,16 +427,21 @@ export function AppShell() {
     return stack.pop() ?? "agent";
   }, []);
 
+  const clearAllPendingDeepLinks = useCallback(() => {
+    pendingOpenProposalsRef.current = null;
+    pendingSelectSimRef.current = null;
+    pendingCueModeRef.current = null;
+    pendingOpenSocialCollectorRef.current = null;
+    pendingOpenChatImportRef.current = null;
+  }, []);
+
   const openSettingsView = useCallback(
     (section?: SettingsSectionId, isBack = false) => {
       if (!isBack && activeViewRef.current !== "settings") {
         pushViewHistory(activeViewRef.current);
       }
       setRelationDrawerOpen(false);
-      pendingOpenProposalsRef.current = null;
-      pendingSelectSimRef.current = null;
-      pendingCueModeRef.current = null;
-      pendingOpenSocialCollectorRef.current = null;
+      clearAllPendingDeepLinks();
       if (section) {
         setSettingsFocus(normalizeSettingsSectionId(section));
         setSettingsMobileInDetail(true);
@@ -416,7 +451,7 @@ export function AppShell() {
       }
       setActiveView("settings");
     },
-    [pushViewHistory]
+    [pushViewHistory, clearAllPendingDeepLinks]
   );
 
   const navigateTo = useCallback(
@@ -439,21 +474,18 @@ export function AppShell() {
 
         if (detail.view === "agent") {
           setRelationDrawerOpen(false);
-          pendingOpenProposalsRef.current = null;
-          pendingSelectSimRef.current = null;
-          pendingCueModeRef.current = null;
-          pendingOpenSocialCollectorRef.current = null;
-          if (detail.conversationId) {
+          clearAllPendingDeepLinks();
+          if (detail.agentFocusContactId) {
+            setAgentFocusContactId(detail.agentFocusContactId);
+            setAgentFocusContactSignal((n) => n + 1);
+          } else if (detail.conversationId) {
             setAgentRequestedConversationId(detail.conversationId);
             setAgentRequestedConversationSignal((n) => n + 1);
           }
           setActiveView("agent");
         } else if (detail.view === "cue") {
           setRelationDrawerOpen(false);
-          pendingOpenProposalsRef.current = null;
-          pendingSelectSimRef.current = null;
-          pendingCueModeRef.current = null;
-          pendingOpenSocialCollectorRef.current = null;
+          clearAllPendingDeepLinks();
           if (detail.cueMode) {
             setQuickCueRequestedMode(detail.cueMode);
             setQuickCueRequestedModeSignal((n) => n + 1);
@@ -461,28 +493,30 @@ export function AppShell() {
           setActiveView("cue");
         } else if (detail.view === "self") {
           setRelationDrawerOpen(false);
-          pendingOpenProposalsRef.current = null;
-          pendingSelectSimRef.current = null;
-          pendingCueModeRef.current = null;
-          pendingOpenSocialCollectorRef.current = null;
+          clearAllPendingDeepLinks();
           setActiveView("self");
         } else if (detail.view === "guide") {
           setRelationDrawerOpen(false);
-          pendingOpenProposalsRef.current = null;
-          pendingSelectSimRef.current = null;
-          pendingCueModeRef.current = null;
-          pendingOpenSocialCollectorRef.current = null;
+          clearAllPendingDeepLinks();
           setGuideSectionId(detail.guideSection ?? null);
           setActiveView("guide");
         } else if (detail.view === "about") {
           setRelationDrawerOpen(false);
-          pendingOpenProposalsRef.current = null;
-          pendingSelectSimRef.current = null;
-          pendingCueModeRef.current = null;
-          pendingOpenSocialCollectorRef.current = null;
+          clearAllPendingDeepLinks();
           setAboutTab(detail.aboutTab ?? "about");
           setActiveView("about");
         } else if (detail.view === "contact") {
+          const wantsDrawer = Boolean(
+            detail.openSocialCollector ||
+              detail.openProposals ||
+              detail.openRelationDrawer ||
+              detail.contactTab === "profile" ||
+              detail.contactTab === "memory" ||
+              detail.relationTab
+          );
+          const wantsSim = Boolean(detail.simulationId);
+          const wantsMode = Boolean(detail.cueMode) && !wantsSim;
+
           if (detail.contactId) {
             if (
               pendingOpenProposalsRef.current &&
@@ -508,7 +542,18 @@ export function AppShell() {
             ) {
               pendingOpenSocialCollectorRef.current = null;
             }
+            if (
+              pendingOpenChatImportRef.current &&
+              pendingOpenChatImportRef.current !== detail.contactId
+            ) {
+              pendingOpenChatImportRef.current = null;
+            }
             if (detail.contactId !== prevContactId) {
+              setDrawerSelectedSimId(null);
+              setDrawerActiveSimId(null);
+              setContactRequestedMode(null);
+            }
+            if (detail.contactId !== prevContactId || !wantsDrawer) {
               setRelationDrawerOpen(false);
             }
             setSelectedContactId(detail.contactId);
@@ -525,14 +570,31 @@ export function AppShell() {
                 simId: detail.simulationId,
                 seqAtSet: bundleReqSeqRef.current,
               };
+              setWorkspaceInitSimId(detail.simulationId);
+              setContactSubView("workspace");
               hasDeferredDeepLink = true;
-            }
-            if (detail.cueMode) {
+            } else if (wantsMode && detail.cueMode) {
               pendingCueModeRef.current = {
                 contactId: detail.contactId,
                 mode: detail.cueMode,
               };
+              setPendingSavedSim(null);
+              setDrawerSelectedSimId(null);
+              setDrawerActiveSimId(null);
+              setWorkspaceInitMode(detail.cueMode);
+              setWorkspaceInitSimId(null);
+              setContactSubView("workspace");
               hasDeferredDeepLink = true;
+            } else {
+              // Default landing: Contact Overview Hub (including drawer deep links)
+              pendingSelectSimRef.current = null;
+              pendingCueModeRef.current = null;
+              setPendingSavedSim(null);
+              setWorkspaceInitSimId(null);
+              setDrawerSelectedSimId(null);
+              setDrawerActiveSimId(null);
+              setContactRequestedMode(null);
+              setContactSubView("overview");
             }
             if (detail.openSocialCollector) {
               pendingOpenSocialCollectorRef.current = detail.contactId;
@@ -544,10 +606,13 @@ export function AppShell() {
           } else {
             setRelationDrawerOpen(false);
             setMobileContactsListOpen(true);
-            pendingOpenProposalsRef.current = null;
-            pendingSelectSimRef.current = null;
-            pendingCueModeRef.current = null;
-            pendingOpenSocialCollectorRef.current = null;
+            setPendingSavedSim(null);
+            setWorkspaceInitSimId(null);
+            setDrawerSelectedSimId(null);
+            setDrawerActiveSimId(null);
+            setContactRequestedMode(null);
+            setContactSubView("overview");
+            clearAllPendingDeepLinks();
           }
 
           if (detail.openSocialCollector || detail.openProposals) {
@@ -580,7 +645,13 @@ export function AppShell() {
         }
       });
     },
-    [openSettingsView, runWithSettingsGuard, emitNavigateEvent, pushViewHistory]
+    [
+      openSettingsView,
+      runWithSettingsGuard,
+      emitNavigateEvent,
+      pushViewHistory,
+      clearAllPendingDeepLinks,
+    ]
   );
 
   const handleBackFromHistory = useCallback(() => {
@@ -594,17 +665,14 @@ export function AppShell() {
     runWithSettingsGuard(() => {
       autoTourCheckedRef.current = true;
       setRelationDrawerOpen(false);
-      pendingOpenProposalsRef.current = null;
-      pendingSelectSimRef.current = null;
-      pendingCueModeRef.current = null;
-      pendingOpenSocialCollectorRef.current = null;
+      clearAllPendingDeepLinks();
       if (activeViewRef.current !== "agent") {
         setActiveView("agent");
         emitNavigateEvent({ view: "agent" });
       }
       setTourOpen(true);
     });
-  }, [runWithSettingsGuard, emitNavigateEvent]);
+  }, [runWithSettingsGuard, emitNavigateEvent, clearAllPendingDeepLinks]);
 
   const handleSettingsFocusHandled = useCallback(() => {
     setSettingsFocus(null);
@@ -723,19 +791,25 @@ export function AppShell() {
       const affectedIds = custom.detail?.affectedContactIds;
 
       if (scopes.includes("contacts")) {
+        const prevId = selectedContactIdRef.current;
         void fetchContacts().then((list) => {
-          const currId = selectedContactIdRef.current;
-          if (currId && !list.some((c) => c.id === currId)) {
+          if (prevId && !list.some((c) => c.id === prevId)) {
+            bundleReqSeqRef.current += 1;
+            bundleCompletedSeqRef.current = bundleReqSeqRef.current;
+            loadingBundleRef.current = false;
+            setLoadingBundle(false);
+            clearAllPendingDeepLinks();
             setRelationDrawerOpen(false);
             setBundle(null);
             setBundleError(null);
-            setPendingSavedSim((prev) =>
-              prev && prev.contactId === currId ? null : prev
-            );
+            setContactSubView("overview");
+            setWorkspaceInitSimId(null);
+            setDrawerSelectedSimId(null);
+            setDrawerActiveSimId(null);
+            setContactRequestedMode(null);
+            setPendingSavedSim(null);
             setSelectedContactId(list[0]?.id ?? null);
-            if (!list.length) {
-              setMobileContactsListOpen(true);
-            }
+            setMobileContactsListOpen(true);
           }
         });
       }
@@ -782,6 +856,7 @@ export function AppShell() {
     fetchBundle,
     navigateTo,
     handleReplayTour,
+    clearAllPendingDeepLinks,
   ]);
 
   // Global Android hardware-back handler hook (precise LIFO stack)
@@ -806,6 +881,14 @@ export function AppShell() {
         return true;
       }
       if (isMobileViewport && view === "contact" && !mobileContactsListOpenRef.current) {
+        if (contactSubViewRef.current === "workspace") {
+          setPendingSavedSim(null);
+          setDrawerSelectedSimId(null);
+          setDrawerActiveSimId(null);
+          setContactRequestedMode(null);
+          setContactSubView("overview");
+          return true;
+        }
         setMobileContactsListOpen(true);
         return true;
       }
@@ -868,21 +951,32 @@ export function AppShell() {
       navigateTo({
         view: "contact",
         contactId: contact.id,
-        openRelationDrawer: true,
-        relationTab: "profile",
       });
+      showGlobalToast(`已添加「${contact.nickname}」`);
     },
-    [fetchContacts, navigateTo]
+    [fetchContacts, navigateTo, showGlobalToast]
   );
 
   const handleQuickCueSaved = useCallback(
     async (res: SaveQuickCueResponse) => {
+      clearAllPendingDeepLinks();
+      pushViewHistory(activeViewRef.current);
+      setDrawerSelectedSimId(null);
+      setDrawerActiveSimId(null);
+      setContactRequestedMode(null);
       setPendingSavedSim(res.simulation);
       setSelectedContactId(res.contact.id);
+      setWorkspaceInitMode(res.simulation.mode);
+      setWorkspaceInitSimId(res.simulation.id);
+      setContactSubView("workspace");
       setMobileContactsListOpen(false);
       setRelationDrawerOpen(false);
       setActiveView("contact");
-      emitNavigateEvent({ view: "contact", contactId: res.contact.id });
+      emitNavigateEvent({
+        view: "contact",
+        contactId: res.contact.id,
+        simulationId: res.simulation.id,
+      });
       showGlobalToast(
         res.createdContact
           ? `已新建「${res.contact.nickname}」并存好这次提词`
@@ -894,12 +988,23 @@ export function AppShell() {
         // ignore transient contacts refresh errors
       }
     },
-    [emitNavigateEvent, showGlobalToast, fetchContacts]
+    [
+      clearAllPendingDeepLinks,
+      pushViewHistory,
+      emitNavigateEvent,
+      showGlobalToast,
+      fetchContacts,
+    ]
   );
 
   const activeBundle =
     bundle && selectedContactId && bundle.contact.id === selectedContactId
       ? bundle
+      : null;
+
+  const activeBundleError =
+    bundleError && selectedContactId && bundleError.contactId === selectedContactId
+      ? bundleError.message
       : null;
 
   useEffect(() => {
@@ -928,18 +1033,27 @@ export function AppShell() {
     if (activeView !== "contact" || activeBundle?.contact.id !== pendingSim.contactId) {
       return;
     }
-    const found = activeBundle.simulations.some(
+    const found = activeBundle.simulations.find(
       (s) => s.id === pendingSim.simId
     );
     if (found) {
       pendingSelectSimRef.current = null;
-      setDrawerSelectedSimId(pendingSim.simId);
+      setWorkspaceInitMode(found.mode);
+      setWorkspaceInitSimId(found.id);
+      setContactSubView("workspace");
+      setDrawerSelectedSimId(found.id);
       setDrawerSelectedSimSignal((n) => n + 1);
       return;
     }
     if (!loadingBundle && !loadingBundleRef.current) {
       if (bundleCompletedSeqRef.current > pendingSim.seqAtSet) {
         pendingSelectSimRef.current = null;
+        setWorkspaceInitSimId(null);
+        setDrawerSelectedSimId(null);
+        setDrawerActiveSimId(null);
+        setContactRequestedMode(null);
+        setContactSubView("overview");
+        showGlobalToast("没找到这条历史记录");
       } else if (!pendingSim.refreshTriggered) {
         pendingSim.refreshTriggered = true;
         void fetchBundle(pendingSim.contactId);
@@ -952,6 +1066,7 @@ export function AppShell() {
     loadingBundle,
     fetchBundle,
     deepLinkNonce,
+    showGlobalToast,
   ]);
 
   useEffect(() => {
@@ -984,28 +1099,94 @@ export function AppShell() {
     deepLinkNonce,
   ]);
 
+  useEffect(() => {
+    const targetId = pendingOpenChatImportRef.current;
+    if (!targetId) return;
+    if (
+      activeView === "contact" &&
+      relationDrawerOpen &&
+      relationDrawerTab === "memory" &&
+      activeBundle?.contact.id === targetId
+    ) {
+      pendingOpenChatImportRef.current = null;
+      setOpenChatImportSignal((n) => n + 1);
+    }
+  }, [
+    activeView,
+    relationDrawerOpen,
+    relationDrawerTab,
+    activeBundle?.contact.id,
+    deepLinkNonce,
+  ]);
+
   const handleUpdateStage = async (stage: RelationshipStage) => {
-    if (!activeBundle) return;
-    await apiFetch(`/api/contacts/${activeBundle.contact.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ relationshipStage: stage }),
-    });
-    await handleRefreshActive();
+    const contactId = activeBundle?.contact.id ?? selectedContactIdRef.current;
+    if (!contactId) return;
+    try {
+      const res = await apiFetch(`/api/contacts/${contactId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ relationshipStage: stage }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        showGlobalToast(data?.error || "关系阶段更新失败，请稍后重试");
+        return;
+      }
+      await handleRefreshActive();
+    } catch {
+      showGlobalToast("关系阶段更新失败，请稍后重试");
+    }
   };
 
   const handleConfirmDeleteContact = async () => {
     if (!deleteTarget) return;
     const id = deleteTarget.id;
-    const res = await apiFetch(`/api/contacts/${id}`, { method: "DELETE" });
-    if (!res.ok) return;
+    const prevId = selectedContactIdRef.current;
+    try {
+      const res = await apiFetch(`/api/contacts/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        showGlobalToast(data?.error || "删除失败，请稍后重试");
+        return;
+      }
+    } catch {
+      showGlobalToast("删除失败，请稍后重试");
+      return;
+    }
     setDeleteTarget(null);
     setRelationDrawerOpen(false);
     setPendingSavedSim((prev) => (prev && prev.contactId === id ? null : prev));
-    if (selectedContactIdRef.current === id) {
+    if (pendingOpenProposalsRef.current === id) {
+      pendingOpenProposalsRef.current = null;
+    }
+    if (pendingOpenSocialCollectorRef.current === id) {
+      pendingOpenSocialCollectorRef.current = null;
+    }
+    if (pendingOpenChatImportRef.current === id) {
+      pendingOpenChatImportRef.current = null;
+    }
+    if (pendingSelectSimRef.current?.contactId === id) {
+      pendingSelectSimRef.current = null;
+    }
+    if (pendingCueModeRef.current?.contactId === id) {
+      pendingCueModeRef.current = null;
+    }
+    if (prevId === id || selectedContactIdRef.current === id) {
+      bundleReqSeqRef.current += 1;
+      bundleCompletedSeqRef.current = bundleReqSeqRef.current;
+      loadingBundleRef.current = false;
+      setLoadingBundle(false);
+      clearAllPendingDeepLinks();
       setSelectedContactId(null);
       setBundle(null);
       setBundleError(null);
+      setContactSubView("overview");
+      setWorkspaceInitSimId(null);
+      setDrawerSelectedSimId(null);
+      setDrawerActiveSimId(null);
+      setContactRequestedMode(null);
+      setPendingSavedSim(null);
       setMobileContactsListOpen(true);
     }
     const remaining = await fetchContacts();
@@ -1022,10 +1203,52 @@ export function AppShell() {
   }, []);
 
   const handleOpenProposals = useCallback(() => {
+    const targetId = selectedContactIdRef.current;
+    if (!targetId) return;
+    pendingOpenSocialCollectorRef.current = null;
+    pendingOpenChatImportRef.current = null;
+    pendingOpenProposalsRef.current = targetId;
     setRelationDrawerTab("profile");
     setRelationDrawerOpen(true);
-    setOpenProposalsSignal((n) => n + 1);
+    setDeepLinkNonce((n) => n + 1);
   }, []);
+
+  const handleOpenSocialCollector = useCallback(() => {
+    const targetId = selectedContactIdRef.current;
+    if (!targetId) return;
+    pendingOpenProposalsRef.current = null;
+    pendingOpenChatImportRef.current = null;
+    pendingOpenSocialCollectorRef.current = targetId;
+    setRelationDrawerTab("profile");
+    setRelationDrawerOpen(true);
+    setDeepLinkNonce((n) => n + 1);
+  }, []);
+
+  const handleOpenChatImport = useCallback(() => {
+    const targetId = selectedContactIdRef.current;
+    if (!targetId) return;
+    pendingOpenProposalsRef.current = null;
+    pendingOpenSocialCollectorRef.current = null;
+    pendingOpenChatImportRef.current = targetId;
+    setRelationDrawerTab("memory");
+    setRelationDrawerOpen(true);
+    setDeepLinkNonce((n) => n + 1);
+  }, []);
+
+  const handleOpenContactWorkspace = useCallback(
+    (mode: SimulationMode, simId?: string | null) => {
+      setRelationDrawerOpen(false);
+      if (!simId) {
+        setPendingSavedSim(null);
+      }
+      setDrawerSelectedSimId(null);
+      setContactRequestedMode(null);
+      setWorkspaceInitMode(mode);
+      setWorkspaceInitSimId(simId ?? null);
+      setContactSubView("workspace");
+    },
+    []
+  );
 
   const handleGuideAction = useCallback(
     (action: GuideActionLink) => {
@@ -1103,6 +1326,7 @@ export function AppShell() {
         >
           <AgentStage
             contacts={contacts}
+            contactsLoaded={contactsLoaded}
             deepseekConfigured={deepseekConfigured}
             visionConfigured={visionConfigured}
             healthLoaded={healthLoaded}
@@ -1111,6 +1335,8 @@ export function AppShell() {
             backupGeneration={backupGeneration}
             requestedConversationId={agentRequestedConversationId}
             requestedConversationSignal={agentRequestedConversationSignal}
+            focusContactId={agentFocusContactId}
+            focusContactSignal={agentFocusContactSignal}
             onNavigate={navigateTo}
             onQuickCueSaved={handleQuickCueSaved}
           />
@@ -1131,7 +1357,7 @@ export function AppShell() {
             visionConfigured={visionConfigured}
             deepseekConfigured={deepseekConfigured}
             onSelectContact={(id) =>
-              navigateTo({ view: "contact", contactId: id })
+              navigateTo({ view: "contact", contactId: id, cueMode: "coach" })
             }
             onOpenSelf={() => navigateTo({ view: "self" })}
             onQuickCueSaved={handleQuickCueSaved}
@@ -1221,7 +1447,15 @@ export function AppShell() {
             <MobileContactsList
               contacts={contacts}
               onSelectContact={(id) => {
+                clearAllPendingDeepLinks();
+                setPendingSavedSim(null);
+                setDrawerSelectedSimId(null);
+                setDrawerActiveSimId(null);
+                setContactRequestedMode(null);
                 setSelectedContactId(id);
+                setContactSubView("overview");
+                setWorkspaceInitSimId(null);
+                setRelationDrawerOpen(false);
                 setMobileContactsListOpen(false);
               }}
               onOpenNewContact={() => setNewContactOpen(true)}
@@ -1252,7 +1486,44 @@ export function AppShell() {
                   </Button>
                 </div>
               </div>
-            ) : !activeBundle && !bundleError ? (
+            ) : contactSubView === "overview" ? (
+              <ContactOverviewView
+                contactSummary={
+                  contacts.find((c) => c.id === selectedContactId) ?? null
+                }
+                bundle={activeBundle}
+                loading={loadingBundle}
+                error={activeBundleError}
+                onRetry={() => void fetchBundle(selectedContactId)}
+                onBackToContacts={() => setMobileContactsListOpen(true)}
+                onOpenWorkspace={handleOpenContactWorkspace}
+                onOpenRelationDrawer={handleOpenRelationDrawer}
+                onOpenProposals={handleOpenProposals}
+                onOpenSocialCollector={handleOpenSocialCollector}
+                onOpenChatImport={handleOpenChatImport}
+                onAskAgent={() =>
+                  navigateTo({
+                    view: "agent",
+                    agentFocusContactId: selectedContactId,
+                  })
+                }
+                onUpdateStage={handleUpdateStage}
+                onEditContact={() => {
+                  const target =
+                    activeBundle?.contact ??
+                    contacts.find((c) => c.id === selectedContactId) ??
+                    null;
+                  if (target) setEditContactTarget(target);
+                }}
+                onDeleteContact={() => {
+                  const target =
+                    activeBundle?.contact ??
+                    contacts.find((c) => c.id === selectedContactId) ??
+                    null;
+                  if (target) setDeleteTarget(target);
+                }}
+              />
+            ) : !activeBundle && !activeBundleError ? (
               <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-[13px] text-fg-subtle">
                 <Loader2
                   className="size-4 motion-safe:animate-spin"
@@ -1261,7 +1532,7 @@ export function AppShell() {
                 />
                 <span>加载中…</span>
               </div>
-            ) : !activeBundle && bundleError && selectedContactId ? (
+            ) : !activeBundle && activeBundleError && selectedContactId ? (
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
                 <p className="text-sm text-fg-secondary">联系人资料没加载出来</p>
                 <div className="flex items-center gap-2">
@@ -1275,10 +1546,15 @@ export function AppShell() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="md:hidden"
-                    onClick={() => setMobileContactsListOpen(true)}
+                    onClick={() => {
+                      setPendingSavedSim(null);
+                      setDrawerSelectedSimId(null);
+                      setDrawerActiveSimId(null);
+                      setContactRequestedMode(null);
+                      setContactSubView("overview");
+                    }}
                   >
-                    返回列表
+                    返回概览
                   </Button>
                 </div>
               </div>
@@ -1301,9 +1577,25 @@ export function AppShell() {
                 onRefresh={handleRefreshActive}
                 onOpenRelationDrawer={handleOpenRelationDrawer}
                 onOpenSelf={() => navigateTo({ view: "self" })}
-                onBackToContacts={() => setMobileContactsListOpen(true)}
+                onBackToOverview={() => {
+                  setPendingSavedSim(null);
+                  setDrawerSelectedSimId(null);
+                  setDrawerActiveSimId(null);
+                  setContactRequestedMode(null);
+                  setContactSubView("overview");
+                }}
+                onBackToContacts={() => {
+                  setPendingSavedSim(null);
+                  setDrawerSelectedSimId(null);
+                  setDrawerActiveSimId(null);
+                  setContactRequestedMode(null);
+                  setContactSubView("overview");
+                  setMobileContactsListOpen(true);
+                }}
                 onUpdateStage={handleUpdateStage}
                 onDeleteContact={() => setDeleteTarget(activeBundle.contact)}
+                initialMode={workspaceInitMode}
+                initialSimId={workspaceInitSimId}
                 pendingSavedSim={pendingSavedSim}
                 selectedSimIdFromDrawer={drawerSelectedSimId}
                 selectedSimSignal={drawerSelectedSimSignal}
@@ -1342,6 +1634,9 @@ export function AppShell() {
         bundle={activeBundle}
         activeSimId={drawerActiveSimId}
         onSelectSim={(sim) => {
+          setWorkspaceInitMode(sim.mode);
+          setWorkspaceInitSimId(sim.id);
+          setContactSubView("workspace");
           setDrawerSelectedSimId(sim.id);
           setDrawerSelectedSimSignal((n) => n + 1);
         }}
@@ -1361,6 +1656,7 @@ export function AppShell() {
         }}
         openProposalsSignal={openProposalsSignal}
         openSocialCollectorSignal={openSocialCollectorSignal}
+        openChatImportSignal={openChatImportSignal}
         onOpenProposals={handleOpenProposals}
       />
 
@@ -1408,6 +1704,16 @@ export function AppShell() {
         open={newContactOpen}
         onClose={() => setNewContactOpen(false)}
         onCreated={handleContactCreated}
+      />
+
+      <EditContactModal
+        open={Boolean(editContactTarget)}
+        contact={editContactTarget}
+        onClose={() => setEditContactTarget(null)}
+        onSaved={async () => {
+          await handleRefreshActive();
+          showGlobalToast("已保存资料");
+        }}
       />
 
       <ConfirmModal

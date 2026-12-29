@@ -17,7 +17,7 @@ import { handleApiError } from "@/lib/http";
 export const dynamic = "force-dynamic";
 
 const UpdateContactSchema = z.object({
-  nickname: z.string().min(1).optional(),
+  nickname: z.string().trim().min(1).optional(),
   relationshipStage: z
     .enum(["initial", "warming", "flirting", "cooling", "dating", "work", "friend"])
     .optional(),

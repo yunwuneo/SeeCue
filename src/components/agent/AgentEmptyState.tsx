@@ -14,6 +14,7 @@ import { SeeCueCatHead } from "@/components/SeeCueCat";
 
 export interface AgentEmptyStateProps {
   contacts: ContactRecord[];
+  focusContact?: ContactRecord | null;
   composerFocused: boolean;
   onFillPrompt: (text: string, selection?: { start: number; end: number }) => void;
   onSendPrompt: (text: string) => void;
@@ -28,6 +29,7 @@ interface PromptChipItem {
 
 export function AgentEmptyState({
   contacts,
+  focusContact = null,
   composerFocused,
   onFillPrompt,
   onSendPrompt,
@@ -60,6 +62,34 @@ export function AgentEmptyState({
   }, []);
 
   const prompts = useMemo<PromptChipItem[]>(() => {
+    if (focusContact) {
+      const nick = focusContact.nickname;
+      return [
+        {
+          key: "focus-reply",
+          icon: Reply,
+          node: (
+            <span>
+              结合 <span className="font-medium text-fg">{nick}</span> 的档案，帮我想怎么自然接话
+            </span>
+          ),
+          onClick: () =>
+            onFillPrompt(`结合 ${nick} 的档案，帮我想怎么自然接话：`),
+        },
+        {
+          key: "focus-check",
+          icon: ShieldCheck,
+          node: (
+            <span>
+              和 <span className="font-medium text-fg">{nick}</span> 聊最近要注意什么？
+            </span>
+          ),
+          onClick: () =>
+            onFillPrompt(`和 ${nick} 聊天最近有哪些需要注意或避坑的地方？`),
+        },
+      ];
+    }
+
     const recentContact =
       contacts.length > 0
         ? [...contacts].sort((a, b) => b.updatedAt - a.updatedAt)[0]
@@ -143,7 +173,7 @@ export function AgentEmptyState({
     });
 
     return items.slice(0, 4);
-  }, [contacts, onFillPrompt, onSendPrompt]);
+  }, [contacts, focusContact, onFillPrompt, onSendPrompt]);
 
   return (
     <div className="my-auto flex flex-col items-center pb-[8vh] text-center">

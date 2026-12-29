@@ -477,25 +477,42 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
     public func updateContactStage(
         id: String,
         stage: RelationshipStage,
-        currentGoal: String?
+        currentGoal: NullablePatch<String> = .unchanged
     ) async throws -> ContactRecord {
         let now = Self.nowMs()
-        let goal = currentGoal?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
 
         return try await database.execute { exec in
-            let changed = try exec.run(
-                """
-                UPDATE contacts
-                SET relationship_stage = ?, current_goal = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                bindings: [
-                    .text(stage.rawValue),
-                    SQLiteValue(goal),
-                    .integer(now),
-                    .text(id),
-                ]
-            )
+            let changed: Int
+            switch currentGoal {
+            case .unchanged:
+                changed = try exec.run(
+                    """
+                    UPDATE contacts
+                    SET relationship_stage = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    bindings: [
+                        .text(stage.rawValue),
+                        .integer(now),
+                        .text(id),
+                    ]
+                )
+            case .set(let rawGoal):
+                let goal = rawGoal?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                changed = try exec.run(
+                    """
+                    UPDATE contacts
+                    SET relationship_stage = ?, current_goal = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    bindings: [
+                        .text(stage.rawValue),
+                        SQLiteValue(goal),
+                        .integer(now),
+                        .text(id),
+                    ]
+                )
+            }
             guard changed > 0, let row = try Self.fetchContactRow(id: id, exec: exec) else {
                 throw AppError.recordNotFound("联系人")
             }

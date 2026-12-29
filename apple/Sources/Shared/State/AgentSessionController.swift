@@ -343,6 +343,8 @@ public final class AgentSessionController {
     public func startNewConversation(focusContactId: String? = nil) {
         activeConversation = nil
         messages = []
+        draftText = ""
+        draftImages = []
         self.focusContactId = focusContactId
         if streamingConversationId == nil {
             clearLiveState()

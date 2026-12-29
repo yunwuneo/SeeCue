@@ -12,6 +12,7 @@
 		0DE155D5561066B052B3D063 /* AIConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6ACED634182AFAAC9284ADD /* AIConfigStore.swift */; };
 		0E413B84CE1D49D940312370 /* OnboardingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1509BFCFFE2D8258A4B5A06 /* OnboardingSheet.swift */; };
 		0F3D6372D8884C1A995DB426 /* BackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF61D010AD93001F4A6C594 /* BackupService.swift */; };
+		0FF77F2EA515D7C857642BDE /* ContactOverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1054B6C5DA1ECC189995F112 /* ContactOverviewView.swift */; };
 		14B7CB3ECB11DAFA62728DEC /* AgentMarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8529D5497B78BB030A4F1B51 /* AgentMarkdownView.swift */; };
 		1650393D21E7DB1A09978C52 /* GlassComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB409F14BDE081CDB9C4A4C2 /* GlassComponents.swift */; };
 		165B991CECA31F2EF2AB14C3 /* ICloudSyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2D8C77C64C4623C625E1826 /* ICloudSyncStore.swift */; };
@@ -69,6 +70,7 @@
 		654E3929D621DE674E815976 /* ZipArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC336F7840C0E572306D4BBB /* ZipArchive.swift */; };
 		6561B04D2B2125E39B596D28 /* SeeCuemacOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 047A7D1298B39FFEC817B8B9 /* SeeCuemacOSApp.swift */; };
 		66AD948655ED3B040BF73F82 /* ICloudSyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2D8C77C64C4623C625E1826 /* ICloudSyncStore.swift */; };
+		69E32E23875FE5FE1E5BE86A /* ContactOverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1054B6C5DA1ECC189995F112 /* ContactOverviewView.swift */; };
 		69E42817707193B56EFFA666 /* ICloudSyncConflictResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = F59ACC22BC80D25BBA9429D1 /* ICloudSyncConflictResolver.swift */; };
 		6A9248F54B74BBA432C13864 /* AIConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6ACED634182AFAAC9284ADD /* AIConfigStore.swift */; };
 		6D2B8B31B57CFC54FBAB79FD /* ICloudSyncModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 796B7950BEFC037896417407 /* ICloudSyncModels.swift */; };
@@ -102,6 +104,7 @@
 		9813A057A507D116C718CC58 /* AppleAgentHostAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 396BEF6A41B4AA5B34B3A23F /* AppleAgentHostAdapter.swift */; };
 		982CB7112004053F6630174C /* TargetMaterialImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03B441117F03C3A0B58745A1 /* TargetMaterialImportSheet.swift */; };
 		9A1963B1FBE22E45A52F96D7 /* AgentToolArgs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 344507E310EA9745BF392CE2 /* AgentToolArgs.swift */; };
+		9AF1B361DD2BEEF44EF5947B /* EditContactSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA53FCC46DEEC795401BB1C0 /* EditContactSheet.swift */; };
 		A03457AEFAD2E62B3D0B6CD5 /* AgentMessageRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57CDAD7225435CEBDAAE7131 /* AgentMessageRow.swift */; };
 		A27D79FB57DF4196B4CF9A0C /* AppleAgentHostAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 396BEF6A41B4AA5B34B3A23F /* AppleAgentHostAdapter.swift */; };
 		A337DF3C0DDD22FBEDECB2FB /* AgentMarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8529D5497B78BB030A4F1B51 /* AgentMarkdownView.swift */; };
@@ -130,6 +133,7 @@
 		C06BDBE39DC4CBBE9EB4AF4F /* ICloudPushBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA8ACD2305BAE0F8670CC61 /* ICloudPushBridge.swift */; };
 		C2ADFD833CD3E49FC1EEDB1D /* VersionComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 113907BA221B79EBE0B08E5A /* VersionComponents.swift */; };
 		C3A22A13D5E98261986CBDC3 /* SeeCueiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1416DCCBAAA8944933714F01 /* SeeCueiOSApp.swift */; };
+		C5CD69AC21BA2630BAF662C9 /* EditContactSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA53FCC46DEEC795401BB1C0 /* EditContactSheet.swift */; };
 		C70905A82C9CEFC2F5E9FE95 /* AgentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFA6AE60A3CE769B39786D98 /* AgentModels.swift */; };
 		C740E1CE7E7415EE2F083E93 /* PostmortemResultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 870A8954946F92AB66D7D23E /* PostmortemResultView.swift */; };
 		C7DB1EF116B2097289C7CC28 /* BackupMigrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88FB94FCC618E45825D80A64 /* BackupMigrationView.swift */; };
@@ -177,6 +181,7 @@
 		09A85A6999DC92D105AACC47 /* SandboxResultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SandboxResultView.swift; sourceTree = "<group>"; };
 		0B8158639B70C6ED48AF79F2 /* CloudKitCapabilityProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitCapabilityProbe.swift; sourceTree = "<group>"; };
 		0F371EDF0E7DFD316CEB0BB0 /* SecretStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretStore.swift; sourceTree = "<group>"; };
+		1054B6C5DA1ECC189995F112 /* ContactOverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactOverviewView.swift; sourceTree = "<group>"; };
 		10B8ED74F3DA0AC0A8B2874E /* PlatformBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformBridge.swift; sourceTree = "<group>"; };
 		113907BA221B79EBE0B08E5A /* VersionComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VersionComponents.swift; sourceTree = "<group>"; };
 		1416DCCBAAA8944933714F01 /* SeeCueiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeeCueiOSApp.swift; sourceTree = "<group>"; };
@@ -229,6 +234,7 @@
 		ABC18AB699F48C9B1D06C117 /* libcompression.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libcompression.tbd; path = usr/lib/libcompression.tbd; sourceTree = SDKROOT; };
 		ABE7B49C36FF244E1C731F8F /* AppVersionInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppVersionInfo.swift; sourceTree = "<group>"; };
 		B81BA5AC2EB26D8D279181B3 /* SaveQuickCueSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveQuickCueSheet.swift; sourceTree = "<group>"; };
+		BA53FCC46DEEC795401BB1C0 /* EditContactSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditContactSheet.swift; sourceTree = "<group>"; };
 		BAA2A95D44F465C046A004D9 /* MediaStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStore.swift; sourceTree = "<group>"; };
 		BE91968C1AF5A1534746A260 /* ICloudSyncSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICloudSyncSchema.swift; sourceTree = "<group>"; };
 		C0D01120819A6DAF2B45DC9F /* AppPaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPaths.swift; sourceTree = "<group>"; };
@@ -325,7 +331,9 @@
 			isa = PBXGroup;
 			children = (
 				6BB40B969F8319412BF13D59 /* ChatImportSheet.swift */,
+				1054B6C5DA1ECC189995F112 /* ContactOverviewView.swift */,
 				34F4BFCCFA37DE56C11EF3ED /* ContactsListView.swift */,
+				BA53FCC46DEEC795401BB1C0 /* EditContactSheet.swift */,
 				9AA6944D7E40A1959B5A84EB /* NewContactSheet.swift */,
 				C319ACD473BC4F603D244A7B /* ProposalReviewSheet.swift */,
 				990227604C40B2E047B78D08 /* RelationArchiveView.swift */,
@@ -682,10 +690,12 @@
 				CD4D66F3074A1CE280C2D195 /* CloudKitCapabilityProbe.swift in Sources */,
 				EA54E097970932DEE36A59B3 /* CoachResultView.swift in Sources */,
 				BD3F84A869C33F367AAFB60F /* ContactCueWorkspaceView.swift in Sources */,
+				0FF77F2EA515D7C857642BDE /* ContactOverviewView.swift in Sources */,
 				50BD4B013418E15041203541 /* ContactsListView.swift in Sources */,
 				AA022AEB68D9BF4A72A3E136 /* ContextAssembler.swift in Sources */,
 				7896E42EB7EE1B3FAE55141D /* CueSharedComponents.swift in Sources */,
 				44BC8ED218397655ABBACE29 /* DomainModels.swift in Sources */,
+				C5CD69AC21BA2630BAF662C9 /* EditContactSheet.swift in Sources */,
 				1650393D21E7DB1A09978C52 /* GlassComponents.swift in Sources */,
 				181AE43A0C930F0EDCB433A5 /* GuideNativeView.swift in Sources */,
 				BBE40DF396742C6B82FD187E /* ICloudPushBridge.swift in Sources */,
@@ -764,10 +774,12 @@
 				F36E385D3C03DF2F0480D1BA /* CloudKitCapabilityProbe.swift in Sources */,
 				7E68220BC775350234C306EA /* CoachResultView.swift in Sources */,
 				DAF814D9D4EB7880E149B7BC /* ContactCueWorkspaceView.swift in Sources */,
+				69E32E23875FE5FE1E5BE86A /* ContactOverviewView.swift in Sources */,
 				36C2C5A1B6A9798EA5423E44 /* ContactsListView.swift in Sources */,
 				3EAF925DC8B4CD46AB18A8A4 /* ContextAssembler.swift in Sources */,
 				8007FB1ED41E95CCBA256748 /* CueSharedComponents.swift in Sources */,
 				87D77AC18DA0F519CE1D3FB6 /* DomainModels.swift in Sources */,
+				9AF1B361DD2BEEF44EF5947B /* EditContactSheet.swift in Sources */,
 				FB68CBCF23CD38A873211B32 /* GlassComponents.swift in Sources */,
 				B437754827A50C2E99BFBE46 /* GuideNativeView.swift in Sources */,
 				C06BDBE39DC4CBBE9EB4AF4F /* ICloudPushBridge.swift in Sources */,
@@ -908,7 +920,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 5;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = FQ6BA9L999;
@@ -1002,7 +1014,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 5;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = FQ6BA9L999;

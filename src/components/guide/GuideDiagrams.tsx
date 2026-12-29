@@ -358,7 +358,7 @@ function WorkbenchModesDiagram() {
       viewBox="0 0 640 228"
       className="block h-auto w-full"
       role="img"
-      aria-label="三种聊天场景选择图：刚收到消息选帮我回，写好了怕说错选发前看看，刚聊完一段选聊后复盘"
+      aria-label="联系人概览与三种聊天场景选择图：先来到联系人概览看状态与入口，刚收到消息选帮我回，写好了怕说错选发前看看，刚聊完一段选聊后复盘"
     >
       <defs>
         <marker
@@ -393,10 +393,10 @@ function WorkbenchModesDiagram() {
         strokeWidth="1.2"
       />
       <text x="81" y="110" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="var(--nm-fg)">
-        当下这一步
+        联系人概览
       </text>
       <text x="81" y="128" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">
-        顶栏直接切换
+        看近况 · 选入口
       </text>
 
       {/* Branch paths */}

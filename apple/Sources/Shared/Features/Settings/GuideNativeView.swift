@@ -62,7 +62,7 @@ public struct GuideNativeView: View {
             id: "self-style",
             group: "开始使用",
             title: "教会它你的说话方式",
-            summary: "打开「我的」页面，不用面对空白文本框：可以直接填社交主页或贴截图一键分析，也能 30 秒点选标签快速捏出你的说话习惯。",
+            summary: "打开「我的」页面，可直接填社交主页或贴截图一键整理，也能 30 秒点选标签快速定下说话习惯。",
             diagram: nil,
             diagramCaption: nil,
             steps: [
@@ -75,26 +75,31 @@ public struct GuideNativeView: View {
         GuideSectionItem(
             id: "workbench",
             group: "日常用法",
-            title: "三种聊天场景",
-            summary: "进入联系人后，顶栏直切「帮我回」「发前看看」「聊后复盘」。",
+            title: "先看概览，再进三种聊天场景",
+            summary: "点进联系人会先看到 TA 的概览页：阶段、重点印象、避坑提醒和最近提词都在眼前；点「帮我回」「发前看看」或「聊后复盘」就进入对应场景，每次都是清爽的空白输入区。",
             diagram: .workbenchModes,
-            diagramCaption: "收到消息选帮我回，怕发错选发前看看，聊完想复盘选聊后复盘。",
+            diagramCaption: "先看 TA 的概览 → 收到消息选帮我回，怕发错选发前看看，聊完想复盘选聊后复盘。",
             steps: [
-                ("帮我回", "看清潜台词与情绪温度，给你 3 档不同分寸的回复建议。"),
+                ("帮我回", "贴 TA 刚发的话，看清潜台词与情绪温度，给你 3 档不同分寸的回复建议。"),
                 ("发前看看", "发前先排雷，模拟 TA 在不同心情下的反应并标出风险点。"),
                 ("聊后复盘", "找出情绪拐点，沉淀以后用得上的避坑与有效经验。"),
+                ("回看旧记录与开新一次", "想翻旧建议，点概览页的「最近提词」就能直达；在结果页点右上角「新一次」，立刻切回空白输入区。"),
             ],
-            tips: ["截图尽量保留完整上下几句，对语气的判断会稳很多。"]
+            tips: [
+                "截图尽量保留完整上下几句，对语气的判断会稳很多。",
+                "Mac 上按 ⌘[ 可以从场景工作台退回联系人概览，再点一次左侧当前联系人也能回到概览。",
+            ]
         ),
         GuideSectionItem(
             id: "contact-profile",
             group: "日常用法",
-            title: "右上角「TA 的档案」一站管全",
-            summary: "聊天主屏保持清爽；点开「TA 的档案」抽屉，统一管理「印象」「记忆」和「提词记录」。",
+            title: "「TA 的档案」一站管全",
+            summary: "在联系人概览页或任意聊天场景右上角，点开「TA 的档案」就能统一管理「印象」「记忆」和「提词记录」，Mac 上也可以按 ⌘] 随时开关。",
             diagram: .profileEvolution,
             diagramCaption: "读 TA 主页得来的只是「待验证猜想」，核对后由你标为「已实锤」或「已推翻」。",
             steps: [
                 ("左滑右滑快核对", "印象列表中右滑「实锤」、左滑「推翻」或删除，单手就能整理。"),
+                ("资料改动一点即达", "在概览页点阶段胶囊可直接切换关系阶段，点目标或备注即可打开编辑框。"),
                 ("登录验证交给你亲手完成", "遇到登录墙时才打开应用内网页，绝不绕过验证或收集密码。"),
             ],
             tips: ["发现明显的误判，果断标成「已推翻」或删掉，后面的建议反而更准。"]
@@ -123,7 +128,7 @@ public struct GuideNativeView: View {
                 ("Apple 设备间自动同步", "在「设置 → 数据与备份」开启「iCloud 云同步」后，本机与你私人 iCloud 里的联系人、印象和对话会自动合并（合并前会自动留存一份本地备份）。你也可以随时关掉「同步图片与截图」来节省空间。"),
                 ("跨平台离线搬家", "需要换到 Windows、Android 或网页端时，点击「导出 .seecue 数据包」即可离线带走全部记录。导入备份替换现有数据前，也会自动留底备份；若同时开着 iCloud 同步，恢复后也会同步到你的其他 Apple 设备。"),
                 ("AI 钥匙永不上传", "AI 钥匙和社交平台登录状态只保存在当前设备，既不会打包进导出文件，也绝不会上传到 iCloud。"),
-                ("一键复制版本号反馈问题", "在「关于与隐私」标题旁，以及设置首页底部（Mac 在设置左侧栏底部），都能看到当前版本号与 Build 小版本，轻点一下就能整段复制。"),
+                ("一键复制版本号反馈问题", "在「关于与隐私」标题旁，以及设置首页底部（Mac 在设置左侧栏底部），都能看到当前版本号与内部编号，轻点一下就能整段复制。"),
             ],
             tips: [
                 "导出的 .seecue 文件含私密聊天记录，请妥善离线保管。",
@@ -262,9 +267,18 @@ private struct GuideVectorDiagram: View {
                 arrow
                 node("3 档回复", icon: "bubble.left.and.text.bubble.right")
             case .workbenchModes:
-                node("帮我回", icon: "ear")
-                node("发前看看", icon: "paperplane.circle")
-                node("聊后复盘", icon: "clock.arrow.circlepath")
+                VStack(spacing: 6) {
+                    node("联系人概览", icon: "person.text.rectangle")
+                        .frame(maxWidth: 160)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                    HStack(spacing: 6) {
+                        node("帮我回", icon: "arrowshape.turn.up.left")
+                        node("发前看看", icon: "eye")
+                        node("聊后复盘", icon: "clock.arrow.trianglehead.counterclockwise.rotate.90")
+                    }
+                }
             case .profileEvolution:
                 node("待验证", icon: "questionmark.circle", isDashed: true)
                 arrow

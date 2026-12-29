@@ -5,6 +5,7 @@ import SwiftUI
 /// 「问问 SeeCue」空态引导：黑猫观察态 + 标题副标题 + 4 条情境化建议条 + 非阻塞钥匙提示。
 public struct AgentEmptyStateView: View {
     public let contacts: [ContactSummary]
+    public let focusContact: ContactSummary?
     public let needsAIKey: Bool
     public let isComposerFocused: Bool
     public let onPrefillPrompt: (String) -> Void
@@ -16,6 +17,7 @@ public struct AgentEmptyStateView: View {
 
     public init(
         contacts: [ContactSummary],
+        focusContact: ContactSummary? = nil,
         needsAIKey: Bool,
         isComposerFocused: Bool,
         onPrefillPrompt: @escaping (String) -> Void,
@@ -23,6 +25,7 @@ public struct AgentEmptyStateView: View {
         onOpenQuickKey: @escaping () -> Void
     ) {
         self.contacts = contacts
+        self.focusContact = focusContact
         self.needsAIKey = needsAIKey
         self.isComposerFocused = isComposerFocused
         self.onPrefillPrompt = onPrefillPrompt
@@ -45,6 +48,44 @@ public struct AgentEmptyStateView: View {
     }
 
     private var suggestions: [PromptSuggestion] {
+        if let focusContact {
+            let nick = focusContact.nickname
+            return [
+                PromptSuggestion(
+                    id: "focus-status",
+                    symbol: "bubble.left.and.text.bubble.right",
+                    prefix: "帮我看看和「",
+                    highlight: nick,
+                    suffix: "」最近的聊天状态",
+                    action: .prefill("帮我看看和「\(nick)」最近的聊天状态")
+                ),
+                PromptSuggestion(
+                    id: "focus-reply",
+                    symbol: "arrowshape.turn.up.left",
+                    prefix: "结合 ",
+                    highlight: nick,
+                    suffix: " 的档案，帮我想怎么自然接话",
+                    action: .prefill("结合 \(nick) 的档案，帮我想怎么自然接话：")
+                ),
+                PromptSuggestion(
+                    id: "focus-check",
+                    symbol: "checkmark.shield",
+                    prefix: "和 ",
+                    highlight: nick,
+                    suffix: " 聊最近要注意什么？",
+                    action: .prefill("和 \(nick) 聊天最近有哪些需要注意或避坑的地方？")
+                ),
+                PromptSuggestion(
+                    id: "focus-memory",
+                    symbol: "note.text",
+                    prefix: "帮我整理关于 ",
+                    highlight: nick,
+                    suffix: " 记住的小事",
+                    action: .prefill("帮我整理关于 \(nick) 记住的小事")
+                ),
+            ]
+        }
+
         var items: [PromptSuggestion] = []
 
         // 1. 回复建议

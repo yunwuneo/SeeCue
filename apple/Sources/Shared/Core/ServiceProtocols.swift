@@ -75,7 +75,7 @@ public protocol DatabaseRepositoryProtocol: Sendable {
     func updateContactStage(
         id: String,
         stage: RelationshipStage,
-        currentGoal: String?
+        currentGoal: NullablePatch<String>
     ) async throws -> ContactRecord
     func deleteContact(id: String) async throws
     func fetchContactBundle(contactId: String) async throws -> ContactBundle

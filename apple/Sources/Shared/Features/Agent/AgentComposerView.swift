@@ -219,6 +219,12 @@ public struct AgentComposerView: View {
                 pickerItems = []
             }
         }
+        .onAppear {
+            guard focusTrigger > 0 else { return }
+            DispatchQueue.main.async {
+                isFieldFocused = true
+            }
+        }
         .onChange(of: focusTrigger) { _, _ in
             isFieldFocused = true
         }

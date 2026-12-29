@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowRight,
   BookmarkPlus,
   ChevronDown,
   ChevronLeft,
@@ -38,6 +39,7 @@ import {
   type SimulationRecord,
 } from "@/types/domain";
 import { SeeCueCatHead, SeeCueCatPeek, SeeCueDots } from "@/components/SeeCueCat";
+import { formatRelativeTime } from "@/components/agent/shared";
 import {
   ActionMenu,
   Button,
@@ -56,6 +58,7 @@ import {
   getContactAvatarTone,
   getContactInitial,
   getFeedbackOptions,
+  getSimulationSummary,
   MODE_LABEL,
   QUICK_CUE_EXAMPLE_CHIPS,
   type CoachDraft,
@@ -82,10 +85,13 @@ export interface CueStageProps {
   onOpenRelationDrawer?: (tab?: RelationDrawerTab) => void;
   onSelectContact?: (contactId: string) => void;
   onOpenSelf?: () => void;
+  onBackToOverview?: () => void;
   onBackToContacts?: () => void;
   onUpdateStage?: (stage: RelationshipStage) => Promise<void>;
   onDeleteContact?: () => void;
   onQuickCueSaved?: (res: SaveQuickCueResponse) => Promise<void> | void;
+  initialMode?: SimulationMode;
+  initialSimId?: string | null;
   pendingSavedSim?: SimulationRecord | null;
   selectedSimIdFromDrawer?: string | null;
   selectedSimSignal?: number;
@@ -146,10 +152,13 @@ export function CueStage({
   onOpenRelationDrawer,
   onSelectContact,
   onOpenSelf,
+  onBackToOverview,
   onBackToContacts,
   onUpdateStage,
   onDeleteContact,
   onQuickCueSaved,
+  initialMode = "coach",
+  initialSimId = null,
   pendingSavedSim = null,
   selectedSimIdFromDrawer = null,
   selectedSimSignal = 0,
@@ -169,7 +178,9 @@ export function CueStage({
 
   // Mode states
   const [quickMode, setQuickMode] = useState<QuickCueMode>("coach");
-  const [contactMode, setContactMode] = useState<SimulationMode>("coach");
+  const [contactMode, setContactMode] = useState<SimulationMode>(
+    () => (contact ? (pendingSavedSim?.mode ?? initialMode) : "coach")
+  );
   const [quickStage, setQuickStage] = useState<RelationshipStage>("initial");
 
   // Draft states (kept separate so switching modes never drops text)
@@ -201,12 +212,18 @@ export function CueStage({
   const [saveModalTab, setSaveModalTab] = useState<"existing" | "new">("existing");
 
   // Contact simulation selection
-  const [activeSimId, setActiveSimId] = useState<string | null>(null);
-  const [pendingSim, setPendingSim] = useState<SimulationRecord | null>(null);
+  const [activeSimId, setActiveSimId] = useState<string | null>(
+    () => (contact ? (pendingSavedSim?.id ?? initialSimId ?? null) : null)
+  );
+  const [pendingSim, setPendingSim] = useState<SimulationRecord | null>(
+    () => (contact && pendingSavedSim?.contactId === contact.id ? pendingSavedSim : null)
+  );
   const [originMap, setOriginMap] = useState<Record<string, OriginMeta>>({});
 
   // Responsive compact input toggle (for medium/mobile result states)
-  const [compactInputOpen, setCompactInputOpen] = useState(false);
+  const [compactInputOpen, setCompactInputOpen] = useState<boolean>(
+    () => Boolean(contact && !pendingSavedSim && !initialSimId)
+  );
 
   // Hero peeking cat micro-interaction state
   const [heroDragging, setHeroDragging] = useState(false);
@@ -215,8 +232,8 @@ export function CueStage({
 
   const sandboxDraftRef = useRef<HTMLTextAreaElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
-  const prevHandledSignalRef = useRef(0);
-  const prevRequestedModeSignalRef = useRef(0);
+  const prevHandledSignalRef = useRef(selectedSimSignal);
+  const prevRequestedModeSignalRef = useRef(requestedModeSignal);
 
   const activeMode: SimulationMode = isQuickCue ? quickMode : contactMode;
 
@@ -259,7 +276,10 @@ export function CueStage({
       }
     } else {
       setContactMode(requestedMode);
+      setActiveSimId(null);
+      setCompactInputOpen(true);
       setError("");
+      setFeedbackError("");
     }
   }, [isQuickCue, requestedMode, requestedModeSignal]);
 
@@ -293,15 +313,16 @@ export function CueStage({
   }, [pendingSim, simulations]);
 
   const activeSim = useMemo(() => {
-    if (isQuickCue) return null;
-    if (activeSimId) {
-      const matched = allSims.find((s) => s.id === activeSimId);
-      if (matched && matched.mode === contactMode) {
-        return matched;
-      }
-    }
-    return allSims.find((s) => s.mode === contactMode) ?? null;
+    if (isQuickCue || !activeSimId) return null;
+    const matched = allSims.find((s) => s.id === activeSimId);
+    if (!matched || matched.mode !== contactMode) return null;
+    return matched;
   }, [isQuickCue, activeSimId, allSims, contactMode]);
+
+  const latestModeSim = useMemo(() => {
+    if (isQuickCue) return null;
+    return allSims.find((s) => s.mode === contactMode) ?? null;
+  }, [isQuickCue, allSims, contactMode]);
 
   useEffect(() => {
     onActiveSimChange?.(activeSim?.id ?? null);
@@ -581,9 +602,11 @@ export function CueStage({
       originSimId: activeSim.id,
       originLabel: option.riskLabel,
     });
+    setActiveSimId(null);
     setContactMode("sandbox");
     setCompactInputOpen(true);
     setError("");
+    setFeedbackError("");
     focusSandboxDraft();
   };
 
@@ -611,10 +634,12 @@ export function CueStage({
     if (isQuickCue) {
       setQuickMode("sandbox");
     } else {
+      setActiveSimId(null);
       setContactMode("sandbox");
     }
     setCompactInputOpen(true);
     setError("");
+    setFeedbackError("");
     focusSandboxDraft();
   };
 
@@ -781,7 +806,8 @@ export function CueStage({
                 className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-warning-border bg-warning-bg px-3 py-1 text-xs text-warning-fg transition-colors hover:brightness-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
               >
                 <KeyRound className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span>还没连上 AI · 填一下钥匙就能用 →</span>
+                <span>还没连上 AI · 填一下钥匙就能用</span>
+                <ArrowRight className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               </button>
             )}
 
@@ -942,18 +968,37 @@ export function CueStage({
         <>
           <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 md:px-5">
             <div className="flex min-w-0 items-center gap-1.5 md:gap-2">
-              {onBackToContacts && (
-                <IconButton
-                  icon={ChevronLeft}
-                  label="返回联系人列表"
-                  size="sm"
-                  className="-ml-1 md:hidden"
-                  onClick={onBackToContacts}
-                />
+              {onBackToOverview ? (
+                <button
+                  type="button"
+                  onClick={onBackToOverview}
+                  className="-ml-1.5 inline-flex h-8 min-w-0 items-center gap-0.5 rounded-lg px-1.5 text-[14px] font-medium text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                >
+                  <ChevronLeft
+                    className="size-4 shrink-0 text-fg-muted"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span className="max-w-[140px] truncate sm:max-w-[180px]">
+                    {contact.nickname}
+                  </span>
+                </button>
+              ) : (
+                <>
+                  {onBackToContacts && (
+                    <IconButton
+                      icon={ChevronLeft}
+                      label="返回联系人列表"
+                      size="sm"
+                      className="-ml-1 md:hidden"
+                      onClick={onBackToContacts}
+                    />
+                  )}
+                  <h1 className="truncate text-[15px] font-medium text-fg">
+                    {contact.nickname}
+                  </h1>
+                </>
               )}
-              <h1 className="truncate text-[15px] font-medium text-fg">
-                {contact.nickname}
-              </h1>
               {onUpdateStage && (
                 <div className="relative inline-flex shrink-0 items-center">
                   <select
@@ -985,6 +1030,8 @@ export function CueStage({
               value={contactMode}
               onChange={(next) => {
                 setContactMode(next);
+                setActiveSimId(null);
+                setCompactInputOpen(true);
                 setError("");
                 setFeedbackError("");
               }}
@@ -1059,6 +1106,8 @@ export function CueStage({
               value={contactMode}
               onChange={(next) => {
                 setContactMode(next);
+                setActiveSimId(null);
+                setCompactInputOpen(true);
                 setError("");
                 setFeedbackError("");
               }}
@@ -1206,6 +1255,7 @@ export function CueStage({
                       onClick={() => {
                         setActiveSimId(activeOriginSim.id);
                         setContactMode("coach");
+                        setCompactInputOpen(false);
                       }}
                       className="truncate rounded-md px-1.5 py-0.5 text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg"
                     >
@@ -1217,18 +1267,40 @@ export function CueStage({
                   )}
                 </div>
 
-                <ActionMenu
-                  label="结果操作"
-                  items={[
-                    {
-                      key: "fill-back",
-                      label: "填回输入框",
-                      icon: RotateCcw,
-                      disabled: running,
-                      onSelect: () => handleFillBack(activeSim),
-                    },
-                  ]}
-                />
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={Plus}
+                    disabled={running}
+                    onClick={() => {
+                      setActiveSimId(null);
+                      setCompactInputOpen(true);
+                      setError("");
+                      setFeedbackError("");
+                    }}
+                  >
+                    新一次
+                  </Button>
+                  <ActionMenu
+                    label="结果操作"
+                    items={[
+                      {
+                        key: "fill-back",
+                        label: "填回输入框",
+                        icon: RotateCcw,
+                        disabled: running,
+                        onSelect: () => handleFillBack(activeSim),
+                      },
+                      {
+                        key: "history",
+                        label: "全部提词记录",
+                        icon: History,
+                        onSelect: () => onOpenRelationDrawer?.("history"),
+                      },
+                    ]}
+                  />
+                </div>
               </div>
 
               {/* Result Scroll Area */}
@@ -1310,26 +1382,58 @@ export function CueStage({
               </div>
             </>
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-12 text-center">
-              <Sparkles
-                className="size-5 text-fg-subtle"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              <p className="text-sm font-medium text-fg-secondary">
-                {activeMode === "coach"
-                  ? "贴一句 TA 刚发的话"
-                  : activeMode === "sandbox"
-                    ? "把打算发的话先贴过来"
-                    : "导入一段对话，找清情绪转折"}
-              </p>
-              <p className="max-w-xs text-xs leading-relaxed text-fg-subtle">
-                {activeMode === "coach"
-                  ? "我会结合 TA 的印象和你的口吻，拟 3 句顺口的回法"
-                  : activeMode === "sandbox"
-                    ? "发之前先看看 TA 可能的反应，避开生硬说法"
-                    : "找出聊冷或聊顺的关键几句，顺手记住经验"}
-              </p>
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-6 text-center md:py-12">
+              <div className="flex flex-col items-center gap-2.5">
+                <Sparkles
+                  className="size-5 text-fg-subtle"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <p className="text-sm font-medium text-fg-secondary">
+                  {activeMode === "coach"
+                    ? "贴一句 TA 刚发的话"
+                    : activeMode === "sandbox"
+                      ? "把打算发的话先贴过来"
+                      : "导入一段对话，找清情绪转折"}
+                </p>
+                <p className="max-w-xs text-xs leading-relaxed text-fg-subtle">
+                  {activeMode === "coach"
+                    ? "我会结合 TA 的印象和你的口吻，拟 3 句顺口的回法"
+                    : activeMode === "sandbox"
+                      ? "发之前先看看 TA 可能的反应，避开生硬说法"
+                      : "找出聊冷或聊顺的关键几句，顺手记住经验"}
+                </p>
+              </div>
+
+              {!isQuickCue && latestModeSim && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSimId(latestModeSim.id);
+                    setCompactInputOpen(false);
+                    setFeedbackError("");
+                  }}
+                  className="mt-6 inline-flex max-w-full items-center gap-1.5 rounded-full border border-line bg-surface/60 px-3 py-1.5 text-xs text-fg-muted transition-colors hover:border-line-strong hover:bg-hover-subtle hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                >
+                  <History className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">
+                    查看上次「{MODE_LABEL[contactMode]}」记录（
+                    <span className="tabular-nums">
+                      {formatRelativeTime(latestModeSim.createdAt)}
+                    </span>
+                    {" · "}
+                    {(() => {
+                      const raw = getSimulationSummary(latestModeSim);
+                      const chars = Array.from(raw);
+                      return chars.length > 15
+                        ? `${chars.slice(0, 15).join("")}…`
+                        : raw;
+                    })()}
+                    ）
+                  </span>
+                  <ArrowRight className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              )}
             </div>
           )}
         </section>

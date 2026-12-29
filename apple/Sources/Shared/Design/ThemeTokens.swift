@@ -62,10 +62,10 @@ public enum SeeCueColor {
     public static let successSoft = adaptive(light: 0x2B6B4F, lightAlpha: 0.10, dark: 0x6FC29A, darkAlpha: 0.14)
     public static let successBorder = adaptive(light: 0x2B6B4F, lightAlpha: 0.26, dark: 0x6FC29A, darkAlpha: 0.30)
 
-    /// 警告态：Light `#B87A14` / Dark `#E6B95E`
-    public static let warning = adaptive(light: 0xB87A14, dark: 0xE6B95E)
-    public static let warningSoft = adaptive(light: 0xB87A14, lightAlpha: 0.10, dark: 0xE6B95E, darkAlpha: 0.14)
-    public static let warningBorder = adaptive(light: 0xB87A14, lightAlpha: 0.28, dark: 0xE6B95E, darkAlpha: 0.30)
+    /// 警告态：Light `#96620C` / Dark `#E6B95E`
+    public static let warning = adaptive(light: 0x96620C, dark: 0xE6B95E)
+    public static let warningSoft = adaptive(light: 0x96620C, lightAlpha: 0.10, dark: 0xE6B95E, darkAlpha: 0.14)
+    public static let warningBorder = adaptive(light: 0x96620C, lightAlpha: 0.28, dark: 0xE6B95E, darkAlpha: 0.30)
 
     /// 危险态：Light `#B5304A` / Dark `#EE7F93`
     public static let danger = adaptive(light: 0xB5304A, dark: 0xEE7F93)

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/cn";
 import type { RelationDrawerTab } from "@/lib/app-nav";
 import type {
@@ -44,6 +44,7 @@ export interface RelationDrawerProps {
   onSelectSelf: () => void;
   openProposalsSignal: number;
   openSocialCollectorSignal?: number;
+  openChatImportSignal?: number;
   onOpenProposals: () => void;
 }
 
@@ -72,9 +73,15 @@ export function RelationDrawer({
   onSelectSelf,
   openProposalsSignal,
   openSocialCollectorSignal,
+  openChatImportSignal,
   onOpenProposals,
 }: RelationDrawerProps) {
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
+  const contactId = bundle?.contact.id ?? null;
+
+  useEffect(() => {
+    setHistoryFilter("all");
+  }, [contactId]);
 
   const simulations = bundle?.simulations ?? [];
   const filteredSims = useMemo(() => {
@@ -94,7 +101,10 @@ export function RelationDrawer({
         {
           value: "memory",
           label: "记忆",
-          count: bundle.facts.length + bundle.lessons.length,
+          count:
+            bundle.facts.filter((f) => f.isActive).length +
+            bundle.lessons.length +
+            bundle.sessions.length,
         },
         {
           value: "history",
@@ -174,6 +184,7 @@ export function RelationDrawer({
               deepseekConfigured={deepseekConfigured}
               onRefresh={onRefresh}
               onOpenProposals={onOpenProposals}
+              openChatImportSignal={openChatImportSignal}
             />
           </div>
 
