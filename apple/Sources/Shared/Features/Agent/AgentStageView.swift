@@ -102,6 +102,7 @@ public struct AgentStageView: View {
                         } else if isEmpty {
                             AgentEmptyStateView(
                                 contacts: contacts,
+                                focusContact: focusContact,
                                 needsAIKey: needsAIKey,
                                 isComposerFocused: controller.isComposerFocused,
                                 onPrefillPrompt: { text in

@@ -61,6 +61,7 @@ public struct RelationArchiveView: View {
     @State private var showImportTargetSheet = false
     @State private var showAddTraitSheet = false
     @State private var showChatImportSheet = false
+    @State private var pendingActionTask: Task<Void, Never>?
 
     public init(store: AppStore, contactId: String, initialTab: ArchiveSectionTab = .traits) {
         self.store = store
@@ -189,6 +190,13 @@ public struct RelationArchiveView: View {
             .onChange(of: store.pendingOpenSocialCollectorContactId) { _, _ in
                 consumePendingArchiveActions()
             }
+            .onChange(of: store.pendingOpenChatImportContactId) { _, _ in
+                consumePendingArchiveActions()
+            }
+            .onDisappear {
+                pendingActionTask?.cancel()
+                pendingActionTask = nil
+            }
             .sheet(isPresented: $showProposalReview) {
                 ProposalReviewSheet(store: store, contactId: contactId)
             }
@@ -210,15 +218,35 @@ public struct RelationArchiveView: View {
     }
 
     private func consumePendingArchiveActions() {
+        let targetAction: (() -> Void)?
         if store.pendingOpenProposalsContactId == contactId {
             store.pendingOpenProposalsContactId = nil
             activeTab = .traits
-            showProposalReview = true
+            targetAction = { showProposalReview = true }
         } else if store.pendingOpenSocialCollectorContactId == contactId {
             store.pendingOpenSocialCollectorContactId = nil
             activeTab = .traits
-            showImportTargetSheet = true
+            targetAction = { showImportTargetSheet = true }
+        } else if store.pendingOpenChatImportContactId == contactId {
+            store.pendingOpenChatImportContactId = nil
+            activeTab = .memory
+            memorySubTab = .sessions
+            targetAction = { showChatImportSheet = true }
+        } else {
+            targetAction = nil
         }
+
+        guard let action = targetAction else { return }
+        pendingActionTask?.cancel()
+        #if os(iOS)
+        pendingActionTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            action()
+        }
+        #else
+        action()
+        #endif
     }
 
     #if os(macOS)
@@ -677,7 +705,7 @@ public struct RelationArchiveView: View {
             } else {
                 ForEach(filteredSimulations) { sim in
                     Button {
-                        store.selectSimulation(sim, for: contactId)
+                        store.openSimulation(sim, for: contactId)
                         #if os(iOS)
                         dismiss()
                         #endif
@@ -696,7 +724,7 @@ public struct RelationArchiveView: View {
                                     .foregroundStyle(SeeCueColor.fgSubtle)
                                     .monospacedDigit()
                             }
-                            Text(sim.inputContext)
+                            Text(simulationListSummary(sim))
                                 .font(.subheadline)
                                 .foregroundStyle(SeeCueColor.fg)
                                 .lineLimit(2)
@@ -719,6 +747,17 @@ public struct RelationArchiveView: View {
     }
 
     // MARK: - Search
+
+    private func simulationListSummary(_ sim: SimulationRecord) -> String {
+        if sim.mode == .sandbox {
+            let parsed = CueCopy.parseSandboxInputContext(sim.inputContext)
+            let draft = parsed.draftMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !draft.isEmpty {
+                return draft
+            }
+        }
+        return sim.inputContext
+    }
 
     private func performFactSearch() async {
         let trimmed = memoryQuery.trimmingCharacters(in: .whitespacesAndNewlines)

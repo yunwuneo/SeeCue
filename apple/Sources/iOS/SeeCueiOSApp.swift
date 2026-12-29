@@ -284,13 +284,16 @@ struct iOSRootTabView: View {
         }) {
             OnboardingSheet(store: store)
         }
-        .sheet(isPresented: $store.showRelationArchive) {
+        .sheet(isPresented: $store.showRelationArchive, onDismiss: {
+            store.clearPendingArchiveActions()
+        }) {
             if let contactId = store.selectedContactId {
                 RelationArchiveView(
                     store: store,
                     contactId: contactId,
                     initialTab: ArchiveSectionTab.from(index: store.relationArchiveInitialTab)
                 )
+                .id(contactId)
             } else {
                 ContentUnavailableView("请先选择一位联系人", systemImage: "person.crop.circle")
                     .warmPaperCanvas()

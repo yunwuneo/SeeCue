@@ -7,7 +7,6 @@ public struct ContactsListView: View {
 
     @State private var searchText = ""
     @State private var contactPendingDelete: ContactSummary?
-    @State private var navigationPath: [String] = []
 
     public init(store: AppStore) {
         self.store = store
@@ -28,7 +27,7 @@ public struct ContactsListView: View {
     }
 
     public var body: some View {
-        NavigationStack(path: $navigationPath) {
+        NavigationStack(path: $store.contactNavigationPath) {
             Group {
                 if store.contacts.isEmpty {
                     emptyStateView
@@ -50,12 +49,26 @@ public struct ContactsListView: View {
                     .accessibilityLabel("新建联系人")
                 }
             }
-            .navigationDestination(for: String.self) { contactId in
-                ContactCueWorkspaceView(store: store, contactId: contactId)
-                    .id(contactId)
+            .navigationDestination(for: ContactRoute.self) { route in
+                switch route {
+                case .overview(let contactId):
+                    ContactOverviewView(store: store, contactId: contactId)
+                        .id(contactId)
+                        .task(id: contactId) {
+                            await store.selectContact(contactId)
+                        }
+                case .workspace(let contactId, let mode, let simulationId):
+                    ContactCueWorkspaceView(
+                        store: store,
+                        contactId: contactId,
+                        initialMode: mode,
+                        initialSimulationId: simulationId
+                    )
+                    .id("\(contactId)-\(mode.rawValue)-\(simulationId ?? "new")")
                     .task(id: contactId) {
                         await store.selectContact(contactId)
                     }
+                }
             }
             .confirmationDialog(
                 "删除「\(contactPendingDelete?.nickname ?? "TA")」？",
@@ -77,28 +90,13 @@ public struct ContactsListView: View {
             } message: {
                 Text("TA 的印象、聊天记录、记忆和提词记录会一并清除，无法恢复。")
             }
-            .onAppear {
-                consumePendingPushIfNeeded()
-            }
-            .onChange(of: store.pendingPushContactId) { _, _ in
-                consumePendingPushIfNeeded()
-            }
-            .onChange(of: store.activeTab) { _, _ in
-                consumePendingPushIfNeeded()
-            }
         }
-    }
-
-    private func consumePendingPushIfNeeded() {
-        guard store.activeTab == .contacts, let targetId = store.pendingPushContactId else { return }
-        store.pendingPushContactId = nil
-        navigationPath = [targetId]
     }
 
     private var contactsListContent: some View {
         List {
             ForEach(filteredContacts) { summary in
-                NavigationLink(value: summary.id) {
+                NavigationLink(value: ContactRoute.overview(contactId: summary.id)) {
                     contactRow(summary)
                 }
                 .listRowBackground(Color.clear)
