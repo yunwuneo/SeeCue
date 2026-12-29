@@ -77,6 +77,10 @@ public enum SeeCueColor {
     public static let infoSoft = adaptive(light: 0x4B637A, lightAlpha: 0.10, dark: 0x8FAAC4, darkAlpha: 0.14)
     public static let infoBorder = adaptive(light: 0x4B637A, lightAlpha: 0.24, dark: 0x8FAAC4, darkAlpha: 0.28)
 
+    /// 暖沙棕（低饱和中性语义色）：Light `#7A5448` / Dark `#C69C8E`
+    public static let sand = adaptive(light: 0x7A5448, dark: 0xC69C8E)
+    public static let sandSoft = adaptive(light: 0x7A5448, lightAlpha: 0.13, dark: 0xC69C8E, darkAlpha: 0.16)
+
     // MARK: - Brand Mascot (SeeCue Cat)
     static let catFur = adaptive(light: 0x1F1B18, dark: 0x0D0B0A)
     static let catFurDeep = adaptive(light: 0x171412, dark: 0x0A0807)

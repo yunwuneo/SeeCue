@@ -1,6 +1,7 @@
 "use client";
 
 import { RotateCcw } from "lucide-react";
+import { cn } from "@/lib/cn";
 import type {
   EnvPlainFieldState,
   EnvPlainKey,
@@ -124,7 +125,7 @@ export function EnvTextField({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label
           htmlFor={inputId}
-          className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-medium text-fg-secondary"
+          className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] font-medium text-fg"
         >
           {isDirty && (
             <span
@@ -190,9 +191,13 @@ export function EnvTextField({
           disabled={disabled}
           spellCheck={false}
           placeholder={placeholder ?? state.defaultValue}
-          className={`w-full rounded-md border border-line bg-surface-2 px-3 py-2 text-sm max-md:text-base text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55 ${
-            mono ? "font-mono text-xs" : ""
-          } ${canResetToDefault ? "pr-9" : ""}`}
+          className={cn(
+            "w-full rounded-lg border border-line bg-surface px-3 py-2 text-fg placeholder:text-fg-subtle transition-colors focus:border-accent/60 focus:bg-elevated focus:outline-none disabled:cursor-not-allowed disabled:opacity-55",
+            mono
+              ? "font-mono text-[12px] max-md:text-[13px] placeholder:font-sans placeholder:text-[12px]"
+              : "text-[13px] max-md:text-[14px]",
+            canResetToDefault && "pr-9"
+          )}
         />
         {canResetToDefault && (
           <button

@@ -351,47 +351,51 @@ public struct ICloudSyncSectionView: View {
             statusRow
 
             // Row 2: 主开关
-            Toggle("iCloud 云同步", isOn: interceptedToggleBinding)
-                .tint(SeeCueColor.accent)
-                .disabled(shouldDisableMainToggle)
-                .confirmationDialog(
-                    "开启 iCloud 云同步？",
-                    isPresented: $showEnableDialog,
-                    titleVisibility: .visible
-                ) {
-                    Button(store.hasLocalUserData ? "开启并合并" : "开启同步") {
-                        Task { await coordinator.enableSync() }
-                    }
-                    Button("暂不开启", role: .cancel) {}
-                } message: {
-                    if store.hasLocalUserData {
-                        Text("开启后会自动合并这台设备与你私人 iCloud 中的资料，不会覆盖丢失已有记录。合并前会在本地自动留存一份安全备份。AI 钥匙和社交平台登录状态绝不会上传。")
-                    } else {
-                        Text("开启后会把你私人 iCloud 里的联系人、印象与对话同步到这台设备。AI 钥匙和社交平台登录状态不会同步，需在本机单独填写。")
-                    }
+            Toggle(isOn: interceptedToggleBinding) {
+                Text("iCloud 云同步")
+                    .font(SettingsFont.rowTitle)
+                    .foregroundStyle(SeeCueColor.fg)
+            }
+            .tint(SeeCueColor.accent)
+            .disabled(shouldDisableMainToggle)
+            .confirmationDialog(
+                "开启 iCloud 云同步？",
+                isPresented: $showEnableDialog,
+                titleVisibility: .visible
+            ) {
+                Button(store.hasLocalUserData ? "开启并合并" : "开启同步") {
+                    Task { await coordinator.enableSync() }
                 }
-                .confirmationDialog(
-                    "关闭 iCloud 云同步？",
-                    isPresented: $showDisableDialog,
-                    titleVisibility: .visible
-                ) {
-                    Button("停止同步") {
-                        Task { await coordinator.disableSync() }
-                    }
-                    Button("继续保持同步", role: .cancel) {}
-                } message: {
-                    Text("关闭后仅停止与其他设备同步，这台设备上的所有联系人、对话和图片都会完整保留。")
+                Button("暂不开启", role: .cancel) {}
+            } message: {
+                if store.hasLocalUserData {
+                    Text("开启后会自动合并这台设备与你私人 iCloud 中的资料，不会覆盖丢失已有记录。合并前会在本地自动留存一份安全备份。AI 钥匙和社交平台登录状态绝不会上传。")
+                } else {
+                    Text("开启后会把你私人 iCloud 里的联系人、印象与对话同步到这台设备。AI 钥匙和社交平台登录状态不会同步，需在本机单独填写。")
                 }
+            }
+            .confirmationDialog(
+                "关闭 iCloud 云同步？",
+                isPresented: $showDisableDialog,
+                titleVisibility: .visible
+            ) {
+                Button("停止同步") {
+                    Task { await coordinator.disableSync() }
+                }
+                Button("继续保持同步", role: .cancel) {}
+            } message: {
+                Text("关闭后仅停止与其他设备同步，这台设备上的所有联系人、对话和图片都会完整保留。")
+            }
 
             // Row 3: 同步图片与截图子开关（仅已开启时平滑展开）
             if coordinator.isEnabled {
                 Toggle(isOn: syncMediaBinding) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("同步图片与截图")
-                            .font(.body)
+                            .font(SettingsFont.rowTitle)
                             .foregroundStyle(SeeCueColor.fg)
                         Text("包含聊天截图与读主页精选图，关闭可省空间")
-                            .font(.caption)
+                            .font(SettingsFont.caption)
                             .foregroundStyle(SeeCueColor.fgSubtle)
                     }
                 }
@@ -406,6 +410,7 @@ public struct ICloudSyncSectionView: View {
                         handleActionButtonTap()
                     } label: {
                         Text(actionButtonTitle)
+                            .font(SettingsFont.valueMedium)
                             .foregroundStyle(emphasizeActionButtonText ? SeeCueColor.accentFg : SeeCueColor.fg)
                     }
                     .buttonStyle(.glass)
@@ -419,7 +424,7 @@ public struct ICloudSyncSectionView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        .font(.footnote.weight(.medium))
+                        .font(SettingsFont.valueMedium)
                         .foregroundStyle(SeeCueColor.accentFg)
                     }
                     #endif
@@ -427,7 +432,7 @@ public struct ICloudSyncSectionView: View {
                     Spacer(minLength: 8)
 
                     Text(actionTrailingHint)
-                        .font(.caption.monospacedDigit())
+                        .font(SettingsFont.captionDigits)
                         .foregroundStyle(SeeCueColor.fgSubtle)
                 }
             }
@@ -439,7 +444,7 @@ public struct ICloudSyncSectionView: View {
                 DisclosureGroup("查看错误详情", isExpanded: $showDiagnosticDetails) {
                     HStack(spacing: 10) {
                         Text("诊断码：\(diagCode)")
-                            .font(.caption.monospaced())
+                            .font(SettingsFont.captionMono)
                             .foregroundStyle(SeeCueColor.fgMuted)
                         Spacer()
                         Button {
@@ -449,7 +454,7 @@ public struct ICloudSyncSectionView: View {
                                 Image(systemName: copiedDiagnostic ? "checkmark" : "doc.on.doc")
                                 Text(copiedDiagnostic ? "已复制" : "复制")
                             }
-                            .font(.caption.weight(.medium))
+                            .font(SettingsFont.captionMedium)
                             .foregroundStyle(copiedDiagnostic ? SeeCueColor.success : SeeCueColor.accentFg)
                         }
                         .buttonStyle(.plain)
@@ -457,18 +462,18 @@ public struct ICloudSyncSectionView: View {
                     }
                     .padding(.top, 4)
                 }
-                .font(.caption)
+                .font(SettingsFont.caption)
                 .foregroundStyle(SeeCueColor.fgMuted)
                 .tint(SeeCueColor.fgMuted)
             }
         } header: {
-            Text("iCloud 云同步")
+            SettingsSectionHeader(title: "iCloud 云同步")
         } footer: {
             Text("仅存放在你自己的私人 iCloud 空间，AI 钥匙和社交平台登录状态绝不会上传。")
-                .font(.caption)
+                .font(SettingsFont.caption)
                 .foregroundStyle(SeeCueColor.fgSubtle)
         }
-        .listRowBackground(Color.clear)
+        .listRowBackground(SeeCueColor.elevated)
         .listRowSeparatorTint(SeeCueColor.line)
         .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.25), value: coordinator.isEnabled)
         .onChange(of: snapshot.diagnosticCode) { _, newValue in
@@ -484,31 +489,32 @@ public struct ICloudSyncSectionView: View {
 
     private var statusRow: some View {
         let info = statusPresentation
-        return HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(info.circleColor)
-                    .frame(width: 32, height: 32)
-                Image(systemName: info.symbol)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(info.iconColor)
-            }
+        return HStack(spacing: 11) {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(info.circleColor)
+                .frame(width: 30, height: 30)
+                .overlay {
+                    Image(systemName: info.symbol)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(info.iconColor)
+                }
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(info.title)
-                    .font(.subheadline.weight(.medium))
+                    .font(SettingsFont.rowTitleMedium)
                     .foregroundStyle(SeeCueColor.fg)
                 if case .synced(let date) = snapshot.phase, !capabilityUnavailable {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
                         let timeText = ICloudSyncCopyFormatter.relativeTime(from: date, now: context.date)
                         let suffix = coordinator.syncMediaEnabled ? "" : " · 仅文字"
                         Text("上次同步：\(timeText)\(suffix)")
-                            .font(.caption.monospacedDigit())
+                            .font(SettingsFont.captionDigits)
                             .foregroundStyle(info.subtitleColor)
                     }
                 } else {
                     Text(info.subtitle)
-                        .font(.caption.monospacedDigit())
+                        .font(SettingsFont.captionDigits)
                         .foregroundStyle(info.subtitleColor)
                 }
             }

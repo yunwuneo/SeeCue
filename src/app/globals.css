@@ -42,6 +42,8 @@
   --nm-info-fg: #4B637A;
   --nm-info-bg: rgb(75 99 122 / 0.09);
   --nm-info-border: rgb(75 99 122 / 0.22);
+  --nm-sand-fg: #7A5448;
+  --nm-sand-bg: rgb(122 84 72 / 0.12);
   --nm-cat-fur: #221F1D;
   --nm-cat-fur-deep: #191614;
   --nm-cat-outline: rgb(34 31 29 / 0);
@@ -93,6 +95,8 @@
   --nm-info-fg: #8FAAC4;
   --nm-info-bg: rgb(143 170 196 / 0.12);
   --nm-info-border: rgb(143 170 196 / 0.25);
+  --nm-sand-fg: #C69C8E;
+  --nm-sand-bg: rgb(198 156 142 / 0.15);
   --nm-cat-fur: #2B2724;
   --nm-cat-fur-deep: #211D1A;
   --nm-cat-outline: rgb(250 245 238 / 0.16);
@@ -141,6 +145,8 @@
   --color-info-fg: var(--nm-info-fg);
   --color-info-bg: var(--nm-info-bg);
   --color-info-border: var(--nm-info-border);
+  --color-sand-fg: var(--nm-sand-fg);
+  --color-sand-bg: var(--nm-sand-bg);
   --animate-fade-up: fade-up 0.24s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   --animate-drawer-in: drawer-in 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   --animate-drawer-in-left: drawer-in-left 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;

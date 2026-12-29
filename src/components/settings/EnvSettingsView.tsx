@@ -8,6 +8,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -17,11 +18,12 @@ import {
   Globe,
   RefreshCw,
   Save,
-  Shield,
-  SlidersHorizontal,
   Sparkles,
+  SunMoon,
   X,
+  type LucideIcon,
 } from "lucide-react";
+import { SeeCueCatHead } from "@/components/SeeCueCat";
 import {
   APP_BUILD,
   APP_VERSION,
@@ -111,6 +113,50 @@ const THEME_ITEMS: Array<TabItem<ThemeMode>> = [
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
 ];
+
+const MOBILE_THEME_ITEMS: Array<TabItem<ThemeMode>> = [
+  { value: "system", label: "系统" },
+  { value: "light", label: "浅色" },
+  { value: "dark", label: "深色" },
+];
+
+type IconTileTone = "accent" | "success" | "info" | "sand" | "warning";
+
+const CARD_CLASS =
+  "rounded-xl border border-line bg-elevated shadow-[0_1px_2px_rgb(42_35_28/0.03)] dark:shadow-none";
+
+const SECTION_LABEL_CLASS = "px-1 text-[11px] font-medium text-fg-subtle";
+
+const TILE_TONE_CLASSES: Record<IconTileTone, string> = {
+  accent: "bg-accent-soft text-accent",
+  success: "bg-success-bg text-success-fg",
+  info: "bg-info-bg text-info-fg",
+  sand: "bg-sand-bg text-sand-fg",
+  warning: "bg-warning-bg text-warning-fg",
+};
+
+function IconTile({
+  icon: Icon,
+  tone,
+  className,
+}: {
+  icon: LucideIcon;
+  tone: IconTileTone;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "flex size-6 shrink-0 items-center justify-center rounded-md",
+        TILE_TONE_CLASSES[tone],
+        className
+      )}
+      aria-hidden="true"
+    >
+      <Icon className="size-3.5" strokeWidth={1.75} />
+    </span>
+  );
+}
 
 function tryGetOrigin(rawUrl: string): string | null {
   try {
@@ -207,6 +253,9 @@ export function EnvSettingsView({
   }>({ key: "DEEPSEEK_API_KEY", nonce: 0 });
 
   const [nonLoopbackDismissed, setNonLoopbackDismissed] = useState(false);
+  const [advancedModelsOpen, setAdvancedModelsOpen] = useState(false);
+  const [visionDetailsOpen, setVisionDetailsOpen] = useState(false);
+  const visionDetailsInitializedRef = useRef(false);
   const [envSaveVersion, setEnvSaveVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveToastText, setSaveToastText] = useState<string | null>(null);
@@ -377,6 +426,16 @@ export function EnvSettingsView({
           providerInitializedRef.current = true;
           const dsUrl = payload.values.DEEPSEEK_BASE_URL.effectiveValue;
           setProviderPreset(isOfficialDeepSeekUrl(dsUrl) ? "deepseek" : "custom");
+        }
+        if (!visionDetailsInitializedRef.current) {
+          visionDetailsInitializedRef.current = true;
+          const hasCustomVision =
+            payload.secrets.VISION_API_KEY.configured ||
+            Boolean(payload.values.VISION_BASE_URL.value) ||
+            Boolean(payload.values.VISION_MODEL.value);
+          if (hasCustomVision) {
+            setVisionDetailsOpen(true);
+          }
         }
         setLoadError(null);
       } catch (err) {
@@ -552,6 +611,18 @@ export function EnvSettingsView({
   }, [data, dirtyStats]);
 
   const hasOriginWarning = originWarnings.deepseek || originWarnings.vision;
+
+  useEffect(() => {
+    if (originWarnings.vision) {
+      setVisionDetailsOpen(true);
+    }
+  }, [originWarnings.vision]);
+
+  useEffect(() => {
+    if (focusKeyRequest.nonce > 0 && focusKeyRequest.key === "VISION_API_KEY") {
+      setVisionDetailsOpen(true);
+    }
+  }, [focusKeyRequest]);
 
   const runConnectionTest = useCallback(
     async (target: "deepseek" | "vision") => {
@@ -764,6 +835,13 @@ export function EnvSettingsView({
   const handleDiscard = () => {
     setSecretDrafts(INITIAL_SECRET_DRAFTS);
     setPlainDrafts({});
+    if (data) {
+      setProviderPreset(
+        isOfficialDeepSeekUrl(data.values.DEEPSEEK_BASE_URL.effectiveValue)
+          ? "deepseek"
+          : "custom"
+      );
+    }
     setSaveError(null);
     setResetNonce((n) => n + 1);
   };
@@ -788,7 +866,9 @@ export function EnvSettingsView({
     if (!data) return;
     if (next === "deepseek") {
       const current = data.values.DEEPSEEK_BASE_URL.effectiveValue;
-      if (!isOfficialDeepSeekUrl(current)) {
+      if (isOfficialDeepSeekUrl(current)) {
+        handleSetPlainDraft("DEEPSEEK_BASE_URL", undefined);
+      } else {
         handleSetPlainDraft("DEEPSEEK_BASE_URL", null);
       }
     }
@@ -897,8 +977,11 @@ export function EnvSettingsView({
   const navItems: Array<{
     id: SettingsSectionId;
     label: string;
-    Icon: typeof Sparkles;
+    Icon: LucideIcon;
+    tone: IconTileTone;
     statusText: string;
+    compactStatus: string;
+    pillTone: "success" | "warning" | "neutral";
     warning?: boolean;
   }> = data
     ? [
@@ -906,47 +989,168 @@ export function EnvSettingsView({
           id: "ai",
           label: "AI 连接",
           Icon: Sparkles,
+          tone: "accent",
           statusText: data.secrets.DEEPSEEK_API_KEY.configured
             ? isOfficialDeepSeekUrl(data.values.DEEPSEEK_BASE_URL.effectiveValue)
               ? "已连接 · DeepSeek"
               : "已连接 · 自定义服务"
-            : "还没填写 AI 钥匙",
+            : "未填写钥匙",
+          compactStatus: data.secrets.DEEPSEEK_API_KEY.configured
+            ? isOfficialDeepSeekUrl(data.values.DEEPSEEK_BASE_URL.effectiveValue)
+              ? "DeepSeek"
+              : "自定义"
+            : "未填写",
+          pillTone: data.secrets.DEEPSEEK_API_KEY.configured
+            ? "success"
+            : "warning",
           warning: !data.secrets.DEEPSEEK_API_KEY.configured,
         },
         {
           id: "collector",
           label: "读 TA 主页",
           Icon: Globe,
+          tone: "success",
           statusText: isMobile
-            ? "使用内置浏览组件"
+            ? "内置浏览组件"
             : data.browserStatus.available
               ? `已找到 ${data.browserStatus.browserName || "浏览器"}`
               : "没找到 Chrome 或 Edge",
+          compactStatus: isMobile
+            ? "内置组件"
+            : data.browserStatus.available
+              ? data.browserStatus.browserName || "已就绪"
+              : "未检测到",
+          pillTone:
+            isMobile || data.browserStatus.available ? "success" : "warning",
           warning: !isMobile && !data.browserStatus.available,
         },
         {
           id: "data",
           label: "数据与备份",
           Icon: ArchiveRestore,
+          tone: "info",
           statusText: effectiveLastBackupExportAt
             ? `上次导出 ${effectiveLastBackupExportAt.slice(0, 10)}`
-            : "导出或搬移本地数据",
+            : "离线备份",
+          compactStatus: effectiveLastBackupExportAt
+            ? `上次 ${effectiveLastBackupExportAt.slice(0, 10)}`
+            : "离线备份",
+          pillTone: "neutral",
         },
         {
           id: "advanced",
           label: "存储与更多",
-          Icon: SlidersHorizontal,
+          Icon: FolderOpen,
+          tone: "sand",
           statusText: effectiveDebugMode
             ? `调试模式 · ${formatVersionCompact()}`
             : formatVersionCompact(),
+          compactStatus: effectiveDebugMode
+            ? "调试模式"
+            : formatVersionCompact(),
+          pillTone: effectiveDebugMode ? "warning" : "neutral",
         },
       ]
     : [];
 
   const activeNavMeta = navItems.find((n) => n.id === activeSection) ?? navItems[0];
+  const aiNav = navItems.find((n) => n.id === "ai");
+  const collectorNav = navItems.find((n) => n.id === "collector");
+  const dataNav = navItems.find((n) => n.id === "data");
+  const advancedNav = navItems.find((n) => n.id === "advanced");
+
+  const renderDesktopSectionHeader = (item: (typeof navItems)[number] | undefined) => {
+    if (!item) return null;
+    const pillClass =
+      item.pillTone === "success"
+        ? "border-success-border bg-success-bg text-success-fg"
+        : item.pillTone === "warning"
+          ? "border-warning-border bg-warning-bg text-warning-fg"
+          : "border-line bg-elevated text-fg-muted";
+    const dotClass =
+      item.pillTone === "success"
+        ? "bg-success-fg"
+        : item.pillTone === "warning"
+          ? "bg-warning-fg"
+          : "";
+    return (
+      <div className="hidden items-center justify-between gap-3 md:flex">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <IconTile icon={item.Icon} tone={item.tone} />
+          <h2 className="truncate text-[15px] font-semibold text-fg">
+            {item.label}
+          </h2>
+        </div>
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums",
+            pillClass
+          )}
+        >
+          {dotClass && (
+            <span
+              className={cn("size-1.5 shrink-0 rounded-full", dotClass)}
+              aria-hidden="true"
+            />
+          )}
+          <span>{item.statusText}</span>
+        </span>
+      </div>
+    );
+  };
+
+  const renderVersionButton = (compact = false) => (
+    <button
+      type="button"
+      onClick={() => void handleCopyVersion()}
+      aria-label={
+        versionCopied
+          ? "已复制版本信息"
+          : APP_BUILD
+            ? `SeeCue 版本 ${APP_VERSION}，第 ${APP_BUILD} 次构建，点击复制版本信息`
+            : `SeeCue 版本 ${APP_VERSION}，点击复制版本信息`
+      }
+      title={versionCopied ? "已复制版本信息" : "点击复制版本信息"}
+      className={cn(
+        "group inline-flex items-center gap-1.5 rounded-md px-2 py-1 tabular-nums transition-colors hover:bg-hover-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+        compact ? "text-[10.5px]" : "text-[11px]"
+      )}
+    >
+      {versionCopied ? (
+        <>
+          <Check
+            className="size-3 shrink-0 text-success-fg"
+            strokeWidth={2}
+            aria-hidden="true"
+          />
+          <span className="text-success-fg">已复制</span>
+        </>
+      ) : (
+        <>
+          <span className="inline-flex items-center gap-1">
+            <span className="text-fg-subtle">SeeCue</span>
+            <span className="font-medium text-fg-muted">v{APP_VERSION}</span>
+            {!compact && APP_BUILD && (
+              <>
+                <span className="text-fg-subtle/60" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-fg-subtle">Build {APP_BUILD}</span>
+              </>
+            )}
+          </span>
+          <Copy
+            className="size-2.5 shrink-0 text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </>
+      )}
+    </button>
+  );
 
   const desktopTopBar = (
-    <header className="hidden h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-6 md:flex">
+    <header className="hidden h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-canvas px-6 md:flex">
       <div className="flex min-w-0 items-center gap-2">
         {onBack && (
           <Button
@@ -959,25 +1163,25 @@ export function EnvSettingsView({
             返回
           </Button>
         )}
-        <h1 className="truncate text-base font-medium text-fg">设置</h1>
+        <h1 className="truncate text-sm font-semibold text-fg">设置</h1>
       </div>
-      <span className="text-xs text-fg-subtle">所有数据只保存在这台设备上</span>
+      <span className="text-[11px] text-fg-subtle">所有数据只保存在这台设备上</span>
     </header>
   );
 
   const mobileTopBar = (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-4 md:hidden">
+    <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-canvas px-3.5 md:hidden">
       {mobileDetailOpen ? (
         <button
           type="button"
           onClick={() => setMobileDetailOpen(false)}
-          className="-ml-1.5 inline-flex min-h-11 items-center gap-1 rounded-md px-1.5 text-sm font-medium text-fg transition-colors hover:bg-hover"
+          className="-ml-1.5 inline-flex min-h-10 items-center gap-1 rounded-lg px-1.5 text-[13px] font-medium text-fg transition-colors hover:bg-hover"
         >
-          <ChevronLeft className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <ChevronLeft className="size-4 shrink-0 text-accent" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate">{activeNavMeta?.label || "设置"}</span>
         </button>
       ) : (
-        <h1 className="truncate text-base font-medium text-fg">设置</h1>
+        <h1 className="truncate text-sm font-semibold text-fg">设置</h1>
       )}
       {!mobileDetailOpen && (
         <span className="text-[11px] text-fg-subtle">仅存本机</span>
@@ -991,19 +1195,20 @@ export function EnvSettingsView({
         {desktopTopBar}
         {mobileTopBar}
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="hidden w-52 shrink-0 space-y-1 border-r border-line bg-surface/40 p-2 md:block">
+          <div className="hidden w-52 shrink-0 space-y-1.5 border-r border-line bg-surface/60 p-2.5 md:block">
+            <div className="mb-2 h-11 rounded-lg bg-hover-subtle motion-safe:animate-pulse" />
             {[0, 1, 2, 3].map((idx) => (
               <div
                 key={idx}
-                className="h-8 rounded-md bg-hover-subtle motion-safe:animate-pulse"
+                className="h-9 rounded-lg bg-hover-subtle motion-safe:animate-pulse"
               />
             ))}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 md:px-8">
-            <div className="max-w-2xl space-y-4">
-              <div className="h-6 w-40 rounded-md bg-hover motion-safe:animate-pulse" />
-              <div className="h-24 rounded-md border border-line bg-surface motion-safe:animate-pulse" />
-              <div className="h-24 rounded-md border border-line bg-surface motion-safe:animate-pulse" />
+          <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-4 md:px-7 md:py-5">
+            <div className="max-w-2xl space-y-3.5">
+              <div className="h-14 rounded-xl border border-line bg-elevated motion-safe:animate-pulse" />
+              <div className="h-28 rounded-xl border border-line bg-elevated motion-safe:animate-pulse" />
+              <div className="h-28 rounded-xl border border-line bg-elevated motion-safe:animate-pulse" />
             </div>
           </div>
         </div>
@@ -1017,9 +1222,9 @@ export function EnvSettingsView({
         {desktopTopBar}
         {mobileTopBar}
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-          <div className="flex w-full max-w-md flex-col items-center gap-3 rounded-md border border-line bg-surface px-6 py-8 text-center">
-            <AlertCircle className="h-5 w-5 text-danger-fg" strokeWidth={1.75} />
-            <div className="text-sm font-medium text-fg">{loadError}</div>
+          <div className={cn(CARD_CLASS, "flex w-full max-w-md flex-col items-center gap-3 px-6 py-8 text-center")}>
+            <AlertCircle className="size-5 text-danger-fg" strokeWidth={1.75} />
+            <div className="text-[13px] font-medium text-fg">{loadError}</div>
             <Button
               variant="subtle"
               size="sm"
@@ -1041,10 +1246,20 @@ export function EnvSettingsView({
   const dsIsOfficial = isOfficialDeepSeekUrl(
     data.values.DEEPSEEK_BASE_URL.effectiveValue
   );
+  const identitySummary = dsConfigured
+    ? dsIsOfficial
+      ? "DeepSeek 已连接 · 仅存本机"
+      : "自定义服务 · 仅存本机"
+    : "尚未填写 AI 钥匙 · 仅存本机";
+  const hasCustomVisionOverride =
+    data.secrets.VISION_API_KEY.configured ||
+    Boolean(data.values.VISION_BASE_URL.value) ||
+    Boolean(data.values.VISION_MODEL.value);
   const showSaveBar =
     data.editable &&
-    activeSection !== "data" &&
-    (dirtyStats.dirty || Boolean(saveToastText) || Boolean(saveError));
+    (dirtyStats.dirty ||
+      (activeSection !== "data" &&
+        (Boolean(saveToastText) || Boolean(saveError))));
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
@@ -1055,171 +1270,330 @@ export function EnvSettingsView({
         {/* Desktop Left Nav */}
         <nav
           aria-label="设置分区"
-          className="hidden w-52 shrink-0 flex-col space-y-0.5 border-r border-line bg-surface/40 p-2 md:flex"
+          className="hidden w-52 shrink-0 flex-col border-r border-line bg-surface/60 p-2.5 md:flex"
         >
-          {navItems.map(({ id, label, Icon, statusText, warning }) => {
-            const active = activeSection === id;
-            const dirtyCount = dirtyStats.sectionDirtyCounts[id];
-            const showDesktopSubtitle = id === "advanced";
-            return (
+          {/* Compact SeeCue identity header */}
+          <div className="mb-2 border-b border-line pb-2.5">
+            {onOpenAbout ? (
               <button
-                key={id}
                 type="button"
-                aria-current={active ? "page" : undefined}
-                onClick={() => setActiveSection(id)}
-                className={cn(
-                  "flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
-                  active
-                    ? "bg-hover font-medium text-fg"
-                    : "text-fg-muted hover:bg-hover-subtle hover:text-fg-secondary"
-                )}
+                onClick={onOpenAbout}
+                className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-hover-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
               >
-                <span className="flex w-full items-center justify-between gap-2">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-line bg-surface">
+                  <SeeCueCatHead mood="observe" size={20} minimal />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-semibold leading-tight text-fg">
+                      SeeCue
+                    </span>
+                    <span className="rounded-full border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[9.5px] font-medium leading-none tabular-nums text-accent-fg">
+                      v{APP_VERSION}
+                    </span>
+                  </span>
+                  <span className="mt-0.5 block truncate text-[10.5px] text-fg-subtle">
+                    关于与隐私
+                  </span>
+                </span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-2 px-1.5 py-1.5">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-line bg-surface">
+                  <SeeCueCatHead mood="observe" size={20} minimal />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-semibold leading-tight text-fg">
+                      SeeCue
+                    </span>
+                    <span className="rounded-full border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[9.5px] font-medium leading-none tabular-nums text-accent-fg">
+                      v{APP_VERSION}
+                    </span>
+                  </span>
+                  <span className="mt-0.5 block truncate text-[10.5px] text-fg-subtle">
+                    仅保存在本机
+                  </span>
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            {navItems.map(({ id, label, Icon, tone, warning }) => {
+              const active = activeSection === id;
+              const dirtyCount = dirtyStats.sectionDirtyCounts[id];
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setActiveSection(id)}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+                    active
+                      ? "bg-elevated font-medium text-fg shadow-[inset_0_0_0_1px_var(--nm-line)]"
+                      : "text-fg-muted hover:bg-hover-subtle hover:text-fg"
+                  )}
+                >
                   <span className="flex min-w-0 items-center gap-2">
-                    <Icon
-                      className={cn(
-                        "size-4 shrink-0",
-                        active ? "text-fg-secondary" : "text-fg-subtle"
-                      )}
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
+                    <IconTile icon={Icon} tone={tone} />
                     <span className="truncate">{label}</span>
-                    {warning && (
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {dirtyCount > 0 ? (
+                      <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-accent-fg">
+                        {dirtyCount}
+                      </span>
+                    ) : warning ? (
                       <span
                         className="size-1.5 shrink-0 rounded-full bg-warning-fg"
                         aria-hidden="true"
                       />
-                    )}
-                  </span>
-                  {dirtyCount > 0 && (
-                    <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
-                      {dirtyCount}
-                    </span>
-                  )}
-                </span>
-                {showDesktopSubtitle && (
-                  <span className="truncate pl-6 text-[11px] font-normal tabular-nums text-fg-subtle">
-                    {statusText}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Mobile Settings Root List */}
-        {!mobileDetailOpen && (
-          <div className="min-h-0 flex-1 overflow-y-auto pb-[calc(1rem+var(--nm-native-bottom-inset))] md:hidden">
-            <div className="divide-y divide-line border-b border-line">
-              {navItems.map(({ id, label, Icon, statusText, warning }) => {
-                const dirtyCount = dirtyStats.sectionDirtyCounts[id];
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      setActiveSection(id);
-                      setMobileDetailOpen(true);
-                    }}
-                    className="flex h-14 w-full items-center justify-between gap-3 px-4 text-left transition-colors hover:bg-hover-subtle active:bg-hover"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <Icon
-                        className="size-4 shrink-0 text-fg-subtle"
-                        strokeWidth={1.75}
+                    ) : id === "ai" && dsConfigured ? (
+                      <span
+                        className="size-1.5 shrink-0 rounded-full bg-success-fg"
                         aria-hidden="true"
                       />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-medium text-fg">
-                            {label}
-                          </span>
-                          {warning && (
-                            <span
-                              className="size-1.5 shrink-0 rounded-full bg-warning-fg"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </div>
-                        <div className="truncate text-xs tabular-nums text-fg-subtle">
-                          {statusText}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {dirtyCount > 0 && (
-                        <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-accent-fg">
-                          {dirtyCount}
-                        </span>
-                      )}
-                      <ChevronRight
-                        className="size-4 text-fg-subtle"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                    ) : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-            <div className="mt-6 border-y border-line px-4 py-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <span className="text-[13px] text-fg-secondary">外观主题</span>
-                <SegmentedControl<ThemeMode>
-                  ariaLabel="外观主题"
-                  size="sm"
-                  value={themeMode}
-                  onChange={setTheme}
-                  items={THEME_ITEMS}
-                />
-              </div>
-            </div>
-
-            {(onOpenGuide || onOpenAbout || onReplayTour) && (
-              <div className="mt-6 divide-y divide-line border-y border-line">
-                {onOpenGuide && (
+          <div className="mt-auto space-y-1 border-t border-line px-1 pt-2">
+            {(onOpenGuide || onReplayTour) && (
+              <div className="flex items-center justify-between gap-2 px-1 py-0.5 text-[11px]">
+                {onOpenGuide ? (
                   <button
                     type="button"
                     onClick={onOpenGuide}
-                    className="flex h-12 w-full items-center justify-between gap-3 px-4 text-left text-[13px] text-fg-secondary transition-colors hover:bg-hover-subtle"
+                    className="text-fg-subtle transition-colors hover:text-fg"
                   >
-                    <span className="flex items-center gap-3">
-                      <BookOpen className="size-4 text-fg-subtle" strokeWidth={1.75} aria-hidden="true" />
-                      <span>使用文档</span>
-                    </span>
-                    <ChevronRight className="size-4 text-fg-subtle" strokeWidth={1.75} aria-hidden="true" />
+                    使用文档
                   </button>
-                )}
-                {onOpenAbout && (
-                  <button
-                    type="button"
-                    onClick={onOpenAbout}
-                    className="flex h-12 w-full items-center justify-between gap-3 px-4 text-left text-[13px] text-fg-secondary transition-colors hover:bg-hover-subtle"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Shield className="size-4 text-fg-subtle" strokeWidth={1.75} aria-hidden="true" />
-                      <span>关于与隐私</span>
-                    </span>
-                    <ChevronRight className="size-4 text-fg-subtle" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
+                ) : (
+                  <span />
                 )}
                 {onReplayTour && (
                   <button
                     type="button"
                     onClick={onReplayTour}
-                    className="flex h-12 w-full items-center justify-between gap-3 px-4 text-left text-[13px] text-fg-secondary transition-colors hover:bg-hover-subtle"
+                    className="text-accent-fg transition-opacity hover:opacity-80"
                   >
-                    <span className="flex items-center gap-3">
-                      <Compass className="size-4 text-fg-subtle" strokeWidth={1.75} aria-hidden="true" />
-                      <span>重看新手引导</span>
-                    </span>
-                    <ChevronRight className="size-4 text-fg-subtle" strokeWidth={1.75} aria-hidden="true" />
+                    重看引导
                   </button>
                 )}
               </div>
             )}
+            <div className="-ml-1">{renderVersionButton(true)}</div>
+          </div>
+        </nav>
+
+        {/* Mobile Settings Root List (Plan B · 暖韵轻卡) */}
+        {!mobileDetailOpen && (
+          <div className="min-h-0 flex-1 overflow-y-auto bg-canvas px-3.5 pt-3 pb-[calc(1rem+var(--nm-native-bottom-inset))] md:hidden">
+            <div className="space-y-3">
+              {/* 1. Identity Card */}
+              {onOpenAbout ? (
+                <button
+                  type="button"
+                  onClick={onOpenAbout}
+                  className={cn(
+                    CARD_CLASS,
+                    "flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-hover-subtle active:bg-hover"
+                  )}
+                >
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface">
+                    <SeeCueCatHead mood="observe" size={25} minimal />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[13.5px] font-semibold leading-tight text-fg">
+                        SeeCue
+                      </span>
+                      <span className="rounded-full border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-accent-fg">
+                        v{APP_VERSION}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-fg-subtle">
+                      {identitySummary}
+                    </div>
+                  </div>
+                  <ChevronRight
+                    className="size-3.5 shrink-0 text-fg-subtle/70"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </button>
+              ) : (
+                <div className={cn(CARD_CLASS, "flex items-center gap-2.5 px-3 py-2.5")}>
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface">
+                    <SeeCueCatHead mood="observe" size={25} minimal />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[13.5px] font-semibold leading-tight text-fg">
+                        SeeCue
+                      </span>
+                      <span className="rounded-full border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-accent-fg">
+                        v{APP_VERSION}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-fg-subtle">
+                      {identitySummary}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 2. Highlighted standalone Data & Backup card */}
+              {dataNav && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSection("data");
+                    setMobileDetailOpen(true);
+                  }}
+                  className={cn(
+                    CARD_CLASS,
+                    "flex min-h-11 w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-hover-subtle active:bg-hover"
+                  )}
+                >
+                  <IconTile icon={ArchiveRestore} tone="info" />
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
+                    {dataNav.label}
+                  </span>
+                  <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
+                    {dataNav.compactStatus}
+                  </span>
+                  <ChevronRight
+                    className="size-3.5 shrink-0 text-fg-subtle/70"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
+
+              {/* 3. Core Features Group */}
+              <div className="space-y-1.5">
+                <div className={SECTION_LABEL_CLASS}>核心功能</div>
+                <div className={cn(CARD_CLASS, "divide-y divide-line overflow-hidden")}>
+                  {[aiNav, collectorNav, advancedNav].map((item) => {
+                    if (!item) return null;
+                    const dirtyCount = dirtyStats.sectionDirtyCounts[item.id];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveSection(item.id);
+                          setMobileDetailOpen(true);
+                        }}
+                        className="flex min-h-11 w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-hover-subtle active:bg-hover"
+                      >
+                        <IconTile icon={item.Icon} tone={item.tone} />
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
+                          {item.label}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {item.id === "ai" ? (
+                            <span
+                              className={cn(
+                                "size-1.5 shrink-0 rounded-full",
+                                dsConfigured ? "bg-success-fg" : "bg-warning-fg"
+                              )}
+                              aria-hidden="true"
+                            />
+                          ) : item.warning ? (
+                            <span
+                              className="size-1.5 shrink-0 rounded-full bg-warning-fg"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                          <span className="text-[11px] tabular-nums text-fg-subtle">
+                            {item.compactStatus}
+                          </span>
+                          {dirtyCount > 0 && (
+                            <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-accent-fg">
+                              {dirtyCount}
+                            </span>
+                          )}
+                          <ChevronRight
+                            className="size-3.5 shrink-0 text-fg-subtle/70"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4. Appearance & Help Group */}
+              <div className="space-y-1.5">
+                <div className={SECTION_LABEL_CLASS}>外观与帮助</div>
+                <div className={cn(CARD_CLASS, "divide-y divide-line overflow-hidden")}>
+                  <div className="flex min-h-11 items-center justify-between gap-2 px-3 py-2">
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <IconTile icon={SunMoon} tone="warning" />
+                      <span className="truncate text-[13px] font-medium text-fg">
+                        外观主题
+                      </span>
+                    </span>
+                    <SegmentedControl<ThemeMode>
+                      ariaLabel="外观主题"
+                      size="sm"
+                      value={themeMode}
+                      onChange={setTheme}
+                      items={MOBILE_THEME_ITEMS}
+                      className="shrink-0"
+                    />
+                  </div>
+                  {onOpenGuide && (
+                    <button
+                      type="button"
+                      onClick={onOpenGuide}
+                      className="flex min-h-11 w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-hover-subtle active:bg-hover"
+                    >
+                      <IconTile icon={BookOpen} tone="info" />
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
+                        使用文档
+                      </span>
+                      <ChevronRight
+                        className="size-3.5 shrink-0 text-fg-subtle/70"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  )}
+                  {onReplayTour && (
+                    <button
+                      type="button"
+                      onClick={onReplayTour}
+                      className="flex min-h-11 w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-hover-subtle active:bg-hover"
+                    >
+                      <IconTile icon={Compass} tone="accent" />
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
+                        重看新手引导
+                      </span>
+                      <ChevronRight
+                        className="size-3.5 shrink-0 text-fg-subtle/70"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 5. Footer version button */}
+              <div className="flex justify-center pt-1">
+                {renderVersionButton(true)}
+              </div>
+            </div>
           </div>
         )}
 
@@ -1227,20 +1601,20 @@ export function EnvSettingsView({
         <div
           ref={contentScrollRef}
           className={cn(
-            "min-h-0 flex-1 overflow-y-auto px-4 py-5 md:block md:px-8",
+            "min-h-0 flex-1 overflow-y-auto px-3.5 py-4 md:block md:px-7 md:py-5",
             mobileDetailOpen ? "block" : "hidden",
             mobileDetailOpen &&
               !showSaveBar &&
-              "max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
+              "max-md:pb-[calc(1.25rem+max(env(safe-area-inset-bottom),var(--nm-native-bottom-inset)))]"
           )}
         >
-          <div className="max-w-2xl space-y-6">
+          <div className="max-w-2xl space-y-4 md:space-y-5">
             {/* Inline feedback / restart notice */}
             {inlineToast && (
               <div
                 role="status"
                 aria-live="polite"
-                className="flex items-center gap-2 rounded-md border border-line bg-surface px-3 py-2 text-xs text-fg-secondary"
+                className={cn(CARD_CLASS, "flex items-center gap-2 px-3 py-2 text-[11px] text-fg-secondary")}
               >
                 <CheckCircle2 className="size-3.5 shrink-0 text-success-fg" strokeWidth={1.75} aria-hidden="true" />
                 <span>{inlineToast}</span>
@@ -1248,7 +1622,7 @@ export function EnvSettingsView({
             )}
 
             {data.requiresRestart && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-fg">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning-border bg-warning-bg px-3.5 py-2.5 text-[11px] text-warning-fg">
                 <span className="flex items-center gap-2">
                   <span className="size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
                   <span>部分修改会在重新打开应用后生效</span>
@@ -1266,7 +1640,7 @@ export function EnvSettingsView({
             )}
 
             {data.requiresBrowserRestart && !isMobile && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-fg">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning-border bg-warning-bg px-3.5 py-2.5 text-[11px] text-warning-fg">
                 <span className="flex items-center gap-2">
                   <span className="size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
                   <span>浏览器设置已更新，关闭重开后生效</span>
@@ -1288,7 +1662,7 @@ export function EnvSettingsView({
             {saveError && (
               <div
                 role="alert"
-                className="flex items-start justify-between gap-2 rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-fg"
+                className="flex items-start justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[11px] text-danger-fg"
               >
                 <span className="flex min-w-0 items-start gap-2">
                   <AlertCircle className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -1306,95 +1680,201 @@ export function EnvSettingsView({
             )}
 
             {/* Section 1: AI 服务配置 */}
-            <fieldset disabled={saving} className={activeSection === "ai" ? "min-w-0 space-y-5" : "hidden"}>
-              <div className="space-y-1 border-b border-line pb-3">
-                <h2 className="hidden text-sm font-medium text-fg md:block">
-                  AI 连接
-                </h2>
-                <div className="flex items-center gap-2 text-xs text-fg-secondary">
-                  <span
-                    className={cn(
-                      "size-1.5 shrink-0 rounded-full",
-                      dsConfigured ? "bg-success-fg" : "bg-warning-fg"
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {dsConfigured
-                      ? `已连接 · ${dsIsOfficial ? "DeepSeek" : "自定义服务"}`
-                      : "还没填写 AI 钥匙"}
+            <fieldset disabled={saving} className={activeSection === "ai" ? "min-w-0 space-y-4" : "hidden"}>
+              {renderDesktopSectionHeader(aiNav)}
+
+              {/* Mobile status pill */}
+              <div className="flex items-center gap-2 px-1 text-[11px] text-fg-subtle md:hidden">
+                <span
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    dsConfigured ? "bg-success-fg" : "bg-warning-fg"
+                  )}
+                  aria-hidden="true"
+                />
+                <span>
+                  {dsConfigured
+                    ? `已连接 · ${dsIsOfficial ? "DeepSeek" : "自定义服务"}`
+                    : "尚未填写 AI 钥匙"}
+                </span>
+              </div>
+
+              {/* Card 1: Primary Service */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span className="text-[11px] font-medium text-fg-subtle">
+                    主服务（文字读心）
                   </span>
+                  <a
+                    href={DEEPSEEK_KEY_URL}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void openExternalUrl(DEEPSEEK_KEY_URL);
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 text-[11px] text-accent-fg transition-opacity hover:opacity-80"
+                  >
+                    <span>获取钥匙</span>
+                    <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                  </a>
+                </div>
+
+                <div className={cn(CARD_CLASS, "divide-y divide-line overflow-hidden")}>
+                  {/* Preset row */}
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
+                    <span className="text-[13px] font-medium text-fg">服务预设</span>
+                    <SegmentedControl<AiProviderPreset>
+                      ariaLabel="选择 AI 服务"
+                      size="sm"
+                      value={providerPreset}
+                      onChange={handleProviderPresetChange}
+                      items={PROVIDER_ITEMS}
+                      disabled={readOnly}
+                    />
+                  </div>
+
+                  {/* Custom provider base URL & model */}
+                  {providerPreset === "custom" && (
+                    <div className="grid gap-3.5 px-3.5 py-3 md:grid-cols-2">
+                      <EnvTextField
+                        label="服务地址"
+                        envKey="DEEPSEEK_BASE_URL"
+                        state={data.values.DEEPSEEK_BASE_URL}
+                        draftValue={plainDrafts.DEEPSEEK_BASE_URL}
+                        onChange={(next) =>
+                          handleSetPlainDraft("DEEPSEEK_BASE_URL", next)
+                        }
+                        placeholder={DEEPSEEK_DEFAULT_URL}
+                        mono
+                        disabled={readOnly}
+                        hideEnvKey
+                      />
+                      <EnvTextField
+                        label="模型名称"
+                        envKey="DEEPSEEK_CHAT_MODEL"
+                        state={data.values.DEEPSEEK_CHAT_MODEL}
+                        draftValue={plainDrafts.DEEPSEEK_CHAT_MODEL}
+                        onChange={(next) =>
+                          handleSetPlainDraft("DEEPSEEK_CHAT_MODEL", next)
+                        }
+                        mono
+                        disabled={readOnly}
+                        hideEnvKey
+                      />
+                    </div>
+                  )}
+
+                  {/* Primary API key row */}
+                  <div className="space-y-1.5 px-3.5 py-3">
+                    <SecretField
+                      label="AI 钥匙"
+                      envKey="DEEPSEEK_API_KEY"
+                      state={data.secrets.DEEPSEEK_API_KEY}
+                      draft={secretDrafts.DEEPSEEK_API_KEY}
+                      onChange={(next) =>
+                        setSecretDrafts((prev) => ({
+                          ...prev,
+                          DEEPSEEK_API_KEY: next,
+                        }))
+                      }
+                      disabled={readOnly}
+                      autoFocus={autoFocusDeepseekKey}
+                      resetNonce={resetNonce}
+                      focusNonce={
+                        focusKeyRequest.key === "DEEPSEEK_API_KEY"
+                          ? focusKeyRequest.nonce
+                          : 0
+                      }
+                      placeholder="sk-..."
+                      helperText="一把钥匙即可完成文字分析和看懂截图"
+                      originChangedWarning={originWarnings.deepseek}
+                      plainCopy
+                    />
+                  </div>
+
+                  {/* Connection test footer strip */}
+                  <div className="bg-hover-subtle/50 px-3.5 py-2.5">
+                    <ConnectionTestCard
+                      target="deepseek"
+                      configured={dsConfigured}
+                      hasUnsavedChanges={dirtyStats.deepseekDirty}
+                      testing={testingTarget === "deepseek"}
+                      otherTesting={
+                        testingTarget !== null && testingTarget !== "deepseek"
+                      }
+                      result={testResults.deepseek}
+                      rateLimitError={testRateLimitErrors.deepseek}
+                      onTest={() => void runConnectionTest("deepseek")}
+                      plainCopy
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="space-y-4">
-                <SegmentedControl<AiProviderPreset>
-                  ariaLabel="选择 AI 服务"
-                  value={providerPreset}
-                  onChange={handleProviderPresetChange}
-                  items={PROVIDER_ITEMS}
-                  disabled={readOnly}
-                />
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-fg-subtle">
-                      一把钥匙即可完成文字分析和看懂截图
+              {/* Card 2: Collapsible Advanced Model Routing */}
+              <details
+                open={advancedModelsOpen}
+                onToggle={(e) => setAdvancedModelsOpen(e.currentTarget.open)}
+                className={cn(CARD_CLASS, "group overflow-hidden")}
+              >
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[13px] font-medium text-fg-secondary select-none transition-colors hover:bg-hover-subtle [&::-webkit-details-marker]:hidden">
+                  <span>高级模型配置</span>
+                  <span className="flex items-center gap-2">
+                    <span className="hidden font-mono text-[10.5px] text-fg-subtle sm:inline">
+                      {data.values.DEEPSEEK_CHAT_MODEL.effectiveValue} · {data.values.DEEPSEEK_REASONER_MODEL.effectiveValue}
                     </span>
-                    <a
-                      href={DEEPSEEK_KEY_URL}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        void openExternalUrl(DEEPSEEK_KEY_URL);
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-accent-fg transition-opacity hover:opacity-80"
-                    >
-                      <span>去哪里获取？</span>
-                      <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                    </a>
-                  </div>
-
-                  <SecretField
-                    label="AI 钥匙"
-                    envKey="DEEPSEEK_API_KEY"
-                    state={data.secrets.DEEPSEEK_API_KEY}
-                    draft={secretDrafts.DEEPSEEK_API_KEY}
+                    <ChevronDown
+                      className="size-3.5 shrink-0 text-fg-subtle transition-transform group-open:rotate-180"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  </span>
+                </summary>
+                <div className="grid gap-3.5 border-t border-line px-3.5 py-3 md:grid-cols-2">
+                  {providerPreset === "deepseek" && (
+                    <EnvTextField
+                      label="快速回复模型"
+                      envKey="DEEPSEEK_CHAT_MODEL"
+                      state={data.values.DEEPSEEK_CHAT_MODEL}
+                      draftValue={plainDrafts.DEEPSEEK_CHAT_MODEL}
+                      onChange={(next) =>
+                        handleSetPlainDraft("DEEPSEEK_CHAT_MODEL", next)
+                      }
+                      mono
+                      disabled={readOnly}
+                      hideEnvKey
+                      presets={[{ value: "deepseek-chat", note: "快速" }]}
+                    />
+                  )}
+                  <EnvTextField
+                    label="深度思考模型"
+                    envKey="DEEPSEEK_REASONER_MODEL"
+                    state={data.values.DEEPSEEK_REASONER_MODEL}
+                    draftValue={plainDrafts.DEEPSEEK_REASONER_MODEL}
                     onChange={(next) =>
-                      setSecretDrafts((prev) => ({
-                        ...prev,
-                        DEEPSEEK_API_KEY: next,
-                      }))
+                      handleSetPlainDraft("DEEPSEEK_REASONER_MODEL", next)
                     }
+                    mono
                     disabled={readOnly}
-                    autoFocus={autoFocusDeepseekKey}
-                    resetNonce={resetNonce}
-                    focusNonce={
-                      focusKeyRequest.key === "DEEPSEEK_API_KEY"
-                        ? focusKeyRequest.nonce
-                        : 0
-                    }
-                    placeholder="sk-..."
-                    originChangedWarning={originWarnings.deepseek}
-                    plainCopy
+                    hideEnvKey
+                    presets={[
+                      { value: "deepseek-chat", note: "快速" },
+                      { value: "deepseek-reasoner", note: "深度" },
+                    ]}
                   />
-
-                  <ConnectionTestCard
-                    target="deepseek"
-                    configured={dsConfigured}
-                    hasUnsavedChanges={dirtyStats.deepseekDirty}
-                    testing={testingTarget === "deepseek"}
-                    otherTesting={
-                      testingTarget !== null && testingTarget !== "deepseek"
+                  <EnvTextField
+                    label="看图模型"
+                    envKey="DEEPSEEK_VISION_MODEL"
+                    state={data.values.DEEPSEEK_VISION_MODEL}
+                    draftValue={plainDrafts.DEEPSEEK_VISION_MODEL}
+                    onChange={(next) =>
+                      handleSetPlainDraft("DEEPSEEK_VISION_MODEL", next)
                     }
-                    result={testResults.deepseek}
-                    rateLimitError={testRateLimitErrors.deepseek}
-                    onTest={() => void runConnectionTest("deepseek")}
-                    plainCopy
+                    mono
+                    disabled={readOnly}
+                    hideEnvKey
+                    presets={[{ value: "deepseek-flash", note: "看图" }]}
                   />
-                </div>
-
-                {providerPreset === "custom" && (
-                  <div className="grid gap-4 border-t border-line pt-4 md:grid-cols-2">
+                  {providerPreset === "deepseek" && (
                     <EnvTextField
                       label="服务地址"
                       envKey="DEEPSEEK_BASE_URL"
@@ -1408,99 +1888,54 @@ export function EnvSettingsView({
                       disabled={readOnly}
                       hideEnvKey
                     />
-                    <EnvTextField
-                      label="模型名称"
-                      envKey="DEEPSEEK_CHAT_MODEL"
-                      state={data.values.DEEPSEEK_CHAT_MODEL}
-                      draftValue={plainDrafts.DEEPSEEK_CHAT_MODEL}
-                      onChange={(next) =>
-                        handleSetPlainDraft("DEEPSEEK_CHAT_MODEL", next)
-                      }
-                      mono
-                      disabled={readOnly}
-                      hideEnvKey
-                    />
-                  </div>
-                )}
+                  )}
+                </div>
+              </details>
 
-                {/* Collapsed More Options */}
-                <details className="border-t border-line pt-3">
-                  <summary className="cursor-pointer select-none text-xs font-medium text-fg-muted hover:text-fg">
-                    更多选项
-                  </summary>
-                  <div className="mt-4 space-y-5">
-                    <div className="grid gap-4 md:grid-cols-2">
-                      {providerPreset === "deepseek" && (
-                        <EnvTextField
-                          label="快速回复模型"
-                          envKey="DEEPSEEK_CHAT_MODEL"
-                          state={data.values.DEEPSEEK_CHAT_MODEL}
-                          draftValue={plainDrafts.DEEPSEEK_CHAT_MODEL}
-                          onChange={(next) =>
-                            handleSetPlainDraft("DEEPSEEK_CHAT_MODEL", next)
-                          }
-                          mono
-                          disabled={readOnly}
-                          hideEnvKey
-                          presets={[{ value: "deepseek-chat", note: "快速" }]}
-                        />
-                      )}
-                      <EnvTextField
-                        label="深度思考模型"
-                        envKey="DEEPSEEK_REASONER_MODEL"
-                        state={data.values.DEEPSEEK_REASONER_MODEL}
-                        draftValue={plainDrafts.DEEPSEEK_REASONER_MODEL}
-                        onChange={(next) =>
-                          handleSetPlainDraft("DEEPSEEK_REASONER_MODEL", next)
-                        }
-                        mono
-                        disabled={readOnly}
-                        hideEnvKey
-                        presets={[
-                          { value: "deepseek-chat", note: "快速" },
-                          { value: "deepseek-reasoner", note: "深度" },
-                        ]}
-                      />
-                      <EnvTextField
-                        label="看图模型"
-                        envKey="DEEPSEEK_VISION_MODEL"
-                        state={data.values.DEEPSEEK_VISION_MODEL}
-                        draftValue={plainDrafts.DEEPSEEK_VISION_MODEL}
-                        onChange={(next) =>
-                          handleSetPlainDraft("DEEPSEEK_VISION_MODEL", next)
-                        }
-                        mono
-                        disabled={readOnly}
-                        hideEnvKey
-                        presets={[{ value: "deepseek-flash", note: "看图" }]}
-                      />
-                      {providerPreset === "deepseek" && (
-                        <EnvTextField
-                          label="服务地址"
-                          envKey="DEEPSEEK_BASE_URL"
-                          state={data.values.DEEPSEEK_BASE_URL}
-                          draftValue={plainDrafts.DEEPSEEK_BASE_URL}
-                          onChange={(next) =>
-                            handleSetPlainDraft("DEEPSEEK_BASE_URL", next)
-                          }
-                          placeholder={DEEPSEEK_DEFAULT_URL}
-                          mono
-                          disabled={readOnly}
-                          hideEnvKey
-                        />
-                      )}
-                    </div>
-
-                    <div className="space-y-4 border-t border-line pt-4">
-                      <div className="space-y-0.5">
-                        <h3 className="text-xs font-medium text-fg-secondary">
-                          单独的看图服务
-                        </h3>
-                        <p className="text-[11px] text-fg-subtle">
-                          默认共用上面的服务。想换别的看图服务时再填写。
-                        </p>
+              {/* Card 3: Vision Capability */}
+              <div className="space-y-1.5">
+                <div className={SECTION_LABEL_CLASS}>看图能力（截图解析）</div>
+                <div className={cn(CARD_CLASS, "divide-y divide-line overflow-hidden")}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13px] font-medium text-fg">
+                          {hasCustomVisionOverride ? "已配置独立看图服务" : "默认复用主服务"}
+                        </span>
+                        <span
+                          className={cn(
+                            "rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none",
+                            data.aiStatus.visionConfigured
+                              ? "border-success-border bg-success-bg text-success-fg"
+                              : "border-warning-border bg-warning-bg text-warning-fg"
+                          )}
+                        >
+                          {data.aiStatus.visionConfigured ? "已就绪" : "未就绪"}
+                        </span>
                       </div>
+                      <p className="text-[11px] text-fg-muted">
+                        当前模型：<span className="font-mono text-fg-secondary">{data.values.VISION_MODEL.value || data.values.DEEPSEEK_VISION_MODEL.effectiveValue}</span>
+                      </p>
+                    </div>
+                  </div>
 
+                  <details
+                    open={visionDetailsOpen}
+                    onToggle={(e) => setVisionDetailsOpen(e.currentTarget.open)}
+                    className="group"
+                  >
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[12px] font-medium text-fg-secondary select-none transition-colors hover:bg-hover-subtle [&::-webkit-details-marker]:hidden">
+                      <span>单独的看图服务（可选）</span>
+                      <ChevronDown
+                        className="size-3.5 shrink-0 text-fg-subtle transition-transform group-open:rotate-180"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    </summary>
+                    <div className="space-y-3.5 border-t border-line px-3.5 py-3">
+                      <p className="text-[11px] text-fg-subtle">
+                        想换别家视觉模型服务时再填写；留空则共用上面的钥匙和地址。
+                      </p>
                       <SecretField
                         label="看图服务钥匙"
                         envKey="VISION_API_KEY"
@@ -1523,8 +1958,7 @@ export function EnvSettingsView({
                         originChangedWarning={originWarnings.vision}
                         plainCopy
                       />
-
-                      <div className="grid gap-4 md:grid-cols-2">
+                      <div className="grid gap-3.5 md:grid-cols-2">
                         <EnvTextField
                           label="看图服务地址"
                           envKey="VISION_BASE_URL"
@@ -1554,104 +1988,60 @@ export function EnvSettingsView({
                           hideEnvKey
                         />
                       </div>
-
-                      <ConnectionTestCard
-                        target="vision"
-                        configured={data.aiStatus.visionConfigured}
-                        hasUnsavedChanges={
-                          dirtyStats.visionOwnDirty ||
-                          visionAffectedByDeepseekDirty
-                        }
-                        testing={testingTarget === "vision"}
-                        otherTesting={
-                          testingTarget !== null && testingTarget !== "vision"
-                        }
-                        result={testResults.vision}
-                        rateLimitError={testRateLimitErrors.vision}
-                        onTest={() => void runConnectionTest("vision")}
-                        plainCopy
-                      />
                     </div>
+                  </details>
+
+                  <div className="bg-hover-subtle/50 px-3.5 py-2.5">
+                    <ConnectionTestCard
+                      target="vision"
+                      configured={data.aiStatus.visionConfigured}
+                      hasUnsavedChanges={
+                        dirtyStats.visionOwnDirty ||
+                        visionAffectedByDeepseekDirty
+                      }
+                      testing={testingTarget === "vision"}
+                      otherTesting={
+                        testingTarget !== null && testingTarget !== "vision"
+                      }
+                      result={testResults.vision}
+                      rateLimitError={testRateLimitErrors.vision}
+                      onTest={() => void runConnectionTest("vision")}
+                      plainCopy
+                    />
                   </div>
-                </details>
+                </div>
               </div>
             </fieldset>
 
             {/* Section 2: 社媒采集与浏览器 */}
-            <div className={activeSection === "collector" ? "min-w-0 space-y-6" : "hidden"}>
-              <div className="space-y-3 border-b border-line pb-5">
-                <h2 className="hidden text-sm font-medium text-fg md:block">
-                  读 TA 主页
-                </h2>
+            <div className={activeSection === "collector" ? "min-w-0 space-y-4" : "hidden"}>
+              {renderDesktopSectionHeader(collectorNav)}
 
-                {isMobile ? (
-                  <div className="flex items-center gap-2 text-xs text-fg-secondary">
-                    <span className="size-1.5 shrink-0 rounded-full bg-success-fg" aria-hidden="true" />
-                    <span>
-                      使用内置浏览组件
-                      {data.browserStatus.webviewVersion ? (
-                        <span className="ml-1.5 tabular-nums text-fg-subtle">
-                          · 版本 {data.browserStatus.webviewVersion}
-                        </span>
-                      ) : data.browserStatus.browserName ? (
-                        <span className="ml-1.5 tabular-nums text-fg-subtle">
-                          · {data.browserStatus.browserName}
-                        </span>
-                      ) : null}
-                    </span>
-                  </div>
-                ) : data.browserStatus.available ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs text-fg-secondary">
+              <div className="space-y-1.5">
+                <div className={SECTION_LABEL_CLASS}>采集环境</div>
+                <div className={cn(CARD_CLASS, "px-3.5 py-3")}>
+                  {isMobile ? (
+                    <div className="flex items-center gap-2 text-[13px] text-fg">
                       <span className="size-1.5 shrink-0 rounded-full bg-success-fg" aria-hidden="true" />
-                      <span>已找到 {data.browserStatus.browserName || "浏览器"}</span>
+                      <span>
+                        使用内置浏览组件
+                        {data.browserStatus.webviewVersion ? (
+                          <span className="ml-1.5 text-[11px] tabular-nums text-fg-subtle">
+                            · 版本 {data.browserStatus.webviewVersion}
+                          </span>
+                        ) : data.browserStatus.browserName ? (
+                          <span className="ml-1.5 text-[11px] tabular-nums text-fg-subtle">
+                            · {data.browserStatus.browserName}
+                          </span>
+                        ) : null}
+                      </span>
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={RefreshCw}
-                      loading={refreshingBrowser}
-                      onClick={() => void handleRefreshBrowser()}
-                    >
-                      重新检测
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    <div className="flex items-start gap-2 text-xs">
-                      <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
-                      <div className="space-y-0.5">
-                        <div className="font-medium text-fg">
-                          没找到 Chrome 或 Edge
-                        </div>
-                        <p className="text-fg-muted">
-                          安装其中一个后点「重新检测」即可
-                        </p>
+                  ) : data.browserStatus.available ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[13px] text-fg">
+                        <span className="size-1.5 shrink-0 rounded-full bg-success-fg" aria-hidden="true" />
+                        <span>已找到 {data.browserStatus.browserName || "浏览器"}</span>
                       </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 pl-3.5">
-                      <a
-                        href={CHROME_DOWNLOAD_URL}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          void openExternalUrl(CHROME_DOWNLOAD_URL);
-                        }}
-                        className="inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs text-accent-fg transition-colors hover:bg-hover"
-                      >
-                        下载 Chrome
-                        <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                      </a>
-                      <a
-                        href={EDGE_DOWNLOAD_URL}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          void openExternalUrl(EDGE_DOWNLOAD_URL);
-                        }}
-                        className="inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs text-accent-fg transition-colors hover:bg-hover"
-                      >
-                        下载 Edge
-                        <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                      </a>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -1662,8 +2052,55 @@ export function EnvSettingsView({
                         重新检测
                       </Button>
                     </div>
-                  </div>
-                )}
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex items-start gap-2">
+                        <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
+                        <div className="space-y-0.5">
+                          <div className="text-[13px] font-medium text-fg">
+                            没找到 Chrome 或 Edge
+                          </div>
+                          <p className="text-[11px] text-fg-muted">
+                            安装其中一个后点「重新检测」即可
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 pl-3.5">
+                        <a
+                          href={CHROME_DOWNLOAD_URL}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            void openExternalUrl(CHROME_DOWNLOAD_URL);
+                          }}
+                          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-accent-fg transition-colors hover:bg-hover"
+                        >
+                          下载 Chrome
+                          <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                        </a>
+                        <a
+                          href={EDGE_DOWNLOAD_URL}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            void openExternalUrl(EDGE_DOWNLOAD_URL);
+                          }}
+                          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-accent-fg transition-colors hover:bg-hover"
+                        >
+                          下载 Edge
+                          <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                        </a>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={RefreshCw}
+                          loading={refreshingBrowser}
+                          onClick={() => void handleRefreshBrowser()}
+                        >
+                          重新检测
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               <SocialDeepDiveSection
@@ -1675,9 +2112,7 @@ export function EnvSettingsView({
 
             {/* Section 3: 数据备份与迁移 */}
             <div className={activeSection === "data" ? "min-w-0 space-y-4" : "hidden"}>
-              <h2 className="hidden text-sm font-medium text-fg md:block">
-                数据与备份
-              </h2>
+              {renderDesktopSectionHeader(dataNav)}
               <BackupMigrationSection
                 lastBackupExportAt={effectiveLastBackupExportAt}
                 runtimePlatform={effectivePlatform}
@@ -1690,50 +2125,22 @@ export function EnvSettingsView({
             </div>
 
             {/* Section 4: 高级 / 调试 */}
-            <div className={activeSection === "advanced" ? "min-w-0 space-y-6" : "hidden"}>
-              <h2 className="hidden border-b border-line pb-3 text-sm font-medium text-fg md:block">
-                存储与更多
-              </h2>
+            <div className={activeSection === "advanced" ? "min-w-0 space-y-4" : "hidden"}>
+              {renderDesktopSectionHeader(advancedNav)}
 
-              <div className="divide-y divide-line border-b border-line">
-                {/* Theme Switcher */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-5">
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-medium text-fg">外观主题</div>
-                    <p className="text-[11px] text-fg-muted">仅保存在当前设备</p>
-                  </div>
-                  <SegmentedControl<ThemeMode>
-                    ariaLabel="外观主题"
-                    size="sm"
-                    value={themeMode}
-                    onChange={setTheme}
-                    items={THEME_ITEMS}
-                  />
-                </div>
-
-                {/* Debug Mode Switch */}
-                <div className="py-5">
-                  <Switch
-                    id="settings-debug-mode"
-                    checked={effectiveDebugMode}
-                    disabled={savingDebugMode}
-                    onChange={(next) => void handleToggleDebugMode(next)}
-                    label="调试模式"
-                    description="显示读主页运行记录，并可打开可见窗口排查问题"
-                  />
-                </div>
-
-                {/* Local Data Folder */}
-                <div className="flex flex-wrap items-center justify-between gap-3 py-5">
-                  <div className="min-w-0 space-y-1">
-                    <div className="text-xs font-medium text-fg">
+              {/* Card 1: Local storage */}
+              <div className="space-y-1.5">
+                <div className={SECTION_LABEL_CLASS}>本机存储</div>
+                <div className={cn(CARD_CLASS, "flex flex-wrap items-center justify-between gap-3 px-3.5 py-3")}>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-[13px] font-medium text-fg">
                       本地数据文件夹
                     </div>
                     {isMobile ? (
-                      <p className="text-xs text-fg-muted">应用私有存储</p>
+                      <p className="text-[11px] text-fg-muted">应用私有存储</p>
                     ) : (
                       <>
-                        <p className="break-words font-mono text-[11px] text-fg-muted [overflow-wrap:anywhere]">
+                        <p className="inline-block max-w-full break-all rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-secondary">
                           {shortenPathForDisplay(
                             data.dataRootDir || data.resolvedPaths.uploadDir
                           )}
@@ -1750,175 +2157,167 @@ export function EnvSettingsView({
                       size="sm"
                       icon={FolderOpen}
                       onClick={() => void handleOpenDataFolder()}
+                      className="border border-line-strong bg-surface text-fg hover:bg-surface-2"
                     >
                       打开文件夹
                     </Button>
                   )}
                 </div>
-
-                {/* Manual browser executable path (Desktop/Web only) */}
-                {!isMobile && (
-                  <fieldset disabled={saving} className="min-w-0 py-5">
-                    <details>
-                      <summary className="cursor-pointer select-none text-xs font-medium text-fg-muted hover:text-fg">
-                        手动指定浏览器
-                      </summary>
-                      <div className="mt-4 space-y-4">
-                        <EnvTextField
-                          label="浏览器程序位置"
-                          envKey="SOCIAL_BROWSER_EXECUTABLE_PATH"
-                          state={data.values.SOCIAL_BROWSER_EXECUTABLE_PATH}
-                          draftValue={plainDrafts.SOCIAL_BROWSER_EXECUTABLE_PATH}
-                          onChange={(next) =>
-                            handleSetPlainDraft(
-                              "SOCIAL_BROWSER_EXECUTABLE_PATH",
-                              next
-                            )
-                          }
-                          placeholder="留空自动寻找 Chrome 或 Edge"
-                          mono
-                          disabled={readOnly}
-                          hideEnvKey
-                        />
-                        <EnvTextField
-                          label="登录信息保存目录"
-                          envKey="SOCIAL_BROWSER_DATA_DIR"
-                          state={data.values.SOCIAL_BROWSER_DATA_DIR}
-                          draftValue={plainDrafts.SOCIAL_BROWSER_DATA_DIR}
-                          onChange={(next) =>
-                            handleSetPlainDraft("SOCIAL_BROWSER_DATA_DIR", next)
-                          }
-                          placeholder="./data/social-browser"
-                          mono
-                          disabled={readOnly}
-                          hideEnvKey
-                        />
-                      </div>
-                    </details>
-                  </fieldset>
-                )}
-
-                {/* Developer Options (Web-only) */}
-                {isWeb && (
-                  <fieldset disabled={saving} className="min-w-0 py-5">
-                    <details>
-                      <summary className="cursor-pointer select-none text-xs font-medium text-fg-muted hover:text-fg">
-                        开发者选项
-                      </summary>
-                      <div className="mt-4 space-y-4">
-                        {!data.editable && (
-                          <div className="rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-fg">
-                            当前运行模式为只读配置，请在本地配置文件中修改。
-                          </div>
-                        )}
-                        {!data.accessContext.isLoopbackHost && !nonLoopbackDismissed && (
-                          <div className="flex items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-fg">
-                            <span className="truncate">
-                              当前为非本机访问，建议配合鉴权反代或设为只读
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setNonLoopbackDismissed(true)}
-                              aria-label="关闭提醒"
-                              className="shrink-0 rounded p-0.5 hover:bg-warning-bg"
-                            >
-                              <X className="size-3.5" strokeWidth={1.75} />
-                            </button>
-                          </div>
-                        )}
-                        <p className="text-[11px] text-fg-subtle">
-                          当前网页模式配置保存在本机配置文件（.env.local）中。
-                        </p>
-                        <EnvTextField
-                          label="数据库文件路径"
-                          envKey="DATABASE_PATH"
-                          state={data.values.DATABASE_PATH}
-                          draftValue={plainDrafts.DATABASE_PATH}
-                          onChange={(next) =>
-                            handleSetPlainDraft("DATABASE_PATH", next)
-                          }
-                          placeholder="./data/social-crm.db"
-                          mono
-                          disabled={readOnly}
-                          badge={{ text: "需重启生效", tone: "amber" }}
-                          helperText={
-                            data.resolvedPaths.activeDatabasePath
-                              ? `当前路径：${data.resolvedPaths.activeDatabasePath}`
-                              : undefined
-                          }
-                        />
-                        <EnvTextField
-                          label="图片上传目录"
-                          envKey="UPLOAD_DIR"
-                          state={data.values.UPLOAD_DIR}
-                          draftValue={plainDrafts.UPLOAD_DIR}
-                          onChange={(next) =>
-                            handleSetPlainDraft("UPLOAD_DIR", next)
-                          }
-                          placeholder="./data/uploads"
-                          mono
-                          disabled={readOnly}
-                          badge={{ text: "即时生效", tone: "emerald" }}
-                        />
-                      </div>
-                    </details>
-                  </fieldset>
-                )}
               </div>
 
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyVersion()}
-                  aria-label={
-                    versionCopied
-                      ? "已复制版本信息"
-                      : APP_BUILD
-                        ? `SeeCue 版本 ${APP_VERSION}，第 ${APP_BUILD} 次构建，点击复制版本信息`
-                        : `SeeCue 版本 ${APP_VERSION}，点击复制版本信息`
-                  }
-                  title={versionCopied ? "已复制版本信息" : "点击复制版本信息"}
-                  className="group inline-flex items-center gap-1.5 rounded py-1.5 text-xs tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
-                >
-                  {versionCopied ? (
-                    <>
-                      <Check
-                        className="size-3 shrink-0 text-success-fg"
-                        strokeWidth={2}
-                        aria-hidden="true"
-                      />
-                      <span className="text-success-fg">已复制</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="text-fg-subtle">SeeCue</span>
-                        <span className="font-medium text-fg-muted">
-                          v{APP_VERSION}
-                        </span>
-                        {APP_BUILD && (
-                          <>
-                            <span
-                              className="text-fg-subtle/60"
-                              aria-hidden="true"
-                            >
-                              ·
-                            </span>
-                            <span className="text-fg-subtle">
-                              Build {APP_BUILD}
-                            </span>
-                          </>
-                        )}
-                      </span>
-                      <Copy
-                        className="size-3 shrink-0 text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+              {/* Card 2: Appearance & Debug */}
+              <div className="space-y-1.5">
+                <div className={SECTION_LABEL_CLASS}>
+                  <span className="hidden md:inline">外观与调试</span>
+                  <span className="md:hidden">调试</span>
+                </div>
+                <div className={cn(CARD_CLASS, "divide-y divide-line overflow-hidden")}>
+                  <div className="hidden flex-wrap items-center justify-between gap-3 px-3.5 py-3 md:flex">
+                    <div className="space-y-0.5">
+                      <div className="text-[13px] font-medium text-fg">外观主题</div>
+                      <p className="text-[11px] text-fg-muted">仅保存在当前设备</p>
+                    </div>
+                    <SegmentedControl<ThemeMode>
+                      ariaLabel="外观主题"
+                      size="sm"
+                      value={themeMode}
+                      onChange={setTheme}
+                      items={THEME_ITEMS}
+                    />
+                  </div>
+                  <div className="px-3.5 py-3">
+                    <Switch
+                      id="settings-debug-mode"
+                      checked={effectiveDebugMode}
+                      disabled={savingDebugMode}
+                      onChange={(next) => void handleToggleDebugMode(next)}
+                      label="调试模式"
+                      description="显示读主页运行记录，并可打开可见窗口排查问题"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 3: Manual browser executable path (Desktop/Web only) */}
+              {!isMobile && (
+                <fieldset disabled={saving} className="min-w-0">
+                  <details className={cn(CARD_CLASS, "group overflow-hidden")}>
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[13px] font-medium text-fg-secondary select-none transition-colors hover:bg-hover-subtle [&::-webkit-details-marker]:hidden">
+                      <span>高级选项（手动指定浏览器）</span>
+                      <ChevronDown
+                        className="size-3.5 shrink-0 text-fg-subtle transition-transform group-open:rotate-180"
                         strokeWidth={1.75}
                         aria-hidden="true"
                       />
-                    </>
-                  )}
-                </button>
-              </div>
+                    </summary>
+                    <div className="space-y-3.5 border-t border-line px-3.5 py-3">
+                      <EnvTextField
+                        label="浏览器程序位置"
+                        envKey="SOCIAL_BROWSER_EXECUTABLE_PATH"
+                        state={data.values.SOCIAL_BROWSER_EXECUTABLE_PATH}
+                        draftValue={plainDrafts.SOCIAL_BROWSER_EXECUTABLE_PATH}
+                        onChange={(next) =>
+                          handleSetPlainDraft(
+                            "SOCIAL_BROWSER_EXECUTABLE_PATH",
+                            next
+                          )
+                        }
+                        placeholder="留空自动寻找 Chrome 或 Edge"
+                        mono
+                        disabled={readOnly}
+                        hideEnvKey
+                      />
+                      <EnvTextField
+                        label="登录信息保存目录"
+                        envKey="SOCIAL_BROWSER_DATA_DIR"
+                        state={data.values.SOCIAL_BROWSER_DATA_DIR}
+                        draftValue={plainDrafts.SOCIAL_BROWSER_DATA_DIR}
+                        onChange={(next) =>
+                          handleSetPlainDraft("SOCIAL_BROWSER_DATA_DIR", next)
+                        }
+                        placeholder="./data/social-browser"
+                        mono
+                        disabled={readOnly}
+                        hideEnvKey
+                      />
+                    </div>
+                  </details>
+                </fieldset>
+              )}
+
+              {/* Card 4: Developer Options (Web-only) */}
+              {isWeb && (
+                <fieldset disabled={saving} className="min-w-0">
+                  <details className={cn(CARD_CLASS, "group overflow-hidden")}>
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[13px] font-medium text-fg-secondary select-none transition-colors hover:bg-hover-subtle [&::-webkit-details-marker]:hidden">
+                      <span>开发者选项</span>
+                      <ChevronDown
+                        className="size-3.5 shrink-0 text-fg-subtle transition-transform group-open:rotate-180"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    </summary>
+                    <div className="space-y-3.5 border-t border-line px-3.5 py-3">
+                      {!data.editable && (
+                        <div className="rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-[11px] text-warning-fg">
+                          当前运行模式为只读配置，请在本地配置文件中修改。
+                        </div>
+                      )}
+                      {!data.accessContext.isLoopbackHost && !nonLoopbackDismissed && (
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-[11px] text-warning-fg">
+                          <span className="truncate">
+                            当前为非本机访问，建议配合鉴权反代或设为只读
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setNonLoopbackDismissed(true)}
+                            aria-label="关闭提醒"
+                            className="shrink-0 rounded p-0.5 hover:bg-warning-bg"
+                          >
+                            <X className="size-3.5" strokeWidth={1.75} />
+                          </button>
+                        </div>
+                      )}
+                      <p className="text-[11px] text-fg-subtle">
+                        当前网页模式配置保存在本机配置文件（.env.local）中。
+                      </p>
+                      <EnvTextField
+                        label="数据库文件路径"
+                        envKey="DATABASE_PATH"
+                        state={data.values.DATABASE_PATH}
+                        draftValue={plainDrafts.DATABASE_PATH}
+                        onChange={(next) =>
+                          handleSetPlainDraft("DATABASE_PATH", next)
+                        }
+                        placeholder="./data/social-crm.db"
+                        mono
+                        disabled={readOnly}
+                        badge={{ text: "需重启生效", tone: "amber" }}
+                        helperText={
+                          data.resolvedPaths.activeDatabasePath
+                            ? `当前路径：${data.resolvedPaths.activeDatabasePath}`
+                            : undefined
+                        }
+                      />
+                      <EnvTextField
+                        label="图片上传目录"
+                        envKey="UPLOAD_DIR"
+                        state={data.values.UPLOAD_DIR}
+                        draftValue={plainDrafts.UPLOAD_DIR}
+                        onChange={(next) =>
+                          handleSetPlainDraft("UPLOAD_DIR", next)
+                        }
+                        placeholder="./data/uploads"
+                        mono
+                        disabled={readOnly}
+                        badge={{ text: "即时生效", tone: "emerald" }}
+                      />
+                    </div>
+                  </details>
+                </fieldset>
+              )}
+
+              <div className="px-1 pt-0.5">{renderVersionButton(false)}</div>
             </div>
           </div>
         </div>
@@ -1932,7 +2331,8 @@ export function EnvSettingsView({
             aria-live="polite"
             className={cn(
               "flex shrink-0 items-center gap-2 border-t border-line bg-surface px-5 py-3 text-xs text-success-fg",
-              mobileDetailOpen && "max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+              mobileDetailOpen &&
+                "max-md:pb-[max(0.75rem,max(env(safe-area-inset-bottom),var(--nm-native-bottom-inset)))]"
             )}
           >
             <CheckCircle2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -1942,7 +2342,8 @@ export function EnvSettingsView({
           <div
             className={cn(
               "flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-5 py-3",
-              mobileDetailOpen && "max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+              mobileDetailOpen &&
+                "max-md:pb-[max(0.75rem,max(env(safe-area-inset-bottom),var(--nm-native-bottom-inset)))]"
             )}
           >
             <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-fg-secondary">

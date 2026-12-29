@@ -94,13 +94,15 @@ public struct CopyableVersionBadge: View {
 /// 设置首页与存储页底部的轻量无边框版本行（点击原地切为“已复制”）。
 public struct CopyableVersionFooter: View {
     public let info: AppVersionInfo
+    public let alignment: Alignment
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var didCopy = false
     @State private var resetTask: Task<Void, Never>?
 
-    public init(info: AppVersionInfo = .current) {
+    public init(info: AppVersionInfo = .current, alignment: Alignment = .leading) {
         self.info = info
+        self.alignment = alignment
     }
 
     private var accessibilityText: String {
@@ -118,9 +120,9 @@ public struct CopyableVersionFooter: View {
                 if didCopy {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark")
-                            .font(.caption.weight(.semibold))
+                            .font(.caption2.weight(.semibold))
                         Text("已复制")
-                            .font(.caption.weight(.medium))
+                            .font(.caption2.weight(.medium))
                     }
                     .foregroundStyle(SeeCueColor.success)
                 } else {
@@ -132,11 +134,11 @@ public struct CopyableVersionFooter: View {
                                 .foregroundStyle(SeeCueColor.fgSubtle)
                         }
                     }
-                    .font(.caption.monospacedDigit())
+                    .font(.caption2.monospacedDigit())
                 }
             }
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: alignment)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

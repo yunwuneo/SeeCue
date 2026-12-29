@@ -9,7 +9,6 @@ interface ConnectionTestCardProps {
   target: "deepseek" | "vision";
   configured: boolean;
   hasUnsavedChanges: boolean;
-  baseUrl?: string;
   testing: boolean;
   otherTesting?: boolean;
   result: EnvConnectionTestTargetResult | null;
@@ -43,7 +42,7 @@ export function ConnectionTestCard({
   const latencySec = result ? formatLatencySec(result.latencyMs) : null;
 
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
+    <div className="flex flex-wrap items-center gap-2">
       <Button
         variant="ghost"
         size="sm"
@@ -51,8 +50,9 @@ export function ConnectionTestCard({
         loading={testing}
         disabled={disabled}
         onClick={onTest}
+        className="h-7 rounded-lg border border-line-strong bg-elevated px-2.5 text-[11px] font-medium text-fg hover:bg-surface"
       >
-        {testing ? "正在测试连接…" : label}
+        {testing ? "正在测试…" : label}
       </Button>
 
       <div className="flex min-w-0 flex-wrap items-center gap-2" aria-live="polite">
@@ -61,7 +61,7 @@ export function ConnectionTestCard({
         )}
 
         {!testing && rateLimitError && (
-          <span className="inline-flex items-center gap-1.5 text-xs text-danger-fg">
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-danger-fg">
             <AlertCircle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span className="break-words [overflow-wrap:anywhere]">
               {rateLimitError}
@@ -71,11 +71,11 @@ export function ConnectionTestCard({
 
         {!testing && !rateLimitError && result && result.ok && (
           <span
-            className={`inline-flex flex-wrap items-center gap-1.5 text-xs text-success-fg ${
+            className={`inline-flex flex-wrap items-center gap-1.5 rounded-full bg-success-bg px-2.5 py-0.5 text-[11px] font-medium text-success-fg ${
               hasUnsavedChanges ? "opacity-50" : ""
             }`}
           >
-            <CheckCircle2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <CheckCircle2 className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span>
               连接成功
               {latencySec && (
@@ -89,7 +89,7 @@ export function ConnectionTestCard({
 
         {!testing && !rateLimitError && result && !result.ok && (
           <span
-            className={`inline-flex max-w-full items-start gap-1.5 text-xs text-danger-fg ${
+            className={`inline-flex max-w-full items-start gap-1.5 text-[11px] text-danger-fg ${
               hasUnsavedChanges ? "opacity-50" : ""
             }`}
           >
