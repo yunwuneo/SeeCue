@@ -1,13 +1,17 @@
 import SwiftUI
 
 /// 联系人对话工作台视图：
-/// - iOS：NavigationStack Push 页（隐藏底栏），顶栏阶段 Menu + 档案 + `...` 菜单，顶栏下 3 分段 Picker，底部输入或右下角「接着聊」液态玻璃胶囊。
-/// - macOS：左右双栏工作台（左 348pt 输入栏 + 1px 竖分割线 + 右可滚动结果画布），Unified toolbar。
+/// - iOS：NavigationStack Push 页（隐藏底栏），顶栏阶段 Menu + 档案 + `...` 菜单，顶栏下 3 分段 Picker，空白新建态直达输入区，结果态提供「新一次」与右下角「接着聊」液态玻璃胶囊。
+/// - macOS：左右双栏工作台（左 340pt 输入栏 + 1px 竖分割线 + 右可滚动结果画布），Unified toolbar。
 public struct ContactCueWorkspaceView: View {
     @Bindable public var store: AppStore
     public let contactId: String
+    public let initialMode: SimulationMode
+    public let initialSimulationId: String?
 
-    @State private var activeMode: SimulationMode = .coach
+    @State private var activeMode: SimulationMode
+    @State private var activeSimulationId: String?
+    @State private var didValidateInitialSimulation = false
     @State private var coachDraft = CueCoachDraft()
     @State private var sandboxDraft = CueSandboxDraft()
     @State private var postmortemDraft = CuePostmortemDraft()
@@ -16,12 +20,20 @@ public struct ContactCueWorkspaceView: View {
     @State private var showCompactComposerSheet = false
     @State private var showLocalQuickKeySheet = false
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(store: AppStore, contactId: String) {
+    public init(
+        store: AppStore,
+        contactId: String,
+        initialMode: SimulationMode = .coach,
+        initialSimulationId: String? = nil
+    ) {
         self.store = store
         self.contactId = contactId
+        self.initialMode = initialMode
+        self.initialSimulationId = initialSimulationId
+        self._activeMode = State(initialValue: initialMode)
+        self._activeSimulationId = State(initialValue: initialSimulationId)
     }
 
     private var bundle: ContactBundle? {
@@ -48,7 +60,10 @@ public struct ContactCueWorkspaceView: View {
     }
 
     private var traitsCount: Int {
-        bundle?.traits.count ?? ((contactSummary?.verifiedTraitsCount ?? 0) + (contactSummary?.hypothesisTraitsCount ?? 0))
+        if let bundle {
+            return bundle.traits.filter { $0.status == .verified || $0.status == .hypothesis }.count
+        }
+        return (contactSummary?.verifiedTraitsCount ?? 0) + (contactSummary?.hypothesisTraitsCount ?? 0)
     }
 
     private var factsCount: Int {
@@ -64,11 +79,15 @@ public struct ContactCueWorkspaceView: View {
     }
 
     private var activeSimulation: SimulationRecord? {
-        if let pinned = store.activeSimulationByContact[contactId],
-           pinned.mode == activeMode {
+        guard let simId = activeSimulationId else { return nil }
+        if let pinned = store.activeSimulationByContact[contactId], pinned.id == simId {
             return pinned
         }
-        return bundle?.simulations.first(where: { $0.mode == activeMode })
+        return bundle?.simulations.first(where: { $0.id == simId })
+    }
+
+    private var latestSimulationForCurrentMode: SimulationRecord? {
+        bundle?.simulations.first(where: { $0.mode == activeMode })
     }
 
     private var contextHint: String {
@@ -100,18 +119,15 @@ public struct ContactCueWorkspaceView: View {
         .background(SeeCueColor.canvas)
         .task(id: contactId) {
             await store.loadContactBundle(contactId: contactId)
-            consumePendingDeepLinkState()
+            validateInitialSimulationIfNeeded()
         }
-        .onChange(of: store.activeSimulationByContact[contactId]?.id) { _, _ in
-            if let pinned = store.activeSimulationByContact[contactId] {
+        .onChange(of: store.activeSimulationByContact[contactId]?.id) { _, newId in
+            if let newId, let pinned = store.activeSimulationByContact[contactId], pinned.id == newId {
+                activeSimulationId = newId
                 activeMode = pinned.mode
+            } else if newId == nil {
+                activeSimulationId = nil
             }
-        }
-        .onChange(of: store.pendingContactCueMode) { _, _ in
-            consumePendingDeepLinkState()
-        }
-        .onChange(of: store.pendingContactSimulationId) { _, _ in
-            consumePendingDeepLinkState()
         }
         .confirmationDialog(
             "确认删除「\(nickname)」？",
@@ -121,9 +137,6 @@ public struct ContactCueWorkspaceView: View {
             Button("删除联系人", role: .destructive) {
                 Task {
                     await store.deleteContact(id: contactId)
-                    #if os(iOS)
-                    dismiss()
-                    #endif
                 }
             }
             Button("取消", role: .cancel) {}
@@ -166,10 +179,14 @@ public struct ContactCueWorkspaceView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .disabled(isRunning)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .onChange(of: activeMode) { _, _ in
+            .onChange(of: activeMode) { _, newMode in
                 errorMessage = nil
+                if let sim = activeSimulation, sim.mode != newMode {
+                    startFreshInput()
+                }
             }
 
             HairlineDivider()
@@ -180,6 +197,8 @@ public struct ContactCueWorkspaceView: View {
                         .transition(.opacity)
                 } else if let sim = activeSimulation {
                     VStack(spacing: 0) {
+                        resultMetaHeader(sim)
+                        HairlineDivider()
                         resultScrollCanvas(for: sim)
                             .overlay(alignment: .bottomTrailing) {
                                 FollowUpGlassCapsule(title: "接着聊") {
@@ -275,6 +294,7 @@ public struct ContactCueWorkspaceView: View {
             .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: activeSimulation?.id)
             .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22), value: activeMode)
         }
+        .navigationTitle("")
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 stageMenuButton
@@ -286,9 +306,13 @@ public struct ContactCueWorkspaceView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .disabled(isRunning)
                 .frame(maxWidth: 280)
-                .onChange(of: activeMode) { _, _ in
+                .onChange(of: activeMode) { _, newMode in
                     errorMessage = nil
+                    if let sim = activeSimulation, sim.mode != newMode {
+                        startFreshInput()
+                    }
                 }
             }
             ToolbarItemGroup(placement: .primaryAction) {
@@ -343,6 +367,8 @@ public struct ContactCueWorkspaceView: View {
 
     private var archiveToolbarButton: some View {
         Button {
+            store.clearPendingArchiveActions()
+            store.selectedContactId = contactId
             store.relationArchiveInitialTab = 0
             store.showRelationArchive = true
         } label: {
@@ -370,6 +396,8 @@ public struct ContactCueWorkspaceView: View {
     private var moreMenuButton: some View {
         Menu {
             Button {
+                store.clearPendingArchiveActions()
+                store.selectedContactId = contactId
                 store.relationArchiveInitialTab = 2
                 store.showRelationArchive = true
             } label: {
@@ -413,6 +441,8 @@ public struct ContactCueWorkspaceView: View {
             errorMessage: errorMessage,
             contextHint: contextHint,
             onContextHintTap: {
+                store.clearPendingArchiveActions()
+                store.selectedContactId = contactId
                 store.relationArchiveInitialTab = 0
                 store.showRelationArchive = true
             },
@@ -435,6 +465,7 @@ public struct ContactCueWorkspaceView: View {
                 .monospacedDigit()
                 .foregroundStyle(SeeCueColor.fgSubtle)
             Spacer()
+            #if os(macOS)
             Button {
                 fillBack(sim)
             } label: {
@@ -443,6 +474,17 @@ public struct ContactCueWorkspaceView: View {
                     .foregroundStyle(SeeCueColor.fgMuted)
             }
             .buttonStyle(.plain)
+            #endif
+
+            Button {
+                startFreshInput()
+            } label: {
+                Label("新一次", systemImage: "plus")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SeeCueColor.accentFg)
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 8)
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 9)
@@ -465,10 +507,10 @@ public struct ContactCueWorkspaceView: View {
                                 originSimId: sim.id,
                                 originLabel: option.riskLabel
                             )
+                            startFreshInput()
                             activeMode = .sandbox
-                            errorMessage = nil
                             #if os(iOS)
-                            showCompactComposerSheet = true
+                            showCompactComposerSheet = false
                             #endif
                         },
                         onCopied: { _ in
@@ -485,10 +527,13 @@ public struct ContactCueWorkspaceView: View {
                                 sandboxDraft.background = parsed.chatContext
                             }
                             sandboxDraft.worry = sim.userGoal ?? ""
+                            sandboxDraft.images = []
+                            sandboxDraft.originSimId = nil
+                            sandboxDraft.originLabel = nil
+                            startFreshInput()
                             activeMode = .sandbox
-                            errorMessage = nil
                             #if os(iOS)
-                            showCompactComposerSheet = true
+                            showCompactComposerSheet = false
                             #endif
                         },
                         onCopied: { _ in
@@ -523,6 +568,8 @@ public struct ContactCueWorkspaceView: View {
 
     private var emptyResultPlaceholder: some View {
         VStack(spacing: 10) {
+            Spacer()
+
             SeeCueCatHeadView(mood: .idle, size: 42)
             Text(
                 activeMode == .coach
@@ -537,6 +584,25 @@ public struct ContactCueWorkspaceView: View {
                 .foregroundStyle(SeeCueColor.fgSubtle)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 280)
+
+            Spacer()
+
+            if let latest = latestSimulationForCurrentMode {
+                Button {
+                    activeSimulationId = latest.id
+                    store.selectSimulation(latest, for: contactId)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("查看上次「\(activeMode.displayName)」记录")
+                            .font(.caption)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(SeeCueColor.fgMuted)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 8)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(32)
@@ -606,7 +672,8 @@ public struct ContactCueWorkspaceView: View {
         #endif
 
         do {
-            _ = try await store.runContactSimulation(request: request)
+            let saved = try await store.runContactSimulation(request: request)
+            activeSimulationId = saved.id
             switch modeAtSubmit {
             case .coach: coachDraft.images = []
             case .sandbox: sandboxDraft.images = []
@@ -635,16 +702,21 @@ public struct ContactCueWorkspaceView: View {
         case .coach:
             coachDraft.context = sim.inputContext
             coachDraft.goal = sim.userGoal ?? ""
+            coachDraft.images = []
             activeMode = .coach
         case .sandbox:
             let parsed = CueCopy.parseSandboxInputContext(sim.inputContext)
             sandboxDraft.draft = parsed.draftMessage
             sandboxDraft.background = parsed.chatContext
             sandboxDraft.worry = sim.userGoal ?? ""
+            sandboxDraft.images = []
+            sandboxDraft.originSimId = nil
+            sandboxDraft.originLabel = nil
             activeMode = .sandbox
         case .postmortem:
             postmortemDraft.context = sim.inputContext
             postmortemDraft.focus = sim.userGoal ?? ""
+            postmortemDraft.images = []
             activeMode = .postmortem
         }
         #if os(iOS)
@@ -652,21 +724,28 @@ public struct ContactCueWorkspaceView: View {
         #endif
     }
 
-    private func consumePendingDeepLinkState() {
-        if let targetSimId = store.pendingContactSimulationId {
-            if let matched = bundle?.simulations.first(where: { $0.id == targetSimId }) {
-                store.pendingContactSimulationId = nil
-                store.activeSimulationByContact[contactId] = matched
-                activeMode = store.pendingContactCueMode ?? matched.mode
-                store.pendingContactCueMode = nil
-                return
-            }
+    private func startFreshInput() {
+        errorMessage = nil
+        activeSimulationId = nil
+        store.activeSimulationByContact.removeValue(forKey: contactId)
+    }
+
+    private func validateInitialSimulationIfNeeded() {
+        guard !didValidateInitialSimulation else { return }
+        guard let targetSimId = initialSimulationId, !targetSimId.isEmpty else {
+            didValidateInitialSimulation = true
+            return
         }
-        if let targetMode = store.pendingContactCueMode {
-            store.pendingContactCueMode = nil
-            activeMode = targetMode
-        } else if let pinned = store.activeSimulationByContact[contactId] {
-            activeMode = pinned.mode
+        guard let loadedBundle = bundle else { return }
+        didValidateInitialSimulation = true
+        if let matched = loadedBundle.simulations.first(where: { $0.id == targetSimId }) {
+            activeSimulationId = matched.id
+            activeMode = matched.mode
+            store.activeSimulationByContact[contactId] = matched
+        } else {
+            activeSimulationId = nil
+            store.activeSimulationByContact.removeValue(forKey: contactId)
+            store.showToast("没找到这条历史记录", tone: .warning)
         }
     }
 }

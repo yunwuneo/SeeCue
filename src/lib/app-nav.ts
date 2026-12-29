@@ -29,6 +29,7 @@ export interface NavigateDetail {
   openProposals?: boolean;
   cueMode?: SimulationMode;
   openSocialCollector?: boolean;
+  agentFocusContactId?: string;
 }
 
 export interface AgentDataInvalidatedDetail {

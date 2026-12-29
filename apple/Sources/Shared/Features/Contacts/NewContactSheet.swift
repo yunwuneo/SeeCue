@@ -70,6 +70,7 @@ public struct NewContactSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                        .disabled(isCreating)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -90,6 +91,7 @@ public struct NewContactSheet: View {
                     isNicknameFocused = true
                 }
             }
+            .interactiveDismissDisabled(isCreating)
         }
         #if os(iOS)
         .presentationDetents([.medium, .large])
@@ -115,7 +117,7 @@ public struct NewContactSheet: View {
                 goal: trimmedGoal.isEmpty ? nil : trimmedGoal,
                 note: nil
             )
-            await store.openContactWorkspace(created.id)
+            await store.openContactOverview(created.id, showToastMessage: "已添加「\(created.nickname)」")
             PlatformHaptics.success()
             dismiss()
         } catch {

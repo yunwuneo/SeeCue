@@ -150,6 +150,13 @@ struct SeeCuemacOSApp: App {
                 }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
 
+                Button("返回联系人概览") {
+                    guard let store, store.activeTab == .contacts, !store.contactNavigationPath.isEmpty else { return }
+                    store.contactNavigationPath.removeLast()
+                }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(store?.activeTab != .contacts || store?.contactNavigationPath.isEmpty != false)
+
                 Button("切换 TA 的档案") {
                     guard let store, store.selectedContactId != nil else { return }
                     store.showRelationArchive.toggle()
@@ -470,8 +477,14 @@ struct MacRootSplitView: View {
             Section {
                 ForEach(filteredContacts) { summary in
                     Button {
-                        store.activeTab = .contacts
-                        Task { await store.selectContact(summary.id) }
+                        if store.activeTab == .contacts && store.selectedContactId == summary.id {
+                            store.contactNavigationPath = []
+                        } else {
+                            store.activeTab = .contacts
+                            store.selectedContactId = summary.id
+                            store.contactNavigationPath = []
+                            Task { await store.selectContact(summary.id) }
+                        }
                     } label: {
                         HStack(spacing: 10) {
                             ContactAvatarView(
@@ -512,11 +525,13 @@ struct MacRootSplitView: View {
                     .buttonStyle(.plain)
                     .contextMenu {
                         Button("打开 TA 的档案") {
+                            store.clearPendingArchiveActions()
                             store.activeTab = .contacts
-                            Task {
-                                await store.selectContact(summary.id)
-                                store.showRelationArchive = true
-                            }
+                            store.contactNavigationPath = []
+                            store.selectedContactId = summary.id
+                            store.relationArchiveInitialTab = 0
+                            store.showRelationArchive = true
+                            Task { await store.selectContact(summary.id) }
                         }
                         Divider()
                         Button("删除联系人", role: .destructive) {
@@ -686,9 +701,24 @@ struct MacRootSplitView: View {
             }
         case .contacts:
             if let contactId = store.selectedContactId {
-                NavigationStack {
-                    ContactCueWorkspaceView(store: store, contactId: contactId)
+                NavigationStack(path: $store.contactNavigationPath) {
+                    ContactOverviewView(store: store, contactId: contactId)
                         .id(contactId)
+                        .navigationDestination(for: ContactRoute.self) { route in
+                            switch route {
+                            case .overview(let routeContactId):
+                                ContactOverviewView(store: store, contactId: routeContactId)
+                                    .id(routeContactId)
+                            case .workspace(let routeContactId, let mode, let simulationId):
+                                ContactCueWorkspaceView(
+                                    store: store,
+                                    contactId: routeContactId,
+                                    initialMode: mode,
+                                    initialSimulationId: simulationId
+                                )
+                                .id("\(routeContactId)-\(mode.rawValue)-\(simulationId ?? "new")")
+                            }
+                        }
                 }
             } else {
                 VStack(spacing: 14) {

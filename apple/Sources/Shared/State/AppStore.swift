@@ -11,6 +11,12 @@ public enum SelfStyleSourceMode: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+/// 联系人两级导航路由（概览页 → 场景工作台）。
+public enum ContactRoute: Hashable, Sendable {
+    case overview(contactId: String)
+    case workspace(contactId: String, mode: SimulationMode, simulationId: String?)
+}
+
 /// iOS 设置页 `NavigationStack(path:)` 路由目的地。
 public enum SettingsRoute: Hashable, Sendable {
     case ai
@@ -58,17 +64,16 @@ public final class AppStore {
     public var activeTab: MainTab = .agent
     public var isBootstrapped: Bool = false
     public var themePreference: ThemePreference = .system
-    /// iOS 跨 Tab 跳转目标联系人 ID（消费后立即置空，避免返回列表后死循环重进）。
-    public var pendingPushContactId: String?
+    /// 联系人两级导航栈（iOS 根列表起算；macOS 右侧 detail 子栈起算）。
+    public var contactNavigationPath: [ContactRoute] = []
 
     // MARK: - Agent & Deep-Link Routing State
 
     public var showAgentConversationsSheet: Bool = false
     public var pendingQuickCueMode: SimulationMode?
-    public var pendingContactSimulationId: String?
-    public var pendingContactCueMode: SimulationMode?
     public var pendingOpenProposalsContactId: String?
     public var pendingOpenSocialCollectorContactId: String?
+    public var pendingOpenChatImportContactId: String?
     public var activeSettingsSection: SettingsRootView.SectionTab = .ai
     public var settingsNavigationPath: [SettingsRoute] = []
     public var activeGuideSection: String?
@@ -93,6 +98,7 @@ public final class AppStore {
     public var contacts: [ContactSummary] = []
     public var selectedContactId: String?
     public var activeBundles: [String: ContactBundle] = [:]
+    public var contactBundleErrors: [String: String] = [:]
 
     public var selfProfile: SelfProfileRecord
     public var styleSamples: [StyleSampleRecord] = []
@@ -142,6 +148,8 @@ public final class AppStore {
     // MARK: - Private Tasks
 
     private var toastDismissTask: Task<Void, Never>?
+    private var navigationSeq: Int = 0
+    private var bundleInvalidationSeq: [String: Int] = [:]
     private let beforeRestoreHookId: UUID
     private let afterRestoreHookId: UUID
 
@@ -298,11 +306,65 @@ public final class AppStore {
         showStyleLearnerSheet = true
     }
 
-    public func openContactWorkspace(_ contactId: String) async {
+    public func clearPendingArchiveActions() {
+        pendingOpenProposalsContactId = nil
+        pendingOpenSocialCollectorContactId = nil
+        pendingOpenChatImportContactId = nil
+    }
+
+    /// 进入联系人概览页（两级导航第一级）。
+    public func openContactOverview(_ contactId: String, showToastMessage: String? = nil) async {
+        navigationSeq += 1
         selectedContactId = contactId
-        pendingPushContactId = contactId
+        showRelationArchive = false
+        clearPendingArchiveActions()
         activeTab = .contacts
+        #if os(iOS)
+        contactNavigationPath = [.overview(contactId: contactId)]
+        #else
+        contactNavigationPath = []
+        #endif
         await loadContactBundle(contactId: contactId)
+        if let showToastMessage {
+            showToast(showToastMessage, tone: .success)
+        }
+    }
+
+    /// 打开联系人场景工作台（如从闪回提词快捷入口直达「帮我回」）。
+    public func openContactWorkspace(
+        _ contactId: String,
+        mode: SimulationMode = .coach,
+        simulationId: String? = nil
+    ) async {
+        navigationSeq += 1
+        selectedContactId = contactId
+        showRelationArchive = false
+        clearPendingArchiveActions()
+        activeTab = .contacts
+        if simulationId == nil {
+            activeSimulationByContact.removeValue(forKey: contactId)
+        }
+        let target = ContactRoute.workspace(contactId: contactId, mode: mode, simulationId: simulationId)
+        #if os(iOS)
+        contactNavigationPath = [.overview(contactId: contactId), target]
+        #else
+        contactNavigationPath = [target]
+        #endif
+        await loadContactBundle(contactId: contactId)
+    }
+
+    /// 打开某条历史提词记录并回看其结果。
+    public func openSimulation(_ record: SimulationRecord, for contactId: String) {
+        navigationSeq += 1
+        activeSimulationByContact[contactId] = record
+        selectedContactId = contactId
+        activeTab = .contacts
+        let target = ContactRoute.workspace(contactId: contactId, mode: record.mode, simulationId: record.id)
+        #if os(iOS)
+        contactNavigationPath = [.overview(contactId: contactId), target]
+        #else
+        contactNavigationPath = [target]
+        #endif
     }
 
     public func bundle(for contactId: String) -> ContactBundle? {
@@ -366,14 +428,16 @@ public final class AppStore {
 
     /// 备份恢复完成后清空旧缓存并全面刷新配置与数据。
     public func reloadAfterBackupRestore() async {
+        navigationSeq += 1
+        for key in activeBundles.keys {
+            bundleInvalidationSeq[key, default: 0] += 1
+        }
         activeBundles.removeAll()
+        contactBundleErrors.removeAll()
         activeSimulationByContact.removeAll()
         runningContactSimIds.removeAll()
-        pendingPushContactId = nil
-        pendingContactSimulationId = nil
-        pendingContactCueMode = nil
-        pendingOpenProposalsContactId = nil
-        pendingOpenSocialCollectorContactId = nil
+        contactNavigationPath = []
+        clearPendingArchiveActions()
         await refreshAll()
         await agentController.resetAfterBackupRestore()
         selfProfileExternalSyncToken += 1
@@ -392,11 +456,20 @@ public final class AppStore {
             if let reloaded = try? await repository.listContacts() {
                 contacts = reloaded
                 let aliveIds = Set(reloaded.map(\.id))
+                for key in activeBundles.keys where !aliveIds.contains(key) {
+                    bundleInvalidationSeq[key, default: 0] += 1
+                }
                 activeBundles = activeBundles.filter { aliveIds.contains($0.key) }
                 activeSimulationByContact = activeSimulationByContact.filter { aliveIds.contains($0.key) }
+                if let focusId = agentController.focusContactId, !aliveIds.contains(focusId) {
+                    agentController.focusContactId = nil
+                }
+                if contactNavigationPathContains(where: { !aliveIds.contains($0) }) {
+                    contactNavigationPath = []
+                }
                 if let currentId = selectedContactId, !aliveIds.contains(currentId) {
                     selectedContactId = nil
-                    pendingPushContactId = nil
+                    contactNavigationPath = []
                     showRelationArchive = false
                 }
             }
@@ -415,12 +488,20 @@ public final class AppStore {
                 if (try? await repository.fetchContact(id: cid)) != nil {
                     await loadContactBundle(contactId: cid, force: true)
                 } else {
+                    bundleInvalidationSeq[cid, default: 0] += 1
                     activeBundles.removeValue(forKey: cid)
+                    contactBundleErrors.removeValue(forKey: cid)
                     activeSimulationByContact.removeValue(forKey: cid)
                     contacts.removeAll { $0.id == cid }
+                    if agentController.focusContactId == cid {
+                        agentController.focusContactId = nil
+                    }
+                    if contactNavigationPathContains(contactId: cid) {
+                        contactNavigationPath = []
+                    }
                     if selectedContactId == cid {
                         selectedContactId = nil
-                        pendingPushContactId = nil
+                        contactNavigationPath = []
                         showRelationArchive = false
                     }
                 }
@@ -480,14 +561,23 @@ public final class AppStore {
             contacts = reloadedContacts
             let aliveIds = Set(reloadedContacts.map(\.id))
 
+            for key in activeBundles.keys where !aliveIds.contains(key) {
+                bundleInvalidationSeq[key, default: 0] += 1
+            }
             activeBundles = activeBundles.filter { aliveIds.contains($0.key) }
             activeSimulationByContact = activeSimulationByContact.filter { aliveIds.contains($0.key) }
+            if let focusId = agentController.focusContactId, !aliveIds.contains(focusId) {
+                agentController.focusContactId = nil
+            }
+            if contactNavigationPathContains(where: { !aliveIds.contains($0) }) {
+                contactNavigationPath = []
+            }
 
             let affectedIds = summary.affectedContactIds
             if let currentId = selectedContactId {
                 if !aliveIds.contains(currentId) {
                     selectedContactId = nil
-                    pendingPushContactId = nil
+                    contactNavigationPath = []
                     showRelationArchive = false
                 } else {
                     let shouldReloadCurrent = affectedIds.isEmpty
@@ -580,18 +670,21 @@ public final class AppStore {
     public func navigate(to target: AgentActionLinkTarget) {
         switch target {
         case .agent(let conversationId):
+            navigationSeq += 1
             activeTab = .agent
             if let conversationId, !conversationId.isEmpty {
                 Task { await agentController.selectConversation(id: conversationId) }
             }
 
         case .cue(let cueMode):
+            navigationSeq += 1
             if let cueMode, (cueMode == .coach || cueMode == .sandbox) {
                 pendingQuickCueMode = cueMode
             }
             activeTab = .cue
 
         case .selfProfile:
+            navigationSeq += 1
             activeTab = .selfProfile
 
         case .contact(
@@ -603,46 +696,97 @@ public final class AppStore {
             let cueMode,
             let openSocialCollector
         ):
+            navigationSeq += 1
+            let seq = navigationSeq
             Task { @MainActor in
                 let existsInMemory = contacts.contains(where: { $0.id == contactId })
                 var existsInDB = existsInMemory
                 if !existsInDB {
                     existsInDB = (try? await repository.fetchContact(id: contactId)) != nil
                 }
+                guard seq == navigationSeq else { return }
                 guard existsInDB else {
                     showToast("该联系人已不存在或被删除", tone: .warning)
                     return
                 }
                 if !existsInMemory, let refreshed = try? await repository.listContacts() {
+                    guard seq == navigationSeq else { return }
                     contacts = refreshed
                 }
 
                 selectedContactId = contactId
-                pendingPushContactId = contactId
                 activeTab = .contacts
-                await loadContactBundle(contactId: contactId)
+                await loadContactBundle(contactId: contactId, force: false)
+                guard seq == navigationSeq, activeTab == .contacts, selectedContactId == contactId else { return }
 
-                if let simulationId, !simulationId.isEmpty {
-                    pendingContactSimulationId = simulationId
-                    if let matched = activeBundles[contactId]?.simulations.first(where: { $0.id == simulationId }) {
-                        activeSimulationByContact[contactId] = matched
-                        pendingContactCueMode = cueMode ?? matched.mode
-                    } else if let cueMode {
-                        pendingContactCueMode = cueMode
-                    }
-                } else if let cueMode {
-                    pendingContactCueMode = cueMode
+                let requestedArchive = (openProposals == true) || (openSocialCollector == true) || (openRelationDrawer == true) || (relationTab != nil)
+                if !requestedArchive {
+                    showRelationArchive = false
+                    clearPendingArchiveActions()
                 }
 
+                if let simulationId, !simulationId.isEmpty {
+                    var matched = activeBundles[contactId]?.simulations.first(where: { $0.id == simulationId })
+                    if matched == nil {
+                        await loadContactBundle(contactId: contactId, force: true)
+                        guard seq == navigationSeq, activeTab == .contacts, selectedContactId == contactId else { return }
+                        matched = activeBundles[contactId]?.simulations.first(where: { $0.id == simulationId })
+                    }
+                    if let matched {
+                        activeSimulationByContact[contactId] = matched
+                        let resolvedMode = matched.mode
+                        let workspaceRoute = ContactRoute.workspace(
+                            contactId: contactId,
+                            mode: resolvedMode,
+                            simulationId: matched.id
+                        )
+                        #if os(iOS)
+                        contactNavigationPath = [.overview(contactId: contactId), workspaceRoute]
+                        #else
+                        contactNavigationPath = [workspaceRoute]
+                        #endif
+                    } else {
+                        #if os(iOS)
+                        contactNavigationPath = [.overview(contactId: contactId)]
+                        #else
+                        contactNavigationPath = []
+                        #endif
+                        showToast("没找到这条历史记录", tone: .warning)
+                    }
+                } else if let cueMode {
+                    activeSimulationByContact.removeValue(forKey: contactId)
+                    let workspaceRoute = ContactRoute.workspace(
+                        contactId: contactId,
+                        mode: cueMode,
+                        simulationId: nil
+                    )
+                    #if os(iOS)
+                    contactNavigationPath = [.overview(contactId: contactId), workspaceRoute]
+                    #else
+                    contactNavigationPath = [workspaceRoute]
+                    #endif
+                } else {
+                    #if os(iOS)
+                    contactNavigationPath = [.overview(contactId: contactId)]
+                    #else
+                    contactNavigationPath = []
+                    #endif
+                }
+
+                guard seq == navigationSeq, activeTab == .contacts, selectedContactId == contactId else { return }
+
                 if openProposals == true {
+                    clearPendingArchiveActions()
                     relationArchiveInitialTab = 0
-                    showRelationArchive = true
                     pendingOpenProposalsContactId = contactId
-                } else if openSocialCollector == true {
-                    relationArchiveInitialTab = 0
                     showRelationArchive = true
+                } else if openSocialCollector == true {
+                    clearPendingArchiveActions()
+                    relationArchiveInitialTab = 0
                     pendingOpenSocialCollectorContactId = contactId
+                    showRelationArchive = true
                 } else if openRelationDrawer == true || relationTab != nil {
+                    clearPendingArchiveActions()
                     switch relationTab?.lowercased() {
                     case "memory": relationArchiveInitialTab = 1
                     case "history": relationArchiveInitialTab = 2
@@ -653,6 +797,7 @@ public final class AppStore {
             }
 
         case .settings(let rawSection):
+            navigationSeq += 1
             let normalized = AgentLinks.normalizeSettingsAlias(rawSection)
             let sectionTab: SettingsRootView.SectionTab
             let route: SettingsRoute
@@ -677,6 +822,7 @@ public final class AppStore {
             #endif
 
         case .guide(let guideSection):
+            navigationSeq += 1
             activeGuideSection = guideSection
             #if os(iOS)
             activeTab = .settings
@@ -686,6 +832,7 @@ public final class AppStore {
             #endif
 
         case .about(let aboutTabRaw):
+            navigationSeq += 1
             let tab: AboutNativeView.Tab = (aboutTabRaw?.lowercased() == "privacy") ? .privacy : .about
             activeAboutTab = tab
             #if os(iOS)
@@ -702,18 +849,25 @@ public final class AppStore {
 
     public func loadContactBundle(contactId: String, force: Bool = false) async {
         if !force && activeBundles[contactId] != nil {
+            contactBundleErrors.removeValue(forKey: contactId)
             return
         }
+        let invSeq = bundleInvalidationSeq[contactId] ?? 0
         do {
             let bundle = try await repository.fetchContactBundle(contactId: contactId)
+            guard (bundleInvalidationSeq[contactId] ?? 0) == invSeq,
+                  contacts.contains(where: { $0.id == contactId }) else {
+                return
+            }
             activeBundles[contactId] = bundle
+            contactBundleErrors.removeValue(forKey: contactId)
 
-            if let activeSim = activeSimulationByContact[contactId],
-               let updatedSim = bundle.simulations.first(where: { $0.id == activeSim.id }) {
-                activeSimulationByContact[contactId] = updatedSim
-            } else if activeSimulationByContact[contactId] == nil,
-                      let first = bundle.simulations.first {
-                activeSimulationByContact[contactId] = first
+            if let activeSim = activeSimulationByContact[contactId] {
+                if let updatedSim = bundle.simulations.first(where: { $0.id == activeSim.id }) {
+                    activeSimulationByContact[contactId] = updatedSim
+                } else {
+                    activeSimulationByContact.removeValue(forKey: contactId)
+                }
             }
 
             if let idx = contacts.firstIndex(where: { $0.id == contactId }) {
@@ -737,11 +891,14 @@ public final class AppStore {
                 )
             }
         } catch {
-            showToast(errorMessage(error, fallback: "加载联系人档案失败"), tone: .error)
+            let msg = errorMessage(error, fallback: "加载联系人档案失败")
+            contactBundleErrors[contactId] = msg
+            showToast(msg, tone: .error)
         }
     }
 
     public func selectContact(_ id: String?) async {
+        navigationSeq += 1
         selectedContactId = id
         if let id {
             await loadContactBundle(contactId: id)
@@ -776,7 +933,7 @@ public final class AppStore {
     public func updateContactStage(
         contactId: String,
         stage: RelationshipStage,
-        goal: String? = nil
+        goal: NullablePatch<String> = .unchanged
     ) async {
         do {
             let updated = try await repository.updateContactStage(
@@ -800,16 +957,71 @@ public final class AppStore {
         }
     }
 
+    public func updateContactProfile(
+        contactId: String,
+        nickname: String,
+        relationshipStage: RelationshipStage,
+        currentGoal: String?,
+        summaryNote: String?
+    ) async throws {
+        let trimmedName = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw AppError.invalidInput("请先填写对方昵称")
+        }
+        var record: ContactRecord
+        if let existing = activeBundles[contactId]?.contact {
+            record = existing
+        } else if let fetched = try await repository.fetchContact(id: contactId) {
+            record = fetched
+        } else {
+            throw AppError.recordNotFound("联系人")
+        }
+        record.nickname = trimmedName
+        record.relationshipStage = relationshipStage
+        record.currentGoal = currentGoal?.nilIfBlank
+        record.summaryNote = summaryNote?.nilIfBlank
+
+        let updated = try await repository.updateContact(record)
+        if var bundle = activeBundles[contactId] {
+            bundle.contact = updated
+            activeBundles[contactId] = bundle
+        }
+        if let idx = contacts.firstIndex(where: { $0.id == contactId }) {
+            contacts[idx].nickname = updated.nickname
+            contacts[idx].relationshipStage = updated.relationshipStage
+            contacts[idx].currentGoal = updated.currentGoal
+            contacts[idx].summaryNote = updated.summaryNote
+            contacts[idx].updatedAt = updated.updatedAt
+        } else {
+            contacts = (try? await repository.listContacts()) ?? contacts
+        }
+        PlatformHaptics.success()
+        showToast("已更新联系人资料", tone: .success)
+    }
+
     public func deleteContact(id: String) async {
         do {
             try await repository.deleteContact(id: id)
+            navigationSeq += 1
+            bundleInvalidationSeq[id, default: 0] += 1
             activeBundles.removeValue(forKey: id)
+            contactBundleErrors.removeValue(forKey: id)
             activeSimulationByContact.removeValue(forKey: id)
             runningContactSimIds.remove(id)
             contacts.removeAll { $0.id == id }
+            if agentController.focusContactId == id {
+                agentController.focusContactId = nil
+            }
+            if contactNavigationPathContains(contactId: id) || selectedContactId == id {
+                contactNavigationPath = []
+            }
             if selectedContactId == id {
                 selectedContactId = nil
+                showRelationArchive = false
             }
+            if pendingOpenProposalsContactId == id { pendingOpenProposalsContactId = nil }
+            if pendingOpenSocialCollectorContactId == id { pendingOpenSocialCollectorContactId = nil }
+            if pendingOpenChatImportContactId == id { pendingOpenChatImportContactId = nil }
             PlatformHaptics.warning()
             showToast("已删除联系人", tone: .info)
         } catch {
@@ -866,12 +1078,18 @@ public final class AppStore {
         contacts = (try? await repository.listContacts()) ?? contacts
         await loadContactBundle(contactId: contactId, force: true)
 
+        navigationSeq += 1
         quickCueResult = nil
         lastQuickCueRequest = nil
         showSaveQuickCueSheet = false
         selectedContactId = contactId
-        pendingPushContactId = contactId
         activeTab = .contacts
+        let target = ContactRoute.workspace(contactId: contactId, mode: saved.mode, simulationId: saved.id)
+        #if os(iOS)
+        contactNavigationPath = [.overview(contactId: contactId), target]
+        #else
+        contactNavigationPath = [target]
+        #endif
 
         let nickname = contacts.first(where: { $0.id == contactId })?.nickname ?? "TA"
         PlatformHaptics.success()
@@ -1326,6 +1544,19 @@ public final class AppStore {
     }
 
     // MARK: - Helpers
+
+    private func contactNavigationPathContains(contactId: String) -> Bool {
+        contactNavigationPathContains { $0 == contactId }
+    }
+
+    private func contactNavigationPathContains(where predicate: (String) -> Bool) -> Bool {
+        contactNavigationPath.contains { route in
+            switch route {
+            case .overview(let cid), .workspace(let cid, _, _):
+                return predicate(cid)
+            }
+        }
+    }
 
     private func refreshContactSummary(contactId: String) async {
         if let updated = try? await repository.listContacts() {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Loader2 } from "lucide-react";
+import { ArrowDown, Loader2, X } from "lucide-react";
 import { apiFetch, resolveMediaAssetUrl } from "@/lib/api-client";
 import {
   notifyAgentDataInvalidated,
@@ -24,6 +24,10 @@ import type {
 } from "@/types/domain";
 import { hasOpenOverlay } from "@/components/ui/overlay-stack";
 import { SaveQuickCueModal } from "@/components/cue/SaveQuickCueModal";
+import {
+  getContactAvatarTone,
+  getContactInitial,
+} from "@/components/workbench/types";
 import { AgentHeader } from "./AgentHeader";
 import { AgentEmptyState } from "./AgentEmptyState";
 import { AgentMessageList, type UiAgentMessageView } from "./AgentMessageList";
@@ -34,6 +38,7 @@ import { resolveContact } from "./shared";
 
 export interface AgentStageProps {
   contacts: ContactRecord[];
+  contactsLoaded?: boolean;
   deepseekConfigured: boolean;
   visionConfigured: boolean;
   healthLoaded: boolean;
@@ -42,6 +47,8 @@ export interface AgentStageProps {
   backupGeneration?: number;
   requestedConversationId?: string | null;
   requestedConversationSignal?: number;
+  focusContactId?: string | null;
+  focusContactSignal?: number;
   onNavigate: (detail: NavigateDetail) => void;
   onQuickCueSaved?: (res: SaveQuickCueResponse) => Promise<void> | void;
 }
@@ -102,6 +109,7 @@ async function fetchAttachmentDataUrls(
 
 export function AgentStage({
   contacts,
+  contactsLoaded,
   deepseekConfigured,
   visionConfigured,
   healthLoaded,
@@ -110,6 +118,8 @@ export function AgentStage({
   backupGeneration = 0,
   requestedConversationId = null,
   requestedConversationSignal = 0,
+  focusContactId = null,
+  focusContactSignal = 0,
   onNavigate,
   onQuickCueSaved,
 }: AgentStageProps) {
@@ -140,6 +150,7 @@ export function AgentStage({
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [quickCueToSave, setQuickCueToSave] =
     useState<QuickCueResultData | null>(null);
+  const [focusedContactId, setFocusedContactId] = useState<string | null>(null);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -152,6 +163,7 @@ export function AgentStage({
   const runSeqRef = useRef(0);
   const sendingRunTokenRef = useRef<number | null>(null);
   const prevRequestedSignalRef = useRef(0);
+  const prevFocusContactSignalRef = useRef(0);
   const prevBackupGenRef = useRef(backupGeneration);
   const inlineNoticeTimerRef = useRef<number | null>(null);
   const streamingRef = useRef(false);
@@ -310,6 +322,7 @@ export function AgentStage({
     loadSeqRef.current += 1;
     activeConversationIdRef.current = null;
     setActiveConversation(null);
+    setFocusedContactId(null);
     setMessages([]);
     setInput("");
     setImages([]);
@@ -326,6 +339,7 @@ export function AgentStage({
       if (id === activeConversationIdRef.current) return;
       detachActiveStream();
       activeConversationIdRef.current = null;
+      setFocusedContactId(null);
       setInlineNotice(null);
       void loadConversation(id);
     },
@@ -342,12 +356,24 @@ export function AgentStage({
     loadSeqRef.current += 1;
     activeConversationIdRef.current = null;
     setActiveConversation(null);
+    setFocusedContactId(null);
     setMessages([]);
     setInput("");
     setImages([]);
     setInlineNotice(null);
     void fetchConversations();
   }, [backupGeneration, detachActiveStream, fetchConversations]);
+
+  // Clear stale focusedContactId if the contact no longer exists after contacts list loads
+  useEffect(() => {
+    if (!focusedContactId) return;
+    if (contactsLoaded !== undefined ? !contactsLoaded : contacts.length === 0) {
+      return;
+    }
+    if (!contacts.some((c) => c.id === focusedContactId)) {
+      setFocusedContactId(null);
+    }
+  }, [contacts, contactsLoaded, focusedContactId]);
 
   // External deep-link switching: seecue://agent/{conversationId}
   useEffect(() => {
@@ -364,6 +390,28 @@ export function AgentStage({
     requestedConversationSignal,
     handleSelectConversation,
   ]);
+
+  // External entry from Contact Overview "问问 SeeCue"
+  useEffect(() => {
+    if (!focusContactId || focusContactSignal === prevFocusContactSignalRef.current) {
+      return;
+    }
+    prevFocusContactSignalRef.current = focusContactSignal;
+    detachActiveStream();
+    loadSeqRef.current += 1;
+    activeConversationIdRef.current = null;
+    setActiveConversation(null);
+    setMessages([]);
+    setInput("");
+    setImages([]);
+    setInlineNotice(null);
+    setFocusedContactId(focusContactId);
+    stickToBottomRef.current = true;
+    setIsNearBottom(true);
+    window.requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  }, [focusContactId, focusContactSignal, detachActiveStream]);
 
   const handleRenameConversation = useCallback(
     async (id: string, title: string) => {
@@ -433,6 +481,7 @@ export function AgentStage({
       imageDataUrls: string[];
       activeContactId?: string;
       removeTempUserId?: string;
+      onRestoreDraft?: () => void;
     }) => {
       const trimmed = params.text.trim();
       if (!trimmed && params.imageDataUrls.length === 0) return;
@@ -469,6 +518,7 @@ export function AgentStage({
           });
           if (!createRes.ok) {
             if (sendingRunTokenRef.current === runToken) {
+              params.onRestoreDraft?.();
               showNotice("这次没连上，再试一次吧");
             }
             return;
@@ -821,6 +871,7 @@ export function AgentStage({
       } catch (err) {
         if (controller === null) {
           if (sendingRunTokenRef.current === runToken) {
+            params.onRestoreDraft?.();
             showNotice(
               err instanceof Error && err.message
                 ? err.message
@@ -915,20 +966,56 @@ export function AgentStage({
     return () => window.clearTimeout(timer);
   }, [messages, confirmClock]);
 
+  const boundContact = useMemo(
+    () => resolveContact(contacts, activeConversation?.lastContactId),
+    [contacts, activeConversation?.lastContactId]
+  );
+  const focusedContact = useMemo(
+    () => resolveContact(contacts, focusedContactId),
+    [contacts, focusedContactId]
+  );
+
   const handleSend = useCallback(() => {
     if (!deepseekConfigured) {
       openQuickKeyModal();
       return;
     }
     if (hasPendingConfirmation) return;
+    if (streamingRef.current || sendingRunTokenRef.current !== null) return;
     const text = input;
     const attached = images;
     if (!visionConfigured && attached.length > 0) return;
     if (!text.trim() && attached.length === 0) return;
+    const nextContactId =
+      !activeConversationIdRef.current && focusedContact?.id
+        ? focusedContact.id
+        : undefined;
     setInput("");
     setImages([]);
-    void sendTurn({ text, imageDataUrls: attached });
-  }, [deepseekConfigured, hasPendingConfirmation, images, input, sendTurn, visionConfigured]);
+    if (nextContactId) {
+      setFocusedContactId(null);
+    }
+    void sendTurn({
+      text,
+      imageDataUrls: attached,
+      activeContactId: nextContactId,
+      onRestoreDraft: () => {
+        setInput((prev) => (prev ? prev : text));
+        setImages((prev) => (prev.length > 0 ? prev : attached));
+        if (nextContactId) {
+          setFocusedContactId((prev) => prev ?? nextContactId);
+        }
+      },
+    });
+  }, [
+    deepseekConfigured,
+    focusedContact?.id,
+    hasPendingConfirmation,
+    images,
+    input,
+    sendTurn,
+    visionConfigured,
+  ]);
 
   const handleFillPrompt = useCallback(
     (text: string, selection?: { start: number; end: number }) => {
@@ -951,9 +1038,26 @@ export function AgentStage({
   const handleSendPrompt = useCallback(
     (text: string) => {
       if (hasPendingConfirmation) return;
-      void sendTurn({ text, imageDataUrls: [] });
+      if (streamingRef.current || sendingRunTokenRef.current !== null) return;
+      const nextContactId =
+        !activeConversationIdRef.current && focusedContact?.id
+          ? focusedContact.id
+          : undefined;
+      if (nextContactId) {
+        setFocusedContactId(null);
+      }
+      void sendTurn({
+        text,
+        imageDataUrls: [],
+        activeContactId: nextContactId,
+        onRestoreDraft: () => {
+          if (nextContactId) {
+            setFocusedContactId((prev) => prev ?? nextContactId);
+          }
+        },
+      });
     },
-    [hasPendingConfirmation, sendTurn]
+    [focusedContact?.id, hasPendingConfirmation, sendTurn]
   );
 
   const resendFromUserMessage = useCallback(
@@ -1140,11 +1244,6 @@ export function AgentStage({
     [handleSelectConversation, onNavigate]
   );
 
-  const boundContact = useMemo(
-    () => resolveContact(contacts, activeConversation?.lastContactId),
-    [contacts, activeConversation?.lastContactId]
-  );
-
   const isEmpty = messages.length === 0 && !loadingMessages;
   const needsKey = healthLoaded && !deepseekConfigured;
 
@@ -1181,6 +1280,7 @@ export function AgentStage({
             ) : isEmpty ? (
               <AgentEmptyState
                 contacts={contacts}
+                focusContact={focusedContact}
                 composerFocused={composerFocused}
                 onFillPrompt={handleFillPrompt}
                 onSendPrompt={handleSendPrompt}
@@ -1236,6 +1336,30 @@ export function AgentStage({
           <p className="mx-auto w-full max-w-[740px] px-2 text-xs text-warning-fg">
             {inlineNotice}
           </p>
+        </div>
+      )}
+
+      {isEmpty && focusedContact && (
+        <div className="shrink-0 bg-canvas px-3 pt-1 sm:px-6">
+          <div className="mx-auto flex w-full max-w-[740px] items-center px-1">
+            <span className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border border-line-strong bg-surface px-2 text-[11px] text-fg-secondary">
+              <span
+                className={`flex size-3.5 shrink-0 items-center justify-center rounded-full text-[9px] font-medium ${getContactAvatarTone(focusedContact.id)}`}
+                aria-hidden="true"
+              >
+                {getContactInitial(focusedContact.nickname)}
+              </span>
+              <span className="truncate">围绕「{focusedContact.nickname}」</span>
+              <button
+                type="button"
+                aria-label="取消围绕此联系人"
+                onClick={() => setFocusedContactId(null)}
+                className="rounded-full p-0.5 text-fg-subtle transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+              >
+                <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </span>
+          </div>
         </div>
       )}
 
