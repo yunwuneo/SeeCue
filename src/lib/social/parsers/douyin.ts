@@ -56,6 +56,22 @@ const SEC_UID_PARAM_KEYS = new Set([
   "owner_sec_uid",
 ]);
 
+const PRIMARY_SEC_UID_PARAM_KEYS = new Set([
+  "sec_user_id",
+  "secUserId",
+  "sec_uid",
+  "secUid",
+]);
+
+function isEmptyIdValue(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") {
+    const lower = value.trim().toLowerCase();
+    return lower === "" || lower === "null" || lower === "undefined";
+  }
+  return false;
+}
+
 const UID_PARAM_KEYS = new Set([
   "user_id",
   "userId",
@@ -105,6 +121,11 @@ export function extractDouyinSecUid(urlStr: string): string | null {
   if (!urlStr) return null;
   try {
     const u = new URL(urlStr);
+    const q = (
+      u.searchParams.get("sec_uid") ||
+      u.searchParams.get("sec_user_id") ||
+      ""
+    ).trim();
     const pathMatch = u.pathname.match(/\/(?:share\/)?user\/([^/?#]+)/i);
     if (pathMatch?.[1]) {
       let seg = pathMatch[1];
@@ -114,13 +135,11 @@ export function extractDouyinSecUid(urlStr: string): string | null {
         // keep raw
       }
       seg = seg.trim();
+      if (/^\d+$/.test(seg) && q && q.toLowerCase() !== "self" && !/^\d+$/.test(q)) {
+        return q;
+      }
       if (seg && seg.toLowerCase() !== "self") return seg;
     }
-    const q = (
-      u.searchParams.get("sec_uid") ||
-      u.searchParams.get("sec_user_id") ||
-      ""
-    ).trim();
     if (q && q.toLowerCase() !== "self") return q;
     return null;
   } catch {
@@ -131,9 +150,16 @@ export function extractDouyinSecUid(urlStr: string): string | null {
 function extractIdentityParams(
   reqUrl: string,
   postData?: string | null
-): { secUids: string[]; uids: string[] } {
+): {
+  secUids: string[];
+  uids: string[];
+  hasEmptySecUidParam: boolean;
+  hasEmptyPrimarySecUserId: boolean;
+} {
   const secUids = new Set<string>();
   const uids = new Set<string>();
+  let hasEmptySecUidParam = false;
+  let hasEmptyPrimarySecUserId = false;
 
   const pushEntry = (k: string, v: unknown) => {
     if (k === "to_user_id" || k === "toUserId") {
@@ -144,8 +170,15 @@ function extractIdentityParams(
       }
       return;
     }
-    if (SEC_UID_PARAM_KEYS.has(k) && typeof v === "string" && v.trim()) {
-      secUids.add(v.trim());
+    if (SEC_UID_PARAM_KEYS.has(k)) {
+      if (isEmptyIdValue(v)) {
+        hasEmptySecUidParam = true;
+        if (PRIMARY_SEC_UID_PARAM_KEYS.has(k)) {
+          hasEmptyPrimarySecUserId = true;
+        }
+      } else if (typeof v === "string" && v.trim()) {
+        secUids.add(v.trim());
+      }
     } else if (UID_PARAM_KEYS.has(k)) {
       const n = extractStrictNumericUid(v);
       if (n) uids.add(n);
@@ -184,6 +217,8 @@ function extractIdentityParams(
   return {
     secUids: Array.from(secUids),
     uids: Array.from(uids),
+    hasEmptySecUidParam,
+    hasEmptyPrimarySecUserId,
   };
 }
 
@@ -195,11 +230,33 @@ function isMatchingTargetApi(
   selfSecUid: string | null,
   selfUid: string | null,
   ownerType: SocialCollectOwnerType,
-  requireExplicitId: boolean
+  requireExplicitId: boolean,
+  respPageUrl?: string | null,
+  allowExplicitSelfTarget?: boolean
 ): boolean {
-  const { secUids, uids } = extractIdentityParams(reqUrl, postData);
+  const { secUids, uids, hasEmptySecUidParam, hasEmptyPrimarySecUserId } =
+    extractIdentityParams(reqUrl, postData);
 
-  if (ownerType === "self" && (!targetSecUid || (selfSecUid && targetSecUid === selfSecUid))) {
+  const isSelfMode =
+    ownerType === "self" &&
+    (!targetSecUid || (Boolean(selfSecUid) && targetSecUid === selfSecUid));
+
+  if (isSelfMode) {
+    if (respPageUrl && respPageUrl.trim()) {
+      const respPageSecUid = extractDouyinSecUid(respPageUrl);
+      const isSelfPage = /\/user\/self(?:\/|\?|#|$)/i.test(respPageUrl);
+      const effectiveSelf = targetSecUid || selfSecUid;
+      if (
+        !isSelfPage &&
+        respPageSecUid &&
+        effectiveSelf &&
+        respPageSecUid !== effectiveSelf &&
+        secUids.length === 0 &&
+        uids.length === 0
+      ) {
+        return false;
+      }
+    }
     if (secUids.length > 0) {
       const effective = targetSecUid || selfSecUid;
       return secUids.every(
@@ -209,15 +266,38 @@ function isMatchingTargetApi(
     return true;
   }
 
+  const allowSelfTarget = Boolean(allowExplicitSelfTarget);
+
+  if (respPageUrl && respPageUrl.trim()) {
+    if (/\/user\/self(?:\/|\?|#|$)/i.test(respPageUrl)) {
+      return false;
+    }
+    const respPageSecUid = extractDouyinSecUid(respPageUrl);
+    if (!allowSelfTarget && selfSecUid && respPageSecUid === selfSecUid) {
+      return false;
+    }
+    if (
+      respPageSecUid &&
+      respPageSecUid !== targetSecUid &&
+      secUids.length === 0 &&
+      uids.length === 0
+    ) {
+      return false;
+    }
+  }
+
+  if (hasEmptyPrimarySecUserId) return false;
+  if (hasEmptySecUidParam && secUids.length === 0) return false;
+
   if (!targetSecUid) {
     return false;
   }
 
   if (secUids.some((s) => s.toLowerCase() === "self")) return false;
-  if (selfSecUid && targetSecUid !== selfSecUid && secUids.includes(selfSecUid)) {
+  if (!allowSelfTarget && selfSecUid && (targetSecUid === selfSecUid || secUids.includes(selfSecUid))) {
     return false;
   }
-  if (selfUid && targetUid !== selfUid && uids.includes(selfUid)) {
+  if (!allowSelfTarget && selfUid && (targetUid === selfUid || uids.includes(selfUid))) {
     return false;
   }
   if (secUids.some((s) => s !== targetSecUid)) return false;
@@ -340,16 +420,22 @@ function parseUserObject(
     selfSecUid: string | null;
     selfUid: string | null;
     ownerType: SocialCollectOwnerType;
+    allowExplicitSelfTarget?: boolean;
   }
 ): boolean {
   const secUid = user.sec_uid ? String(user.sec_uid).trim() : "";
+  const isSelfMode =
+    state.ownerType === "self" &&
+    (!state.targetSecUid ||
+      (Boolean(state.selfSecUid) && state.targetSecUid === state.selfSecUid));
+  if (!isSelfMode && !secUid) return false;
   if (secUid && secUid.toLowerCase() === "self") return false;
   if (
     secUid &&
-    state.ownerType !== "self" &&
+    !isSelfMode &&
+    !state.allowExplicitSelfTarget &&
     state.selfSecUid &&
-    secUid === state.selfSecUid &&
-    state.targetSecUid !== state.selfSecUid
+    secUid === state.selfSecUid
   ) {
     return false;
   }
@@ -363,7 +449,10 @@ function parseUserObject(
       extractStrictNumericUid(user.uid_str) ?? extractStrictNumericUid(user.uid);
     if (
       candidateUid &&
-      (state.ownerType === "self" || !state.selfUid || candidateUid !== state.selfUid)
+      (isSelfMode ||
+        state.allowExplicitSelfTarget ||
+        !state.selfUid ||
+        candidateUid !== state.selfUid)
     ) {
       state.targetUid = candidateUid;
     }
@@ -556,10 +645,16 @@ function scanDouyinSsrState(
     selfSecUid: string | null;
     selfUid: string | null;
     ownerType: SocialCollectOwnerType;
+    allowExplicitSelfTarget?: boolean;
   },
   requestedSections: Record<SocialSectionKey, boolean>
 ): void {
   if (!root || typeof root !== "object") return;
+  const isSelfMode =
+    state.ownerType === "self" &&
+    (!state.targetSecUid ||
+      (Boolean(state.selfSecUid) && state.targetSecUid === state.selfSecUid));
+  const allowSelf = isSelfMode || Boolean(state.allowExplicitSelfTarget);
   const visited = new Set<object>();
   let visitedCount = 0;
 
@@ -579,7 +674,7 @@ function scanDouyinSsrState(
               {
                 targetSecUid: state.targetSecUid,
                 selfSecUid: state.selfSecUid,
-                allowSelf: state.ownerType === "self",
+                allowSelf,
                 enforceAuthorMatch: true,
               },
               ephemeralOut
@@ -620,7 +715,7 @@ function scanDouyinSsrState(
             {
               targetSecUid: state.targetSecUid,
               selfSecUid: state.selfSecUid,
-              allowSelf: state.ownerType === "self",
+              allowSelf,
               enforceAuthorMatch: true,
             },
             ephemeralOut
@@ -643,16 +738,59 @@ export function parseDouyinCapture(
   options?: ParseSocialCaptureOptions
 ): ParsedSocialCaptureResult {
   const ownerType: SocialCollectOwnerType = options?.ownerType ?? "contact";
-  const initialSecUid =
-    extractDouyinSecUid(targetUrl) || extractDouyinSecUid(captured.pageUrl);
 
   const state = {
-    targetSecUid: initialSecUid,
+    targetSecUid: null as string | null,
     targetUid: null as string | null,
     selfSecUid: options?.selfSecUid ?? null,
     selfUid: options?.selfUid ?? null,
     ownerType,
+    allowExplicitSelfTarget: false,
   };
+
+  // Pass 0: scan ALL profile/self responses first so selfSecUid / selfUid are locked before resolving targetSecUid
+  for (const resp of captured.apiResponses) {
+    if (resp.status < 200 || resp.status >= 300) continue;
+    const lowerUrl = resp.url.toLowerCase();
+    if (!lowerUrl.includes("/aweme/v1/web/user/profile/self")) continue;
+
+    const data = safeParseJson(resp.bodyText);
+    if (!data || typeof data !== "object") continue;
+    const user = (data as Record<string, unknown>).user;
+    if (!user || typeof user !== "object") continue;
+    const userObj = user as Record<string, unknown>;
+
+    const sec = userObj.sec_uid ? String(userObj.sec_uid).trim() : "";
+    if (sec && sec.toLowerCase() !== "self") state.selfSecUid = sec;
+    const uid =
+      extractStrictNumericUid(userObj.uid_str) ??
+      extractStrictNumericUid(userObj.uid);
+    if (uid) state.selfUid = uid;
+  }
+
+  // Resolve targetSecUid and allowExplicitSelfTarget AFTER selfSecUid is known
+  const urlSecUid = extractDouyinSecUid(targetUrl);
+  const pageSecUid = extractDouyinSecUid(captured.pageUrl);
+  const isCapturedSelfPath = /\/user\/self(?:\/|\?|#|$)/i.test(captured.pageUrl || "");
+  const allowExplicitSelfTarget = Boolean(
+    urlSecUid && state.selfSecUid && urlSecUid === state.selfSecUid
+  );
+  state.allowExplicitSelfTarget = allowExplicitSelfTarget;
+
+  if (urlSecUid) {
+    state.targetSecUid = urlSecUid;
+  } else if (
+    !isCapturedSelfPath &&
+    pageSecUid &&
+    (ownerType === "self" || !state.selfSecUid || pageSecUid !== state.selfSecUid)
+  ) {
+    state.targetSecUid = pageSecUid;
+  }
+
+  const isSelfMode =
+    ownerType === "self" &&
+    (!state.targetSecUid ||
+      (Boolean(state.selfSecUid) && state.targetSecUid === state.selfSecUid));
 
   const profile = createEmptyProfile();
   const sections = createEmptySections();
@@ -674,7 +812,7 @@ export function parseDouyinCapture(
     );
   };
 
-  // Pass 1: profile API responses first (to lock sec_user_id and numeric targetUid)
+  // Pass 1: profile API responses (write profile/self only in self mode, verify profile/other)
   for (const resp of captured.apiResponses) {
     if (resp.status < 200 || resp.status >= 300) continue;
     const lowerUrl = resp.url.toLowerCase();
@@ -689,13 +827,7 @@ export function parseDouyinCapture(
     const userObj = user as Record<string, unknown>;
 
     if (isProfileSelf) {
-      const sec = userObj.sec_uid ? String(userObj.sec_uid).trim() : "";
-      if (sec) state.selfSecUid = sec;
-      const uid =
-        extractStrictNumericUid(userObj.uid_str) ??
-        extractStrictNumericUid(userObj.uid);
-      if (uid) state.selfUid = uid;
-      if (ownerType === "self" && (!state.targetSecUid || state.targetSecUid === sec)) {
+      if (isSelfMode) {
         parseUserObject(userObj, profile, state);
       }
       continue;
@@ -711,7 +843,9 @@ export function parseDouyinCapture(
         state.selfSecUid,
         state.selfUid,
         ownerType,
-        false
+        false,
+        resp.pageUrl,
+        allowExplicitSelfTarget
       )
     ) {
       continue;
@@ -720,11 +854,6 @@ export function parseDouyinCapture(
   }
 
   // Pass 2: section API responses
-  const isSelfMode =
-    ownerType === "self" &&
-    (!state.targetSecUid ||
-      (Boolean(state.selfSecUid) && state.targetSecUid === state.selfSecUid));
-
   const sawEmptySection = new Set<SocialSectionKey>();
 
   for (const resp of captured.apiResponses) {
@@ -744,7 +873,9 @@ export function parseDouyinCapture(
           state.selfSecUid,
           state.selfUid,
           ownerType,
-          false
+          false,
+          resp.pageUrl,
+          allowExplicitSelfTarget
         )
       ) {
         continue;
@@ -754,7 +885,7 @@ export function parseDouyinCapture(
         {
           targetSecUid: state.targetSecUid,
           selfSecUid: state.selfSecUid,
-          allowSelf: isSelfMode,
+          allowSelf: isSelfMode || allowExplicitSelfTarget,
           enforceAuthorMatch: true,
         },
         ephemeralMedia
@@ -775,7 +906,9 @@ export function parseDouyinCapture(
           state.selfSecUid,
           state.selfUid,
           ownerType,
-          true
+          true,
+          resp.pageUrl,
+          allowExplicitSelfTarget
         )
       ) {
         continue;
@@ -785,7 +918,7 @@ export function parseDouyinCapture(
         {
           targetSecUid: state.targetSecUid,
           selfSecUid: state.selfSecUid,
-          allowSelf: isSelfMode,
+          allowSelf: isSelfMode || allowExplicitSelfTarget,
           enforceAuthorMatch: false,
         },
         ephemeralMedia
@@ -806,7 +939,9 @@ export function parseDouyinCapture(
           state.selfSecUid,
           state.selfUid,
           ownerType,
-          true
+          true,
+          resp.pageUrl,
+          allowExplicitSelfTarget
         )
       ) {
         continue;
@@ -816,7 +951,7 @@ export function parseDouyinCapture(
         {
           targetSecUid: state.targetSecUid,
           selfSecUid: state.selfSecUid,
-          allowSelf: isSelfMode,
+          allowSelf: isSelfMode || allowExplicitSelfTarget,
           enforceAuthorMatch: false,
         },
         ephemeralMedia
@@ -837,7 +972,9 @@ export function parseDouyinCapture(
           state.selfSecUid,
           state.selfUid,
           ownerType,
-          true
+          true,
+          resp.pageUrl,
+          allowExplicitSelfTarget
         )
       ) {
         continue;
@@ -847,7 +984,7 @@ export function parseDouyinCapture(
         {
           targetSecUid: state.targetSecUid,
           selfSecUid: state.selfSecUid,
-          allowSelf: isSelfMode,
+          allowSelf: isSelfMode || allowExplicitSelfTarget,
           enforceAuthorMatch: false,
         },
         ephemeralMedia
@@ -857,8 +994,38 @@ export function parseDouyinCapture(
     }
   }
 
+  // Shared page eligibility gate for Pass 3 (SSR) and Pass 4 (DOM)
+  const isDouyinPageEligible = (() => {
+    if (!captured.pageUrl || captured.signals.hasLoginWall || captured.signals.isSinglePost) {
+      return false;
+    }
+    if (detectSinglePostHint(captured.pageUrl, "douyin")) return false;
+    try {
+      const pu = new URL(captured.pageUrl);
+      const p = pu.pathname.toLowerCase();
+      if (/\/(?:login|passport|verify|captcha)/i.test(p)) return false;
+      if (!isSelfMode && /\/user\/self(?:\/|$|\?)/i.test(p)) return false;
+      if (!/\/(?:share\/)?user\/[^/?#]+/i.test(p)) return false;
+    } catch {
+      return false;
+    }
+    if (
+      !isSelfMode &&
+      !allowExplicitSelfTarget &&
+      state.selfSecUid &&
+      pageSecUid === state.selfSecUid
+    ) {
+      return false;
+    }
+    if (state.targetSecUid) {
+      if (pageSecUid && pageSecUid !== state.targetSecUid) return false;
+      if (!pageSecUid && !isSelfMode) return false;
+    }
+    return true;
+  })();
+
   // Pass 3: SSR state (RENDER_DATA / _ROUTER_DATA)
-  if (captured.ssrState) {
+  if (isDouyinPageEligible && captured.ssrState) {
     if (captured.ssrState.renderData) {
       scanDouyinSsrState(
         captured.ssrState.renderData,
@@ -882,28 +1049,7 @@ export function parseDouyinCapture(
   }
 
   // Pass 4: DOM fallback (strictly gated on matching target profile page)
-  const isDouyinDomEligible = (() => {
-    if (!captured.pageUrl || captured.signals.hasLoginWall || captured.signals.isSinglePost) {
-      return false;
-    }
-    if (detectSinglePostHint(captured.pageUrl, "douyin")) return false;
-    try {
-      const pu = new URL(captured.pageUrl);
-      const p = pu.pathname.toLowerCase();
-      if (/\/(?:login|passport|verify|captcha)/i.test(p)) return false;
-      if (ownerType !== "self" && /\/user\/self(?:\/|$|\?)/i.test(p)) return false;
-    } catch {
-      return false;
-    }
-    const pageSecUid = extractDouyinSecUid(captured.pageUrl);
-    if (state.targetSecUid) {
-      if (pageSecUid && pageSecUid !== state.targetSecUid) return false;
-      if (!pageSecUid && ownerType !== "self") return false;
-    }
-    return true;
-  })();
-
-  if (isDouyinDomEligible) {
+  if (isDouyinPageEligible) {
     if (captured.domSnapshot?.profile) {
       mergeProfileInfo(profile, captured.domSnapshot.profile);
     }
@@ -974,11 +1120,19 @@ export function parseDouyinCapture(
     }
   }
 
+  const isForbiddenResolvedPage =
+    !isSelfMode &&
+    Boolean(captured.pageUrl) &&
+    (isCapturedSelfPath ||
+      (!allowExplicitSelfTarget &&
+        Boolean(state.selfSecUid) &&
+        pageSecUid === state.selfSecUid));
+
   return {
     collection: {
       platform: "douyin",
       inputUrl: options?.inputUrl || targetUrl,
-      resolvedUrl: captured.pageUrl || targetUrl,
+      resolvedUrl: isForbiddenResolvedPage ? targetUrl : captured.pageUrl || targetUrl,
       collectedAt: Date.now(),
       profile,
       sections: finalizeSections(sections, "douyin", maxItems),

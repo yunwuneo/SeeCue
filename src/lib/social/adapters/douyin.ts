@@ -41,12 +41,15 @@ const MAX_WAIT_ROUNDS = 10;
 
 interface DouyinJobState {
   ownerType: SocialCollectOwnerType;
+  initialResolvedUrl: string;
   initialTargetSecUid: string | null;
   targetSecUid: string | null;
   targetUid: string | null;
   targetProfileUrl: string;
   selfSecUid: string | null;
   selfUid: string | null;
+  profileSourceSecUid: string | null;
+  itemSourceProvenance: Record<SocialSectionKey, Map<string, Set<string>>>;
   warnedSelfMismatch: boolean;
   activeCollectingSection: SocialSectionKey | null;
   flushPendingResponses: ((timeoutMs?: number) => Promise<void>) | null;
@@ -150,6 +153,22 @@ const UID_PARAM_KEYS = new Set([
 
 const TO_USER_ID_PARAM_KEYS = new Set(["to_user_id", "toUserId"]);
 
+const PRIMARY_SEC_UID_PARAM_KEYS = new Set([
+  "sec_user_id",
+  "secUserId",
+  "sec_uid",
+  "secUid",
+]);
+
+function isEmptyIdValue(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") {
+    const lower = value.trim().toLowerCase();
+    return lower === "" || lower === "null" || lower === "undefined";
+  }
+  return false;
+}
+
 const DOUYIN_AWEME_PLACEHOLDER_TEXTS = new Set([
   "（无文案视频）",
   "（无文案图文）",
@@ -178,12 +197,20 @@ function getJobState(ctx: SocialAdapterContext): DouyinJobState {
     const initialSecUid = extractDouyinSecUidFromUrl(ctx.resolvedUrl);
     state = {
       ownerType: ctx.ownerType,
+      initialResolvedUrl: ctx.resolvedUrl,
       initialTargetSecUid: initialSecUid,
       targetSecUid: initialSecUid,
       targetUid: null,
       targetProfileUrl: ctx.resolvedUrl,
       selfSecUid: null,
       selfUid: null,
+      profileSourceSecUid: null,
+      itemSourceProvenance: {
+        posts: new Map(),
+        recommends: new Map(),
+        likes: new Map(),
+        favorites: new Map(),
+      },
       warnedSelfMismatch: false,
       activeCollectingSection: null,
       flushPendingResponses: null,
@@ -192,6 +219,47 @@ function getJobState(ctx: SocialAdapterContext): DouyinJobState {
     jobStates.set(ctx, state);
   }
   return state;
+}
+
+function isExplicitSelfAllowed(jobState: DouyinJobState): boolean {
+  if (isOnSelfModeProfile(jobState)) return true;
+  return Boolean(
+    jobState.initialTargetSecUid &&
+      jobState.selfSecUid &&
+      jobState.initialTargetSecUid === jobState.selfSecUid
+  );
+}
+
+function getBlockedSelfSecUid(jobState: DouyinJobState): string | null {
+  if (isExplicitSelfAllowed(jobState)) return null;
+  return jobState.selfSecUid;
+}
+
+function recordItemProvenance(
+  jobState: DouyinJobState,
+  key: SocialSectionKey,
+  items: SocialSectionItem[],
+  sourceTags: string[],
+  presentIds: Set<string>
+): void {
+  const cleanTags = sourceTags.filter(Boolean);
+  if (cleanTags.length === 0 || items.length === 0) return;
+  const secTags = cleanTags.filter((t) => t.startsWith("sec:"));
+  const effectiveTags =
+    secTags.length > 0 ? secTags : cleanTags.filter((t) => t.startsWith("uid:"));
+  const tagsToAdd = effectiveTags.length > 0 ? effectiveTags : cleanTags;
+  const provMap = jobState.itemSourceProvenance[key];
+  for (const item of items) {
+    if (!item.id || !presentIds.has(item.id)) continue;
+    let set = provMap.get(item.id);
+    if (!set) {
+      set = new Set<string>();
+      provMap.set(item.id, set);
+    }
+    for (const tag of tagsToAdd) {
+      set.add(tag);
+    }
+  }
 }
 
 function isOnSelfModeProfile(jobState: DouyinJobState): boolean {
@@ -225,11 +293,18 @@ export function syncTargetProfileUrl(
       }
       state.targetProfileUrl = candidateUrl;
       ctx.resolvedUrl = candidateUrl;
+      if (state.selfSecUid) {
+        ctx.onSelfProfileDetected?.({
+          selfSecUid: state.selfSecUid,
+          allowExplicitSelf: isExplicitSelfAllowed(state),
+        });
+      }
       return;
     }
-    // Not locked yet: refuse to lock onto selfSecUid in contact mode
+    // Not locked yet: refuse to lock onto selfSecUid in contact mode unless explicitly pasted
     if (
       state.ownerType !== "self" &&
+      !isExplicitSelfAllowed(state) &&
       state.selfSecUid &&
       secUid === state.selfSecUid
     ) {
@@ -238,6 +313,12 @@ export function syncTargetProfileUrl(
     state.targetSecUid = secUid;
     state.targetProfileUrl = candidateUrl;
     ctx.resolvedUrl = candidateUrl;
+    if (state.selfSecUid) {
+      ctx.onSelfProfileDetected?.({
+        selfSecUid: state.selfSecUid,
+        allowExplicitSelf: isExplicitSelfAllowed(state),
+      });
+    }
   } else if (!state.targetProfileUrl) {
     state.targetProfileUrl = candidateUrl;
   }
@@ -252,7 +333,13 @@ export function extractDouyinSecUidFromUrl(urlStr: string): string | null {
     return null;
   }
 
-  const pathMatch = url.pathname.match(/\/user\/([^/?#]+)/i);
+  const querySecUid = (
+    url.searchParams.get("sec_uid") ||
+    url.searchParams.get("sec_user_id") ||
+    ""
+  ).trim();
+
+  const pathMatch = url.pathname.match(/\/(?:share\/)?user\/([^/?#]+)/i);
   if (pathMatch?.[1]) {
     let seg = pathMatch[1];
     try {
@@ -261,17 +348,22 @@ export function extractDouyinSecUidFromUrl(urlStr: string): string | null {
       // Keep raw segment
     }
     seg = seg.trim();
+    if (
+      /^\d+$/.test(seg) &&
+      querySecUid &&
+      querySecUid.toLowerCase() !== "self" &&
+      !/^\d+$/.test(querySecUid)
+    ) {
+      return querySecUid;
+    }
     if (!seg || seg.toLowerCase() === "self") {
-      return null;
+      return querySecUid && querySecUid.toLowerCase() !== "self"
+        ? querySecUid
+        : null;
     }
     return seg;
   }
 
-  const querySecUid = (
-    url.searchParams.get("sec_uid") ||
-    url.searchParams.get("sec_user_id") ||
-    ""
-  ).trim();
   if (!querySecUid || querySecUid.toLowerCase() === "self") {
     return null;
   }
@@ -282,7 +374,8 @@ export function isTargetDouyinPage(
   pageUrl: string,
   targetSecUid: string | null,
   selfSecUid?: string | null,
-  ownerType: SocialCollectOwnerType = "contact"
+  ownerType: SocialCollectOwnerType = "contact",
+  allowExplicitSelfTarget = false
 ): boolean {
   if (!pageUrl) return false;
   let url: URL;
@@ -303,7 +396,12 @@ export function isTargetDouyinPage(
   const pageSecUid = extractDouyinSecUidFromUrl(pageUrl);
   if (!pageSecUid) return false;
 
-  if (ownerType !== "self" && !targetSecUid && selfSecUid && pageSecUid === selfSecUid) {
+  if (
+    ownerType !== "self" &&
+    !allowExplicitSelfTarget &&
+    selfSecUid &&
+    pageSecUid === selfSecUid
+  ) {
     return false;
   }
 
@@ -317,12 +415,15 @@ export interface TargetDouyinApiOptions {
   postData?: string | null;
   targetUid?: string | null;
   selfUid?: string | null;
+  allowExplicitSelfTarget?: boolean;
 }
 
 export interface ExtractedDouyinIdentityParams {
   secUids: string[];
   uids: string[];
   paramKeys: string[];
+  hasEmptySecUidParam: boolean;
+  hasEmptyPrimarySecUserId: boolean;
 }
 
 export function sanitizeDouyinPathnameForLog(urlStr: string): string {
@@ -395,6 +496,8 @@ export function extractDouyinIdentityParams(
   const secUidSet = new Set<string>();
   const uidSet = new Set<string>();
   const paramKeySet = new Set<string>();
+  let hasEmptySecUidParam = false;
+  let hasEmptyPrimarySecUserId = false;
 
   const recordEntry = (key: string, value: unknown) => {
     if (SAFE_PARAM_KEY_RE.test(key)) {
@@ -418,6 +521,13 @@ export function extractDouyinIdentityParams(
     }
 
     if (SEC_UID_PARAM_KEYS.has(key)) {
+      if (isEmptyIdValue(value)) {
+        hasEmptySecUidParam = true;
+        if (PRIMARY_SEC_UID_PARAM_KEYS.has(key)) {
+          hasEmptyPrimarySecUserId = true;
+        }
+        return;
+      }
       if (typeof value === "string") {
         const s = value.trim();
         if (s) secUidSet.add(s);
@@ -497,6 +607,8 @@ export function extractDouyinIdentityParams(
     secUids: Array.from(secUidSet),
     uids: Array.from(uidSet),
     paramKeys: Array.from(paramKeySet),
+    hasEmptySecUidParam,
+    hasEmptyPrimarySecUserId,
   };
 }
 
@@ -521,10 +633,8 @@ export function isTargetDouyinApiResponse(
     return false;
   }
 
-  const { secUids, uids } = extractDouyinIdentityParams(
-    url.href,
-    options?.postData
-  );
+  const { secUids, uids, hasEmptySecUidParam, hasEmptyPrimarySecUserId } =
+    extractDouyinIdentityParams(url.href, options?.postData);
 
   if (isSelfModeTarget) {
     if (!isTargetDouyinPage(currentPageUrl, targetSecUid, selfSecUid, ownerType)) {
@@ -556,6 +666,7 @@ export function isTargetDouyinApiResponse(
   }
 
   const isSelfPage = /\/user\/self(?:\/|\?|#|$)/i.test(currentPageUrl || "");
+  const allowSelfTarget = Boolean(options?.allowExplicitSelfTarget);
 
   // Contact mode (or self mode explicitly targeting a pasted secUid !== selfSecUid):
   // Keep 100% strict anti-cross-account isolation.
@@ -563,10 +674,18 @@ export function isTargetDouyinApiResponse(
     return false;
   }
 
+  if (hasEmptyPrimarySecUserId) {
+    return false;
+  }
+
+  if (hasEmptySecUidParam && secUids.length === 0) {
+    return false;
+  }
+
   let effectiveTargetSecUid =
     targetSecUid || extractDouyinSecUidFromUrl(currentPageUrl);
-  if (!targetSecUid && selfSecUid && effectiveTargetSecUid === selfSecUid) {
-    effectiveTargetSecUid = null;
+  if (!allowSelfTarget && selfSecUid && effectiveTargetSecUid === selfSecUid) {
+    return false;
   }
   if (!effectiveTargetSecUid) {
     return false;
@@ -576,19 +695,11 @@ export function isTargetDouyinApiResponse(
     return false;
   }
 
-  if (
-    selfSecUid &&
-    effectiveTargetSecUid !== selfSecUid &&
-    secUids.some((s) => s === selfSecUid)
-  ) {
+  if (!allowSelfTarget && selfSecUid && secUids.some((s) => s === selfSecUid)) {
     return false;
   }
 
-  if (
-    options?.selfUid &&
-    options?.targetUid !== options.selfUid &&
-    uids.some((u) => u === options.selfUid)
-  ) {
+  if (!allowSelfTarget && options?.selfUid && uids.some((u) => u === options.selfUid)) {
     return false;
   }
 
@@ -614,7 +725,13 @@ export function isTargetDouyinApiResponse(
     return true;
   }
 
-  return isTargetDouyinPage(currentPageUrl, effectiveTargetSecUid, selfSecUid, "contact");
+  return isTargetDouyinPage(
+    currentPageUrl,
+    effectiveTargetSecUid,
+    selfSecUid,
+    "contact",
+    allowSelfTarget
+  );
 }
 
 function getSafePathname(urlStr: string): string {
@@ -1001,7 +1118,8 @@ export function parseDouyinAwemeList(
 function parseDouyinProfile(
   raw: unknown,
   ctx: SocialAdapterContext,
-  jobState: DouyinJobState
+  jobState: DouyinJobState,
+  pageUrlOverride?: string
 ): void {
   if (!raw || typeof raw !== "object") return;
   const obj = raw as Record<string, unknown>;
@@ -1012,21 +1130,26 @@ function parseDouyinProfile(
   if (!user) return;
 
   const secUid = user.sec_uid ? String(user.sec_uid).trim() : "";
+  if (!isOnSelfModeProfile(jobState) && !secUid) {
+    return;
+  }
   if (secUid && secUid.toLowerCase() === "self") {
     return;
   }
-  const derivedSecUid = extractDouyinSecUidFromUrl(ctx.page.url());
+  const allowSelfTarget = isExplicitSelfAllowed(jobState);
+  const effectivePageUrl = pageUrlOverride ?? ctx.page.url();
+  const derivedSecUid = extractDouyinSecUidFromUrl(effectivePageUrl);
   const effectiveTargetSecUid =
     jobState.targetSecUid ||
-    (jobState.selfSecUid && derivedSecUid === jobState.selfSecUid
+    (!allowSelfTarget && jobState.selfSecUid && derivedSecUid === jobState.selfSecUid
       ? null
       : derivedSecUid);
   if (
     secUid &&
-    jobState.ownerType !== "self" &&
+    !isOnSelfModeProfile(jobState) &&
+    !allowSelfTarget &&
     jobState.selfSecUid &&
-    secUid === jobState.selfSecUid &&
-    effectiveTargetSecUid !== jobState.selfSecUid
+    secUid === jobState.selfSecUid
   ) {
     return;
   }
@@ -1038,13 +1161,30 @@ function parseDouyinProfile(
   }
   if (secUid && !jobState.targetSecUid) {
     if (
-      jobState.ownerType === "self" ||
+      isOnSelfModeProfile(jobState) ||
+      allowSelfTarget ||
       !jobState.selfSecUid ||
       secUid !== jobState.selfSecUid
     ) {
       jobState.targetSecUid = secUid;
+      if (
+        effectivePageUrl &&
+        isAllowedPlatformUrl(effectivePageUrl, "douyin") &&
+        derivedSecUid === secUid
+      ) {
+        jobState.targetProfileUrl = effectivePageUrl;
+        ctx.resolvedUrl = effectivePageUrl;
+      }
+      if (jobState.selfSecUid) {
+        ctx.onSelfProfileDetected?.({
+          selfSecUid: jobState.selfSecUid,
+          allowExplicitSelf: isExplicitSelfAllowed(jobState),
+        });
+      }
     }
   }
+
+  const allowSelfAfterLock = isExplicitSelfAllowed(jobState);
 
   // Strictly lock numeric targetUid once when secUid is non-empty and passed target checks
   if (secUid && !jobState.targetUid) {
@@ -1054,6 +1194,7 @@ function parseDouyinProfile(
     if (
       candidateUid &&
       (isOnSelfModeProfile(jobState) ||
+        allowSelfAfterLock ||
         !jobState.selfUid ||
         candidateUid !== jobState.selfUid)
     ) {
@@ -1078,6 +1219,10 @@ function parseDouyinProfile(
   }
   const gender =
     user.gender === 1 ? "男" : user.gender === 2 ? "女" : undefined;
+
+  if (secUid) {
+    jobState.profileSourceSecUid = secUid;
+  }
 
   mergeProfileInfo(ctx.store.profile, {
     nickname: user.nickname ? String(user.nickname) : undefined,
@@ -1108,7 +1253,8 @@ async function extractDouyinProfileFromDom(ctx: SocialAdapterContext): Promise<v
       currentUrl,
       jobState.targetSecUid,
       jobState.selfSecUid,
-      jobState.ownerType
+      jobState.ownerType,
+      isExplicitSelfAllowed(jobState)
     )
   ) {
     return;
@@ -1147,6 +1293,10 @@ async function extractDouyinProfileFromDom(ctx: SocialAdapterContext): Promise<v
         stats: statItems,
       };
     });
+    const domSecUid = extractDouyinSecUidFromUrl(currentUrl) ?? jobState.targetSecUid;
+    if (domSecUid && !jobState.profileSourceSecUid) {
+      jobState.profileSourceSecUid = domSecUid;
+    }
     mergeProfileInfo(ctx.store.profile, domProfile);
   } catch {
     // Ignore DOM read failure
@@ -1226,13 +1376,14 @@ function verifyDouyinTabActivated(
 async function readDouyinTabSnapshot(
   page: SocialAdapterContext["page"],
   targetSecUid: string | null,
-  allowSelfHref: boolean
+  allowSelfHref: boolean,
+  blockedSelfSecUid: string | null = null
 ): Promise<DouyinTabSnapshot> {
   try {
     return await page.evaluate(
-      ({ expectedSecUid, allowSelf }) => {
+      ({ expectedSecUid, allowSelf, selfSecUidToBlock }) => {
         const EXCLUDED_SELECTOR =
-          'header, nav, aside, [data-e2e*="navigation"], #douyin-navigation, [class*="side-nav"], [class*="sidebar" i], #douyin-header, [data-e2e="douyin-header"], [class*="top-header" i], [class*="global-header" i], [class*="site-header" i]';
+          'header, nav, aside, [role="dialog"], [role="menu"], [class*="popover" i], [class*="dropdown" i], [class*="drawer" i], [data-e2e*="navigation"], #douyin-navigation, [class*="side-nav"], [class*="sidebar" i], #douyin-header, [data-e2e="douyin-header"], [class*="top-header" i], [class*="global-header" i], [class*="site-header" i]';
 
         const keyMatchers: Array<{ key: string; re: RegExp }> = [
           { key: "posts", re: /^作品(?:\s*[\d,.]+[万wWkK]?\+?)?$/ },
@@ -1284,6 +1435,7 @@ async function readDouyinTabSnapshot(
               // ignore
             }
             if (!allowSelf && seg.toLowerCase() === "self") return true;
+            if (selfSecUidToBlock && seg === selfSecUidToBlock) return true;
             if (
               seg.toLowerCase() !== "self" &&
               expectedSecUid &&
@@ -1301,7 +1453,7 @@ async function readDouyinTabSnapshot(
           '[data-e2e="user-detail"] [role="tablist"]',
         ]) {
           const node = document.querySelector(sel);
-          if (node && isVisibleEl(node)) {
+          if (node && isVisibleEl(node) && !node.closest(EXCLUDED_SELECTOR)) {
             container = node;
             break;
           }
@@ -1473,7 +1625,11 @@ async function readDouyinTabSnapshot(
 
         return { showTab, tabs, cardSignatures, hasVisibleLoginModal };
       },
-      { expectedSecUid: targetSecUid, allowSelf: allowSelfHref }
+      {
+        expectedSecUid: targetSecUid,
+        allowSelf: allowSelfHref,
+        selfSecUidToBlock: blockedSelfSecUid,
+      }
     );
   } catch {
     return {
@@ -1488,9 +1644,15 @@ async function readDouyinTabSnapshot(
 async function detectActiveDouyinProfileTab(
   page: SocialAdapterContext["page"],
   targetSecUid: string | null,
-  allowSelfHref: boolean
+  allowSelfHref: boolean,
+  blockedSelfSecUid: string | null = null
 ): Promise<SocialSectionKey | null> {
-  const snap = await readDouyinTabSnapshot(page, targetSecUid, allowSelfHref);
+  const snap = await readDouyinTabSnapshot(
+    page,
+    targetSecUid,
+    allowSelfHref,
+    blockedSelfSecUid
+  );
   if (snap.showTab) {
     const st = snap.showTab.toLowerCase();
     if (st === "recommend" || st === "repost" || st === "forward") return "recommends";
@@ -1514,6 +1676,7 @@ async function inspectAndClickDouyinProfileTab(
   targetSecUid: string | null,
   options?: {
     allowSelfHref?: boolean;
+    selfSecUid?: string | null;
     signal?: AbortSignal;
     getSignalAt?: () => number;
     sectionKey?: SocialSectionKey;
@@ -1526,18 +1689,39 @@ async function inspectAndClickDouyinProfileTab(
   loginModalAppeared: boolean;
 }> {
   const allowSelfHref = Boolean(options?.allowSelfHref);
-  const preSnapshot = await readDouyinTabSnapshot(page, targetSecUid, allowSelfHref);
+  const blockedSelfSecUid = options?.selfSecUid ?? null;
+  const preSnapshot = await readDouyinTabSnapshot(
+    page,
+    targetSecUid,
+    allowSelfHref,
+    blockedSelfSecUid
+  );
   const signalAtBefore = options?.getSignalAt?.() ?? 0;
 
   try {
     const prep = await page.evaluate(
-      ({ patternSpecs, expectedSecUid, lockClassSpec, allowSelf }) => {
+      ({ patternSpecs, expectedSecUid, lockClassSpec, allowSelf, selfSecUidToBlock }) => {
         const regexes = patternSpecs.map((p) => new RegExp(p.source, p.flags));
         const lockClassRe = new RegExp(lockClassSpec.source, lockClassSpec.flags);
         const lockLabelRe =
           /(?:^|[\s_-])(?:lock(?:ed|icon)?|private)(?:$|[\s_-])|私密|锁/i;
         const EXCLUDED_SELECTOR =
-          'header, nav, aside, [data-e2e*="navigation"], #douyin-navigation, [class*="side-nav"], [class*="sidebar" i], #douyin-header, [data-e2e="douyin-header"], [class*="top-header" i], [class*="global-header" i], [class*="site-header" i]';
+          'header, nav, aside, [role="dialog"], [role="menu"], [class*="popover" i], [class*="dropdown" i], [class*="drawer" i], [data-e2e*="navigation"], #douyin-navigation, [class*="side-nav"], [class*="sidebar" i], #douyin-header, [data-e2e="douyin-header"], [class*="top-header" i], [class*="global-header" i], [class*="site-header" i]';
+
+        const isVisibleEl = (el: Element): el is HTMLElement => {
+          if (!(el instanceof HTMLElement)) return false;
+          if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
+          const style = window.getComputedStyle(el);
+          if (
+            style.display === "none" ||
+            style.visibility === "hidden" ||
+            style.opacity === "0"
+          ) {
+            return false;
+          }
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        };
 
         const isExcludedAnchorHref = (el: HTMLElement): boolean => {
           const anchor =
@@ -1570,6 +1754,7 @@ async function inspectAndClickDouyinProfileTab(
               // ignore
             }
             if (!allowSelf && seg.toLowerCase() === "self") return true;
+            if (selfSecUidToBlock && seg === selfSecUidToBlock) return true;
             if (
               seg.toLowerCase() !== "self" &&
               expectedSecUid &&
@@ -1629,8 +1814,11 @@ async function inspectAndClickDouyinProfileTab(
         ]) {
           const nodes = Array.from(document.querySelectorAll(sel)) as HTMLElement[];
           for (const n of nodes) {
-            const rect = n.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0 && !containers.includes(n)) {
+            if (
+              isVisibleEl(n) &&
+              !n.closest(EXCLUDED_SELECTOR) &&
+              !containers.includes(n)
+            ) {
               containers.push(n);
             }
           }
@@ -1822,6 +2010,7 @@ async function inspectAndClickDouyinProfileTab(
           flags: LOCK_CLASS_RE.flags,
         },
         allowSelf: allowSelfHref,
+        selfSecUidToBlock: blockedSelfSecUid,
       }
     );
 
@@ -1861,7 +2050,12 @@ async function inspectAndClickDouyinProfileTab(
     };
 
     await waitShort();
-    let postSnapshot = await readDouyinTabSnapshot(page, targetSecUid, allowSelfHref);
+    let postSnapshot = await readDouyinTabSnapshot(
+      page,
+      targetSecUid,
+      allowSelfHref,
+      blockedSelfSecUid
+    );
     let activated = verifyDouyinTabActivated(
       preSnapshot,
       postSnapshot,
@@ -1873,10 +2067,10 @@ async function inspectAndClickDouyinProfileTab(
       // Retry once via clickable wrapper / DOM el.click()
       await page
         .evaluate(
-          ({ patternSpecs, expectedSecUid, allowSelf }) => {
+          ({ patternSpecs, expectedSecUid, allowSelf, selfSecUidToBlock }) => {
             const regexes = patternSpecs.map((p) => new RegExp(p.source, p.flags));
             const EXCLUDED_SELECTOR =
-              'header, nav, aside, [data-e2e*="navigation"], #douyin-navigation, [class*="side-nav"], [class*="sidebar" i], #douyin-header, [data-e2e="douyin-header"], [class*="top-header" i], [class*="global-header" i], [class*="site-header" i]';
+              'header, nav, aside, [role="dialog"], [role="menu"], [class*="popover" i], [class*="dropdown" i], [class*="drawer" i], [data-e2e*="navigation"], #douyin-navigation, [class*="side-nav"], [class*="sidebar" i], #douyin-header, [data-e2e="douyin-header"], [class*="top-header" i], [class*="global-header" i], [class*="site-header" i]';
             const isVisibleEl = (el: Element): el is HTMLElement => {
               if (!(el instanceof HTMLElement)) return false;
               if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
@@ -1922,6 +2116,7 @@ async function inspectAndClickDouyinProfileTab(
                   // ignore
                 }
                 if (!allowSelf && seg.toLowerCase() === "self") return true;
+                if (selfSecUidToBlock && seg === selfSecUidToBlock) return true;
                 if (
                   seg.toLowerCase() !== "self" &&
                   expectedSecUid &&
@@ -1939,7 +2134,9 @@ async function inspectAndClickDouyinProfileTab(
               '[data-e2e="user-detail"] [role="tablist"]',
             ]) {
               const n = document.querySelector(sel);
-              if (n && isVisibleEl(n)) containers.push(n);
+              if (n && isVisibleEl(n) && !n.closest(EXCLUDED_SELECTOR)) {
+                containers.push(n);
+              }
             }
             if (containers.length === 0) {
               const postsRe = /^作品(?:\s*[\d,.]+[万wWkK]?\+?)?$/;
@@ -2023,11 +2220,17 @@ async function inspectAndClickDouyinProfileTab(
             patternSpecs: patterns.map((r) => ({ source: r.source, flags: r.flags })),
             expectedSecUid: targetSecUid,
             allowSelf: allowSelfHref,
+            selfSecUidToBlock: blockedSelfSecUid,
           }
         )
         .catch(() => false);
       await waitShort();
-      postSnapshot = await readDouyinTabSnapshot(page, targetSecUid, allowSelfHref);
+      postSnapshot = await readDouyinTabSnapshot(
+        page,
+        targetSecUid,
+        allowSelfHref,
+        blockedSelfSecUid
+      );
       activated = verifyDouyinTabActivated(
         preSnapshot,
         postSnapshot,
@@ -2416,6 +2619,7 @@ async function extractDouyinSectionDomFallback(
   options?: {
     tabActivated?: boolean;
     preClickCardSignatures?: string[];
+    loginModalAppeared?: boolean;
   }
 ): Promise<SocialSectionItem[]> {
   if (key === "posts") {
@@ -2428,24 +2632,117 @@ async function extractDouyinSectionDomFallback(
     );
   }
 
-  if (key === "likes") {
-    return extractGenericDomCards(
-      ctx.page,
-      ['[data-e2e="user-like-list"] li'],
-      "dy_likes",
-      ctx.maxItemsPerSection,
-      ctx.platform
-    );
-  }
+  if (key === "likes" || key === "favorites") {
+    if (options?.loginModalAppeared) {
+      return [];
+    }
+    const jobState = getJobState(ctx);
+    const blockedSelfSecUid = getBlockedSelfSecUid(jobState);
+    const confirmedTab =
+      options?.tabActivated === true ||
+      (await detectActiveDouyinProfileTab(
+        ctx.page,
+        jobState.targetSecUid,
+        isOnSelfModeProfile(jobState),
+        blockedSelfSecUid
+      )) === key;
+    if (!confirmedTab) {
+      return [];
+    }
 
-  if (key === "favorites") {
-    return extractGenericDomCards(
-      ctx.page,
-      ['[data-e2e="user-favorite-list"] li', '[data-e2e="user-collect-list"] li'],
-      "dy_favorites",
-      ctx.maxItemsPerSection,
-      ctx.platform
-    );
+    const domLimit =
+      ctx.maxItemsPerSection ?? MAX_DOM_FALLBACK_ITEMS_WHEN_UNLIMITED;
+    const containerSelectors =
+      key === "likes"
+        ? ['[data-e2e="user-like-list"]']
+        : ['[data-e2e="user-favorite-list"]', '[data-e2e="user-collect-list"]'];
+    const prefix = key === "likes" ? "dy_likes" : "dy_favorites";
+
+    let candidates: SocialSectionItem[] = [];
+    try {
+      const rawItems = await ctx.page.evaluate(
+        ({ selectors, limit }) => {
+          const EXCLUDED_SELECTOR =
+            'header, nav, aside, footer, [role="dialog"], [role="menu"], [class*="popover" i], [class*="dropdown" i], [class*="drawer" i], [data-e2e*="navigation"], #douyin-navigation, [class*="side-nav"], [class*="sidebar" i]';
+          const linkSel =
+            'a[href*="/video/"], a[href*="/note/"], a[href*="/slides/"], a[href*="modal_id="]';
+          const isVisible = (el: Element): boolean => {
+            if (!(el instanceof HTMLElement)) return false;
+            if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
+            const s = window.getComputedStyle(el);
+            if (s.display === "none" || s.visibility === "hidden" || s.opacity === "0") {
+              return false;
+            }
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          };
+
+          const out: Array<{ text: string; alt: string; url?: string }> = [];
+          const seen = new Set<string>();
+          for (const sel of selectors) {
+            const containers = Array.from(document.querySelectorAll(sel));
+            for (const container of containers) {
+              if (!isVisible(container) || container.closest(EXCLUDED_SELECTOR)) continue;
+              const nodes = Array.from(container.querySelectorAll("li"));
+              const iterables: Element[] =
+                nodes.length > 0 ? nodes : Array.from(container.querySelectorAll(linkSel));
+              for (const node of iterables) {
+                if (!isVisible(node) || node.closest(EXCLUDED_SELECTOR)) continue;
+                const anchor =
+                  node.tagName.toLowerCase() === "a"
+                    ? (node as HTMLAnchorElement)
+                    : (node.querySelector(linkSel) as HTMLAnchorElement | null);
+                const href = anchor?.href || undefined;
+                const img = node.querySelector("img") as HTMLImageElement | null;
+                const text = (node.textContent || "").replace(/\s+/g, " ").trim();
+                const alt = (img?.alt || "").replace(/\s+/g, " ").trim();
+                const idMatch = href?.match(/\/(?:video|note|slides)\/(\d+)|[?&]modal_id=(\d+)/);
+                const dedupeKey = idMatch?.[1] || idMatch?.[2] || (text || alt).slice(0, 80);
+                if (!dedupeKey || seen.has(dedupeKey)) continue;
+                seen.add(dedupeKey);
+                out.push({ text: text.slice(0, 300), alt: alt.slice(0, 200), url: href });
+                if (out.length >= limit) return out;
+              }
+            }
+          }
+          return out;
+        },
+        { selectors: containerSelectors, limit: domLimit }
+      );
+      candidates = mapRawDomRecommendCandidates(rawItems, prefix);
+    } catch {
+      candidates = [];
+    }
+
+    if (candidates.length === 0) return [];
+
+    // Guard against stale/unchanged pre-click cards without falsely dropping 1-2 self-liked posts when tabActivated is confirmed
+    const preSigs = options?.preClickCardSignatures ?? [];
+    if (preSigs.length > 0) {
+      const preSet = new Set(preSigs);
+      const compareWindow = candidates.slice(0, preSet.size);
+      const denominator = Math.min(compareWindow.length, preSet.size);
+      let sigOverlap = 0;
+      for (const item of compareWindow) {
+        const cid = extractDouyinContentIdFromItem(item);
+        const sig = cid ?? (item.url ? item.url.split("?")[0] : "");
+        if (sig && preSet.has(sig)) sigOverlap++;
+      }
+      const unchanged =
+        options?.tabActivated === true
+          ? denominator >= 3 && sigOverlap / denominator >= 0.8
+          : (denominator >= 3 && sigOverlap / denominator >= 0.8) ||
+            (denominator > 0 && denominator < 3 && sigOverlap === denominator);
+      if (unchanged) {
+        ctx.log(
+          "info",
+          `抖音「${DOUYIN_SECTION_LABELS[key]}」DOM 候选卡片与点击前指纹高度重合，已熔断以防串页`
+        );
+        return [];
+      }
+    }
+
+    return candidates;
   }
 
   // key === "recommends"
@@ -2735,6 +3032,8 @@ async function ensureBackOnTargetProfile(
       })
       .catch(() => {});
     await sleepAbortable(randomBetween(1000, 1500), ctx.signal);
+    await normalizeLandedProfilePage(ctx);
+    syncTargetProfileUrl(ctx, ctx.page.url());
     ctx.updatePageInfo({ currentUrl: ctx.page.url() });
   }
 }
@@ -2795,7 +3094,8 @@ async function collectDouyinSection(
         ctx.page.url(),
         jobState.targetSecUid,
         jobState.selfSecUid,
-        jobState.ownerType
+        jobState.ownerType,
+        isExplicitSelfAllowed(jobState)
       )
     ) {
       await ensureBackOnTargetProfile(ctx, jobState, label);
@@ -2804,7 +3104,8 @@ async function collectDouyinSection(
           ctx.page.url(),
           jobState.targetSecUid,
           jobState.selfSecUid,
-          jobState.ownerType
+          jobState.ownerType,
+          isExplicitSelfAllowed(jobState)
         )
       ) {
         if (key === "likes" || key === "favorites") {
@@ -2842,6 +3143,7 @@ async function collectDouyinSection(
       jobState.targetSecUid,
       {
         allowSelfHref: isOnSelfModeProfile(jobState),
+        selfSecUid: getBlockedSelfSecUid(jobState),
         signal: ctx.signal,
         getSignalAt: () => ctx.store.lastSignalAt[key],
         sectionKey: key,
@@ -2898,7 +3200,8 @@ async function collectDouyinSection(
           const curSnap = await readDouyinTabSnapshot(
             ctx.page,
             jobState.targetSecUid,
-            isOnSelfModeProfile(jobState)
+            isOnSelfModeProfile(jobState),
+            getBlockedSelfSecUid(jobState)
           );
           const curSigKey = curSnap.cardSignatures.join(",");
           if (curSigKey && curSigKey !== preSigKey) {
@@ -2926,7 +3229,8 @@ async function collectDouyinSection(
         ctx.page.url(),
         jobState.targetSecUid,
         jobState.selfSecUid,
-        jobState.ownerType
+        jobState.ownerType,
+        isExplicitSelfAllowed(jobState)
       )
     ) {
       await ensureBackOnTargetProfile(ctx, jobState, label);
@@ -2951,6 +3255,7 @@ async function collectDouyinSection(
         jobState.targetSecUid,
         {
           allowSelfHref: isOnSelfModeProfile(jobState),
+          selfSecUid: getBlockedSelfSecUid(jobState),
           signal: ctx.signal,
           getSignalAt: () => ctx.store.lastSignalAt[key],
           sectionKey: key,
@@ -3079,16 +3384,32 @@ async function collectDouyinSection(
         ctx.page.url(),
         jobState.targetSecUid,
         jobState.selfSecUid,
-        jobState.ownerType
+        jobState.ownerType,
+        isExplicitSelfAllowed(jobState)
       ) &&
       !(await detectDouyinSectionPrivacy(ctx.page, label, key))
     ) {
       const domItems = await extractDouyinSectionDomFallback(ctx, key, {
         tabActivated: tabRes.tabActivated,
         preClickCardSignatures: tabRes.preClickCardSignatures,
+        loginModalAppeared: tabRes.loginModalAppeared,
       });
       if (domItems.length > 0) {
         appendSectionItems(ctx, key, domItems);
+        const domSecUid =
+          extractDouyinSecUidFromUrl(ctx.page.url()) ?? jobState.targetSecUid;
+        if (domSecUid) {
+          const presentIds = new Set(
+            ctx.store.sections[key].items.map((it) => it.id)
+          );
+          recordItemProvenance(
+            jobState,
+            key,
+            domItems,
+            [`sec:${domSecUid}`],
+            presentIds
+          );
+        }
       }
     }
 
@@ -3130,13 +3451,17 @@ export const douyinAdapter: SocialPlatformAdapter = {
     const jobState = getJobState(ctx);
     const reqSnapshots = new WeakMap<
       SafeJsonRequestMeta,
-      { phase: SocialSectionKey | null; pageUrl: string }
+      {
+        phase: SocialSectionKey | null;
+        pageUrl: string;
+        isRestoringNavigation: boolean;
+      }
     >();
 
     const appendCaptured = (
       key: SocialSectionKey,
       items: SocialSectionItem[],
-      options?: { allowAfterTerminal?: boolean }
+      options?: { allowAfterTerminal?: boolean; sourceTags?: string[] }
     ): number => {
       if (items.length === 0) return 0;
       const section = ctx.store.sections[key];
@@ -3152,6 +3477,12 @@ export const douyinAdapter: SocialPlatformAdapter = {
       if (wasTerminal && !options?.allowAfterTerminal) return 0;
 
       const added = appendSectionItems(ctx, key, items);
+      // Always record provenance for matching items currently in store (even duplicates),
+      // so late profile/self rollback won't delete items co-sourced from the real target.
+      if (options?.sourceTags && options.sourceTags.length > 0) {
+        const presentIds = new Set(section.items.map((it) => it.id));
+        recordItemProvenance(jobState, key, items, options.sourceTags, presentIds);
+      }
       if (added <= 0) return 0;
       if (section.status === "partial") {
         section.statusMessage = `后续捕获 ${section.items.length} 条${DOUYIN_SECTION_LABELS[key]}`;
@@ -3183,6 +3514,198 @@ export const douyinAdapter: SocialPlatformAdapter = {
       return added;
     };
 
+    const buildSourceTags = (
+      reqUrl: string,
+      postData: string | null | undefined,
+      fallbackSecUid: string | null
+    ): string[] => {
+      const { secUids, uids } = extractDouyinIdentityParams(reqUrl, postData);
+      const secTags = new Set<string>();
+      for (const s of secUids) {
+        if (s && s.toLowerCase() !== "self") secTags.add(`sec:${s}`);
+      }
+      if (
+        secTags.size === 0 &&
+        fallbackSecUid &&
+        fallbackSecUid.toLowerCase() !== "self"
+      ) {
+        secTags.add(`sec:${fallbackSecUid}`);
+      }
+      if (secTags.size > 0) {
+        return Array.from(secTags);
+      }
+      const uidTags = new Set<string>();
+      for (const u of uids) {
+        if (u) uidTags.add(`uid:${u}`);
+      }
+      return Array.from(uidTags);
+    };
+
+    const isRestoringUnsafeForSection = (
+      pageUrlAtArrival: string,
+      selfModeActive: boolean,
+      allowExplicitSelf: boolean,
+      isRestoringAtArrival: boolean
+    ): boolean => {
+      if (selfModeActive || !isRestoringAtArrival) return false;
+      if (!jobState.targetSecUid) return true;
+      if (/\/user\/self(?:\/|\?|#|$)/i.test(pageUrlAtArrival)) return true;
+      if (
+        !allowExplicitSelf &&
+        jobState.selfSecUid &&
+        extractDouyinSecUidFromUrl(pageUrlAtArrival) === jobState.selfSecUid
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    const rollbackSelfContamination = (
+      normalizedSelf: string | null,
+      selfUid: string | null
+    ): void => {
+      const rollbackReasons: string[] = [];
+      const selfUrlHit = (candidate: string | null | undefined): boolean => {
+        if (!candidate) return false;
+        if (/\/user\/self(?:\/|\?|#|$)/i.test(candidate)) return true;
+        if (normalizedSelf) {
+          return extractDouyinSecUidFromUrl(candidate) === normalizedSelf;
+        }
+        return false;
+      };
+
+      if (normalizedSelf && jobState.targetSecUid === normalizedSelf) {
+        jobState.targetSecUid = null;
+        jobState.targetProfileUrl = jobState.initialResolvedUrl;
+        ctx.resolvedUrl = jobState.initialResolvedUrl;
+        rollbackReasons.push("targetSecUid");
+      }
+
+      if (jobState.targetUid && selfUid && jobState.targetUid === selfUid) {
+        jobState.targetUid = null;
+        rollbackReasons.push("targetUid");
+      }
+
+      if (selfUrlHit(jobState.targetProfileUrl)) {
+        jobState.targetProfileUrl = jobState.initialResolvedUrl;
+        ctx.resolvedUrl = jobState.initialResolvedUrl;
+        rollbackReasons.push("targetProfileUrl");
+      }
+
+      if (normalizedSelf && jobState.profileSourceSecUid === normalizedSelf) {
+        ctx.store.profile = { stats: [], tags: [] };
+        jobState.profileSourceSecUid = null;
+        rollbackReasons.push("profile");
+      }
+
+      const selfTags = new Set<string>();
+      if (normalizedSelf) selfTags.add(`sec:${normalizedSelf}`);
+      if (selfUid) selfTags.add(`uid:${selfUid}`);
+
+      let removedAnyItems = false;
+      if (selfTags.size > 0) {
+        for (const key of ["posts", "recommends", "likes", "favorites"] as const) {
+          const provMap = jobState.itemSourceProvenance[key];
+          const removedIds = new Set<string>();
+          for (const [itemId, tagSet] of Array.from(provMap.entries())) {
+            for (const t of selfTags) {
+              tagSet.delete(t);
+            }
+            if (tagSet.size === 0) {
+              removedIds.add(itemId);
+              provMap.delete(itemId);
+            }
+          }
+          if (removedIds.size === 0) continue;
+
+          removedAnyItems = true;
+          const section = ctx.store.sections[key];
+          const beforeLen = section.items.length;
+          section.items = section.items.filter((it) => !removedIds.has(it.id));
+          if (section.items.length === beforeLen) continue;
+
+          ctx.store.pagination[key] = {
+            hasMore: null,
+            emptyApiPages: 0,
+            lastApiAt: 0,
+          };
+          const remaining = section.items.length;
+          const label = DOUYIN_SECTION_LABELS[key];
+          if (remaining === 0) {
+            ctx.store.lastSignalAt[key] = 0;
+            if (section.status !== "skipped" && section.status !== "unsupported") {
+              const wasTerminal =
+                isTerminalSectionStatus(section.status) ||
+                section.status === "partial";
+              const clearedMessage = "已清除误混入的自身账号数据，待重新采集";
+              if (ctx.requestedSections[key] && wasTerminal) {
+                section.status = "empty";
+                section.statusMessage = clearedMessage;
+                ctx.setSectionProgress(key, {
+                  status:
+                    jobState.activeCollectingSection === key
+                      ? "collecting"
+                      : "empty",
+                  count: 0,
+                  message: clearedMessage,
+                });
+              } else {
+                section.status = "skipped";
+                section.statusMessage = undefined;
+                ctx.setSectionProgress(key, {
+                  status:
+                    jobState.activeCollectingSection === key
+                      ? "collecting"
+                      : "pending",
+                  count: 0,
+                });
+              }
+            } else if (section.status === "skipped" && ctx.requestedSections[key]) {
+              ctx.setSectionProgress(key, {
+                status:
+                  jobState.activeCollectingSection === key
+                    ? "collecting"
+                    : "pending",
+                count: 0,
+              });
+            }
+          } else {
+            section.statusMessage = `已采集 ${remaining} 条${label}`;
+            ctx.setSectionProgress(key, {
+              status:
+                jobState.activeCollectingSection === key
+                  ? "collecting"
+                  : section.status,
+              count: remaining,
+              message: section.statusMessage,
+            });
+          }
+          rollbackReasons.push(`${key}(-${beforeLen - remaining})`);
+        }
+      }
+
+      if (removedAnyItems) {
+        const retainedIds = new Set<string>();
+        for (const key of ["posts", "recommends", "likes", "favorites"] as const) {
+          for (const it of ctx.store.sections[key].items) {
+            if (it.id) retainedIds.add(it.id);
+          }
+        }
+        for (const mediaId of Array.from(ctx.ephemeralMedia.keys())) {
+          if (!retainedIds.has(mediaId)) {
+            ctx.ephemeralMedia.delete(mediaId);
+          }
+        }
+      }
+
+      if (rollbackReasons.length > 0) {
+        ctx.log(
+          "warn",
+          `检测到晚到的登录账号身份响应，已回滚可能混入的自身数据：${rollbackReasons.join(", ")}`
+        );
+      }
+    };
+
     const cleanup = registerSafeJsonListeners(
       ctx.page,
       ctx.signal,
@@ -3207,6 +3730,12 @@ export const douyinAdapter: SocialPlatformAdapter = {
                 normalizedSelf = secUid.trim();
                 // Kept in memory only to isolate self data from target contact
                 jobState.selfSecUid = normalizedSelf;
+                const allowExplicitSelf = isExplicitSelfAllowed(jobState);
+                ctx.onSelfProfileDetected?.({
+                  selfSecUid: normalizedSelf,
+                  allowExplicitSelf,
+                });
+
                 if (jobState.ownerType === "self") {
                   const isExplicitSelfUrl =
                     /\/user\/self(?:\/|\?|#|$)/i.test(jobState.targetProfileUrl || "") ||
@@ -3230,34 +3759,34 @@ export const douyinAdapter: SocialPlatformAdapter = {
                 }
               }
 
-              if (!isOnSelfModeProfile(jobState)) {
-                if (
-                  jobState.targetUid &&
-                  jobState.selfUid &&
-                  jobState.targetUid === jobState.selfUid
-                ) {
-                  jobState.targetUid = null;
-                }
-                if (
-                  normalizedSelf &&
-                  jobState.targetSecUid === normalizedSelf &&
-                  jobState.initialTargetSecUid !== normalizedSelf
-                ) {
-                  jobState.targetSecUid = null;
-                }
+              const allowExplicitSelf = isExplicitSelfAllowed(jobState);
+              if (!isOnSelfModeProfile(jobState) && !allowExplicitSelf) {
+                rollbackSelfContamination(normalizedSelf, jobState.selfUid);
               }
             }
           },
         },
         {
-          match: (url) => url.includes("/aweme/v1/web/user/profile/other"),
+          match: (url, meta) => {
+            if (!url.includes("/aweme/v1/web/user/profile/other")) return false;
+            if (meta) {
+              reqSnapshots.set(meta, {
+                phase: jobState.activeCollectingSection,
+                pageUrl: ctx.page.url(),
+                isRestoringNavigation: Boolean(ctx.isRestoringNavigation),
+              });
+            }
+            return true;
+          },
           onJson: (url, data, meta) => {
+            const snap = meta ? reqSnapshots.get(meta) : undefined;
+            const pageUrlAtArrival = snap ? snap.pageUrl : ctx.page.url();
             if (
               !isTargetDouyinApiResponse(
                 url,
                 jobState.targetSecUid,
                 jobState.selfSecUid,
-                ctx.page.url(),
+                pageUrlAtArrival,
                 false,
                 jobState.ownerType,
                 false,
@@ -3265,43 +3794,61 @@ export const douyinAdapter: SocialPlatformAdapter = {
                   postData: meta?.postData,
                   targetUid: jobState.targetUid,
                   selfUid: jobState.selfUid,
+                  allowExplicitSelfTarget: isExplicitSelfAllowed(jobState),
                 }
               )
             ) {
               return;
             }
-            parseDouyinProfile(data, ctx, jobState);
+            parseDouyinProfile(data, ctx, jobState, pageUrlAtArrival);
           },
         },
         {
-          match: (url) => url.includes("/aweme/v1/web/aweme/post"),
+          match: (url, meta) => {
+            if (!url.includes("/aweme/v1/web/aweme/post")) return false;
+            if (meta) {
+              reqSnapshots.set(meta, {
+                phase: jobState.activeCollectingSection,
+                pageUrl: ctx.page.url(),
+                isRestoringNavigation: Boolean(ctx.isRestoringNavigation),
+              });
+            }
+            return true;
+          },
           onJson: (url, data, meta) => {
             if (!ctx.requestedSections.posts) return;
+            const snap = meta ? reqSnapshots.get(meta) : undefined;
+            const phaseAtArrival = snap ? snap.phase : jobState.activeCollectingSection;
+            const pageUrlAtArrival = snap ? snap.pageUrl : ctx.page.url();
             const selfModeActive = isOnSelfModeProfile(jobState);
+            const allowExplicitSelf = isExplicitSelfAllowed(jobState);
             if (
               !isTargetDouyinApiResponse(
                 url,
                 jobState.targetSecUid,
                 jobState.selfSecUid,
-                ctx.page.url(),
+                pageUrlAtArrival,
                 false,
                 jobState.ownerType,
-                selfModeActive && jobState.activeCollectingSection === "posts",
+                selfModeActive && phaseAtArrival === "posts",
                 {
                   postData: meta?.postData,
                   targetUid: jobState.targetUid,
                   selfUid: jobState.selfUid,
+                  allowExplicitSelfTarget: allowExplicitSelf,
                 }
               )
             ) {
               return;
             }
-            const derivedSecUid = extractDouyinSecUidFromUrl(ctx.page.url());
+            const derivedSecUid = extractDouyinSecUidFromUrl(pageUrlAtArrival);
             const effectiveTargetSecUid =
               jobState.targetSecUid ||
               (selfModeActive
                 ? jobState.selfSecUid
-                : jobState.selfSecUid && derivedSecUid === jobState.selfSecUid
+                : !allowExplicitSelf &&
+                    jobState.selfSecUid &&
+                    derivedSecUid === jobState.selfSecUid
                   ? null
                   : derivedSecUid);
             const { items, isEmptyList, hasMore } = parseDouyinAwemeList(
@@ -3309,7 +3856,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
               {
                 targetSecUid: effectiveTargetSecUid,
                 selfSecUid: jobState.selfSecUid,
-                allowSelf: selfModeActive,
+                allowSelf: selfModeActive || allowExplicitSelf,
               },
               ctx.ephemeralMedia
             );
@@ -3317,27 +3864,63 @@ export const douyinAdapter: SocialPlatformAdapter = {
               hasMore,
               emptyPage: isEmptyList || items.length === 0,
             });
-            appendCaptured("posts", items, { allowAfterTerminal: true });
+            const sourceTags = buildSourceTags(
+              url,
+              meta?.postData,
+              effectiveTargetSecUid
+            );
+            appendCaptured("posts", items, {
+              allowAfterTerminal: true,
+              sourceTags,
+            });
           },
         },
         {
-          match: (url) => url.includes("/aweme/v1/web/aweme/favorite"),
+          match: (url, meta) => {
+            if (!url.includes("/aweme/v1/web/aweme/favorite")) return false;
+            if (meta) {
+              reqSnapshots.set(meta, {
+                phase: jobState.activeCollectingSection,
+                pageUrl: ctx.page.url(),
+                isRestoringNavigation: Boolean(ctx.isRestoringNavigation),
+              });
+            }
+            return true;
+          },
           onJson: (url, data, meta) => {
             if (!ctx.requestedSections.likes) return;
+            const snap = meta ? reqSnapshots.get(meta) : undefined;
+            const phaseAtArrival = snap ? snap.phase : jobState.activeCollectingSection;
+            const pageUrlAtArrival = snap ? snap.pageUrl : ctx.page.url();
+            const isRestoringAtArrival = snap
+              ? snap.isRestoringNavigation
+              : Boolean(ctx.isRestoringNavigation);
             const selfModeActive = isOnSelfModeProfile(jobState);
+            const allowExplicitSelf = isExplicitSelfAllowed(jobState);
+            if (
+              isRestoringUnsafeForSection(
+                pageUrlAtArrival,
+                selfModeActive,
+                allowExplicitSelf,
+                isRestoringAtArrival
+              )
+            ) {
+              return;
+            }
             if (
               !isTargetDouyinApiResponse(
                 url,
                 jobState.targetSecUid,
                 jobState.selfSecUid,
-                ctx.page.url(),
+                pageUrlAtArrival,
                 true,
                 jobState.ownerType,
-                selfModeActive && jobState.activeCollectingSection === "likes",
+                selfModeActive && phaseAtArrival === "likes",
                 {
                   postData: meta?.postData,
                   targetUid: jobState.targetUid,
                   selfUid: jobState.selfUid,
+                  allowExplicitSelfTarget: allowExplicitSelf,
                 }
               )
             ) {
@@ -3352,27 +3935,65 @@ export const douyinAdapter: SocialPlatformAdapter = {
               hasMore,
               emptyPage: isEmptyList || items.length === 0,
             });
-            appendCaptured("likes", items, { allowAfterTerminal: true });
+            const fallbackSecUid =
+              jobState.targetSecUid || extractDouyinSecUidFromUrl(pageUrlAtArrival);
+            const sourceTags = buildSourceTags(
+              url,
+              meta?.postData,
+              fallbackSecUid
+            );
+            appendCaptured("likes", items, {
+              allowAfterTerminal: true,
+              sourceTags,
+            });
           },
         },
         {
-          match: (url) => url.includes("/aweme/v1/web/aweme/listcollection"),
+          match: (url, meta) => {
+            if (!url.includes("/aweme/v1/web/aweme/listcollection")) return false;
+            if (meta) {
+              reqSnapshots.set(meta, {
+                phase: jobState.activeCollectingSection,
+                pageUrl: ctx.page.url(),
+                isRestoringNavigation: Boolean(ctx.isRestoringNavigation),
+              });
+            }
+            return true;
+          },
           onJson: (url, data, meta) => {
             if (!ctx.requestedSections.favorites) return;
+            const snap = meta ? reqSnapshots.get(meta) : undefined;
+            const phaseAtArrival = snap ? snap.phase : jobState.activeCollectingSection;
+            const pageUrlAtArrival = snap ? snap.pageUrl : ctx.page.url();
+            const isRestoringAtArrival = snap
+              ? snap.isRestoringNavigation
+              : Boolean(ctx.isRestoringNavigation);
             const selfModeActive = isOnSelfModeProfile(jobState);
+            const allowExplicitSelf = isExplicitSelfAllowed(jobState);
+            if (
+              isRestoringUnsafeForSection(
+                pageUrlAtArrival,
+                selfModeActive,
+                allowExplicitSelf,
+                isRestoringAtArrival
+              )
+            ) {
+              return;
+            }
             if (
               !isTargetDouyinApiResponse(
                 url,
                 jobState.targetSecUid,
                 jobState.selfSecUid,
-                ctx.page.url(),
+                pageUrlAtArrival,
                 true,
                 jobState.ownerType,
-                selfModeActive && jobState.activeCollectingSection === "favorites",
+                selfModeActive && phaseAtArrival === "favorites",
                 {
                   postData: meta?.postData,
                   targetUid: jobState.targetUid,
                   selfUid: jobState.selfUid,
+                  allowExplicitSelfTarget: allowExplicitSelf,
                 }
               )
             ) {
@@ -3387,7 +4008,17 @@ export const douyinAdapter: SocialPlatformAdapter = {
               hasMore,
               emptyPage: isEmptyList || items.length === 0,
             });
-            appendCaptured("favorites", items, { allowAfterTerminal: true });
+            const fallbackSecUid =
+              jobState.targetSecUid || extractDouyinSecUidFromUrl(pageUrlAtArrival);
+            const sourceTags = buildSourceTags(
+              url,
+              meta?.postData,
+              fallbackSecUid
+            );
+            appendCaptured("favorites", items, {
+              allowAfterTerminal: true,
+              sourceTags,
+            });
           },
         },
         {
@@ -3402,6 +4033,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
               reqSnapshots.set(meta, {
                 phase: jobState.activeCollectingSection,
                 pageUrl: ctx.page.url(),
+                isRestoringNavigation: Boolean(ctx.isRestoringNavigation),
               });
             }
             return true;
@@ -3411,7 +4043,21 @@ export const douyinAdapter: SocialPlatformAdapter = {
             const snap = meta ? reqSnapshots.get(meta) : undefined;
             const phaseAtArrival = snap ? snap.phase : jobState.activeCollectingSection;
             const pageUrlAtArrival = snap ? snap.pageUrl : ctx.page.url();
+            const isRestoringAtArrival = snap
+              ? snap.isRestoringNavigation
+              : Boolean(ctx.isRestoringNavigation);
             const selfModeActive = isOnSelfModeProfile(jobState);
+            const allowExplicitSelf = isExplicitSelfAllowed(jobState);
+            if (
+              isRestoringUnsafeForSection(
+                pageUrlAtArrival,
+                selfModeActive,
+                allowExplicitSelf,
+                isRestoringAtArrival
+              )
+            ) {
+              return;
+            }
             const { paramKeys } = extractDouyinIdentityParams(url, meta?.postData);
 
             if (
@@ -3427,6 +4073,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
                   postData: meta?.postData,
                   targetUid: jobState.targetUid,
                   selfUid: jobState.selfUid,
+                  allowExplicitSelfTarget: allowExplicitSelf,
                 }
               )
             ) {
@@ -3485,7 +4132,17 @@ export const douyinAdapter: SocialPlatformAdapter = {
               hasMore,
               emptyPage: filtered.items.length === 0,
             });
-            appendCaptured("recommends", filtered.items, { allowAfterTerminal: true });
+            const fallbackSecUid =
+              jobState.targetSecUid || extractDouyinSecUidFromUrl(pageUrlAtArrival);
+            const sourceTags = buildSourceTags(
+              url,
+              meta?.postData,
+              fallbackSecUid
+            );
+            appendCaptured("recommends", filtered.items, {
+              allowAfterTerminal: true,
+              sourceTags,
+            });
           },
         },
         {
@@ -3503,18 +4160,23 @@ export const douyinAdapter: SocialPlatformAdapter = {
               reqSnapshots.set(meta, {
                 phase: jobState.activeCollectingSection,
                 pageUrl: ctx.page.url(),
+                isRestoringNavigation: Boolean(ctx.isRestoringNavigation),
               });
             }
             return true;
           },
           onJson: (url, data, meta) => {
-            if (ctx.isRestoringNavigation) return;
             if (!ctx.requestedSections.recommends) return;
             const snap = meta ? reqSnapshots.get(meta) : undefined;
+            const isRestoringAtArrival = snap
+              ? snap.isRestoringNavigation
+              : Boolean(ctx.isRestoringNavigation);
+            if (isRestoringAtArrival) return;
             const phaseAtArrival = snap ? snap.phase : jobState.activeCollectingSection;
             if (phaseAtArrival !== "recommends") return;
             const pageUrlAtArrival = snap ? snap.pageUrl : ctx.page.url();
             const selfModeActive = isOnSelfModeProfile(jobState);
+            const allowExplicitSelf = isExplicitSelfAllowed(jobState);
             const { paramKeys } = extractDouyinIdentityParams(url, meta?.postData);
 
             if (
@@ -3530,6 +4192,7 @@ export const douyinAdapter: SocialPlatformAdapter = {
                   postData: meta?.postData,
                   targetUid: jobState.targetUid,
                   selfUid: jobState.selfUid,
+                  allowExplicitSelfTarget: allowExplicitSelf,
                 }
               )
             ) {
@@ -3578,8 +4241,16 @@ export const douyinAdapter: SocialPlatformAdapter = {
                   hasMore,
                   emptyPage: false,
                 });
+                const fallbackSecUid =
+                  jobState.targetSecUid || extractDouyinSecUidFromUrl(pageUrlAtArrival);
+                const sourceTags = buildSourceTags(
+                  url,
+                  meta?.postData,
+                  fallbackSecUid
+                );
                 const added = appendCaptured("recommends", filtered.items, {
                   allowAfterTerminal: false,
+                  sourceTags,
                 });
                 if (added > 0) {
                   ctx.log(
@@ -3797,7 +4468,8 @@ export const douyinAdapter: SocialPlatformAdapter = {
         ctx.page.url(),
         jobState.targetSecUid,
         jobState.selfSecUid,
-        jobState.ownerType
+        jobState.ownerType,
+        isExplicitSelfAllowed(jobState)
       ) &&
       jobState.targetProfileUrl &&
       ctx.page.url() !== jobState.targetProfileUrl
@@ -3839,14 +4511,16 @@ export const douyinAdapter: SocialPlatformAdapter = {
         ctx.page.url(),
         jobState.targetSecUid,
         jobState.selfSecUid,
-        jobState.ownerType
+        jobState.ownerType,
+        isExplicitSelfAllowed(jobState)
       )
     ) {
       await extractDouyinProfileFromDom(ctx);
       const activeTab = await detectActiveDouyinProfileTab(
         ctx.page,
         jobState.targetSecUid,
-        isOnSelfModeProfile(jobState)
+        isOnSelfModeProfile(jobState),
+        getBlockedSelfSecUid(jobState)
       );
       if (
         activeTab === "recommends" &&
@@ -3858,6 +4532,17 @@ export const douyinAdapter: SocialPlatformAdapter = {
         });
         if (domItems.length > 0) {
           appendSectionItems(ctx, "recommends", domItems);
+          const domSecUid =
+            extractDouyinSecUidFromUrl(ctx.page.url()) ?? jobState.targetSecUid;
+          if (domSecUid) {
+            recordItemProvenance(
+              jobState,
+              "recommends",
+              domItems,
+              [`sec:${domSecUid}`],
+              new Set(ctx.store.sections.recommends.items.map((it) => it.id))
+            );
+          }
           setSectionStatus(
             ctx,
             "recommends",
@@ -3881,6 +4566,17 @@ export const douyinAdapter: SocialPlatformAdapter = {
         );
         if (domItems.length > 0) {
           appendSectionItems(ctx, "posts", domItems);
+          const domSecUid =
+            extractDouyinSecUidFromUrl(ctx.page.url()) ?? jobState.targetSecUid;
+          if (domSecUid) {
+            recordItemProvenance(
+              jobState,
+              "posts",
+              domItems,
+              [`sec:${domSecUid}`],
+              new Set(ctx.store.sections.posts.items.map((it) => it.id))
+            );
+          }
           setSectionStatus(ctx, "posts", "partial", `手动抓取当前页 ${domItems.length} 条`);
         }
       }

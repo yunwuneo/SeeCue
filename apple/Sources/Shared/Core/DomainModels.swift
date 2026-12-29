@@ -2827,6 +2827,18 @@ public struct SocialCollectOptions: Codable, Sendable, Hashable {
     public var maxItemsPerSection: Int
     public var enableDeepDive: Bool
     public var maxDeepDiveItems: Int
+    public var ownerType: SocialOwnerType
+
+    enum CodingKeys: String, CodingKey {
+        case includePosts
+        case includeRecommends
+        case includeLikes
+        case includeFavorites
+        case maxItemsPerSection
+        case enableDeepDive
+        case maxDeepDiveItems
+        case ownerType
+    }
 
     public init(
         includePosts: Bool = true,
@@ -2835,7 +2847,8 @@ public struct SocialCollectOptions: Codable, Sendable, Hashable {
         includeFavorites: Bool = false,
         maxItemsPerSection: Int = 30,
         enableDeepDive: Bool = true,
-        maxDeepDiveItems: Int = 4
+        maxDeepDiveItems: Int = 4,
+        ownerType: SocialOwnerType = .contact
     ) {
         self.includePosts = includePosts
         self.includeRecommends = includeRecommends
@@ -2844,6 +2857,19 @@ public struct SocialCollectOptions: Codable, Sendable, Hashable {
         self.maxItemsPerSection = maxItemsPerSection
         self.enableDeepDive = enableDeepDive
         self.maxDeepDiveItems = maxDeepDiveItems
+        self.ownerType = ownerType
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.includePosts = try container.decodeIfPresent(Bool.self, forKey: .includePosts) ?? true
+        self.includeRecommends = try container.decodeIfPresent(Bool.self, forKey: .includeRecommends) ?? false
+        self.includeLikes = try container.decodeIfPresent(Bool.self, forKey: .includeLikes) ?? true
+        self.includeFavorites = try container.decodeIfPresent(Bool.self, forKey: .includeFavorites) ?? false
+        self.maxItemsPerSection = try container.decodeIfPresent(Int.self, forKey: .maxItemsPerSection) ?? 30
+        self.enableDeepDive = try container.decodeIfPresent(Bool.self, forKey: .enableDeepDive) ?? true
+        self.maxDeepDiveItems = try container.decodeIfPresent(Int.self, forKey: .maxDeepDiveItems) ?? 4
+        self.ownerType = try container.decodeIfPresent(SocialOwnerType.self, forKey: .ownerType) ?? .contact
     }
 
     public static let `default` = SocialCollectOptions()

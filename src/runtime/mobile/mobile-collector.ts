@@ -81,6 +81,8 @@ interface PluginApiEvent {
   url: string;
   status: number;
   bodyText: string;
+  pageUrl?: string;
+  postData?: string;
 }
 
 interface PluginPageStateEvent {
@@ -103,6 +105,8 @@ interface InternalJobContext {
   resolvedUrl: string;
   captured: MobileCapturedPayload;
   apiResponsesBytes: number;
+  selfSecUid: string | null;
+  selfUid: string | null;
   cancelled: boolean;
   skipDeepDive: boolean;
   finalizing: boolean;
@@ -346,14 +350,52 @@ class MobileSocialCollector {
   private handleApiResponse(ev: PluginApiEvent): void {
     const ctx = this.jobs.get(ev.jobId);
     if (!ctx || ctx.cancelled) return;
+
     const item: MobileCapturedApiResponse = {
       url: ev.url,
       status: Number(ev.status || 200),
       bodyText: ev.bodyText,
+      pageUrl: ev.pageUrl || null,
+      postData: ev.postData || null,
     };
+
+    // Persist profile/self identity immediately so FIFO eviction cannot drop it
+    if (
+      item.status >= 200 &&
+      item.status < 300 &&
+      ev.url.toLowerCase().includes("/aweme/v1/web/user/profile/self")
+    ) {
+      try {
+        const parsed = JSON.parse(ev.bodyText) as { user?: Record<string, unknown> };
+        const userObj = parsed?.user;
+        if (userObj && typeof userObj === "object") {
+          const sec =
+            typeof userObj.sec_uid === "string" ? userObj.sec_uid.trim() : "";
+          if (sec && sec.toLowerCase() !== "self") {
+            ctx.selfSecUid = sec;
+          }
+          const rawUid = userObj.uid_str ?? userObj.uid;
+          if (typeof rawUid === "string" && /^\d{5,}$/.test(rawUid.trim())) {
+            ctx.selfUid = rawUid.trim();
+          } else if (
+            typeof rawUid === "number" &&
+            Number.isSafeInteger(rawUid) &&
+            rawUid >= 10000
+          ) {
+            ctx.selfUid = String(rawUid);
+          }
+        }
+      } catch {
+        // ignore malformed profile/self body
+      }
+    }
     // Avoid exact duplicate captures
     const exists = ctx.captured.apiResponses.some(
-      (r) => r.url === item.url && r.bodyText.length === item.bodyText.length
+      (r) =>
+        r.url === item.url &&
+        r.bodyText.length === item.bodyText.length &&
+        (r.postData || "") === (item.postData || "") &&
+        (r.pageUrl || "") === (item.pageUrl || "")
     );
     if (!exists) {
       const entryBytes = item.bodyText.length * 2;
@@ -531,6 +573,8 @@ class MobileSocialCollector {
         },
       },
       apiResponsesBytes: 0,
+      selfSecUid: null,
+      selfUid: null,
       cancelled: false,
       skipDeepDive: false,
       finalizing: false,
@@ -650,6 +694,8 @@ class MobileSocialCollector {
         {
           inputUrl: ctx.state.inputUrl,
           ownerType: ctx.state.ownerType,
+          selfSecUid: ctx.selfSecUid,
+          selfUid: ctx.selfUid,
           maxItemsPerSection: ctx.state.maxItemsPerSection,
         }
       );
@@ -761,6 +807,8 @@ class MobileSocialCollector {
         {
           inputUrl: ctx.state.inputUrl,
           ownerType: ctx.state.ownerType,
+          selfSecUid: ctx.selfSecUid,
+          selfUid: ctx.selfUid,
           maxItemsPerSection: ctx.state.maxItemsPerSection,
         }
       );

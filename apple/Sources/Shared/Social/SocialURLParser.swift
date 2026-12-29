@@ -60,7 +60,7 @@ public enum SocialURLParser {
 
     private static let protectedQueryParams: [SocialPlatform: Set<String>] = [
         .xiaohongshu: ["xsec_token", "xsec_source", "type", "channel_id"],
-        .douyin: ["sec_uid", "uid", "user_id", "showTab", "vid"],
+        .douyin: ["sec_uid", "sec_user_id", "uid", "user_id", "showTab", "vid"],
         .weibo: ["uid", "id", "tabtype", "containerid", "lfid"],
     ]
 
@@ -238,6 +238,70 @@ public enum SocialURLParser {
         }
     }
 
+    private static func isAllASCIIDigits(_ value: String) -> Bool {
+        !value.isEmpty && value.unicodeScalars.allSatisfy { $0.value >= 0x30 && $0.value <= 0x39 }
+    }
+
+    private static func queryDouyinSecUid(in components: URLComponents?) -> String? {
+        guard let items = components?.queryItems else { return nil }
+        for key in ["sec_uid", "sec_user_id"] {
+            if let raw = items.first(where: { $0.name == key })?.value {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && trimmed.lowercased() != "self" {
+                    return trimmed
+                }
+            }
+        }
+        return nil
+    }
+
+    /// 从抖音 URL 提取 `sec_uid`（对齐 `src/lib/social/parsers/douyin.ts` 的账号隔离语义）。
+    public static func extractDouyinSecUid(from urlString: String) -> String? {
+        guard !urlString.isEmpty, let url = URL(string: urlString) else { return nil }
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let path = url.path
+        if let regex = try? NSRegularExpression(pattern: #"/(?:share/)?user/([^/?#]+)"#, options: [.caseInsensitive]) {
+            let nsRange = NSRange(path.startIndex..<path.endIndex, in: path)
+            if let match = regex.firstMatch(in: path, options: [], range: nsRange),
+               match.numberOfRanges >= 2,
+               let range = Range(match.range(at: 1), in: path) {
+                let rawSeg = String(path[range])
+                let decoded = rawSeg.removingPercentEncoding ?? rawSeg
+                let seg = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+                if seg.lowercased() == "self" {
+                    if path.range(of: "/share/user/", options: .caseInsensitive) != nil {
+                        return queryDouyinSecUid(in: components)
+                    }
+                    return nil
+                }
+                if isAllASCIIDigits(seg),
+                   let qSec = queryDouyinSecUid(in: components),
+                   !isAllASCIIDigits(qSec) {
+                    return qSec
+                }
+                if !seg.isEmpty {
+                    return seg
+                }
+            }
+        }
+        return queryDouyinSecUid(in: components)
+    }
+
+    /// 判断抖音 URL 是否指向登录用户自身主页（`/user/self` 或 `/share/user/self`）。
+    public static func isDouyinSelfPath(_ urlString: String) -> Bool {
+        guard !urlString.isEmpty else { return false }
+        let path: String
+        if let url = URL(string: urlString) {
+            path = url.path
+        } else {
+            path = urlString
+        }
+        return path.range(
+            of: #"/(?:share/)?user/self(?:[/?#]|$)"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+
     private static func isDigitsMin(_ value: String?, minLen: Int) -> Bool {
         guard let value, value.count >= minLen else { return false }
         return value.unicodeScalars.allSatisfy { $0.value >= 0x30 && $0.value <= 0x39 }
@@ -304,7 +368,13 @@ public enum SocialURLParser {
                    let range = path.range(of: "/share/user/", options: .caseInsensitive) {
                     let after = path[range.upperBound...]
                     let id = String(after.split(separator: "/").first ?? "")
-                    if isSafeProfileId(id) {
+                    let querySecUid = queryDouyinSecUid(in: components)
+                    if isAllASCIIDigits(id),
+                       let querySecUid,
+                       isSafeProfileId(querySecUid),
+                       !isAllASCIIDigits(querySecUid) {
+                        rewritten = URL(string: "https://www.douyin.com/user/\(querySecUid)")
+                    } else if isSafeProfileId(id) {
                         rewritten = URL(string: "https://www.douyin.com/user/\(id)")
                     }
                 }

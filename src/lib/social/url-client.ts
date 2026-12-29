@@ -143,7 +143,7 @@ export const SOCIAL_PLATFORM_LIST: SocialPlatform[] = [
 // Explicit allowlist of parameters that must NEVER be stripped per platform
 const PROTECTED_QUERY_PARAMS: Record<SocialPlatform, Set<string>> = {
   xiaohongshu: new Set(["xsec_token", "xsec_source", "type", "channel_id"]),
-  douyin: new Set(["sec_uid", "uid", "user_id", "showTab", "vid"]),
+  douyin: new Set(["sec_uid", "sec_user_id", "uid", "user_id", "showTab", "vid"]),
   weibo: new Set(["uid", "id", "tabtype", "containerid", "lfid"]),
 };
 
@@ -517,9 +517,27 @@ export function normalizePlatformProfileUrl(
       hostMatchesDomain(host, "iesdouyin.com")
     ) {
       const shareUserMatch = url.pathname.match(/\/share\/user\/([A-Za-z0-9_-]+)/);
-      if (shareUserMatch?.[1] && shareUserMatch[1].toLowerCase() !== "self") {
-        candidate = `https://www.douyin.com/user/${shareUserMatch[1]}`;
-        return isAllowedPlatformUrl(candidate, platform) ? candidate : cleanedUrl;
+      if (shareUserMatch?.[1]) {
+        const pathId = shareUserMatch[1];
+        const querySecUid = (
+          url.searchParams.get("sec_uid") ||
+          url.searchParams.get("sec_user_id") ||
+          ""
+        ).trim();
+        if (
+          /^\d+$/.test(pathId) &&
+          querySecUid &&
+          /^[A-Za-z0-9_-]+$/.test(querySecUid) &&
+          querySecUid.toLowerCase() !== "self" &&
+          !/^\d+$/.test(querySecUid)
+        ) {
+          candidate = `https://www.douyin.com/user/${querySecUid}`;
+          return isAllowedPlatformUrl(candidate, platform) ? candidate : cleanedUrl;
+        }
+        if (pathId.toLowerCase() !== "self") {
+          candidate = `https://www.douyin.com/user/${pathId}`;
+          return isAllowedPlatformUrl(candidate, platform) ? candidate : cleanedUrl;
+        }
       }
     }
 

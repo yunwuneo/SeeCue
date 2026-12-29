@@ -36,6 +36,7 @@ import {
 } from "./adapters/types";
 import { captureSelectedSocialMedia } from "./media-capture";
 import { selectSocialItemsForDeepDive } from "./media-selector";
+import { extractDouyinSecUid } from "./parsers/douyin";
 import {
   detectSinglePostHint,
   isAllowedPlatformUrl,
@@ -108,6 +109,9 @@ interface InternalSocialCollectJob {
   finishEarlyRequested: boolean;
   skipDeepDiveRequested: boolean;
   lastVisitedProfileUrl: string | null;
+  initialResolvedUrl: string | null;
+  detectedSelfSecUid: string | null;
+  allowExplicitSelfTarget: boolean;
   disallowedHostError: string | null;
 }
 
@@ -630,16 +634,53 @@ function isForbiddenDouyinSelfUrl(
   return ownerType !== "self" && /\/user\/self(?:\/|\?|#|$)/i.test(url);
 }
 
+function isForbiddenDouyinSelfUrlForJob(
+  url: string,
+  job?: InternalSocialCollectJob
+): boolean {
+  if (!job) return false;
+  if (job.state.platform !== "douyin") return false;
+  if (job.state.ownerType === "contact") {
+    if (/\/user\/self(?:\/|\?|#|$)/i.test(url)) return true;
+    if (job.detectedSelfSecUid && !job.allowExplicitSelfTarget) {
+      const secUid = extractDouyinSecUid(url);
+      if (secUid && secUid === job.detectedSelfSecUid) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const pinnedSecUid =
+    (job.initialResolvedUrl ? extractDouyinSecUid(job.initialResolvedUrl) : null) ||
+    (job.adapterCtx?.resolvedUrl ? extractDouyinSecUid(job.adapterCtx.resolvedUrl) : null);
+  const allowSelfForJob = pinnedSecUid
+    ? Boolean(job.detectedSelfSecUid && pinnedSecUid === job.detectedSelfSecUid)
+    : job.allowExplicitSelfTarget;
+  if (pinnedSecUid && !allowSelfForJob) {
+    if (/\/user\/self(?:\/|\?|#|$)/i.test(url)) return true;
+  }
+  if (job.detectedSelfSecUid && !allowSelfForJob) {
+    if (/\/user\/self(?:\/|\?|#|$)/i.test(url)) return true;
+    const secUid = extractDouyinSecUid(url);
+    if (secUid && secUid === job.detectedSelfSecUid) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isValidDiscoveredProfileUrl(
   url: string,
   platform: SocialCollectJobState["platform"],
-  ownerType: SocialCollectOwnerType
+  ownerType: SocialCollectOwnerType,
+  job?: InternalSocialCollectJob
 ): boolean {
   if (!url || !isAllowedPlatformUrl(url, platform)) return false;
   if (isLoginOrVerifyUrl(url)) return false;
   if (detectSinglePostHint(url, platform)) return false;
   if (platform === "douyin") {
     if (isForbiddenDouyinSelfUrl(url, ownerType)) return false;
+    if (isForbiddenDouyinSelfUrlForJob(url, job)) return false;
     try {
       const p = new URL(url).pathname;
       return /^\/user\/[^/]+/i.test(p);
@@ -675,12 +716,16 @@ function isValidDiscoveredProfileUrl(
 function isSafeDeescalateUrl(
   url: string | undefined | null,
   platform: SocialCollectJobState["platform"],
-  ownerType: SocialCollectOwnerType
+  ownerType: SocialCollectOwnerType,
+  job?: InternalSocialCollectJob
 ): url is string {
   if (!url || !isAllowedPlatformUrl(url, platform)) return false;
   if (isLoginOrVerifyUrl(url)) return false;
   if (platform === "weibo" && isWeiboHomepageUrl(url)) return false;
-  if (platform === "douyin" && isForbiddenDouyinSelfUrl(url, ownerType)) return false;
+  if (platform === "douyin") {
+    if (isForbiddenDouyinSelfUrl(url, ownerType)) return false;
+    if (isForbiddenDouyinSelfUrlForJob(url, job)) return false;
+  }
   return true;
 }
 
@@ -953,7 +998,7 @@ function resolveDeescalateTargetUrl(job: InternalSocialCollectJob): string {
       job.lastVisitedProfileUrl,
       job.state.currentUrl,
     ].find((url): url is string =>
-      Boolean(url && isValidDiscoveredProfileUrl(url, platform, ownerType))
+      Boolean(url && isValidDiscoveredProfileUrl(url, platform, ownerType, job))
     );
     if (profileCandidate) {
       const normalized = normalizePlatformProfileUrl(profileCandidate, platform);
@@ -967,16 +1012,28 @@ function resolveDeescalateTargetUrl(job: InternalSocialCollectJob): string {
 
   const orderedCandidates = [
     job.state.resolvedUrl,
+    job.initialResolvedUrl,
     job.lastVisitedProfileUrl,
     job.state.currentUrl,
     job.state.inputUrl,
   ];
   const safe = orderedCandidates.find((url) =>
-    isSafeDeescalateUrl(url, platform, ownerType)
+    isSafeDeescalateUrl(url, platform, ownerType, job)
   );
   if (safe) return normalizePlatformProfileUrl(safe, platform);
 
-  if (job.state.resolvedUrl && isAllowedPlatformUrl(job.state.resolvedUrl, platform)) {
+  if (
+    job.initialResolvedUrl &&
+    isAllowedPlatformUrl(job.initialResolvedUrl, platform) &&
+    !isForbiddenDouyinSelfUrlForJob(job.initialResolvedUrl, job)
+  ) {
+    return normalizePlatformProfileUrl(job.initialResolvedUrl, platform);
+  }
+  if (
+    job.state.resolvedUrl &&
+    isAllowedPlatformUrl(job.state.resolvedUrl, platform) &&
+    !isForbiddenDouyinSelfUrlForJob(job.state.resolvedUrl, job)
+  ) {
     return normalizePlatformProfileUrl(job.state.resolvedUrl, platform);
   }
   return normalizePlatformProfileUrl(job.state.inputUrl, platform);
@@ -1375,12 +1432,12 @@ async function attachMainFrameGuard(
     if (!url || url === "about:blank") return;
 
     if (
-      isValidDiscoveredProfileUrl(url, job.state.platform, job.state.ownerType)
+      isValidDiscoveredProfileUrl(url, job.state.platform, job.state.ownerType, job)
     ) {
       job.lastVisitedProfileUrl = url;
       job.state.currentUrl = url;
       job.state.updatedAt = Date.now();
-    } else if (!isPopup) {
+    } else if (!isPopup && !isForbiddenDouyinSelfUrlForJob(url, job)) {
       job.state.currentUrl = url;
       job.state.updatedAt = Date.now();
     }
@@ -1443,7 +1500,7 @@ function attachPopupTracker(
       const url = frame.url();
       if (!url || url === "about:blank") return;
       if (
-        isValidDiscoveredProfileUrl(url, job.state.platform, job.state.ownerType)
+        isValidDiscoveredProfileUrl(url, job.state.platform, job.state.ownerType, job)
       ) {
         job.lastVisitedProfileUrl = url;
         job.state.currentUrl = url;
@@ -1733,6 +1790,9 @@ export async function startSocialCollectJob(
     finishEarlyRequested: false,
     skipDeepDiveRequested: false,
     lastVisitedProfileUrl: null,
+    initialResolvedUrl: null,
+    detectedSelfSecUid: null,
+    allowExplicitSelfTarget: false,
     disallowedHostError: null,
   };
 
@@ -1791,6 +1851,7 @@ export async function startSocialCollectJob(
   job.state.platform = resolved.platform;
   job.state.inputUrl = resolved.inputUrl;
   job.state.resolvedUrl = resolved.resolvedUrl;
+  job.initialResolvedUrl = resolved.resolvedUrl;
   for (const key of ALL_SOCIAL_SECTION_KEYS) {
     const secMeta = meta.sections[key];
     if (!secMeta.supported) {
@@ -1883,6 +1944,23 @@ async function runCollectJobInBackground(
       throw new CollectAbortedError();
     }
 
+    // Reset reused tab to about:blank before attaching listeners to prevent stale API/DOM bleed
+    const existingPageUrl = (() => {
+      try {
+        return initialPage.url();
+      } catch {
+        return "";
+      }
+    })();
+    if (existingPageUrl && existingPageUrl !== "about:blank") {
+      await initialPage
+        .goto("about:blank", { waitUntil: "domcontentloaded", timeout: 5000 })
+        .catch(() => {});
+      if (job.abortController.signal.aborted || job.cancelRequested) {
+        throw new CollectAbortedError();
+      }
+    }
+
     const adapter = getSocialAdapter(job.state.platform);
     const store = createInitialAdapterStore();
 
@@ -1932,6 +2010,39 @@ async function runCollectJobInBackground(
         if (info.currentUrl !== undefined) job.state.currentUrl = info.currentUrl;
         if (info.pageHint !== undefined) job.state.pageHint = info.pageHint;
         job.state.updatedAt = Date.now();
+      },
+      onSelfProfileDetected: ({ selfSecUid, allowExplicitSelf }) => {
+        job.detectedSelfSecUid = selfSecUid;
+        job.allowExplicitSelfTarget = allowExplicitSelf;
+        if (!allowExplicitSelf) {
+          if (
+            job.lastVisitedProfileUrl &&
+            isForbiddenDouyinSelfUrlForJob(job.lastVisitedProfileUrl, job)
+          ) {
+            job.lastVisitedProfileUrl = null;
+          }
+          if (
+            job.state.waitUrl &&
+            isForbiddenDouyinSelfUrlForJob(job.state.waitUrl, job)
+          ) {
+            job.state.waitUrl = undefined;
+          }
+          if (
+            job.state.currentUrl &&
+            isForbiddenDouyinSelfUrlForJob(job.state.currentUrl, job)
+          ) {
+            job.state.currentUrl = undefined;
+          }
+          if (
+            job.state.resolvedUrl &&
+            isForbiddenDouyinSelfUrlForJob(job.state.resolvedUrl, job) &&
+            job.initialResolvedUrl &&
+            !isForbiddenDouyinSelfUrlForJob(job.initialResolvedUrl, job)
+          ) {
+            job.state.resolvedUrl = job.initialResolvedUrl;
+          }
+          job.state.updatedAt = Date.now();
+        }
       },
       waitForUser: async (
         reason: SocialCollectWaitReason,
@@ -2481,14 +2592,21 @@ async function escalateJobToVisible(
     job.state.waitUrl,
     job.state.currentUrl,
     job.state.resolvedUrl,
+    job.initialResolvedUrl,
     job.state.inputUrl,
   ];
   const rawTargetUrl =
     targetCandidates.find(
       (candidate): candidate is string =>
         Boolean(candidate) &&
-        isAllowedPlatformUrl(candidate!, job.state.platform)
+        isAllowedPlatformUrl(candidate!, job.state.platform) &&
+        !isForbiddenDouyinSelfUrlForJob(candidate!, job)
     ) ||
+    (job.initialResolvedUrl &&
+    isAllowedPlatformUrl(job.initialResolvedUrl, job.state.platform) &&
+    !isForbiddenDouyinSelfUrlForJob(job.initialResolvedUrl, job)
+      ? job.initialResolvedUrl
+      : undefined) ||
     job.state.resolvedUrl ||
     job.state.inputUrl;
   const targetUrl = normalizePlatformProfileUrl(

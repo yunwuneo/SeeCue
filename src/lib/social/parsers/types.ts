@@ -23,6 +23,7 @@ export interface MobileCapturedApiResponse {
   bodyText: string;
   method?: string;
   postData?: string | null;
+  pageUrl?: string | null;
   sectionHint?: SocialSectionKey | null;
 }
 

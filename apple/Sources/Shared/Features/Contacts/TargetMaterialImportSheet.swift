@@ -44,7 +44,7 @@ public struct TargetMaterialImportSheet: View {
 
     @State private var depthPreset: DepthPreset = .standard
     @State private var customCountText = "40"
-    @State private var collectOptions: SocialCollectOptions = .default
+    @State private var collectOptions: SocialCollectOptions = SocialCollectOptions(ownerType: .contact)
 
     @State private var isWorking = false
     @State private var statusText = "正在读取并整理 TA 的初步印象…"
@@ -353,6 +353,7 @@ public struct TargetMaterialImportSheet: View {
         opts.maxItemsPerSection = resolvedMaxItems
         opts.enableDeepDive = store.deepDivePolicy.enabled
         opts.maxDeepDiveItems = store.deepDivePolicy.maxItemsPerSnapshot
+        opts.ownerType = .contact
         return opts
     }
 

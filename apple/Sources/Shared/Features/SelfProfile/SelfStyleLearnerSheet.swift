@@ -16,7 +16,7 @@ public struct SelfStyleLearnerSheet: View {
     @State private var rawText = ""
     @State private var selectedImages: [Data] = []
     @State private var socialLinkInput = ""
-    @State private var collectOptions: SocialCollectOptions = .default
+    @State private var collectOptions: SocialCollectOptions = SocialCollectOptions(ownerType: .selfProfile)
 
     @State private var isAnalyzing = false
     @State private var statusMessageIndex = 0
@@ -624,12 +624,14 @@ public struct SelfStyleLearnerSheet: View {
                 PlatformHaptics.warning()
                 return
             }
+            var opts = collectOptions
+            opts.ownerType = .selfProfile
             pendingSocialPayload = nil
             activeSheet = .collector(
                 SocialCollectorPresentation(
                     url: url,
                     platform: link.platform,
-                    options: collectOptions
+                    options: opts
                 )
             )
             return
