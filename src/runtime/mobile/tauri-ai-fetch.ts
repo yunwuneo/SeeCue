@@ -175,7 +175,7 @@ function createProxyFetch(
       throw new DOMException("The operation was aborted.", "AbortError");
     }
 
-    const proxyRes = await invoke<RustAiProxyResponse>("mobile_ai_proxy_request", {
+    const invokePromise = invoke<RustAiProxyResponse>("mobile_ai_proxy_request", {
       request: {
         target,
         path,
@@ -183,6 +183,33 @@ function createProxyFetch(
         body: bodyStr,
       },
     });
+
+    const signal = init?.signal;
+    let proxyRes: RustAiProxyResponse;
+    if (signal) {
+      let onAbort: (() => void) | undefined;
+      const abortPromise = new Promise<never>((_resolve, reject) => {
+        onAbort = () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        };
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+      // Prevent unhandled rejection if invoke settles after abort wins
+      invokePromise.catch(() => {});
+      try {
+        proxyRes = await Promise.race([invokePromise, abortPromise]);
+      } finally {
+        if (onAbort) {
+          signal.removeEventListener("abort", onAbort);
+        }
+      }
+    } else {
+      proxyRes = await invokePromise;
+    }
 
     if (init?.signal?.aborted) {
       throw new DOMException("The operation was aborted.", "AbortError");

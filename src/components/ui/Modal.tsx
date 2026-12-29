@@ -188,7 +188,7 @@ export function Modal({
       >
         <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-5">
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="truncate text-sm font-medium text-fg">
+            <h2 id={titleId} className="truncate text-sm font-medium tabular-nums text-fg">
               {title}
             </h2>
             {description && (

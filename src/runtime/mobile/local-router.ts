@@ -2,25 +2,28 @@ import { z, ZodError } from "zod";
 import { getDefaultDbAdapter, getDefaultMediaStoreAdapter } from "@/db/adapter";
 import {
   AppSettingsUpdateSchema,
-  commitSocialSnapshotBuildTransaction,
+  createAgentConversation,
   createChatSessionWithMessages,
   createContact,
   createContactTrait,
   createEpisodicLessonIdempotent,
   createMemoryFacts,
   createStyleSample,
+  deleteAgentConversation,
   deleteContact,
   deleteContactTrait,
   deleteEpisodicLesson,
   deleteMemoryFact,
   deleteStyleSample,
+  getAgentConversationById,
   getAppSettingsSnapshot,
   getContactById,
   getSelfProfile,
   getSelfSocialSnapshotById,
-  getSocialSnapshotById,
   getSocialSnapshotForOwner,
   getWorkspaceOverview,
+  listAgentConversations,
+  listAgentMessages,
   listChatSessions,
   listContacts,
   listContactTraits,
@@ -34,6 +37,7 @@ import {
   resolveProposal,
   saveMediaAsset,
   saveQuickCueToContact,
+  updateAgentConversation,
   updateContact,
   updateContactTrait,
   updateSelfSocialSnapshotSummary,
@@ -42,15 +46,23 @@ import {
   updateUiPreferences,
   upsertSelfProfile,
 } from "@/db/repositories";
+import {
+  AgentConfirmError,
+  executeAgentConfirmation,
+} from "@/lib/agent/confirm";
+import {
+  abortConversationRun,
+  createAgentTurnNdjsonResponse,
+  isConversationBusy,
+} from "@/lib/agent/engine";
+import { hydrateAgentMessage } from "@/lib/agent/types";
 import { AiConfigError, getAiStatus, isSameOriginUrl } from "@/lib/ai/client";
 import {
   QuickCueRequestSchema,
   SaveQuickCueRequestSchema,
 } from "@/lib/ai/schemas";
 import {
-  analyzeSnapshotSelectedMedia,
   distillSelfProfileFromChats,
-  distillSelfProfileFromSocial,
   extractColdStartProfile,
   extractMemoryFromSession,
   parseChatToMessages,
@@ -61,18 +73,20 @@ import { buildBackupArchive } from "@/lib/backup/exporter";
 import { importBackupArchive, inspectBackupArchive } from "@/lib/backup/importer";
 import { BACKUP_LIMITS, BackupError } from "@/lib/backup/schema";
 import { MEMORY_LIMITS, SIMULATE_LIMITS } from "@/lib/simulation-utils";
+import {
+  SnapshotBuildError,
+  buildContactSocialSnapshotProfile,
+  buildSelfSocialSnapshotProfile,
+} from "@/lib/social/snapshot-builder";
 import { parseSocialInput } from "@/lib/social/url-client";
-import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
   EnvSettingsResponse,
   EnvSettingsUpdatePayload,
   SelfSocialFusionDraft,
-  SocialProfileCollection,
   SocialSectionKey,
-  SocialSectionResult,
   SocialSnapshotSummary,
-  TraitEvidenceRef,
 } from "@/types/domain";
+import { createMobileAgentHost } from "./mobile-agent-host";
 import { mobileSocialCollector } from "./mobile-collector";
 import {
   getMobilePublicConfig,
@@ -153,6 +167,18 @@ function handleLocalError(err: unknown): Response {
         ...(err.code !== undefined ? { code: err.code } : {}),
         ...(err.details !== undefined ? { details: err.details } : {}),
       },
+      err.statusCode
+    );
+  }
+  if (err instanceof AgentConfirmError) {
+    return jsonResponse(
+      { error: err.message, code: err.code },
+      err.statusCode
+    );
+  }
+  if (err instanceof SnapshotBuildError) {
+    return jsonResponse(
+      { error: err.message, code: err.code },
       err.statusCode
     );
   }
@@ -739,6 +765,31 @@ const OpenDebugSchema = z
     url: z.string().max(1000).optional(),
   })
   .optional();
+
+const CreateAgentConversationSchema = z
+  .object({
+    title: z.string().trim().min(1).max(80).optional(),
+    lastContactId: z.string().trim().min(1).nullable().optional(),
+  })
+  .optional();
+
+const PatchAgentConversationSchema = z.object({
+  title: z.string().trim().min(1).max(80).optional(),
+  pinned: z.boolean().optional(),
+  lastContactId: z.string().trim().min(1).nullable().optional(),
+});
+
+const SendAgentMessageSchema = z.object({
+  content: z.string().max(8000).default(""),
+  imageDataUrls: z.array(z.string().min(1)).max(4).optional(),
+  activeContactId: z.string().trim().min(1).optional(),
+});
+
+const AgentConfirmSchema = z.object({
+  messageId: z.string().trim().min(1),
+  confirmationId: z.string().trim().min(1),
+  decision: z.enum(["confirm", "cancel"]),
+});
 
 // ==========================================
 // Main Mobile Local API Router
@@ -1457,222 +1508,17 @@ export async function handleMobileApiRequest(
     );
     if (contactBuildMatch && method === "POST") {
       const id = decodeURIComponent(contactBuildMatch[1]);
-      const contact = await getContactById(id);
-      if (!contact) {
-        throw new LocalHttpError(404, "联系人不存在", "contact_not_found");
-      }
       const parsed = BuildSocialProfileSchema.parse(await readJsonBody(init));
-      const snapshot = await getSocialSnapshotById(parsed.snapshotId);
-      if (!snapshot || snapshot.contactId !== contact.id) {
-        throw new LocalHttpError(
-          404,
-          "采集快照不存在或不属于该联系人",
-          "snapshot_not_found"
-        );
-      }
-
-      const includeSections: Record<SocialSectionKey, boolean> = {
-        posts: parsed.includeSections?.posts ?? true,
-        recommends:
-          snapshot.platform === "douyin"
-            ? (parsed.includeSections?.recommends ?? true)
-            : false,
-        likes: parsed.includeSections?.likes ?? true,
-        favorites: parsed.includeSections?.favorites ?? true,
-      };
-      const excludedSet = new Set(parsed.excludedItemIds || []);
-
-      const filteredSections = {
-        posts: includeSections.posts
-          ? {
-              ...snapshot.sections.posts,
-              items: snapshot.sections.posts.items.filter(
-                (it) => !excludedSet.has(it.id)
-              ),
-            }
-          : {
-              key: "posts" as const,
-              status: "skipped" as const,
-              statusMessage: "建档时未勾选",
-              items: [],
-            },
-        recommends: includeSections.recommends
-          ? {
-              ...snapshot.sections.recommends,
-              items: snapshot.sections.recommends.items.filter(
-                (it) => !excludedSet.has(it.id)
-              ),
-            }
-          : snapshot.platform !== "douyin"
-            ? {
-                key: "recommends" as const,
-                status: "unsupported" as const,
-                items: [],
-              }
-            : {
-                key: "recommends" as const,
-                status: "skipped" as const,
-                statusMessage: "建档时未勾选",
-                items: [],
-              },
-        likes: includeSections.likes
-          ? {
-              ...snapshot.sections.likes,
-              items: snapshot.sections.likes.items.filter(
-                (it) => !excludedSet.has(it.id)
-              ),
-            }
-          : {
-              key: "likes" as const,
-              status: "skipped" as const,
-              statusMessage: "建档时未勾选",
-              items: [],
-            },
-        favorites: includeSections.favorites
-          ? {
-              ...snapshot.sections.favorites,
-              items: snapshot.sections.favorites.items.filter(
-                (it) => !excludedSet.has(it.id)
-              ),
-            }
-          : {
-              key: "favorites" as const,
-              status: "skipped" as const,
-              statusMessage: "建档时未勾选",
-              items: [],
-            },
-      };
-
-      const p = snapshot.profile;
-      const hasProfileInfo = Boolean(
-        p.nickname?.trim() ||
-          p.handle?.trim() ||
-          p.bio?.trim() ||
-          p.ipLocation?.trim() ||
-          p.verifiedText?.trim() ||
-          p.tags.length > 0 ||
-          p.stats.length > 0
-      );
-      const totalItems =
-        filteredSections.posts.items.length +
-        filteredSections.recommends.items.length +
-        filteredSections.likes.items.length +
-        filteredSections.favorites.items.length;
-      const supplementaryNote = parsed.supplementaryNote?.trim() || undefined;
-      if (!hasProfileInfo && totalItems === 0 && !supplementaryNote) {
-        throw new LocalHttpError(
-          400,
-          "当前选中的主页资料、内容条目与补充备注均为空，请至少保留一项后再生成画像。",
-          "empty_input"
-        );
-      }
-
-      const existingTraitKeys = (await listContactTraits(contact.id))
-        .filter((t) => {
-          if (t.status !== "hypothesis" && t.status !== "verified") return false;
-          if (
-            parsed.replaceExistingForSnapshot &&
-            t.status === "hypothesis" &&
-            t.sourceType === "cold_start_social" &&
-            t.evidenceRef
-          ) {
-            try {
-              const ref = JSON.parse(t.evidenceRef) as TraitEvidenceRef;
-              if (ref && typeof ref === "object" && ref.snapshotId === snapshot.id) {
-                return false;
-              }
-            } catch {
-              // Keep malformed evidenceRef
-            }
-          }
-          return true;
-        })
-        .map((t) => t.traitKey);
-
-      const socialCollection: SocialProfileCollection = {
-        platform: snapshot.platform,
-        inputUrl: snapshot.sourceUrl,
-        resolvedUrl: snapshot.resolvedUrl,
-        collectedAt: snapshot.createdAt,
-        profile: snapshot.profile,
-        sections: filteredSections,
-      };
-      const includedSectionKeys = ALL_SOCIAL_SECTION_KEYS.filter(
-        (k) => includeSections[k]
-      );
-      const itemsById = new Map<string, { assetIds: string[] }>();
-      for (const key of includedSectionKeys) {
-        for (const it of filteredSections[key].items) {
-          itemsById.set(it.id, {
-            assetIds: it.media?.capturedAssetIds || [],
-          });
-        }
-      }
-
-      const { visualInsights, stats: visualAnalysisStats } =
-        await analyzeSnapshotSelectedMedia({
-          snapshot,
-          includedSections: new Set(includedSectionKeys),
-          excludedItemIds: excludedSet,
-        });
-      const extracted = await extractColdStartProfile({
-        contactNickname: contact.nickname,
-        socialCollection,
-        visualInsights,
-        supplementaryNote,
-        existingTraitKeys,
-        snapshotId: snapshot.id,
-        archiveDigestCache: snapshot.archiveDigestCache,
-      });
-      assertNotAborted(signal);
-
-      const selectedTraits = extracted.traits.slice(0, 8);
-      const commitResult = await commitSocialSnapshotBuildTransaction({
-        contactId: contact.id,
-        snapshotId: snapshot.id,
+      const result = await buildContactSocialSnapshotProfile({
+        contactId: id,
+        snapshotId: parsed.snapshotId,
+        includeSections: parsed.includeSections,
+        excludedItemIds: parsed.excludedItemIds,
+        supplementaryNote: parsed.supplementaryNote,
         replaceExistingForSnapshot: parsed.replaceExistingForSnapshot,
-        traits: selectedTraits.map((trait) => {
-          const citedIds = trait.itemIds || [];
-          const assetIds =
-            citedIds.length > 0
-              ? Array.from(
-                  new Set(
-                    citedIds.flatMap(
-                      (itemId) => itemsById.get(itemId)?.assetIds || []
-                    )
-                  )
-                ).slice(0, 4)
-              : [];
-          return {
-            category: trait.category,
-            traitKey: trait.traitKey,
-            traitValue: trait.traitValue,
-            sourceSection:
-              snapshot.platform !== "douyin" && trait.sourceSection === "recommends"
-                ? "mixed"
-                : (trait.sourceSection ?? "mixed"),
-            evidenceSnippet: trait.evidenceSnippet,
-            ...(assetIds.length > 0 ? { assetIds } : {}),
-          };
-        }),
-        personaCautionNote: extracted.personaCautionNote,
-        suggestedIcebreakers: extracted.suggestedIcebreakers,
-        includedSections: includedSectionKeys,
-        supplementaryNote,
-        summaryKind: "contact_cold_start",
-        visualAnalysisStats,
-        archiveDigestStats: extracted.archiveDigestStats,
+        signal,
       });
-
-      return jsonResponse({
-        snapshot: commitResult.snapshot,
-        createdTraits: commitResult.createdTraits,
-        createdTraitIds: commitResult.createdTraitIds,
-        personaCautionNote: extracted.personaCautionNote,
-        suggestedIcebreakers: extracted.suggestedIcebreakers,
-        visualAnalysisStats,
-        archiveDigestStats: extracted.archiveDigestStats,
-      });
+      return jsonResponse(result);
     }
 
     // POST /api/self-profile/social-collect
@@ -1729,125 +1575,14 @@ export async function handleMobileApiRequest(
       method === "POST"
     ) {
       const parsed = BuildSelfSocialSchema.parse(await readJsonBody(init));
-      const snapshot = await getSelfSocialSnapshotById(
-        parsed.snapshotId,
-        "default"
-      );
-      if (!snapshot) {
-        throw new LocalHttpError(
-          404,
-          "本人社媒采集快照不存在",
-          "snapshot_not_found"
-        );
-      }
-      const currentProfile = await getSelfProfile("default");
-      const excludedItemIds = new Set(parsed.excludedItemIds || []);
-      const includeFlags: Record<SocialSectionKey, boolean> = {
-        posts: parsed.includeSections?.posts ?? true,
-        recommends:
-          snapshot.platform === "douyin"
-            ? (parsed.includeSections?.recommends ?? true)
-            : false,
-        likes: parsed.includeSections?.likes ?? true,
-        favorites: parsed.includeSections?.favorites ?? true,
-      };
-      const filteredSections: Partial<
-        Record<SocialSectionKey, SocialSectionResult>
-      > = {};
-      const includedSectionSet = new Set<SocialSectionKey>();
-      let totalItems = 0;
-
-      for (const key of ALL_SOCIAL_SECTION_KEYS) {
-        if (key === "recommends" && snapshot.platform !== "douyin") {
-          filteredSections[key] = { key, status: "unsupported", items: [] };
-          continue;
-        }
-        if (!includeFlags[key]) {
-          filteredSections[key] = {
-            key,
-            status: "skipped",
-            statusMessage: "建档时未勾选",
-            items: [],
-          };
-          continue;
-        }
-        includedSectionSet.add(key);
-        const sec = snapshot.sections[key];
-        const items = (sec?.items || []).filter(
-          (it) => !excludedItemIds.has(it.id)
-        );
-        totalItems += items.length;
-        filteredSections[key] = { ...sec, key, items };
-      }
-
-      const p = snapshot.profile;
-      const hasProfileInfo = Boolean(
-        p.nickname?.trim() ||
-          p.bio?.trim() ||
-          p.tags.length > 0 ||
-          p.ipLocation?.trim() ||
-          p.handle?.trim() ||
-          p.verifiedText?.trim() ||
-          p.stats.length > 0
-      );
-      if (totalItems === 0 && !hasProfileInfo) {
-        throw new LocalHttpError(
-          400,
-          "至少需要保留 1 条作品或具备主页基础资料后再生成自身画像融合草案。",
-          "empty_input"
-        );
-      }
-
-      const { visualInsights, stats: visualAnalysisStats } =
-        await analyzeSnapshotSelectedMedia({
-          snapshot,
-          includedSections: includedSectionSet,
-          excludedItemIds,
-        });
-      const { archiveDigestStats, ...fusionDraft } =
-        await distillSelfProfileFromSocial({
-          currentProfile,
-          snapshot,
-          filteredSections,
-          visualInsights,
-          visualAnalysisStats,
-        });
-      assertNotAborted(signal);
-
-      const includedSections = ALL_SOCIAL_SECTION_KEYS.filter((key) => {
-        if (!includedSectionSet.has(key)) return false;
-        const sec = filteredSections[key];
-        return Boolean(
-          sec &&
-            (sec.items.length > 0 ||
-              sec.status === "collected" ||
-              sec.status === "partial")
-        );
+      const result = await buildSelfSocialSnapshotProfile({
+        snapshotId: parsed.snapshotId,
+        selfProfileId: "default",
+        includeSections: parsed.includeSections,
+        excludedItemIds: parsed.excludedItemIds,
+        signal,
       });
-      const nextSummary: SocialSnapshotSummary = {
-        summaryKind: "self_merge",
-        personaCautionNote: fusionDraft.personaSummaryNote,
-        suggestedIcebreakers: [],
-        createdTraitIds: [],
-        builtAt: fusionDraft.generatedAt,
-        includedSections,
-        selfFusion: fusionDraft,
-        visualAnalysisStats,
-        ...(archiveDigestStats ? { archiveDigestStats } : {}),
-      };
-      const updatedSnapshot =
-        (await updateSelfSocialSnapshotSummary(
-          snapshot.id,
-          nextSummary,
-          "built"
-        )) || snapshot;
-
-      return jsonResponse({
-        snapshot: updatedSnapshot,
-        fusionDraft,
-        visualAnalysisStats,
-        archiveDigestStats,
-      });
+      return jsonResponse(result);
     }
 
     // POST /api/social-collect/:jobId/action
@@ -1886,6 +1621,122 @@ export async function handleMobileApiRequest(
       const parsed = OpenDebugSchema.parse(await readOptionalJsonBody(init));
       const result = await mobileSocialCollector.openDebugBrowser(parsed?.url);
       return jsonResponse(result);
+    }
+
+    // ==========================================
+    // Agent Conversations & Messages (7 endpoints)
+    // ==========================================
+
+    // GET/POST /api/agent/conversations
+    if (pathname === "/api/agent/conversations") {
+      if (method === "GET") {
+        const rawLimit = url.searchParams.get("limit");
+        const limit =
+          rawLimit && /^\d+$/.test(rawLimit) ? Number(rawLimit) : 50;
+        const conversations = await listAgentConversations(limit);
+        return jsonResponse({ conversations });
+      }
+      if (method === "POST") {
+        const parsed = CreateAgentConversationSchema.parse(
+          await readOptionalJsonBody(init)
+        );
+        if (parsed?.lastContactId) {
+          const contact = await getContactById(parsed.lastContactId);
+          if (!contact) {
+            throw new LocalHttpError(
+              404,
+              "指定的联系人不存在",
+              "contact_not_found"
+            );
+          }
+        }
+        const conversation = await createAgentConversation({
+          title: parsed?.title,
+          lastContactId: parsed?.lastContactId ?? null,
+        });
+        return jsonResponse({ conversation }, 201);
+      }
+    }
+
+    // POST /api/agent/conversations/:id/messages (NDJSON stream)
+    const agentMessagesMatch = pathname.match(
+      /^\/api\/agent\/conversations\/([^/]+)\/messages$/
+    );
+    if (agentMessagesMatch && method === "POST") {
+      const id = decodeURIComponent(agentMessagesMatch[1]);
+      const parsed = SendAgentMessageSchema.parse(await readJsonBody(init));
+      return await createAgentTurnNdjsonResponse({
+        conversationId: id,
+        content: parsed.content,
+        imageDataUrls: parsed.imageDataUrls,
+        activeContactId: parsed.activeContactId,
+        host: createMobileAgentHost(platform),
+        signal,
+      });
+    }
+
+    // POST /api/agent/conversations/:id/confirm
+    const agentConfirmMatch = pathname.match(
+      /^\/api\/agent\/conversations\/([^/]+)\/confirm$/
+    );
+    if (agentConfirmMatch && method === "POST") {
+      const id = decodeURIComponent(agentConfirmMatch[1]);
+      const parsed = AgentConfirmSchema.parse(await readJsonBody(init));
+      const result = await executeAgentConfirmation({
+        conversationId: id,
+        messageId: parsed.messageId,
+        confirmationId: parsed.confirmationId,
+        decision: parsed.decision,
+      });
+      return jsonResponse(result);
+    }
+
+    // GET/PATCH/DELETE /api/agent/conversations/:id
+    const agentConvMatch = pathname.match(
+      /^\/api\/agent\/conversations\/([^/]+)$/
+    );
+    if (agentConvMatch) {
+      const id = decodeURIComponent(agentConvMatch[1]);
+      if (method === "GET") {
+        const conversation = await getAgentConversationById(id);
+        if (!conversation) {
+          throw new LocalHttpError(404, "对话不存在", "conversation_not_found");
+        }
+        const storedMessages = await listAgentMessages(id);
+        return jsonResponse({
+          conversation,
+          messages: storedMessages.map(hydrateAgentMessage),
+          busy: isConversationBusy(id),
+        });
+      }
+      if (method === "PATCH") {
+        const parsed = PatchAgentConversationSchema.parse(
+          await readJsonBody(init)
+        );
+        if (parsed.lastContactId) {
+          const contact = await getContactById(parsed.lastContactId);
+          if (!contact) {
+            throw new LocalHttpError(
+              404,
+              "指定的联系人不存在",
+              "contact_not_found"
+            );
+          }
+        }
+        const updated = await updateAgentConversation(id, parsed);
+        if (!updated) {
+          throw new LocalHttpError(404, "对话不存在", "conversation_not_found");
+        }
+        return jsonResponse({ conversation: updated });
+      }
+      if (method === "DELETE") {
+        abortConversationRun(id);
+        const deleted = await deleteAgentConversation(id);
+        if (!deleted) {
+          throw new LocalHttpError(404, "对话不存在", "conversation_not_found");
+        }
+        return jsonResponse({ ok: true, id });
+      }
     }
 
     return jsonResponse({ error: `未找到本地接口：${method} ${pathname}` }, 404);

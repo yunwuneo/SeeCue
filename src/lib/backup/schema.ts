@@ -24,7 +24,7 @@ export const APP_SETTINGS_ALLOWLIST_SET: ReadonlySet<string> = new Set(
 );
 
 /**
- * All 13 user tables in strict FK topological order for export & insert.
+ * All 15 user tables in strict FK topological order for export & insert.
  */
 export const BACKUP_TABLES_IN_ORDER = [
   "self_profiles",
@@ -40,6 +40,8 @@ export const BACKUP_TABLES_IN_ORDER = [
   "profile_change_proposals",
   "simulations",
   "social_snapshots",
+  "agent_conversations",
+  "agent_messages",
 ] as const;
 
 export type BackupTableName = (typeof BACKUP_TABLES_IN_ORDER)[number];
@@ -399,6 +401,30 @@ export const SocialSnapshotRowSchema = z
     }
   });
 
+export const AgentConversationRowSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  last_contact_id: nullableString,
+  pinned: z.union([z.literal(0), z.literal(1)]),
+  created_at: finiteInt,
+  updated_at: finiteInt,
+});
+
+export const AgentMessageRowSchema = z.object({
+  id: z.string().min(1),
+  conversation_id: z.string().min(1),
+  role: z.enum(["user", "assistant", "system"]),
+  content: z.string(),
+  status: z.enum(["streaming", "completed", "aborted", "error"]),
+  attachments_json: nullableString,
+  tool_calls_json: nullableString,
+  artifacts_json: nullableString,
+  links_json: nullableString,
+  error_message: nullableString,
+  created_at: finiteInt,
+  updated_at: finiteInt,
+});
+
 export const BackupTablesSchema = z.object({
   self_profiles: z.array(SelfProfileRowSchema),
   self_style_samples: z.array(SelfStyleSampleRowSchema),
@@ -413,6 +439,8 @@ export const BackupTablesSchema = z.object({
   profile_change_proposals: z.array(ProfileChangeProposalRowSchema),
   simulations: z.array(SimulationRowSchema),
   social_snapshots: z.array(SocialSnapshotRowSchema),
+  agent_conversations: z.array(AgentConversationRowSchema).default([]),
+  agent_messages: z.array(AgentMessageRowSchema).default([]),
 });
 
 export type BackupDatabaseTables = z.infer<typeof BackupTablesSchema>;
@@ -582,6 +610,28 @@ export const TABLE_COLUMNS: Record<BackupTableName, readonly string[]> = {
     "created_at",
     "updated_at",
   ],
+  agent_conversations: [
+    "id",
+    "title",
+    "last_contact_id",
+    "pinned",
+    "created_at",
+    "updated_at",
+  ],
+  agent_messages: [
+    "id",
+    "conversation_id",
+    "role",
+    "content",
+    "status",
+    "attachments_json",
+    "tool_calls_json",
+    "artifacts_json",
+    "links_json",
+    "error_message",
+    "created_at",
+    "updated_at",
+  ],
 };
 
 export function computeBackupCounts(
@@ -598,6 +648,8 @@ export function computeBackupCounts(
     tables.episodic_lessons.length +
     tables.profile_change_proposals.length +
     tables.simulations.length +
-    tables.social_snapshots.length;
+    tables.social_snapshots.length +
+    tables.agent_conversations.length +
+    tables.agent_messages.length;
   return counts;
 }

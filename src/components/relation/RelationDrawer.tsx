@@ -43,6 +43,7 @@ export interface RelationDrawerProps {
   onSelectContact: (contactId: string) => void;
   onSelectSelf: () => void;
   openProposalsSignal: number;
+  openSocialCollectorSignal?: number;
   onOpenProposals: () => void;
 }
 
@@ -70,6 +71,7 @@ export function RelationDrawer({
   onSelectContact,
   onSelectSelf,
   openProposalsSignal,
+  openSocialCollectorSignal,
   onOpenProposals,
 }: RelationDrawerProps) {
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
@@ -150,6 +152,7 @@ export function RelationDrawer({
               onSelectContact={onSelectContact}
               onSelectSelf={onSelectSelf}
               openProposalsSignal={openProposalsSignal}
+              openSocialCollectorSignal={openSocialCollectorSignal}
             />
           </div>
 

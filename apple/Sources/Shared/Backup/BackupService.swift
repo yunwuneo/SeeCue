@@ -4,6 +4,10 @@ import Foundation
 /// 严禁导出任何 API 钥匙或本地凭证。
 public final class LocalBackupService: BackupServiceProtocol, Sendable {
     public static let formatVersion = 1
+    private static let optionalV4Tables: Set<String> = [
+        "agent_conversations",
+        "agent_messages",
+    ]
 
     public let database: SQLiteDatabase
     public let repository: SQLiteRepository
@@ -58,7 +62,7 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
     // MARK: - BackupServiceProtocol
 
     public func exportBackup(includeMedia: Bool) async throws -> URL {
-        // 1. 导出全部 13 张表快照（app_settings 仅含安全白名单键，不含 API Key）
+        // 1. 导出全部 15 张表快照（app_settings 仅含安全白名单键，不含 API Key）
         var tables = try await repository.exportAllTablesForBackup()
 
         // 2. 如需含媒体，读取文件、校验位图魔数并重映射为可移植路径 `media/<sha16>.<ext>`
@@ -208,8 +212,30 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
             restoredMediaCount += 1
         }
 
-        // 4. 重写 media_assets.file_path 为本机相对路径
+        // 4. 重写 media_assets.file_path 为本机相对路径，并向后兼容 v1-v3 缺失的 v4 Agent 表与 v1 social_snapshots.owner_type
         var tablesToRestore = verified.dump.tables
+        if var socialSnapshots = tablesToRestore["social_snapshots"] {
+            for idx in socialSnapshots.indices {
+                if socialSnapshots[idx]["owner_type"] == nil || socialSnapshots[idx]["owner_type"] == .null {
+                    socialSnapshots[idx]["owner_type"] = .string("contact")
+                }
+            }
+            tablesToRestore["social_snapshots"] = socialSnapshots
+        }
+        if tablesToRestore["agent_conversations"] == nil {
+            tablesToRestore["agent_conversations"] = []
+        }
+        if var agentMessages = tablesToRestore["agent_messages"] {
+            for idx in agentMessages.indices {
+                if agentMessages[idx]["status"]?.stringValue == "streaming" {
+                    agentMessages[idx]["status"] = .string("aborted")
+                }
+            }
+            tablesToRestore["agent_messages"] = agentMessages
+        } else {
+            tablesToRestore["agent_messages"] = []
+        }
+
         var missingMediaCount = 0
         if var mediaRows = tablesToRestore["media_assets"] {
             for idx in mediaRows.indices {
@@ -229,7 +255,7 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
             tablesToRestore["media_assets"] = mediaRows
         }
 
-        // 5. 单同步事务内原子替换全部 13 张表并重建 FTS5 全文索引
+        // 5. 单同步事务内原子替换全部 15 张表并重建 FTS5 全文索引
         try await repository.restoreAllTablesAtomically(tablesToRestore)
 
         let counts = Self.computeCounts(for: tablesToRestore)
@@ -354,6 +380,9 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
         }
 
         for table in SchemaSQL.backupTablesInOrder where dump.tables[table] == nil {
+            if dump.schemaVersion < 4 && Self.optionalV4Tables.contains(table) {
+                continue
+            }
             throw AppError.backupCorrupted("database.json 缺少必需数据表：\(table)")
         }
 
@@ -365,7 +394,15 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
             }
         }
         for row in dump.tables["social_snapshots"] ?? [] {
-            let ownerType = row["owner_type"]?.stringValue ?? "contact"
+            let ownerType: String
+            switch row["owner_type"] {
+            case .none, .some(.null):
+                ownerType = "contact"
+            case .some(.string(let rawOwner)) where rawOwner == "contact" || rawOwner == "self":
+                ownerType = rawOwner
+            default:
+                throw AppError.backupCorrupted("social_snapshots 包含无效 owner_type")
+            }
             let contactId = row["contact_id"] ?? .null
             let selfProfileId = row["self_profile_id"] ?? .null
             if ownerType == "contact" {
@@ -376,8 +413,30 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
                 guard contactId == .null, case .string(let sid) = selfProfileId, !sid.isEmpty else {
                     throw AppError.backupCorrupted("social_snapshots 记录的 self 归属关系无效")
                 }
-            } else {
-                throw AppError.backupCorrupted("social_snapshots 包含未知 owner_type：\(ownerType)")
+            }
+        }
+
+        // 校验 agent_conversations / agent_messages 行级字段约束（对齐 TS 端 Zod 校验）
+        for row in dump.tables["agent_conversations"] ?? [] {
+            guard let id = row["id"]?.stringValue, !id.isEmpty,
+                  let title = row["title"]?.stringValue, !title.isEmpty,
+                  case .some(.int(let pinned)) = row["pinned"], (pinned == 0 || pinned == 1),
+                  case .some(.int(_)) = row["created_at"],
+                  case .some(.int(_)) = row["updated_at"] else {
+                throw AppError.backupCorrupted("agent_conversations 记录字段无效")
+            }
+        }
+        let validAgentRoles: Set<String> = ["user", "assistant", "system"]
+        let validAgentStatuses: Set<String> = ["streaming", "completed", "aborted", "error"]
+        for row in dump.tables["agent_messages"] ?? [] {
+            guard let id = row["id"]?.stringValue, !id.isEmpty,
+                  let conversationId = row["conversation_id"]?.stringValue, !conversationId.isEmpty,
+                  let role = row["role"]?.stringValue, validAgentRoles.contains(role),
+                  row["content"]?.stringValue != nil,
+                  let status = row["status"]?.stringValue, validAgentStatuses.contains(status),
+                  case .some(.int(_)) = row["created_at"],
+                  case .some(.int(_)) = row["updated_at"] else {
+                throw AppError.backupCorrupted("agent_messages 记录字段无效")
             }
         }
 
@@ -426,6 +485,8 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
             + (counts["profile_change_proposals"] ?? 0)
             + (counts["simulations"] ?? 0)
             + (counts["social_snapshots"] ?? 0)
+            + (counts["agent_conversations"] ?? 0)
+            + (counts["agent_messages"] ?? 0)
         return counts
     }
 

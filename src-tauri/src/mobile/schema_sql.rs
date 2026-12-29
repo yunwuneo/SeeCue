@@ -1,6 +1,6 @@
-/// Exact mirror of `src/db/schema-sql.ts` (all 13 tables, indexes, FTS5 trigram
+/// Exact mirror of `src/db/schema-sql.ts` (all 15 tables, indexes, FTS5 trigram
 /// virtual table, triggers, and default `self_profiles` seed).
-pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+pub const CURRENT_SCHEMA_VERSION: i64 = 4;
 
 pub const SCHEMA_DDL_STATEMENTS: &[&str] = &[
     r#"CREATE TABLE IF NOT EXISTS self_profiles (
@@ -184,6 +184,35 @@ END;"#,
     r#"CREATE INDEX IF NOT EXISTS idx_social_snapshots_contact ON social_snapshots(contact_id, created_at DESC);"#,
     r#"CREATE INDEX IF NOT EXISTS idx_social_snapshots_owner ON social_snapshots(owner_type, self_profile_id, created_at DESC);"#,
     r#"CREATE INDEX IF NOT EXISTS idx_social_snapshots_created ON social_snapshots(created_at DESC);"#,
+    r#"CREATE TABLE IF NOT EXISTS agent_conversations (
+  id              TEXT PRIMARY KEY,
+  title           TEXT NOT NULL DEFAULT '新对话',
+  last_contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+  pinned          INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL
+);"#,
+    r#"CREATE INDEX IF NOT EXISTS idx_agent_conversations_list
+  ON agent_conversations(pinned DESC, updated_at DESC);"#,
+    r#"CREATE INDEX IF NOT EXISTS idx_agent_conversations_contact
+  ON agent_conversations(last_contact_id);"#,
+    r#"CREATE TABLE IF NOT EXISTS agent_messages (
+  id               TEXT PRIMARY KEY,
+  conversation_id  TEXT NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+  role             TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+  content          TEXT NOT NULL DEFAULT '',
+  status           TEXT NOT NULL DEFAULT 'completed'
+                   CHECK (status IN ('streaming', 'completed', 'aborted', 'error')),
+  attachments_json TEXT,
+  tool_calls_json  TEXT,
+  artifacts_json   TEXT,
+  links_json       TEXT,
+  error_message    TEXT,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL
+);"#,
+    r#"CREATE INDEX IF NOT EXISTS idx_agent_messages_conv
+  ON agent_messages(conversation_id, created_at ASC);"#,
 ];
 
 pub const DEFAULT_SELF_PROFILE_ID: &str = "default";

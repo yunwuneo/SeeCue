@@ -150,6 +150,7 @@ interface ContactProfileViewProps {
   onSelectContact?: (contactId: string) => void;
   onSelectSelf?: () => void;
   openProposalsSignal?: number;
+  openSocialCollectorSignal?: number;
 }
 
 export function ContactProfileView({
@@ -167,6 +168,7 @@ export function ContactProfileView({
   onSelectContact,
   onSelectSelf,
   openProposalsSignal,
+  openSocialCollectorSignal,
 }: ContactProfileViewProps) {
   const [activeStatus, setActiveStatus] = useState<ProfileStatusTab>(() =>
     getInitialStatus(traits)
@@ -295,6 +297,7 @@ export function ContactProfileView({
   const traitsRef = useRef(traits);
   traitsRef.current = traits;
   const prevProposalsSignalRef = useRef(openProposalsSignal ?? 0);
+  const prevSocialCollectorSignalRef = useRef(openSocialCollectorSignal ?? 0);
 
   // Manual trait modal form
   const [manualTrait, setManualTrait] = useState({
@@ -324,6 +327,16 @@ export function ContactProfileView({
     }
     prevProposalsSignalRef.current = next;
   }, [openProposalsSignal]);
+
+  // Open social collector intake drawer when signal increments
+  useEffect(() => {
+    const next = openSocialCollectorSignal ?? 0;
+    if (next > 0 && next !== prevSocialCollectorSignalRef.current) {
+      setColdStartMode("link");
+      setIntakeDrawerOpen(true);
+    }
+    prevSocialCollectorSignalRef.current = next;
+  }, [openSocialCollectorSignal]);
 
   const handleModeChange = (mode: ColdStartMode) => {
     setColdStartMode(mode);

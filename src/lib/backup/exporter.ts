@@ -42,7 +42,7 @@ export async function buildBackupArchive(
   const includeMediaAssets = options.includeMediaAssets !== false;
   const exportedAt = (options.now ?? new Date()).toISOString();
 
-  // Read all 13 tables in strict FK topological order within a single snapshot transaction
+  // Read all 15 tables in strict FK topological order within a single snapshot transaction
   const rawTables: Record<string, Record<string, unknown>[]> = {};
   await db.transaction(async (tx) => {
     for (const table of BACKUP_TABLES_IN_ORDER) {

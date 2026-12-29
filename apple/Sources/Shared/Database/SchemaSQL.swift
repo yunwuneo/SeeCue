@@ -26,9 +26,9 @@ public struct DefaultSelfProfileSeed: Sendable {
     }
 }
 
-/// 纯 SQLite DDL 与默认种子定义，100% 对齐 `src/db/schema-sql.ts`（`CURRENT_SCHEMA_VERSION = 3`）。
+/// 纯 SQLite DDL 与默认种子定义，100% 对齐 `src/db/schema-sql.ts`（`CURRENT_SCHEMA_VERSION = 4`）。
 public enum SchemaSQL {
-    public static let currentSchemaVersion: Int = 3
+    public static let currentSchemaVersion: Int = 4
 
     public static let defaultSelfProfileSeed = DefaultSelfProfileSeed()
 
@@ -38,7 +38,7 @@ public enum SchemaSQL {
         "ui_preferences",
     ]
 
-    /// 13 张用户表的严格外键拓扑顺序（导出 / 插入顺序）。
+    /// 15 张用户表的严格外键拓扑顺序（导出 / 插入顺序）。
     public static let backupTablesInOrder: [String] = [
         "self_profiles",
         "self_style_samples",
@@ -53,9 +53,11 @@ public enum SchemaSQL {
         "profile_change_proposals",
         "simulations",
         "social_snapshots",
+        "agent_conversations",
+        "agent_messages",
     ]
 
-    /// 13 张用户表的反向依赖顺序（清空顺序）。
+    /// 15 张用户表的反向依赖顺序（清空顺序）。
     public static let backupTablesReverseOrder: [String] = Array(backupTablesInOrder.reversed())
 
     /// 每张表参与便携备份的精确列名（与 `src/lib/backup/schema.ts` 的 `TABLE_COLUMNS` 一一对应）。
@@ -203,9 +205,31 @@ public enum SchemaSQL {
             "created_at",
             "updated_at",
         ],
+        "agent_conversations": [
+            "id",
+            "title",
+            "last_contact_id",
+            "pinned",
+            "created_at",
+            "updated_at",
+        ],
+        "agent_messages": [
+            "id",
+            "conversation_id",
+            "role",
+            "content",
+            "status",
+            "attachments_json",
+            "tool_calls_json",
+            "artifacts_json",
+            "links_json",
+            "error_message",
+            "created_at",
+            "updated_at",
+        ],
     ]
 
-    /// 13 张实体表及对应表级索引 DDL。
+    /// 15 张实体表及对应表级索引 DDL。
     public static let tableAndIndexDDLStatements: [String] = [
         """
         CREATE TABLE IF NOT EXISTS self_profiles (
@@ -396,6 +420,45 @@ public enum SchemaSQL {
         "CREATE INDEX IF NOT EXISTS idx_social_snapshots_contact ON social_snapshots(contact_id, created_at DESC);",
         "CREATE INDEX IF NOT EXISTS idx_social_snapshots_owner ON social_snapshots(owner_type, self_profile_id, created_at DESC);",
         "CREATE INDEX IF NOT EXISTS idx_social_snapshots_created ON social_snapshots(created_at DESC);",
+        """
+        CREATE TABLE IF NOT EXISTS agent_conversations (
+          id              TEXT PRIMARY KEY,
+          title           TEXT NOT NULL DEFAULT '新对话',
+          last_contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+          pinned          INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+          created_at      INTEGER NOT NULL,
+          updated_at      INTEGER NOT NULL
+        );
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS idx_agent_conversations_list
+          ON agent_conversations(pinned DESC, updated_at DESC);
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS idx_agent_conversations_contact
+          ON agent_conversations(last_contact_id);
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS agent_messages (
+          id               TEXT PRIMARY KEY,
+          conversation_id  TEXT NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+          role             TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+          content          TEXT NOT NULL DEFAULT '',
+          status           TEXT NOT NULL DEFAULT 'completed'
+                           CHECK (status IN ('streaming', 'completed', 'aborted', 'error')),
+          attachments_json TEXT,
+          tool_calls_json  TEXT,
+          artifacts_json   TEXT,
+          links_json       TEXT,
+          error_message    TEXT,
+          created_at       INTEGER NOT NULL,
+          updated_at       INTEGER NOT NULL
+        );
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS idx_agent_messages_conv
+          ON agent_messages(conversation_id, created_at ASC);
+        """,
     ]
 
     /// `memory_facts_fts` 全文检索虚表（优先 `trigram`，不支持时自动回退 `unicode61`）。

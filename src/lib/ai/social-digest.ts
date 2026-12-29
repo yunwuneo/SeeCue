@@ -21,7 +21,12 @@ import type {
   SocialSectionKey,
   SocialSectionResult,
 } from "@/types/domain";
-import { generateStructuredJson, getAiStatus } from "./client";
+import {
+  combineAbortSignals,
+  generateStructuredJson,
+  getAiStatus,
+  isAiAbortError,
+} from "./client";
 import { ArchiveBatchDigestSchema } from "./schemas";
 
 export const RECENT_FOCUS_PER_SECTION = 20;
@@ -113,20 +118,56 @@ function clipText(raw: string | undefined, maxLen: number): string {
 }
 
 function withTimeout<T>(
-  promise: Promise<T>,
+  run: (signal: AbortSignal) => Promise<T>,
   ms: number,
-  label: string
+  label: string,
+  parentSignal?: AbortSignal,
+  timeoutState?: { timedOut: boolean }
 ): Promise<T> {
+  if (parentSignal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  const timeoutController = new AbortController();
+  const { signal: combinedSignal, cleanup } = combineAbortSignals([
+    parentSignal,
+    timeoutController.signal,
+  ]);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onParentAbort: (() => void) | undefined;
+
+  const racePromises: Array<Promise<T>> = [];
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`Timeout after ${ms}ms (${label})`));
+      if (timeoutState) timeoutState.timedOut = true;
+      const timeoutErr = new Error(`Timeout after ${ms}ms (${label})`);
+      timeoutController.abort(timeoutErr);
+      reject(timeoutErr);
     }, ms);
   });
-  // Absorb late rejections when timeout wins
-  promise.catch(() => {});
-  return Promise.race([promise, timeoutPromise]).finally(() => {
+  racePromises.push(timeoutPromise);
+
+  if (parentSignal) {
+    racePromises.push(
+      new Promise<never>((_, reject) => {
+        onParentAbort = () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        };
+        parentSignal.addEventListener("abort", onParentAbort, { once: true });
+      })
+    );
+  }
+
+  const workPromise = run(combinedSignal);
+  // Absorb late rejections when timeout/abort wins
+  workPromise.catch(() => {});
+  racePromises.push(workPromise);
+
+  return Promise.race(racePromises).finally(() => {
     if (timer) clearTimeout(timer);
+    if (parentSignal && onParentAbort) {
+      parentSignal.removeEventListener("abort", onParentAbort);
+    }
+    cleanup();
   });
 }
 
@@ -787,6 +828,7 @@ export async function prepareSocialAiDigest(params: {
   sections: Partial<Record<SocialSectionKey, SocialSectionResult>>;
   visualInsights?: Record<string, CachedSocialItemVisualInsight>;
   archiveDigestCache?: SocialArchiveDigestCache | null;
+  signal?: AbortSignal;
 }): Promise<PreparedSocialAiDigest> {
   const visualInsights = params.visualInsights || {};
   const split = splitSocialSectionsByFocus(params.sections, params.platform);
@@ -961,8 +1003,12 @@ export async function prepareSocialAiDigest(params: {
 
     const workers = Array.from({ length: workerCount }, async () => {
       while (cursor < missJobs.length) {
+        if (params.signal?.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
         const job = missJobs[cursor++];
         if (!job) continue;
+        const timeoutState = { timedOut: false };
 
         const escapedChunk = escapePromptTagContent(
           JSON.stringify(job.chunkPayload, null, 2)
@@ -980,17 +1026,25 @@ ${escapedChunk}
 
         try {
           const parsed = await withTimeout(
-            generateStructuredJson({
-              schema: ArchiveBatchDigestSchema,
-              systemPrompt: mapSystemPrompt,
-              userPrompt,
-              schemaHint: mapSchemaHint,
-              useReasoner: false,
-              temperature: 0.2,
-            }),
+            (combinedSignal) =>
+              generateStructuredJson({
+                schema: ArchiveBatchDigestSchema,
+                systemPrompt: mapSystemPrompt,
+                userPrompt,
+                schemaHint: mapSchemaHint,
+                useReasoner: false,
+                temperature: 0.2,
+                signal: combinedSignal,
+              }),
             MAP_BATCH_TIMEOUT_MS,
-            `archive_digest_${job.plan.section}_${job.plan.batchIndex}`
+            `archive_digest_${job.plan.section}_${job.plan.batchIndex}`,
+            params.signal,
+            timeoutState
           );
+
+          if (params.signal?.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
 
           const sanitizedDigest: SocialArchiveBatchDigest = {
             periodLabel: clipText(parsed.periodLabel, 60),
@@ -1020,6 +1074,9 @@ ${escapedChunk}
           };
 
           if (params.snapshotId) {
+            if (params.signal?.aborted) {
+              throw new DOMException("Aborted", "AbortError");
+            }
             const cacheEntry: CachedSocialArchiveBatchDigest = {
               cacheKey: job.cacheKey,
               section: job.plan.section,
@@ -1034,6 +1091,12 @@ ${escapedChunk}
                 cacheEntry
               );
             } catch (cacheErr) {
+              if (params.signal?.aborted) {
+                throw new DOMException("Aborted", "AbortError");
+              }
+              if (isAiAbortError(cacheErr)) {
+                throw cacheErr;
+              }
               console.warn(
                 `[SocialDigest] Failed to persist archive digest cache (${job.cacheKey}):`,
                 cacheErr instanceof Error ? cacheErr.message : String(cacheErr)
@@ -1041,6 +1104,12 @@ ${escapedChunk}
             }
           }
         } catch (err) {
+          if (params.signal?.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          if (isAiAbortError(err) && !timeoutState.timedOut) {
+            throw err;
+          }
           failedBatchCount += 1;
           console.warn(
             `[SocialDigest] Map batch failed (${job.plan.section}#${job.plan.batchIndex}):`,

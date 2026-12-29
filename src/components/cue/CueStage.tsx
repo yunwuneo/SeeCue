@@ -90,6 +90,8 @@ export interface CueStageProps {
   selectedSimIdFromDrawer?: string | null;
   selectedSimSignal?: number;
   onActiveSimChange?: (simId: string | null) => void;
+  requestedMode?: SimulationMode | null;
+  requestedModeSignal?: number;
 }
 
 const QUICK_MODE_ITEMS: Array<TabItem<QuickCueMode>> = [
@@ -152,6 +154,8 @@ export function CueStage({
   selectedSimIdFromDrawer = null,
   selectedSimSignal = 0,
   onActiveSimChange,
+  requestedMode = null,
+  requestedModeSignal = 0,
 }: CueStageProps) {
   const isQuickCue = contact === null;
   const [isMobile, setIsMobile] = useState(false);
@@ -212,6 +216,7 @@ export function CueStage({
   const sandboxDraftRef = useRef<HTMLTextAreaElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const prevHandledSignalRef = useRef(0);
+  const prevRequestedModeSignalRef = useRef(0);
 
   const activeMode: SimulationMode = isQuickCue ? quickMode : contactMode;
 
@@ -240,6 +245,23 @@ export function CueStage({
     setContactMode(pendingSavedSim.mode);
     setCompactInputOpen(false);
   }, [contact, pendingSavedSim]);
+
+  // Handle requested mode switches from deep links
+  useEffect(() => {
+    if (!requestedMode || requestedModeSignal === prevRequestedModeSignalRef.current) {
+      return;
+    }
+    prevRequestedModeSignalRef.current = requestedModeSignal;
+    if (isQuickCue) {
+      if (requestedMode === "coach" || requestedMode === "sandbox") {
+        setQuickMode(requestedMode);
+        setError("");
+      }
+    } else {
+      setContactMode(requestedMode);
+      setError("");
+    }
+  }, [isQuickCue, requestedMode, requestedModeSignal]);
 
   // Handle history selection from RelationDrawer
   useEffect(() => {
@@ -666,18 +688,24 @@ export function CueStage({
   useEffect(() => {
     if (typeof window === "undefined" || !isQuickCue) return;
     window.dispatchEvent(
-      new CustomEvent<{ focused: boolean }>("seecue:composer-focus", {
-        detail: { focused: quickComposerActive },
-      })
+      new CustomEvent<{ focused: boolean; source: "agent" | "cue" }>(
+        "seecue:composer-focus",
+        {
+          detail: { focused: quickComposerActive, source: "cue" },
+        }
+      )
     );
   }, [isQuickCue, quickComposerActive]);
   useEffect(() => {
     if (typeof window === "undefined" || !isQuickCue) return;
     return () => {
       window.dispatchEvent(
-        new CustomEvent<{ focused: boolean }>("seecue:composer-focus", {
-          detail: { focused: false },
-        })
+        new CustomEvent<{ focused: boolean; source: "agent" | "cue" }>(
+          "seecue:composer-focus",
+          {
+            detail: { focused: false, source: "cue" },
+          }
+        )
       );
     };
   }, [isQuickCue]);

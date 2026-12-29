@@ -13,7 +13,10 @@ import {
   X,
 } from "lucide-react";
 import { apiFetch, isMobilePlatform } from "@/lib/api-client";
-import { NAVIGATE_EVENT } from "@/lib/app-nav";
+import {
+  NAVIGATE_EVENT,
+  SELF_PROFILE_UPDATED_EVENT,
+} from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
 import {
   APP_SETTINGS_UPDATED_EVENT,
@@ -135,6 +138,7 @@ interface SelfProfileViewProps {
   debugMode?: boolean;
   runtimePlatform?: RuntimePlatform;
   isVisible?: boolean;
+  backupGeneration?: number;
   onSelectContact?: (contactId: string) => void;
 }
 
@@ -154,6 +158,7 @@ export function SelfProfileView({
   debugMode: propDebugMode,
   runtimePlatform,
   isVisible = true,
+  backupGeneration = 0,
   onSelectContact,
 }: SelfProfileViewProps) {
   const [profile, setProfile] = useState<SelfProfileRecord | null>(null);
@@ -436,9 +441,91 @@ export function SelfProfileView({
     }
   }, []);
 
+  const dirtyFieldsRef = useRef<Set<string>>(dirtyFields);
+  dirtyFieldsRef.current = dirtyFields;
+
+  const silentRefreshSelf = useCallback(async () => {
+    try {
+      const res = await apiFetch("/api/self-profile", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!mountedRef.current) return;
+      const snaps: SocialSnapshotRecord[] = Array.isArray(data.socialSnapshots)
+        ? data.socialSnapshots
+        : [];
+      setSocialSnapshots(snaps);
+      setSamples(data.samples || []);
+
+      const pendingSnap = snaps.find(
+        (s) => s.summary?.selfFusion?.status === "pending"
+      );
+      if (pendingSnap && pendingSnap.summary?.selfFusion) {
+        setActiveFusion({
+          snapshot: pendingSnap,
+          draft: pendingSnap.summary.selfFusion,
+        });
+      }
+
+      if (dirtyFieldsRef.current.size === 0 && data.profile) {
+        const loadedProfile: SelfProfileRecord = {
+          ...data.profile,
+          lifeProfile: ensureLifeProfile(data.profile?.lifeProfile),
+        };
+        setProfile(loadedProfile);
+        setCatchphrasesInput(
+          (loadedProfile.surfaceStyle.catchphrases || []).join("，")
+        );
+        setAntiPatternsInput((loadedProfile.antiPatterns || []).join("\n"));
+        setFieldOrigin({});
+      }
+    } catch {
+      // ignore transient silent refresh errors
+    }
+  }, []);
+
+  const prevBackupGenRef = useRef(backupGeneration);
+
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  // Force full reset and reload after backup restore so keep-alive state never overwrites restored DB
+  useEffect(() => {
+    if (backupGeneration <= 0 || backupGeneration === prevBackupGenRef.current) {
+      return;
+    }
+    prevBackupGenRef.current = backupGeneration;
+    dirtyFieldsRef.current = new Set();
+    setDirtyFields(new Set());
+    setFieldOrigin({});
+    setActiveFusion(null);
+    setCollapsedFusionBar(null);
+    setUndoFusionState(null);
+    setPendingMergedSnapshot(null);
+    setSuggestedSamples([]);
+    setRawChats("");
+    setSavedTip("");
+    setError("");
+    setExternalPreviewReq(null);
+    setExternalRebuildReq(null);
+    setExternalFillUrlReq(null);
+    setRebuildingSnapshotId(null);
+    closeAllOverlays();
+    void loadData();
+  }, [backupGeneration, closeAllOverlays, loadData]);
+
+  useEffect(() => {
+    const handleExternalUpdate = () => {
+      void silentRefreshSelf();
+    };
+    window.addEventListener(SELF_PROFILE_UPDATED_EVENT, handleExternalUpdate);
+    return () => {
+      window.removeEventListener(
+        SELF_PROFILE_UPDATED_EVENT,
+        handleExternalUpdate
+      );
+    };
+  }, [silentRefreshSelf]);
 
   // Warn before reload/close when there are unsaved fields
   useEffect(() => {

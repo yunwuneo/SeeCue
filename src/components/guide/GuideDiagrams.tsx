@@ -2,6 +2,191 @@
 
 import type { GuideDiagramId } from "@/content/user-guide";
 
+function AskLoopDiagram() {
+  return (
+    <svg
+      viewBox="0 0 640 190"
+      className="block h-auto w-full"
+      role="img"
+      aria-label="问问 SeeCue 流程图：自然说、贴图或发链接，结合档案与风格给出卡片，一键直达对应板块，重要改动前先请你点确认"
+    >
+      <defs>
+        <marker
+          id="nm-al-arrow"
+          viewBox="0 0 8 8"
+          refX="6.5"
+          refY="4"
+          markerWidth="6"
+          markerHeight="6"
+          orient="auto"
+        >
+          <path
+            d="M1 1.5L6.5 4L1 6.5"
+            fill="none"
+            stroke="var(--nm-fg-subtle)"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </marker>
+        <marker
+          id="nm-al-arrow-accent"
+          viewBox="0 0 8 8"
+          refX="6.5"
+          refY="4"
+          markerWidth="6"
+          markerHeight="6"
+          orient="auto"
+        >
+          <path
+            d="M1 1.5L6.5 4L1 6.5"
+            fill="none"
+            stroke="var(--nm-accent)"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </marker>
+      </defs>
+
+      {/* Step 01 */}
+      <rect
+        x="24"
+        y="28"
+        width="164"
+        height="82"
+        rx="8"
+        fill="var(--nm-surface)"
+        stroke="var(--nm-line-strong)"
+        strokeWidth="1"
+      />
+      <text
+        x="40"
+        y="52"
+        fontSize="10"
+        fontWeight="600"
+        fill="var(--nm-accent-fg)"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        01
+      </text>
+      <text x="40" y="73" fontSize="13" fontWeight="600" fill="var(--nm-fg)">
+        自然说 / 贴图 / 发链接
+      </text>
+      <text x="40" y="92" fontSize="10.5" fill="var(--nm-fg-muted)">
+        像发消息一样提需求
+      </text>
+
+      {/* Arrow 1 -> 2 */}
+      <line
+        x1="194"
+        y1="69"
+        x2="230"
+        y2="69"
+        stroke="var(--nm-fg-subtle)"
+        strokeWidth="1.25"
+        markerEnd="url(#nm-al-arrow)"
+      />
+
+      {/* Step 02 */}
+      <rect
+        x="238"
+        y="28"
+        width="164"
+        height="82"
+        rx="8"
+        fill="var(--nm-surface-2)"
+        stroke="var(--nm-accent)"
+        strokeWidth="1.2"
+      />
+      <text
+        x="254"
+        y="52"
+        fontSize="10"
+        fontWeight="600"
+        fill="var(--nm-accent-fg)"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        02 · 结合档案与风格
+      </text>
+      <text x="254" y="73" fontSize="13" fontWeight="600" fill="var(--nm-fg)">
+        给出结果卡片
+      </text>
+      <text x="254" y="92" fontSize="10.5" fill="var(--nm-fg-muted)">
+        回复、印象或记忆更新
+      </text>
+
+      {/* Arrow 2 -> 3 */}
+      <line
+        x1="408"
+        y1="69"
+        x2="444"
+        y2="69"
+        stroke="var(--nm-accent)"
+        strokeWidth="1.25"
+        markerEnd="url(#nm-al-arrow-accent)"
+      />
+
+      {/* Step 03 */}
+      <rect
+        x="452"
+        y="28"
+        width="164"
+        height="82"
+        rx="8"
+        fill="var(--nm-surface)"
+        stroke="var(--nm-line-strong)"
+        strokeWidth="1"
+      />
+      <text
+        x="468"
+        y="52"
+        fontSize="10"
+        fontWeight="600"
+        fill="var(--nm-accent-fg)"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        03 · 一键直达
+      </text>
+      <text x="468" y="73" fontSize="13" fontWeight="600" fill="var(--nm-fg)">
+        跳到对应板块
+      </text>
+      <text x="468" y="92" fontSize="10.5" fill="var(--nm-fg-muted)">
+        联系人 / 档案 / 设置
+      </text>
+
+      {/* Safety confirmation note bar */}
+      <path
+        d="M320 112 V146"
+        fill="none"
+        stroke="var(--nm-warning-border)"
+        strokeWidth="1.15"
+        strokeDasharray="3 3"
+      />
+      <rect
+        x="170"
+        y="142"
+        width="300"
+        height="26"
+        rx="13"
+        fill="var(--nm-warning-bg)"
+        stroke="var(--nm-warning-border)"
+        strokeWidth="1"
+      />
+      <circle cx="190" cy="155" r="3" fill="var(--nm-warning-fg)" />
+      <text
+        x="326"
+        y="159"
+        textAnchor="middle"
+        fontSize="10.5"
+        fill="var(--nm-warning-fg)"
+      >
+        删联系人或覆盖风格前，先请你点确认
+      </text>
+    </svg>
+  );
+}
+
 function QuickLoopDiagram() {
   return (
     <svg
@@ -60,7 +245,14 @@ function QuickLoopDiagram() {
         stroke="var(--nm-line-strong)"
         strokeWidth="1"
       />
-      <text x="40" y="52" fontSize="10" fontWeight="600" fill="var(--nm-accent-fg)">
+      <text
+        x="40"
+        y="52"
+        fontSize="10"
+        fontWeight="600"
+        fill="var(--nm-accent-fg)"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
         01
       </text>
       <text x="40" y="72" fontSize="13" fontWeight="600" fill="var(--nm-fg)">
@@ -697,7 +889,7 @@ function PrivacyBoundaryDiagram() {
       viewBox="0 0 640 250"
       className="block h-auto w-full"
       role="img"
-      aria-label="隐私边界图：所有聊天、截图与笔记只留在你自己的设备里；仅在主动操作时直连你自己的 AI 服务；导出 .seecue 数据包兼容旧版 .newmeet 跨设备搬家，绝不含 AI 钥匙"
+      aria-label="隐私边界图：问问对话、聊天、截图与笔记只留在你自己的设备里；仅在主动操作时直连你自己的 AI 服务；导出 .seecue 数据包兼容旧版 .newmeet 跨设备搬家，绝不含 AI 钥匙"
     >
       <defs>
         <marker
@@ -799,7 +991,7 @@ function PrivacyBoundaryDiagram() {
         strokeWidth="1"
       />
       <text x="138" y="138" textAnchor="middle" fontSize="11" fill="var(--nm-fg-secondary)">
-        聊天、印象与笔记
+        问问对话、聊天与印象
       </text>
 
       <rect
@@ -945,6 +1137,8 @@ function PrivacyBoundaryDiagram() {
 
 export function GuideDiagram({ id }: { id: GuideDiagramId }) {
   switch (id) {
+    case "ask-loop":
+      return <AskLoopDiagram />;
     case "quick-loop":
       return <QuickLoopDiagram />;
     case "workbench-modes":

@@ -16,7 +16,7 @@ import { getPlainBackupError } from "./ai-error-copy";
 export interface BackupMigrationSectionProps {
   lastBackupExportAt?: string | null;
   runtimePlatform?: RuntimePlatform;
-  onBackupChanged?: () => Promise<void> | void;
+  onBackupChanged?: (kind: "export" | "import") => Promise<void> | void;
   onToast?: (message: string) => void;
 }
 
@@ -137,7 +137,7 @@ export function BackupMigrationSection({
       }
       setExportResult(`已导出 · ${formatMegabytes(blob.size)}`);
       setExportModalOpen(false);
-      await onBackupChanged?.();
+      await onBackupChanged?.("export");
       onToast?.(`已导出 · ${formatMegabytes(blob.size)}`);
     } catch (err) {
       setExportError(
@@ -210,7 +210,7 @@ export function BackupMigrationSection({
       }
       setPendingFile(null);
       setPendingInspect(null);
-      await onBackupChanged?.();
+      await onBackupChanged?.("import");
       onToast?.("导入完成");
     } catch (err) {
       setPendingFile(null);

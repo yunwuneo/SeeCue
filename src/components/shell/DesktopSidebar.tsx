@@ -5,6 +5,7 @@ import {
   AudioLines,
   BookOpen,
   Compass,
+  MessageCircleMore,
   Plus,
   Search,
   Settings2,
@@ -36,6 +37,39 @@ export interface DesktopSidebarProps {
   onReplayTour: () => void;
 }
 
+function NavRow({
+  icon: Icon,
+  label,
+  active,
+  tour,
+  onClick,
+}: {
+  icon: LucideIcon;
+  label: string;
+  active: boolean;
+  tour?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-tour={tour}
+      data-sidebar-active={active ? "accent" : undefined}
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+        active
+          ? "bg-accent-soft font-medium text-accent-fg"
+          : "text-fg-secondary hover:bg-hover-subtle hover:text-fg"
+      )}
+    >
+      <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
 export function DesktopSidebar({
   contacts,
   activeView,
@@ -57,7 +91,8 @@ export function DesktopSidebar({
     return contacts.filter((c) => c.nickname.toLowerCase().includes(q));
   }, [contacts, search]);
 
-  const isCueActive = activeView === "cue" || activeView === "home";
+  const isAgentActive = activeView === "agent" || activeView === "home";
+  const isCueActive = activeView === "cue";
   const needsKey = healthLoaded && !deepseekConfigured;
 
   return (
@@ -69,7 +104,7 @@ export function DesktopSidebar({
       <div className="flex h-12 shrink-0 items-center justify-between px-3.5">
         <button
           type="button"
-          onClick={() => onNavigate({ view: "cue" })}
+          onClick={() => onNavigate({ view: "agent" })}
           className="group/brand inline-flex items-center gap-2 rounded-lg px-1 py-1 text-[14px] font-semibold tracking-tight text-fg transition-colors hover:text-accent-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
         >
           <BrandMark variant="glyph" size={20} interactive />
@@ -85,24 +120,22 @@ export function DesktopSidebar({
         />
       </div>
 
-      {/* Pinned Quick Cue */}
-      <nav aria-label="主导航" className="shrink-0 px-2 pb-2">
-        <button
-          type="button"
-          data-tour="nav-cue"
-          data-sidebar-active={isCueActive ? "accent" : undefined}
+      {/* Pinned Primary Navigation */}
+      <nav aria-label="主导航" className="shrink-0 space-y-0.5 px-2 pb-2">
+        <NavRow
+          icon={MessageCircleMore}
+          label="问问 SeeCue"
+          active={isAgentActive}
+          tour="nav-agent"
+          onClick={() => onNavigate({ view: "agent" })}
+        />
+        <NavRow
+          icon={AudioLines}
+          label="闪回提词"
+          active={isCueActive}
+          tour="nav-cue"
           onClick={() => onNavigate({ view: "cue" })}
-          aria-current={isCueActive ? "page" : undefined}
-          className={cn(
-            "flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
-            isCueActive
-              ? "bg-accent-soft font-medium text-accent-fg"
-              : "text-fg-secondary hover:bg-hover-subtle hover:text-fg"
-          )}
-        >
-          <AudioLines className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span className="truncate">闪回提词</span>
-        </button>
+        />
       </nav>
 
       {/* Contacts Section */}

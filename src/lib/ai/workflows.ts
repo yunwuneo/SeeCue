@@ -16,9 +16,11 @@ import {
 } from "@/db/repositories";
 import {
   AiConfigError,
+  combineAbortSignals,
   generateStructuredJson,
   generateVisionStructuredJson,
   getAiStatus,
+  isAiAbortError,
 } from "./client";
 import {
   getRuntimeConfigProvider,
@@ -82,9 +84,13 @@ import type {
 // 1. Self-Profile Distillation
 // ==========================================
 
-export async function distillSelfProfileFromChats(rawChatText: string) {
+export async function distillSelfProfileFromChats(
+  rawChatText: string,
+  signal?: AbortSignal
+) {
   return generateStructuredJson({
     schema: SelfProfileDistillSchema,
+    signal,
     systemPrompt: `你是一位资深的语言风格分析专家与人物写作教练。
 任务：从用户提供的历史真实聊天记录中，深度蒸馏出用户的“个人沟通风格档案”。
 重点关注：
@@ -136,17 +142,57 @@ function stripUrlQueryAndHash(rawUrl: string): string {
   }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+function withTimeout<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+  label: string,
+  parentSignal?: AbortSignal,
+  timeoutState?: { timedOut: boolean }
+): Promise<T> {
+  if (parentSignal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  const timeoutController = new AbortController();
+  const { signal: combinedSignal, cleanup } = combineAbortSignals([
+    parentSignal,
+    timeoutController.signal,
+  ]);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onParentAbort: (() => void) | undefined;
+
+  const racePromises: Array<Promise<T>> = [];
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`Timeout after ${ms}ms (${label})`));
+      if (timeoutState) timeoutState.timedOut = true;
+      const timeoutErr = new Error(`Timeout after ${ms}ms (${label})`);
+      timeoutController.abort(timeoutErr);
+      reject(timeoutErr);
     }, ms);
   });
-  // Prevent unhandled rejection if the underlying request rejects after timing out
-  promise.catch(() => {});
-  return Promise.race([promise, timeoutPromise]).finally(() => {
+  racePromises.push(timeoutPromise);
+
+  if (parentSignal) {
+    racePromises.push(
+      new Promise<never>((_, reject) => {
+        onParentAbort = () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        };
+        parentSignal.addEventListener("abort", onParentAbort, { once: true });
+      })
+    );
+  }
+
+  const workPromise = run(combinedSignal);
+  // Prevent unhandled rejection if the underlying request rejects after timeout/abort wins
+  workPromise.catch(() => {});
+  racePromises.push(workPromise);
+
+  return Promise.race(racePromises).finally(() => {
     if (timer) clearTimeout(timer);
+    if (parentSignal && onParentAbort) {
+      parentSignal.removeEventListener("abort", onParentAbort);
+    }
+    cleanup();
   });
 }
 
@@ -166,11 +212,18 @@ export async function analyzeSnapshotSelectedMedia(params: {
   excludedItemIds?: Set<string>;
   includedSections?: Set<SocialSectionKey>;
   maxItemsOverride?: number;
+  signal?: AbortSignal;
 }): Promise<{
   visualInsights: Record<string, CachedSocialItemVisualInsight>;
   stats: VisualAnalysisStats;
 }> {
-  const { snapshot, excludedItemIds, includedSections, maxItemsOverride } = params;
+  const {
+    snapshot,
+    excludedItemIds,
+    includedSections,
+    maxItemsOverride,
+    signal,
+  } = params;
   let insightsMap: Record<string, CachedSocialItemVisualInsight> = {
     ...(snapshot.visualInsights || {}),
   };
@@ -315,9 +368,13 @@ export async function analyzeSnapshotSelectedMedia(params: {
 
   const workers = Array.from({ length: workerCount }, async () => {
     while (cursor < toAnalyze.length) {
+      if (signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
       const current = toAnalyze[cursor++];
       if (!current) continue;
       const assetIds = current.item.media!.capturedAssetIds;
+      const timeoutState = { timedOut: false };
 
       try {
         const imageDataUrls = (
@@ -325,6 +382,10 @@ export async function analyzeSnapshotSelectedMedia(params: {
             assetIds.map((assetId) => readMediaAssetAsDataUrl(assetId))
           )
         ).filter((url): url is string => Boolean(url));
+
+        if (signal?.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
 
         if (imageDataUrls.length === 0) {
           failedCount += 1;
@@ -361,16 +422,24 @@ ${escapePromptTagContent(workContextText)}
 请按要求提取该作品的客观视觉洞察 JSON。`;
 
         const insight = await withTimeout(
-          generateVisionStructuredJson({
-            schema: SocialItemVisualInsightSchema,
-            systemPrompt,
-            userPrompt,
-            imageDataUrls,
-            schemaHint,
-          }),
+          (combinedSignal) =>
+            generateVisionStructuredJson({
+              schema: SocialItemVisualInsightSchema,
+              systemPrompt,
+              userPrompt,
+              imageDataUrls,
+              schemaHint,
+              signal: combinedSignal,
+            }),
           25_000,
-          `visual_analysis_${current.item.id}`
+          `visual_analysis_${current.item.id}`,
+          signal,
+          timeoutState
         );
+
+        if (signal?.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
 
         const cachedEntry: CachedSocialItemVisualInsight = {
           itemId: current.item.id,
@@ -392,6 +461,12 @@ ${escapePromptTagContent(workContextText)}
         );
         analyzedCount += 1;
       } catch (err) {
+        if (signal?.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
+        if (isAiAbortError(err) && !timeoutState.timedOut) {
+          throw err;
+        }
         console.warn(
           `[VisualAnalysis] Failed for item ${current.item.id}:`,
           err instanceof Error ? err.message : String(err)
@@ -472,8 +547,9 @@ export async function distillSelfProfileFromSocial(params: {
   filteredSections: Partial<Record<SocialSectionKey, SocialSectionResult>>;
   visualInsights: Record<string, CachedSocialItemVisualInsight>;
   visualAnalysisStats: VisualAnalysisStats;
+  signal?: AbortSignal;
 }): Promise<SelfSocialFusionDraft & { archiveDigestStats?: SocialArchiveDigestStats }> {
-  const { currentProfile, snapshot, filteredSections, visualInsights, visualAnalysisStats } = params;
+  const { currentProfile, snapshot, filteredSections, visualInsights, visualAnalysisStats, signal } = params;
 
   const validItemsById = new Map<string, SocialSectionItem>();
   const sectionStatuses: Partial<Record<SocialSectionKey, string>> = {};
@@ -495,6 +571,7 @@ export async function distillSelfProfileFromSocial(params: {
     sections: filteredSections,
     visualInsights,
     archiveDigestCache: snapshot.archiveDigestCache,
+    signal,
   });
 
   const profileMetaPayload = {
@@ -612,6 +689,7 @@ ${historyBlocks}
     schemaHint,
     useReasoner: false,
     temperature: 0.3,
+    signal,
   });
 
   const mergedLifeProfile = normalizeSelfLifeProfile({
@@ -672,6 +750,7 @@ export async function extractColdStartProfile(params: {
   existingTraitKeys?: string[];
   snapshotId?: string;
   archiveDigestCache?: SocialArchiveDigestCache | null;
+  signal?: AbortSignal;
 }): Promise<
   z.infer<typeof ColdStartProfileSchema> & {
     archiveDigestStats?: SocialArchiveDigestStats;
@@ -714,6 +793,7 @@ export async function extractColdStartProfile(params: {
       sections: col.sections,
       visualInsights: params.visualInsights,
       archiveDigestCache: params.archiveDigestCache,
+      signal: params.signal,
     });
 
     // Strip query/hash params (e.g. Xiaohongshu xsec_token) before sending to third-party LLMs
@@ -834,6 +914,7 @@ ${historyBlocks}
       userPrompt,
       schemaHint,
       temperature: 0.35,
+      signal: params.signal,
     });
 
     return {
@@ -880,6 +961,7 @@ ${params.rawText ? `补充的公开文字/简介/朋友圈文案：\n${params.ra
       userPrompt,
       imageDataUrls: params.imageDataUrls,
       schemaHint,
+      signal: params.signal,
     });
   }
 
@@ -889,6 +971,7 @@ ${params.rawText ? `补充的公开文字/简介/朋友圈文案：\n${params.ra
     userPrompt,
     schemaHint,
     temperature: 0.4,
+    signal: params.signal,
   });
 }
 
@@ -900,6 +983,7 @@ export async function parseChatToMessages(params: {
   contactNickname: string;
   rawText?: string;
   imageDataUrls?: string[];
+  signal?: AbortSignal;
 }) {
   const systemPrompt = `你是精准的聊天记录结构化解析器。
 任务：将微信/社交媒体聊天截图或粘贴文本解析为按时间排序的标准化对话数组。
@@ -930,6 +1014,7 @@ export async function parseChatToMessages(params: {
       userPrompt: `对方昵称：${params.contactNickname}。请按图片顺序解析这些聊天截图，合并重叠消息并准确区分 self（右侧）和 target（左侧）。${params.rawText ? `\n补充说明：${params.rawText}` : ""}`,
       imageDataUrls: params.imageDataUrls,
       schemaHint,
+      signal: params.signal,
     });
   }
 
@@ -939,6 +1024,7 @@ export async function parseChatToMessages(params: {
     userPrompt: `对方昵称：${params.contactNickname}。\n请将以下聊天文本解析为结构化对话（注意结合前缀如“我:”“TA:”“${params.contactNickname}:”或上下文逻辑判断 sender）：\n\n${params.rawText || ""}`,
     schemaHint,
     temperature: 0.1,
+    signal: params.signal,
   });
 }
 
@@ -951,6 +1037,7 @@ export async function extractMemoryFromSession(params: {
   contactNickname: string;
   sessionId: string;
   messages: ChatMessageRecord[];
+  signal?: AbortSignal;
 }) {
   const existingTraits = (await listContactTraits(params.contactId)).filter(
     (t) => t.status === "hypothesis" || t.status === "verified"
@@ -1024,7 +1111,12 @@ ${transcript}`,
   ]
 }`,
       temperature: 0.3,
+      signal: params.signal,
     });
+
+    if (params.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
 
     await updateSessionExtraction(params.sessionId, {
       title: extracted.title,
@@ -1094,6 +1186,9 @@ ${transcript}`,
       proposals: savedProposals,
     };
   } catch (err) {
+    if (params.signal?.aborted || isAiAbortError(err)) {
+      throw err;
+    }
     await updateSessionExtraction(params.sessionId, { extractionStatus: "failed" });
     throw err;
   }
@@ -1139,6 +1234,7 @@ export async function runSimulationWorkflow(params: {
   draftMessage?: string;
   stageOverride?: RelationshipStage;
   imageDataUrls?: string[];
+  signal?: AbortSignal;
 }): Promise<SimulationRecord> {
   // If user pasted screenshots directly into the workbench, parse them first into text context
   const rawContext = params.inputContext.trim();
@@ -1163,6 +1259,7 @@ export async function runSimulationWorkflow(params: {
       contactNickname: baseCtx.contact.nickname,
       rawText: rawContext || undefined,
       imageDataUrls: params.imageDataUrls,
+      signal: params.signal,
     });
     const parsedTranscript = parsed.messages
       .map((m) => {
@@ -1237,10 +1334,12 @@ ${effectiveContext}`,
   ]
 }`,
       temperature: 0.5,
+      signal: params.signal,
     });
 
     const stage2 = await generateStructuredJson({
       schema: CoachStylizeStageSchema,
+      signal: params.signal,
       systemPrompt: `你是专属的“个人台词拟真器（Stage 2：替身嘴）”。
 任务：严格按照【自我表达体系】和【真实高光示例】，把参谋脑给出的 3 套策略要点，改写成“我本人会直接发在微信上的真实消息”。
 铁律（防止 AI 味与 OOC）：
@@ -1346,6 +1445,7 @@ ${effectiveContext}`;
     output = await generateStructuredJson({
       schema: SandboxOutputSchema,
       useReasoner: true,
+      signal: params.signal,
       systemPrompt: sandboxSystemPrompt,
       userPrompt: sandboxUserPrompt,
       schemaHint: `{
@@ -1375,6 +1475,7 @@ ${effectiveContext}`;
     const rawPostmortem = await generateStructuredJson({
       schema: PostmortemOutputSchema,
       useReasoner: true,
+      signal: params.signal,
       systemPrompt: `你是客观、一针见血的社交对话“上帝视角复盘分析师”。
 任务：分析一段已经发生（聊崩、卡壳、冷场或微妙转折）的对话，定位真正的情绪拐点与归因。
 要求：
@@ -1431,6 +1532,10 @@ ${effectiveContext}`,
         })
       : effectiveContext;
 
+  if (params.signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+
   return createSimulation({
     contactId: ctx.contact.id,
     mode: params.mode,
@@ -1481,6 +1586,7 @@ export async function runQuickCueWorkflow(input: {
   relationshipStage?: RelationshipStage;
   targetLabel?: string;
   imageDataUrls?: string[];
+  signal?: AbortSignal;
 }): Promise<QuickCueResultData> {
   const startedAt = Date.now();
   const hasImages = Boolean(input.imageDataUrls && input.imageDataUrls.length > 0);
@@ -1539,6 +1645,7 @@ export async function runQuickCueWorkflow(input: {
       contactNickname: targetDisplayName,
       rawText: rawContext || undefined,
       imageDataUrls: input.imageDataUrls,
+      signal: input.signal,
     });
     parsedTranscript = parsed.messages
       .map((m) => {
@@ -1577,6 +1684,7 @@ export async function runQuickCueWorkflow(input: {
       schema: CoachOutputSchema,
       useReasoner: false,
       temperature: 0.6,
+      signal: input.signal,
       systemPrompt: `你是 SeeCue 的即时耳返参谋，负责帮用户瞬间读懂对方刚发来的消息并给出能直接抄作业的自然回复。
 
 【安全与置信度纪律】：
@@ -1645,6 +1753,7 @@ ${escapePromptTagContent(effectiveContext)}
     schema: SandboxOutputSchema,
     useReasoner: false,
     temperature: 0.6,
+    signal: input.signal,
     systemPrompt: `你是 SeeCue 的发前排雷助手。用户在发消息前想先看看“这句话发出去会不会翻车”。
 
 【安全与边界纪律】：
