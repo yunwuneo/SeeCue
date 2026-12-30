@@ -122,8 +122,8 @@ export function SaveQuickCueModal({
       open={open}
       onClose={onClose}
       onBeforeClose={() => !submitting}
-      title="把这次提词存下来"
-      description="存进联系人名下后，下次提词会更懂你们的节奏"
+      title="把这次建议存下来"
+      description="存进联系人名下后，下次建议会更懂你们的节奏"
       size="sm"
       footer={
         <>

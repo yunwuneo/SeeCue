@@ -5,7 +5,7 @@ import SwiftUI
 public enum ArchiveSectionTab: String, CaseIterable, Identifiable, Hashable {
     case traits = "印象"
     case memory = "记忆"
-    case simulations = "提词记录"
+    case simulations = "军师记录"
 
     public var id: String { rawValue }
 
@@ -26,9 +26,9 @@ public struct RelationArchiveView: View {
 
     enum TraitFilter: String, CaseIterable, Identifiable {
         case all = "全部"
-        case verified = "已实锤"
+        case verified = "已确认"
         case hypothesis = "待验证"
-        case contradicted = "已推翻"
+        case contradicted = "已停用"
 
         var id: String { rawValue }
     }
@@ -383,7 +383,7 @@ public struct RelationArchiveView: View {
                                         PlatformHaptics.success()
                                     }
                                 } label: {
-                                    Label("实锤", systemImage: "checkmark.seal.fill")
+                                    Label("确认", systemImage: "checkmark.circle.fill")
                                 }
                                 .tint(SeeCueColor.success)
                             }
@@ -403,7 +403,7 @@ public struct RelationArchiveView: View {
                                         await store.updateTraitStatus(contactId: contactId, traitId: trait.id, status: .contradicted)
                                     }
                                 } label: {
-                                    Label("推翻", systemImage: "xmark.circle")
+                                    Label("停用", systemImage: "xmark.circle")
                                 }
                                 .tint(SeeCueColor.warning)
                             }
@@ -699,7 +699,7 @@ public struct RelationArchiveView: View {
             .listRowSeparator(.hidden)
 
             if filteredSimulations.isEmpty {
-                ContentUnavailableView("还没有提词记录", systemImage: "clock.arrow.circlepath", description: Text("在对话工作台发起分析后会自动留在这里。"))
+                ContentUnavailableView("还没有军师记录", systemImage: "clock.arrow.circlepath", description: Text("在对话工作台发起分析后会自动留在这里。"))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             } else {
@@ -783,6 +783,19 @@ struct TraitDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showDeleteConfirm = false
+    @State private var isSnippetExpanded = false
+    @State private var loadedThumbs: [(id: String, data: Data)] = []
+    @State private var previewImage: PreviewedAssetImage?
+
+    private struct PreviewedAssetImage: Identifiable {
+        let id: String
+        let data: Data
+    }
+
+    private var parsedEvidence: ParsedTraitEvidence? {
+        let snapshots = store.activeBundles[contactId]?.snapshots ?? []
+        return TraitEvidenceDisplay.parse(evidenceRef: trait.evidenceRef, snapshots: snapshots)
+    }
 
     var body: some View {
         Form {
@@ -805,19 +818,59 @@ struct TraitDetailView: View {
                 LabeledContent("当前状态", value: trait.status.displayName)
                 LabeledContent("信息来源", value: trait.sourceType.displayName)
                 LabeledContent("把握程度", value: trait.confidence.displayName)
-                if let evidence = trait.evidenceRef, !evidence.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("线索依据")
-                            .font(.caption)
-                            .foregroundStyle(SeeCueColor.fgMuted)
-                        Text(evidence)
-                            .font(.footnote)
-                            .foregroundStyle(SeeCueColor.fgSecondary)
-                    }
-                }
             }
             .listRowBackground(Color.clear)
             .listRowSeparatorTint(SeeCueColor.line)
+
+            if let evidence = parsedEvidence,
+               (evidence.sourceOriginText != nil || evidence.snippet != nil || !loadedThumbs.isEmpty) {
+                Section("来源依据") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let originText = evidence.sourceOriginText {
+                            sourceOriginCapsule(originText: originText, evidence: evidence)
+                        } else if !loadedThumbs.isEmpty {
+                            sourceOriginCapsule(originText: "截图资料", evidence: evidence)
+                        }
+
+                        if let snippet = evidence.snippet {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(alignment: .top, spacing: 10) {
+                                    RoundedRectangle(cornerRadius: 1)
+                                        .fill(SeeCueColor.lineStrong)
+                                        .frame(width: 2)
+                                        .padding(.vertical, 2)
+
+                                    Text("“\(snippet)”")
+                                        .font(.footnote)
+                                        .foregroundStyle(SeeCueColor.fgSecondary)
+                                        .lineLimit(isSnippetExpanded ? nil : 4)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+
+                                if snippet.count > 90
+                                    || snippet.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count > 4 {
+                                    Button(isSnippetExpanded ? "收起" : "展开全文") {
+                                        withAnimation(.snappy(duration: 0.2)) {
+                                            isSnippetExpanded.toggle()
+                                        }
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(SeeCueColor.accentFg)
+                                    .buttonStyle(.plain)
+                                    .padding(.leading, 12)
+                                }
+                            }
+                        }
+
+                        if !loadedThumbs.isEmpty {
+                            evidenceThumbnailStrip
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(SeeCueColor.line)
+            }
 
             Section("核对状态") {
                 HStack(spacing: 10) {
@@ -829,7 +882,7 @@ struct TraitDetailView: View {
                                 dismiss()
                             }
                         } label: {
-                            Label("标为已实锤", systemImage: "checkmark.seal.fill")
+                            Label(trait.status == .contradicted ? "重新确认" : "标为已确认", systemImage: "checkmark.circle.fill")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glassProminent)
@@ -842,7 +895,7 @@ struct TraitDetailView: View {
                                 dismiss()
                             }
                         } label: {
-                            Label("标为已推翻", systemImage: "xmark.circle")
+                            Label("标为已停用", systemImage: "xmark.circle")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
@@ -862,6 +915,32 @@ struct TraitDetailView: View {
         .warmPaperCanvas()
         .navigationTitle("印象详情")
         .inlineNavigationTitle()
+        .task(id: trait.id) {
+            await loadEvidenceThumbnails()
+        }
+        .sheet(item: $previewImage) { item in
+            NavigationStack {
+                ZStack {
+                    SeeCueColor.canvas.ignoresSafeArea()
+                    PlatformDataImage(data: item.data)
+                        .aspectRatio(contentMode: .fit)
+                        .padding(16)
+                }
+                .navigationTitle("来源截图")
+                .inlineNavigationTitle()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { previewImage = nil }
+                    }
+                }
+            }
+            #if os(iOS)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            #else
+            .frame(minWidth: 520, minHeight: 420)
+            #endif
+        }
         .confirmationDialog("删除这条印象？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
                 Task {
@@ -871,6 +950,86 @@ struct TraitDetailView: View {
             }
             Button("取消", role: .cancel) {}
         }
+    }
+
+    private func sourceOriginCapsule(originText: String, evidence: ParsedTraitEvidence) -> some View {
+        let dotColor: Color = {
+            switch evidence.platform {
+            case .douyin: return Color(red: 0.08, green: 0.65, blue: 0.67)
+            case .xiaohongshu: return Color(red: 1.0, green: 0.14, blue: 0.26)
+            case .weibo: return Color(red: 0.98, green: 0.45, blue: 0.09)
+            default: return SeeCueColor.fgSubtle
+            }
+        }()
+        let isEmphasized = evidence.isDouyinRecommend
+        return HStack(spacing: 5) {
+            if evidence.platform != nil {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+            }
+            Text(originText)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(isEmphasized ? SeeCueColor.accentFg : SeeCueColor.fgSecondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3.5)
+        .background(isEmphasized ? SeeCueColor.accentSoft : SeeCueColor.surface2, in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(isEmphasized ? SeeCueColor.accentBorder : SeeCueColor.line, lineWidth: 1)
+        )
+    }
+
+    private var evidenceThumbnailStrip: some View {
+        let visible = Array(loadedThumbs.prefix(4))
+        let overflowCount = max(0, loadedThumbs.count - visible.count)
+        return HStack(spacing: 8) {
+            ForEach(Array(visible.enumerated()), id: \.element.id) { index, thumb in
+                Button {
+                    previewImage = PreviewedAssetImage(id: thumb.id, data: thumb.data)
+                } label: {
+                    ZStack(alignment: .bottomTrailing) {
+                        PlatformDataImage(data: thumb.data)
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(SeeCueColor.line, lineWidth: 1)
+                            )
+
+                        if index == visible.count - 1 && overflowCount > 0 {
+                            Text("+\(overflowCount)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .padding(3)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func loadEvidenceThumbnails() async {
+        guard let assetIds = parsedEvidence?.assetIds, !assetIds.isEmpty else {
+            loadedThumbs = []
+            return
+        }
+        var results: [(id: String, data: Data)] = []
+        let assets = (try? await store.repository.fetchMediaAssets(ids: assetIds)) ?? []
+        let byId = Dictionary(assets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for assetId in assetIds {
+            guard let asset = byId[assetId], !asset.filePath.isEmpty else { continue }
+            if let data = try? await store.mediaStore.readThumbnailData(relativePath: asset.filePath, maxPixelSize: 320),
+               !data.isEmpty {
+                results.append((id: asset.id, data: data))
+            }
+        }
+        loadedThumbs = results
     }
 }
 
@@ -912,7 +1071,7 @@ struct AddManualTraitSheet: View {
                     TextField("描述", text: $traitValue, prompt: Text("具体描述（如：只喝手冲浅烘，不加奶）"), axis: .vertical)
                         .lineLimit(2...4)
 
-                    TextField("来源", text: $evidence, prompt: Text("线索来源（选填）"), axis: .vertical)
+                    TextField("来源", text: $evidence, prompt: Text("来源依据（选填）"), axis: .vertical)
                         .lineLimit(1...3)
                 }
                 .listRowBackground(Color.clear)

@@ -237,11 +237,11 @@ export function formatTargetContextBlock(ctx: AssembledContext): string {
 
   lines.push(
     "",
-    "【对方画像 —— 冷启动待验证假设（低置信度 / 社交媒体精装展示面）】",
+    "【对方印象 —— 来自主页或初步判断（待验证）】",
     "⚠️ 硬性约束：以下信息来自公开社媒，存在滤镜与精装人设偏差。仅可用于找破冰切入点或轻量试探，禁止当作既定事实做强判断！"
   );
   if (ctx.hypothesisTraits.length === 0) {
-    lines.push("（暂无待验证的冷启动假设）");
+    lines.push("（暂无待验证的初步印象）");
   } else {
     for (const t of ctx.hypothesisTraits) {
       lines.push(`- [${t.category}/low-hypothesis] ${t.traitKey}：${t.traitValue}`);
@@ -249,7 +249,7 @@ export function formatTargetContextBlock(ctx: AssembledContext): string {
   }
 
   if (ctx.contradictedTraits.length > 0) {
-    lines.push("", "【已被真实互动推翻的旧印象（请避免再按旧印象误判）】");
+    lines.push("", "【已停用的旧印象（请避免再按旧印象误判）】");
     for (const t of ctx.contradictedTraits) {
       lines.push(`- ~~${t.traitKey}：${t.traitValue}~~`);
     }

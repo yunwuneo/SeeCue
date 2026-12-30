@@ -230,6 +230,11 @@ export class TauriSqliteAdapter implements DbAdapter {
       invoke<string | null>("mobile_db_pre_restore_backup")
     );
   }
+  runVacuumAndTruncateWal(): Promise<void> {
+    return this.enqueue(() =>
+      invoke<void>("mobile_db_vacuum_truncate")
+    );
+  }
 }
 
 let activeSqliteAdapter: TauriSqliteAdapter | null = null;
@@ -245,6 +250,21 @@ export async function createMobilePreRestoreBackup(): Promise<string | null> {
     return activeSqliteAdapter.runPreRestoreBackup();
   }
   return invoke<string | null>("mobile_db_pre_restore_backup");
+}
+
+export async function vacuumAndTruncateMobileDb(): Promise<void> {
+  if (activeSqliteAdapter) {
+    return activeSqliteAdapter.runVacuumAndTruncateWal();
+  }
+  return invoke<void>("mobile_db_vacuum_truncate");
+}
+
+export async function clearMobileUploadsAll(): Promise<number> {
+  return invoke<number>("mobile_media_clear_all");
+}
+
+export async function clearMobileBackupsAll(): Promise<number> {
+  return invoke<number>("mobile_backups_clear_all");
 }
 
 export async function getMobileStorageStats(): Promise<{ usedBytes: number }> {

@@ -141,7 +141,7 @@ public struct ContactCueWorkspaceView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("TA 的印象、记忆和提词记录会一并清除，无法撤销。")
+            Text("TA 的印象、记忆和军师记录会一并清除，无法撤销。")
         }
         #if os(iOS)
         .sheet(isPresented: $showCompactComposerSheet) {
@@ -401,7 +401,7 @@ public struct ContactCueWorkspaceView: View {
                 store.relationArchiveInitialTab = 2
                 store.showRelationArchive = true
             } label: {
-                Label("提词记录", systemImage: "clock.arrow.circlepath")
+                Label("军师记录", systemImage: "clock.arrow.circlepath")
             }
 
             if let sim = activeSimulation {
@@ -653,7 +653,7 @@ public struct ContactCueWorkspaceView: View {
         }
 
         if store.needsAIKey {
-            errorMessage = "请先填写 AI 钥匙后再试"
+            errorMessage = "请先填写 API Key 后再试"
             #if os(iOS)
             if showCompactComposerSheet {
                 showLocalQuickKeySheet = true

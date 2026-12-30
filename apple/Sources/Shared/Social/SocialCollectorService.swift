@@ -187,31 +187,55 @@ public final class WebKitSocialCollectorService: SocialCollectorServiceProtocol,
         return await store.httpCookieStore.allCookies()
     }
 
-    /// 检查对应平台是否已在隔离沙箱中保存了有效登录态 Cookie。
-    public func checkSavedLogin(for platform: SocialPlatform) async -> Bool {
-        let authCookieHints: [SocialPlatform: Set<String>] = [
-            .xiaohongshu: ["web_session", "id_token", "a1"],
-            .weibo: ["sub", "subp", "alc"],
-            .douyin: ["sessionid", "sessionid_ss", "sid_tt", "uid_tt"],
-        ]
+    /// 统一 Cookie 登录态启发式判定（修复小红书 `a1` 与微博访客态 `SUB=_2Ak...` 假阳性）。
+    public static func hasValidLoginCookies(_ cookies: [HTTPCookie], for platform: SocialPlatform) -> Bool {
+        let now = Date()
         let expectedDomains: [String] = platform == .weibo
             ? ["weibo.com", "passport.weibo.com"]
             : SocialURLParser.allowedHosts(for: platform)
-        let hints = authCookieHints[platform] ?? []
         guard !expectedDomains.isEmpty else { return false }
 
-        let cookies = await fetchCookiesOnMain()
-        let now = Date()
-        return cookies.contains { cookie in
+        let relevantCookies = cookies.filter { cookie in
             if let expires = cookie.expiresDate, expires < now { return false }
+            let value = cookie.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { return false }
             let domain = cookie.domain.lowercased()
-            let domainMatched = expectedDomains.contains { base in
+            return expectedDomains.contains { base in
                 domain == base || domain == ".\(base)" || domain.hasSuffix(".\(base)")
             }
-            guard domainMatched else { return false }
-            let nameLower = cookie.name.lowercased()
-            return hints.contains(nameLower) && !cookie.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+
+        switch platform {
+        case .xiaohongshu:
+            // 仅认真实登录态凭证 web_session / id_token；严禁将访客设备标识 a1 视为已登录
+            let hints: Set<String> = ["web_session", "id_token"]
+            return relevantCookies.contains { hints.contains($0.name.lowercased()) }
+
+        case .weibo:
+            // 微博访客态也会下发 _2Ak 开头的 SUB；要求存在 SUB 且同时满足（存在 SUBP/ALF/SSOLoginState 或 SUB 不以 _2Ak 开头）
+            guard let subCookie = relevantCookies.first(where: { $0.name.lowercased() == "sub" }) else {
+                return false
+            }
+            let subValue = subCookie.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !subValue.hasPrefix("_2Ak") {
+                return true
+            }
+            let secondaryHints: Set<String> = ["subp", "alf", "ssologinstate"]
+            return relevantCookies.contains { secondaryHints.contains($0.name.lowercased()) }
+
+        case .douyin:
+            let hints: Set<String> = ["sessionid", "sessionid_ss", "sid_tt", "uid_tt"]
+            return relevantCookies.contains { hints.contains($0.name.lowercased()) }
+
+        case .unknown:
+            return false
+        }
+    }
+
+    /// 检查对应平台是否已在隔离沙箱中保存了有效登录态 Cookie。
+    public func checkSavedLogin(for platform: SocialPlatform) async -> Bool {
+        let cookies = await fetchCookiesOnMain()
+        return Self.hasValidLoginCookies(cookies, for: platform)
     }
 
     @MainActor
@@ -220,7 +244,10 @@ public final class WebKitSocialCollectorService: SocialCollectorServiceProtocol,
         let allTypes = WKWebsiteDataStore.allWebsiteDataTypes()
 
         if let platform {
-            let domains = SocialURLParser.allowedHosts(for: platform)
+            var domains = SocialURLParser.allowedHosts(for: platform)
+            if platform == .weibo && !domains.contains("sina.com.cn") {
+                domains.append("sina.com.cn")
+            }
             let records = await store.dataRecords(ofTypes: allTypes)
             let matchedRecords = records.filter { record in
                 let display = record.displayName.lowercased()

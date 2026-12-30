@@ -15,11 +15,11 @@ export function getPlainConnectionError(
   }
   switch (result.errorCode) {
     case "not_configured":
-      return "还没填写 AI 钥匙";
+      return "还没填写 API Key";
     case "auth_failed":
-      return "钥匙不对，检查是否复制完整";
+      return "API Key 无效，检查是否复制完整";
     case "model_not_found":
-      return "没找到对应的模型名称，请检查「高级模型配置」里的模型设置";
+      return "没找到对应的模型名称，请检查「模型与服务地址」里的模型设置";
     case "timeout":
       return "连接超时，检查网络后再试";
     case "network_error":
@@ -33,7 +33,7 @@ export function getPlainConnectionError(
       }
       return "服务暂时没回应，稍后再试";
     default:
-      return "连不上服务，检查网络和钥匙后再试";
+      return "连不上服务，检查网络和 API Key 后再试";
   }
 }
 

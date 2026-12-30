@@ -3178,9 +3178,9 @@ export async function commitSocialSnapshotBuildTransaction(input: {
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 const OVERVIEW_SIMULATION_TITLES: Record<SimulationMode, string> = {
-  coach: "实战参谋",
-  sandbox: "草稿排雷",
-  postmortem: "对话复盘",
+  coach: "帮我回",
+  sandbox: "发前看看",
+  postmortem: "聊后复盘",
 };
 
 const OVERVIEW_PLATFORM_LABELS: Record<SocialPlatform, string> = {
@@ -3320,14 +3320,14 @@ function extractSimulationPreview(
       if (draft) return truncateOverviewSummary(draft, 80);
       if (ctx) return truncateOverviewSummary(ctx, 80);
     }
-    return truncateOverviewSummary(safeGoal || "发前草稿排雷推演", 80);
+    return truncateOverviewSummary(safeGoal || "发前看看反应", 80);
   }
   if (safeGoal) return truncateOverviewSummary(safeGoal, 80);
   if (rawInputContext) {
     const trimmed = rawInputContext.trim();
     if (trimmed) return truncateOverviewSummary(trimmed, 80);
   }
-  return mode === "postmortem" ? "对话复盘分析" : "实战回复参谋";
+  return mode === "postmortem" ? "聊后复盘" : "帮我回";
 }
 
 export async function getWorkspaceOverview(

@@ -27,6 +27,29 @@ public enum SettingsRoute: Hashable, Sendable {
     case about(tab: AboutNativeView.Tab)
 }
 
+/// 「清除本地所有数据」执行结果摘要。
+public struct LocalResetResult: Sendable, Equatable {
+    public let iCloudWasPaused: Bool
+    public let apiKeysCleared: Bool
+    public let socialSessionsCleared: Bool
+    public let uploadsDeletedCount: Int
+    public let backupsDeletedCount: Int
+
+    public init(
+        iCloudWasPaused: Bool,
+        apiKeysCleared: Bool,
+        socialSessionsCleared: Bool,
+        uploadsDeletedCount: Int,
+        backupsDeletedCount: Int
+    ) {
+        self.iCloudWasPaused = iCloudWasPaused
+        self.apiKeysCleared = apiKeysCleared
+        self.socialSessionsCleared = socialSessionsCleared
+        self.uploadsDeletedCount = uploadsDeletedCount
+        self.backupsDeletedCount = backupsDeletedCount
+    }
+}
+
 /// SeeCue 全局单向数据流状态仓库。
 @Observable
 @MainActor
@@ -1029,13 +1052,217 @@ public final class AppStore {
         }
     }
 
+    /// 安全清除本机所有业务数据（含先断链 iCloud 防灾、VACUUM 擦除残余页、按正则清理自动备份与可选清 Key/登录态）。
+    /// 绝不删除 iCloud 云端或其他设备的数据，且完成后绝不弹出新手引导。
+    public func resetAllLocalData(
+        clearApiKeys: Bool,
+        clearSocialSessions: Bool
+    ) async throws -> LocalResetResult {
+        guard await backupService.tryBeginMaintenance() else {
+            throw AppError.agentBusy("当前正在执行其他数据维护操作，请稍后再试。")
+        }
+
+        let iCloudWasEnabled = syncCoordinator.isEnabled
+        var didDisconnectICloud = false
+        var finishedCleanup = false
+
+        func finishLocks() async {
+            if didDisconnectICloud {
+                syncCoordinator.finishLocalDataReset()
+            }
+            await agentEngine.finishBackupRestore()
+            await backupService.endMaintenance()
+        }
+
+        do {
+            // 1. 阻断并中止所有活跃 Agent 对话
+            await agentEngine.abortAllForBackupRestore()
+
+            // 2. 取消活跃社媒采集任务并清空内存任务表
+            if let activeJobId = socialCollectCoordinator.activeJobId {
+                await socialCollectCoordinator.markCancelled(
+                    jobId: activeJobId,
+                    conversationId: nil,
+                    messageId: nil,
+                    artifactId: nil
+                )
+            }
+            socialCollectCoordinator.clearInMemoryJobs()
+
+            // 3. 防灾红线：必须在删除任何业务表之前断开 iCloud 同步并清空同步元数据
+            try await syncCoordinator.disconnectForLocalDataReset()
+            didDisconnectICloud = true
+
+            // 4. 原子清空 15 张业务表 + FTS5 + 重种空白默认自我画像 + 外键校验
+            try await repository.resetAllLocalBusinessData(preserveAIConfiguration: !clearApiKeys)
+
+            // 5. 事务外 VACUUM + WAL 截断，彻底擦除已删隐私页
+            try await syncCoordinator.database.vacuumAndTruncateWAL()
+
+            // 6. 清理本地 uploads / backups（严格正则白名单，拒跟随 symlink）及临时导出文件
+            let appPaths = syncCoordinator.appPaths
+            let uploadsDeleted = Self.clearDirectoryRegularFiles(
+                at: appPaths.uploadsDirectory,
+                sandboxRoot: appPaths.rootDirectory
+            )
+            let backupsDeleted = Self.clearAutoBackupFiles(
+                at: appPaths.backupsDirectory,
+                sandboxRoot: appPaths.rootDirectory
+            )
+            Self.clearTemporaryBackupExports()
+
+            // 7. 可选清除 API Key 与模型配置（保留主题）；始终同步复位 config.json 中的社媒深挖策略
+            if clearApiKeys {
+                try await secretStore.deleteSecret(for: .deepseekApiKey)
+                try await secretStore.deleteSecret(for: .visionApiKey)
+                try await configStore.saveConfiguration(.default)
+            }
+            try? (configStore as? LocalAIConfigStore)?.syncDeepDivePolicyFileOnly(.default)
+
+            // 8. 可选清除社交平台登录态与浏览器数据目录
+            if clearSocialSessions {
+                try await socialCollector.clearSessionData(for: nil)
+                _ = Self.clearDirectoryRegularFiles(
+                    at: appPaths.socialBrowserDataDirectory,
+                    sandboxRoot: appPaths.rootDirectory,
+                    removeSubdirectories: true
+                )
+            }
+
+            finishedCleanup = true
+            await finishLocks()
+
+            // 9. 复位全部内存态并切回干净空态「问问 SeeCue」（绝不触发新手引导）
+            quickCueResult = nil
+            lastQuickCueRequest = nil
+            isRunningQuickCue = false
+            selectedContactId = nil
+            showRelationArchive = false
+            pendingImportBackupURL = nil
+            settingsNavigationPath = []
+            showMacGuideSheet = false
+            showMacAboutSheet = false
+            showOnboardingSheet = false
+            await reloadAfterBackupRestore()
+            activeTab = .agent
+
+            return LocalResetResult(
+                iCloudWasPaused: iCloudWasEnabled,
+                apiKeysCleared: clearApiKeys,
+                socialSessionsCleared: clearSocialSessions,
+                uploadsDeletedCount: uploadsDeleted,
+                backupsDeletedCount: backupsDeleted
+            )
+        } catch {
+            if !finishedCleanup {
+                await finishLocks()
+            }
+            throw error
+        }
+    }
+
+    private static func clearDirectoryRegularFiles(
+        at directory: URL,
+        sandboxRoot: URL,
+        removeSubdirectories: Bool = false
+    ) -> Int {
+        let fm = FileManager.default
+        let rootReal = sandboxRoot.resolvingSymlinksInPath().standardizedFileURL.path
+        // 使用 resourceValues 拒绝根目录本身为 symlink，避免跟随符号链接误删沙箱外文件
+        guard let dirValues = try? directory.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey]),
+              dirValues.isSymbolicLink != true,
+              dirValues.isDirectory == true else {
+            return 0
+        }
+        let dirReal = directory.resolvingSymlinksInPath().standardizedFileURL.path
+        guard dirReal.hasPrefix(rootReal + "/"), dirReal != rootReal else {
+            return 0
+        }
+        guard let entries = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey],
+            options: []
+        ) else {
+            return 0
+        }
+        var deleted = 0
+        for entry in entries {
+            guard let values = try? entry.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey]) else {
+                continue
+            }
+            if values.isSymbolicLink == true {
+                continue
+            }
+            if values.isRegularFile == true || (removeSubdirectories && values.isDirectory == true) {
+                if (try? fm.removeItem(at: entry)) != nil {
+                    deleted += 1
+                }
+            }
+        }
+        return deleted
+    }
+
+    private static func clearAutoBackupFiles(at directory: URL, sandboxRoot: URL) -> Int {
+        let fm = FileManager.default
+        let rootReal = sandboxRoot.resolvingSymlinksInPath().standardizedFileURL.path
+        guard let dirValues = try? directory.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey]),
+              dirValues.isSymbolicLink != true,
+              dirValues.isDirectory == true else {
+            return 0
+        }
+        let dirReal = directory.resolvingSymlinksInPath().standardizedFileURL.path
+        guard dirReal.hasPrefix(rootReal + "/"), dirReal != rootReal else {
+            return 0
+        }
+        let pattern = #"^pre-(?:restore|icloud-sync)-.*\.(?:db|sqlite)(?:-wal|-shm)?$"#
+        guard let entries = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey],
+            options: []
+        ) else {
+            return 0
+        }
+        var deleted = 0
+        for entry in entries {
+            let name = entry.lastPathComponent
+            guard name.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil else {
+                continue
+            }
+            guard let values = try? entry.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey]),
+                  values.isSymbolicLink != true,
+                  values.isRegularFile == true else {
+                continue
+            }
+            if (try? fm.removeItem(at: entry)) != nil {
+                deleted += 1
+            }
+        }
+        return deleted
+    }
+
+    private static func clearTemporaryBackupExports() {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory
+        guard let entries = try? fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: [.isRegularFileKey], options: []) else {
+            return
+        }
+        for entry in entries {
+            let name = entry.lastPathComponent.lowercased()
+            let isBackupTemp = (name.hasPrefix("seecue-backup-") || name.hasPrefix("newmeet-backup-"))
+                && (name.hasSuffix(".seecue") || name.hasSuffix(".newmeet"))
+            if isBackupTemp {
+                try? fm.removeItem(at: entry)
+            }
+        }
+    }
+
     // MARK: - Quick Cue
 
     @discardableResult
     public func runQuickCue(request: QuickCueRequest) async throws -> QuickCueResult {
         if needsAIKey {
             showQuickKeySheet = true
-            throw AppError.aiNotConfigured("请先填写 AI 钥匙后再试")
+            throw AppError.aiNotConfigured("请先填写 API Key 后再试")
         }
         isRunningQuickCue = true
         lastQuickCueRequest = request
@@ -1093,7 +1320,7 @@ public final class AppStore {
 
         let nickname = contacts.first(where: { $0.id == contactId })?.nickname ?? "TA"
         PlatformHaptics.success()
-        showToast("已保存到「\(nickname)」的提词记录", tone: .success)
+        showToast("已保存到「\(nickname)」的军师记录", tone: .success)
     }
 
     // MARK: - Contact Simulations
@@ -1102,7 +1329,7 @@ public final class AppStore {
     public func runContactSimulation(request: ContactSimulationRequest) async throws -> SimulationRecord {
         if needsAIKey {
             showQuickKeySheet = true
-            throw AppError.aiNotConfigured("请先填写 AI 钥匙后再试")
+            throw AppError.aiNotConfigured("请先填写 API Key 后再试")
         }
         let contactId = request.contactId
         runningContactSimIds.insert(contactId)
@@ -1417,7 +1644,7 @@ public final class AppStore {
             && !willClearDeepseek {
             let hasExistingDeepseekKey = (try? await secretStore.hasSecret(for: .deepseekApiKey)) == true
             if hasExistingDeepseekKey {
-                throw AppError.invalidInput("更换主服务域名时，请重新输入新服务的 API Key 或先清除旧钥匙，防止原钥匙发往第三方")
+                throw AppError.invalidInput("更换主服务域名时，请重新输入新服务的 API Key 或先清除旧 API Key，防止发往第三方")
             }
         }
 
@@ -1435,7 +1662,7 @@ public final class AppStore {
             && !willClearVision {
             let hasExistingVisionKey = (try? await secretStore.hasSecret(for: .visionApiKey)) == true
             if hasExistingVisionKey {
-                throw AppError.invalidInput("更换看图服务域名时，请重新输入新服务的看图 API Key 或先清除旧钥匙，防止原钥匙发往第三方")
+                throw AppError.invalidInput("更换看图服务域名时，请重新输入新服务的看图 API Key 或先清除旧 API Key，防止发往第三方")
             }
         }
 

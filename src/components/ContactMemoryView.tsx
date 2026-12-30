@@ -391,7 +391,7 @@ export function ContactMemoryView({
           (visibleLessons.length === 0 ? (
             <div className="px-5 py-14 text-center text-xs leading-relaxed text-fg-subtle">
               {lessons.length === 0
-                ? "聊过的经验和记住的小事会收在这里，以后每次提词都会自动带上"
+                ? "聊过的经验和记住的小事会收在这里，以后每次问军师都会自动带上"
                 : "当前筛选下还没有这类经验"}
             </div>
           ) : (
@@ -441,7 +441,7 @@ export function ContactMemoryView({
         {activeTab === "facts" &&
           (facts.length === 0 ? (
             <div className="px-5 py-14 text-center text-xs leading-relaxed text-fg-subtle">
-              聊过的经验和记住的小事会收在这里，以后每次提词都会自动带上
+              聊过的经验和记住的小事会收在这里，以后每次问军师都会自动带上
             </div>
           ) : (
             <div className="divide-y divide-line">
@@ -485,7 +485,7 @@ export function ContactMemoryView({
         {activeTab === "sessions" &&
           (sessions.length === 0 ? (
             <div className="px-5 py-14 text-center text-xs leading-relaxed text-fg-subtle">
-              聊过的经验和记住的小事会收在这里，以后每次提词都会自动带上
+              聊过的经验和记住的小事会收在这里，以后每次问军师都会自动带上
             </div>
           ) : (
             <div className="divide-y divide-line">

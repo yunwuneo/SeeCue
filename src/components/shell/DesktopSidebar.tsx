@@ -2,9 +2,9 @@
 
 import { useMemo, useState } from "react";
 import {
-  AudioLines,
   BookOpen,
   Compass,
+  Lightbulb,
   MessageCircleMore,
   Plus,
   Search,
@@ -130,8 +130,8 @@ export function DesktopSidebar({
           onClick={() => onNavigate({ view: "agent" })}
         />
         <NavRow
-          icon={AudioLines}
-          label="闪回提词"
+          icon={Lightbulb}
+          label="召唤军师"
           active={isCueActive}
           tour="nav-cue"
           onClick={() => onNavigate({ view: "cue" })}
@@ -181,7 +181,7 @@ export function DesktopSidebar({
         <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-0.5">
           {filteredContacts.length === 0 ? (
             <p className="px-2.5 py-6 text-center text-xs text-fg-subtle">
-              {contacts.length === 0 ? "还没建档，直接闪回也能用" : "没找到这个人"}
+              {contacts.length === 0 ? "还没有联系人，点 + 记下常聊的人" : "没找到这个人"}
             </p>
           ) : (
             filteredContacts.map((c) => {
@@ -290,7 +290,7 @@ export function DesktopSidebar({
           <div className="flex shrink-0 items-center gap-0.5">
             <IconButton
               icon={BookOpen}
-              label="使用指南"
+              label="使用文档"
               size="sm"
               active={activeView === "guide"}
               data-sidebar-active={activeView === "guide" ? "default" : undefined}

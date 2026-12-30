@@ -7,11 +7,16 @@ use tauri::State;
 use url::Url;
 
 pub const DEFAULT_DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com";
-pub const DEFAULT_CHAT_MODEL: &str = "deepseek-chat";
-pub const DEFAULT_REASONER_MODEL: &str = "deepseek-chat";
+pub const DEFAULT_CHAT_MODEL: &str = "deepseek-flash";
+pub const DEFAULT_REASONER_MODEL: &str = "deepseek-flash";
 pub const DEFAULT_VISION_MODEL: &str = "deepseek-flash";
+pub const CURRENT_MODEL_DEFAULTS_VERSION: u32 = 2;
 pub const PLACEHOLDER_DEEPSEEK_KEY: &str = "sk-your-deepseek-api-key";
 pub const ALT_PLACEHOLDER_DEEPSEEK_KEY: &str = "your_deepseek_api_key_here";
+
+fn is_legacy_deepseek_model(model: &str) -> bool {
+    matches!(model.trim(), "deepseek-chat" | "deepseek-reasoner")
+}
 
 fn deserialize_some<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -24,6 +29,8 @@ where
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MobileSecretConfig {
+    #[serde(default)]
+    pub model_defaults_version: u32,
     #[serde(default)]
     pub deepseek_api_key: String,
     #[serde(default)]
@@ -136,17 +143,61 @@ pub struct ConfigStore {
 impl ConfigStore {
     pub fn load(app_data_dir: PathBuf) -> Result<Self, String> {
         let config_path = app_data_dir.join("config.json");
-        let cfg = if config_path.is_file() {
+        let (mut cfg, should_migrate) = if config_path.is_file() {
             let raw = std::fs::read_to_string(&config_path)
                 .map_err(|e| format!("Failed to read config.json: {e}"))?;
-            serde_json::from_str::<MobileSecretConfig>(&raw).unwrap_or_default()
+            match serde_json::from_str::<MobileSecretConfig>(&raw) {
+                Ok(parsed) => {
+                    let needs = parsed.model_defaults_version < CURRENT_MODEL_DEFAULTS_VERSION;
+                    (parsed, needs)
+                }
+                Err(_) => (MobileSecretConfig::default(), false),
+            }
         } else {
-            MobileSecretConfig::default()
+            (
+                MobileSecretConfig {
+                    model_defaults_version: CURRENT_MODEL_DEFAULTS_VERSION,
+                    ..Default::default()
+                },
+                false,
+            )
         };
+
+        // One-shot migration for existing valid config.json files from < v2 to deepseek-flash
+        if should_migrate {
+            let ds_base = effective_deepseek_base_url(&cfg);
+            if is_same_origin(&ds_base, DEFAULT_DEEPSEEK_BASE_URL) {
+                if is_legacy_deepseek_model(&cfg.deepseek_chat_model) {
+                    cfg.deepseek_chat_model.clear();
+                }
+                cfg.deepseek_reasoner_model.clear();
+            }
+            cfg.model_defaults_version = CURRENT_MODEL_DEFAULTS_VERSION;
+            let _ = write_config_atomic(&config_path, &cfg);
+        }
+
         Ok(Self {
             config_path,
             inner: RwLock::new(cfg),
         })
+    }
+
+    pub fn clear(&self) -> Result<PublicConfigResponse, String> {
+        let mut guard = self.inner.write().unwrap_or_else(|p| p.into_inner());
+        let empty = MobileSecretConfig {
+            model_defaults_version: CURRENT_MODEL_DEFAULTS_VERSION,
+            ..Default::default()
+        };
+        if self.config_path.exists() {
+            let meta = std::fs::symlink_metadata(&self.config_path)
+                .map_err(|e| format!("Failed to stat config.json: {e}"))?;
+            if meta.file_type().is_file() {
+                std::fs::remove_file(&self.config_path)
+                    .map_err(|e| format!("Failed to remove config.json: {e}"))?;
+            }
+        }
+        *guard = empty.clone();
+        Ok(build_public_response(&empty, false))
     }
 
     pub fn snapshot(&self) -> MobileSecretConfig {
@@ -208,6 +259,8 @@ impl ConfigStore {
             }
         }
 
+        let mut chat_model_updated = false;
+        let mut reasoner_explicitly_set = false;
         if let Some(values) = patch.values {
             if let Some(opt_url) = values.deepseek_base_url {
                 let raw = opt_url.unwrap_or_default();
@@ -230,10 +283,13 @@ impl ConfigStore {
             if let Some(opt_model) = values.deepseek_chat_model {
                 next.deepseek_chat_model =
                     validate_model_name("DEEPSEEK_CHAT_MODEL", &opt_model.unwrap_or_default())?;
+                chat_model_updated = true;
             }
             if let Some(opt_model) = values.deepseek_reasoner_model {
-                next.deepseek_reasoner_model =
+                let cleaned =
                     validate_model_name("DEEPSEEK_REASONER_MODEL", &opt_model.unwrap_or_default())?;
+                reasoner_explicitly_set = !cleaned.is_empty();
+                next.deepseek_reasoner_model = cleaned;
             }
             if let Some(opt_model) = values.deepseek_vision_model {
                 next.deepseek_vision_model =
@@ -244,6 +300,10 @@ impl ConfigStore {
                     validate_model_name("VISION_MODEL", &opt_model.unwrap_or_default())?;
             }
         }
+        if chat_model_updated && !reasoner_explicitly_set {
+            next.deepseek_reasoner_model.clear();
+        }
+        next.model_defaults_version = CURRENT_MODEL_DEFAULTS_VERSION;
 
         let next_ds_base = effective_deepseek_base_url(&next);
         if prev_ds_has_key
@@ -301,12 +361,7 @@ pub fn effective_chat_model(cfg: &MobileSecretConfig) -> String {
 }
 
 pub fn effective_reasoner_model(cfg: &MobileSecretConfig) -> String {
-    let trimmed = cfg.deepseek_reasoner_model.trim();
-    if trimmed.is_empty() {
-        DEFAULT_REASONER_MODEL.to_string()
-    } else {
-        trimmed.to_string()
-    }
+    effective_chat_model(cfg)
 }
 
 pub fn effective_vision_model(cfg: &MobileSecretConfig) -> String {
@@ -318,7 +373,12 @@ pub fn effective_vision_model(cfg: &MobileSecretConfig) -> String {
     if !ds_vision.is_empty() {
         return ds_vision.to_string();
     }
-    DEFAULT_VISION_MODEL.to_string()
+    let vision_base = effective_vision_base_url(cfg);
+    if is_same_origin(&vision_base, DEFAULT_DEEPSEEK_BASE_URL) {
+        DEFAULT_VISION_MODEL.to_string()
+    } else {
+        effective_chat_model(cfg)
+    }
 }
 
 pub fn is_placeholder_key(raw: &str) -> bool {
@@ -696,4 +756,11 @@ pub async fn mobile_config_get_ai_status(
     state: State<'_, MobileState>,
 ) -> Result<AiRuntimeStatus, String> {
     Ok(state.config.get_ai_status())
+}
+
+#[tauri::command]
+pub async fn mobile_config_clear(
+    state: State<'_, MobileState>,
+) -> Result<PublicConfigResponse, String> {
+    state.config.clear()
 }

@@ -193,7 +193,7 @@ function QuickLoopDiagram() {
       viewBox="0 0 640 184"
       className="block h-auto w-full"
       role="img"
-      aria-label="SeeCue 闪回闭环图：贴图或贴文字，先读懂潜台词，再给出三档顺口回，觉得好用可顺手存进 TA 的档案"
+      aria-label="SeeCue 召唤军师闭环图：贴图或贴文字，先读懂潜台词，再给出三档顺口回，觉得好用可顺手存进 TA 的档案"
     >
       <defs>
         <marker
@@ -553,7 +553,7 @@ function ProfileEvolutionDiagram() {
       viewBox="0 0 640 196"
       className="block h-auto w-full"
       role="img"
-      aria-label="印象核对流程图：读 TA 主页得到待验证猜想，经过真实聊天核对，由你确认变成已实锤或标为已推翻"
+      aria-label="印象核对流程图：读 TA 主页得到待验证印象，经过真实聊天核对，由你确认变成已确认或标为已停用"
     >
       <defs>
         <marker
@@ -654,10 +654,10 @@ function ProfileEvolutionDiagram() {
         strokeWidth="1"
       />
       <text x="533" y="49" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="var(--nm-success-fg)">
-        已实锤
+        已确认
       </text>
       <text x="533" y="68" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">
-        提词时优先参考
+        给建议时优先参考
       </text>
 
       {/* Right bottom: Changed */}
@@ -672,7 +672,7 @@ function ProfileEvolutionDiagram() {
         strokeWidth="1"
       />
       <text x="533" y="137" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="var(--nm-danger-fg)">
-        已推翻
+        已停用
       </text>
       <text x="533" y="156" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">
         更新或不再沿用
@@ -687,7 +687,7 @@ function MemoryLoopDiagram() {
       viewBox="0 0 640 202"
       className="block h-auto w-full"
       role="img"
-      aria-label="记忆整理闭环图：导入聊天记录后自动整理避坑经验、记住的小事和新印象变化，下次提词按话题自然想起来"
+      aria-label="记忆整理闭环图：导入聊天记录后自动整理避坑经验、记住的小事和新印象变化，下次问军师按话题自然想起来"
     >
       <defs>
         <marker
@@ -877,7 +877,7 @@ function MemoryLoopDiagram() {
         strokeWidth="1"
       />
       <text x="310" y="187.5" textAnchor="middle" fontSize="10" fill="var(--nm-fg-muted)">
-        下次提词时，顺手按话题想起来
+        下次问军师时，顺手按话题想起来
       </text>
     </svg>
   );
@@ -889,7 +889,7 @@ function PrivacyBoundaryDiagram() {
       viewBox="0 0 640 250"
       className="block h-auto w-full"
       role="img"
-      aria-label="隐私边界图：问问对话、聊天、截图与笔记只留在你自己的设备里；仅在主动操作时直连你自己的 AI 服务；导出 .seecue 数据包兼容旧版 .newmeet 跨设备搬家，绝不含 AI 钥匙"
+      aria-label="隐私边界图：问问对话、聊天、截图与笔记只留在你自己的设备里；仅在主动操作时直连你自己的 AI 服务；导出 .seecue 数据包兼容旧版 .newmeet 跨设备搬家，绝不含 API Key"
     >
       <defs>
         <marker
@@ -977,7 +977,7 @@ function PrivacyBoundaryDiagram() {
         strokeWidth="1"
       />
       <text x="138" y="96" textAnchor="middle" fontSize="11" fill="var(--nm-fg-secondary)">
-        本机 AI 钥匙配置
+        本机 API Key 配置
       </text>
 
       <rect
@@ -1124,7 +1124,7 @@ function PrivacyBoundaryDiagram() {
         兼容导入旧版 .newmeet
       </text>
       <text x="512" y="200" textAnchor="middle" fontSize="10.5" fill="var(--nm-success-fg)">
-        绝不含 AI 钥匙
+        绝不含 API Key
       </text>
 
       {/* Bottom right note */}

@@ -218,7 +218,7 @@ public final class ICloudSyncCoordinator {
 
     /// 首次或重新开启 iCloud 云同步（完整安全流程：校验 → 留底备份 → 建 Zone → 先拉后推）。
     public func enableSync() async {
-        guard !isSyncInFlight else { return }
+        guard !isPausedForRestore, !isSyncInFlight else { return }
 
         capabilityStatus = CloudKitCapabilityProbe.check()
         if case .unavailable(let reason) = capabilityStatus {
@@ -490,7 +490,7 @@ public final class ICloudSyncCoordinator {
 
     /// 重新检查当前构建的 iCloud 权限与 Apple 账号登录状态（供「重新检查」按钮调用）。
     public func recheckAvailability() async {
-        guard !isSyncInFlight else { return }
+        guard !isPausedForRestore, !isSyncInFlight else { return }
         capabilityStatus = CloudKitCapabilityProbe.check()
         guard case .available = capabilityStatus else {
             if case .unavailable(let reason) = capabilityStatus {
@@ -646,6 +646,61 @@ public final class ICloudSyncCoordinator {
         } else {
             publishSnapshot(phase: .pending(count: pendingCount, isOffline: isOffline))
         }
+    }
+
+    // MARK: - Local Data Reset Disconnection (Disaster Prevention)
+
+    /// 清除本机全部数据前必须先调用：停引擎 → 等待在途同步落停（超时中止绝不强删）→ 关闭捕获并清空同步元数据。
+    /// 绝不向云端发送墓碑，绝不影响用户存储在 iCloud 云端或其他 Apple 设备上的资料。
+    public func disconnectForLocalDataReset() async throws {
+        let wasEnabled = isEnabled
+        isPausedForRestore = true
+        cancelScheduledPush()
+        await engine.stop()
+
+        var settled = !isSyncInFlight
+        if !settled {
+            for _ in 0..<50 {
+                try? await Task.sleep(for: .milliseconds(100))
+                if !isSyncInFlight {
+                    settled = true
+                    break
+                }
+            }
+        }
+        guard settled else {
+            isPausedForRestore = false
+            if wasEnabled && capabilityStatus.isAvailable {
+                try? await engine.start(loadSavedSerialization: true)
+            }
+            throw AppError.databaseError("iCloud 同步正在进行中，请稍后再试。")
+        }
+
+        _ = ICloudPushBridge.shared.consumePendingRemoteNotification()
+        do {
+            try await store.clearAllSyncMetadata()
+        } catch {
+            isPausedForRestore = false
+            if wasEnabled && capabilityStatus.isAvailable {
+                try? await engine.start(loadSavedSerialization: true)
+            }
+            throw error
+        }
+
+        isEnabled = false
+        hasVerifiedCurrentAccount = false
+        pendingCount = 0
+        bufferedInboundCount = 0
+        lastSyncedAt = nil
+        lastFetchedAt = nil
+        lastFailure = nil
+        currentRunFailure = nil
+        publishSnapshot(phase: .disabled)
+    }
+
+    /// 清除本机数据结束时解除暂停标志（因 `isEnabled == false`，绝不重启同步引擎）。
+    public func finishLocalDataReset() {
+        isPausedForRestore = false
     }
 
     // MARK: - Internal Scheduling & Events
@@ -1031,7 +1086,7 @@ public final class ICloudSyncCoordinator {
     }
 
     private func handleCKAccountChangedNotification() async {
-        guard isEnabled, capabilityStatus.isAvailable, !isCheckingAccount else { return }
+        guard isEnabled, !isPausedForRestore, capabilityStatus.isAvailable, !isCheckingAccount else { return }
         isCheckingAccount = true
         defer { isCheckingAccount = false }
 

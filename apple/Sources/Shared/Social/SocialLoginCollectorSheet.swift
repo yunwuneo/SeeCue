@@ -22,14 +22,32 @@ public struct SocialCollectorPresentation: Identifiable {
     }
 }
 
+/// 传给纯登录模式 `SocialLoginCollectorSheet` 的单次弹出参数（配合 `.sheet(item:)` 使用）。
+public struct SocialPlatformLoginPresentation: Identifiable {
+    public let id = UUID()
+    public let platform: SocialPlatform
+
+    public init(platform: SocialPlatform) {
+        self.platform = platform
+    }
+}
+
 /// 全应用唯一按需创建的隔离社媒登录与主页提取 Sheet。
-/// 顶部采用纯原生 SwiftUI OS 26 Liquid Glass 工具栏（左「取消」、中平台名与进度、右「立即提取当前页」`.buttonStyle(.glassProminent)`）。
+/// - `.collect` 模式：顶部采用纯原生 SwiftUI OS 26 Liquid Glass 工具栏（左「取消」、中平台名与进度、右「提取此页/提取当前页」）。
+/// - `.loginOnly` 模式：极简纯登录视图（居中标题 `登录抖音/小红书/微博` + 右侧唯一 `完成` 按钮，绝不注入任何采集脚本）。
 public struct SocialLoginCollectorSheet: View {
+    public enum SheetMode: Sendable, Equatable {
+        case collect
+        case loginOnly
+    }
+
+    private let mode: SheetMode
     private let initialURL: URL
     private let platform: SocialPlatform
     private let options: SocialCollectOptions
-    private let onCompleted: (SocialCollectedPayload) -> Void
-    private let onCancel: () -> Void
+    private let onCompleted: ((SocialCollectedPayload) -> Void)?
+    private let onCancel: (() -> Void)?
+    private let onCompletedLogin: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var controller: SocialCollectorController
@@ -41,18 +59,49 @@ public struct SocialLoginCollectorSheet: View {
         onCompleted: @escaping (SocialCollectedPayload) -> Void,
         onCancel: @escaping () -> Void
     ) {
+        self.mode = .collect
         self.initialURL = initialURL
         self.platform = platform
         self.options = options
         self.onCompleted = onCompleted
         self.onCancel = onCancel
+        self.onCompletedLogin = nil
         _controller = StateObject(
             wrappedValue: SocialCollectorController(
+                mode: .collect,
                 initialURL: initialURL,
                 platform: platform,
                 options: options
             )
         )
+    }
+
+    /// 独立纯登录模式便捷构造器：绝不注入采集 `WKUserScript`、不注册 `WKScriptMessageHandler`。
+    public init(
+        loginPlatform platform: SocialPlatform,
+        onCompletedLogin: @escaping () -> Void
+    ) {
+        let entryURL = SocialURLParser.loginEntryURL(for: platform)
+        let defaultOptions = SocialCollectOptions(ownerType: .contact)
+        self.mode = .loginOnly
+        self.initialURL = entryURL
+        self.platform = platform
+        self.options = defaultOptions
+        self.onCompleted = nil
+        self.onCancel = nil
+        self.onCompletedLogin = onCompletedLogin
+        _controller = StateObject(
+            wrappedValue: SocialCollectorController(
+                mode: .loginOnly,
+                initialURL: entryURL,
+                platform: platform,
+                options: defaultOptions
+            )
+        )
+    }
+
+    private var loginTitle: String {
+        "登录\(platform.displayName)"
     }
 
     public var body: some View {
@@ -62,86 +111,122 @@ public struct SocialLoginCollectorSheet: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea(edges: .bottom)
 
-                if let banner = controller.statusBanner {
-                    HStack(spacing: 8) {
-                        Image(systemName: banner.isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(banner.isError ? .orange : .secondary)
-                        Text(banner.text)
-                            .font(.footnote)
-                            .lineLimit(2)
-                        Spacer(minLength: 0)
+                if mode == .loginOnly {
+                    VStack(spacing: 8) {
+                        if let banner = controller.statusBanner, banner.isError {
+                            statusBannerView(banner)
+                        }
+                        loginHintBar
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let banner = controller.statusBanner {
+                    statusBannerView(banner)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .overlay(alignment: .top) {
+                if mode == .loginOnly && controller.isLoading {
+                    GeometryReader { proxy in
+                        Rectangle()
+                            .fill(SeeCueColor.accent)
+                            .frame(width: max(proxy.size.width * 0.08, proxy.size.width * controller.estimatedProgress), height: 2)
+                            .animation(.linear(duration: 0.16), value: controller.estimatedProgress)
+                    }
+                    .frame(height: 2)
+                    .allowsHitTesting(false)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SeeCueColor.canvas)
             .animation(reduceMotion ? .easeInOut(duration: 0.14) : .snappy(duration: 0.24), value: controller.statusBanner)
-            .navigationTitle(platform.displayName)
+            .animation(reduceMotion ? .easeInOut(duration: 0.14) : .snappy(duration: 0.24), value: controller.detectedLogin)
+            .navigationTitle(mode == .loginOnly ? loginTitle : platform.displayName)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        controller.teardown()
-                        onCancel()
+                if mode == .loginOnly {
+                    ToolbarItem(placement: .principal) {
+                        Text(loginTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
                     }
-                }
 
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 2) {
-                        HStack(spacing: 4) {
-                            Image(systemName: controller.isSecurePage ? "lock.fill" : "globe")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Text(controller.headerTitle)
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                        if controller.isLoading {
-                            ProgressView(value: max(0.05, controller.estimatedProgress), total: 1.0)
-                                .progressViewStyle(.linear)
-                                .frame(width: 96)
-                        } else if controller.capturedAPICount > 0 {
-                            Text("已捕获 \(controller.capturedAPICount) 段数据")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                    }
-                }
-
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task {
-                            if let payload = await controller.extractCurrentPage() {
-                                onCompleted(payload)
+                    ToolbarItem(placement: .confirmationAction) {
+                        if controller.detectedLogin {
+                            Button("完成") {
+                                controller.teardown()
+                                onCompletedLogin?()
                             }
-                        }
-                    } label: {
-                        if controller.isExtracting {
-                            HStack(spacing: 6) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                Text("提取中…")
-                            }
+                            .buttonStyle(.glassProminent)
+                            .tint(SeeCueColor.accent)
                         } else {
-                            #if os(iOS)
-                            Text("提取此页")
-                            #else
-                            Text("提取当前页")
-                            #endif
+                            Button("完成") {
+                                controller.teardown()
+                                onCompletedLogin?()
+                            }
                         }
                     }
-                    .buttonStyle(.glassProminent)
-                    .disabled(controller.isExtracting || controller.hasCompleted)
+                } else {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") {
+                            controller.teardown()
+                            onCancel?()
+                        }
+                    }
+
+                    ToolbarItem(placement: .principal) {
+                        VStack(spacing: 2) {
+                            HStack(spacing: 4) {
+                                Image(systemName: controller.isSecurePage ? "lock.fill" : "globe")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Text(controller.headerTitle)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            if controller.isLoading {
+                                ProgressView(value: max(0.05, controller.estimatedProgress), total: 1.0)
+                                    .progressViewStyle(.linear)
+                                    .frame(width: 96)
+                            } else if controller.capturedAPICount > 0 {
+                                Text("已捕获 \(controller.capturedAPICount) 段数据")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button {
+                            Task {
+                                if let payload = await controller.extractCurrentPage() {
+                                    onCompleted?(payload)
+                                }
+                            }
+                        } label: {
+                            if controller.isExtracting {
+                                HStack(spacing: 6) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("提取中…")
+                                }
+                            } else {
+                                #if os(iOS)
+                                Text("提取此页")
+                                #else
+                                Text("提取当前页")
+                                #endif
+                            }
+                        }
+                        .buttonStyle(.glassProminent)
+                        .disabled(controller.isExtracting || controller.hasCompleted)
+                    }
                 }
             }
         }
@@ -152,11 +237,52 @@ public struct SocialLoginCollectorSheet: View {
         .interactiveDismissDisabled(true)
         #endif
         #if os(macOS)
-        .frame(minWidth: 760, idealWidth: 880, minHeight: 580, idealHeight: 680)
+        .frame(
+            minWidth: 760,
+            idealWidth: mode == .loginOnly ? 860 : 880,
+            minHeight: mode == .loginOnly ? 560 : 580,
+            idealHeight: mode == .loginOnly ? 660 : 680
+        )
         #endif
         .onDisappear {
             controller.teardown()
         }
+    }
+
+    private func statusBannerView(_ banner: SocialCollectorController.StatusBanner) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: banner.isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(banner.isError ? .orange : .secondary)
+            Text(banner.text)
+                .font(.footnote)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var loginHintBar: some View {
+        HStack(spacing: 7) {
+            if controller.detectedLogin {
+                Circle()
+                    .fill(SeeCueColor.success)
+                    .frame(width: 6, height: 6)
+                Text("已检测到登录状态，点右上角「完成」即可返回")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SeeCueColor.fg)
+            } else {
+                Text("完成登录后，点右上角「完成」返回")
+                    .font(.caption)
+                    .foregroundStyle(SeeCueColor.fgSecondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -301,6 +427,7 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         "item",
     ]
 
+    let mode: SocialLoginCollectorSheet.SheetMode
     let initialURL: URL
     let platform: SocialPlatform
     let options: SocialCollectOptions
@@ -312,6 +439,7 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
     @Published var isExtracting: Bool = false
     @Published var hasCompleted: Bool = false
     @Published var capturedAPICount: Int = 0
+    @Published var detectedLogin: Bool = false
     @Published var statusBanner: StatusBanner?
 
     private weak var webView: WKWebView?
@@ -327,17 +455,24 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
     private var resolvedInitialTargetSecUid: String?
     private var processTerminationTimestamps: [Date] = []
     private var isRecoveringFromTermination: Bool = false
+    private var loginPollTask: Task<Void, Never>?
     private var progressObservation: NSKeyValueObservation?
     private var titleObservation: NSKeyValueObservation?
     private var urlObservation: NSKeyValueObservation?
     private var loadingObservation: NSKeyValueObservation?
 
-    init(initialURL: URL, platform: SocialPlatform, options: SocialCollectOptions) {
+    init(
+        mode: SocialLoginCollectorSheet.SheetMode = .collect,
+        initialURL: URL,
+        platform: SocialPlatform,
+        options: SocialCollectOptions
+    ) {
+        self.mode = mode
         self.initialURL = initialURL
         self.platform = platform
         self.options = options
-        self.headerTitle = "\(platform.displayName)主页"
-        if platform == .douyin {
+        self.headerTitle = mode == .loginOnly ? "登录\(platform.displayName)" : "\(platform.displayName)主页"
+        if mode == .collect && platform == .douyin {
             let normalized = SocialURLParser.normalizeDesktopProfileURL(initialURL, platform: .douyin)
             self.initialTargetSecUid = SocialURLParser.extractDouyinSecUid(from: normalized.absoluteString)
                 ?? SocialURLParser.extractDouyinSecUid(from: initialURL.absoluteString)
@@ -349,13 +484,16 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         if let existing = webView { return existing }
 
         let contentController = WKUserContentController()
-        contentController.add(self, name: Self.messageHandlerName)
-        let hookScript = WKUserScript(
-            source: Self.buildNetworkHookScript(nonce: nonce),
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        )
-        contentController.addUserScript(hookScript)
+        // 纯登录模式绝不注入采集 WKUserScript、绝不注册 WKScriptMessageHandler
+        if mode == .collect {
+            contentController.add(self, name: Self.messageHandlerName)
+            let hookScript = WKUserScript(
+                source: Self.buildNetworkHookScript(nonce: nonce),
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+            contentController.addUserScript(hookScript)
+        }
 
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WebKitSocialCollectorService.makeIsolatedDataStore()
@@ -421,17 +559,50 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
             statusBanner = StatusBanner(text: "该链接不在支持的安全域名范围内，已阻止加载。", isError: true)
         }
 
+        if mode == .loginOnly {
+            startLoginStatePolling()
+        }
+
         return wv
     }
 
     func teardown() {
+        guard !isTornDown else { return }
         isTornDown = true
+        loginPollTask?.cancel()
+        loginPollTask = nil
         progressObservation?.invalidate()
         titleObservation?.invalidate()
         urlObservation?.invalidate()
         loadingObservation?.invalidate()
-        webView?.configuration.userContentController.removeScriptMessageHandler(forName: Self.messageHandlerName)
+        if mode == .collect {
+            webView?.configuration.userContentController.removeScriptMessageHandler(forName: Self.messageHandlerName)
+        }
         webView?.stopLoading()
+    }
+
+    private func startLoginStatePolling() {
+        loginPollTask?.cancel()
+        loginPollTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.refreshLoginState()
+            while !Task.isCancelled && !self.isTornDown {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled && !self.isTornDown else { break }
+                await self.refreshLoginState()
+            }
+        }
+    }
+
+    private func refreshLoginState() async {
+        guard mode == .loginOnly, !isTornDown else { return }
+        let dataStore = WebKitSocialCollectorService.makeIsolatedDataStore()
+        let cookies = await dataStore.httpCookieStore.allCookies()
+        guard !isTornDown else { return }
+        let loggedIn = WebKitSocialCollectorService.hasValidLoginCookies(cookies, for: platform)
+        if detectedLogin != loggedIn {
+            detectedLogin = loggedIn
+        }
     }
 
     // MARK: - Extract Current Page
@@ -691,6 +862,11 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
         if statusBanner?.isError == true {
             statusBanner = nil
         }
+        if mode == .loginOnly {
+            Task { @MainActor [weak self] in
+                await self?.refreshLoginState()
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -698,6 +874,11 @@ private final class SocialCollectorController: NSObject, ObservableObject, WKNav
             isRecoveringFromTermination = false
             if statusBanner?.isError == false {
                 statusBanner = nil
+            }
+        }
+        if mode == .loginOnly {
+            Task { @MainActor [weak self] in
+                await self?.refreshLoginState()
             }
         }
     }

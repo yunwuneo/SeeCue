@@ -77,7 +77,7 @@ export function ColdStartResultPanel({
             aria-hidden="true"
           />
           <div className="min-w-0">
-            <div className="font-medium">展示面提醒</div>
+            <div className="font-medium">主页参考提醒</div>
             <p
               className={`mt-0.5 leading-relaxed text-warning-fg ${
                 compact ? "text-[11px]" : "text-xs"
@@ -155,7 +155,7 @@ export function ColdStartResultPanel({
                   </div>
                 </div>
                 <div className="text-[11px] leading-relaxed text-fg-subtle">
-                  低风险原因：{ib.whyLowRisk}
+                  适合聊的原因：{ib.whyLowRisk}
                 </div>
               </div>
             );

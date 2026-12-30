@@ -14,6 +14,20 @@ public enum SocialURLParser {
         }
     }
 
+    /// 供「设置 → 读 TA 主页 → 平台登录」使用的官方首页入口白名单（硬编码，不接受任意外部 URL）。
+    public static func loginEntryURL(for platform: SocialPlatform) -> URL {
+        switch platform {
+        case .douyin:
+            return URL(string: "https://www.douyin.com/")!
+        case .xiaohongshu:
+            return URL(string: "https://www.xiaohongshu.com/")!
+        case .weibo:
+            return URL(string: "https://weibo.com/")!
+        case .unknown:
+            return URL(string: "https://www.douyin.com/")!
+        }
+    }
+
     public static let supportedPlatforms: [SocialPlatform] = [.douyin, .xiaohongshu, .weibo]
 
     public static func entryHosts(for platform: SocialPlatform) -> [String] {

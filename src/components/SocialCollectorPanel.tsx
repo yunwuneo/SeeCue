@@ -1173,14 +1173,13 @@ export function SocialCollectorPanel({
               : "整理待验证猜想失败";
         const isConfigError =
           msg.includes("DEEPSEEK_API_KEY") ||
-          msg.includes("API Key") ||
           msg.includes("AiConfigError") ||
           msg.includes(".env.local") ||
-          msg.includes("钥匙");
+          /API Key|钥匙|未配置/i.test(msg);
         setBuildErrorIsConfig(isConfigError);
         setBuildError(
           isConfigError
-            ? "还没填写 AI 钥匙，读到的内容已经保存好了"
+            ? "还没填写 API Key，读到的内容已经保存好了"
             : "生成失败，读到的内容已经保存好了"
         );
         // Keep snapshot accessible so user never loses it
@@ -2841,7 +2840,7 @@ export function SocialCollectorPanel({
                         size="sm"
                         onClick={() => openQuickKeyModal()}
                       >
-                        填写 AI 钥匙
+                        填写 API Key
                       </Button>
                     )}
                   </div>
@@ -3332,7 +3331,7 @@ export function SocialCollectorPanel({
                               ? "推荐 = 主动公开背书的作品，属于较强的兴趣与价值共鸣信号"
                               : isPref
                                 ? `${secLabel} = 被动偏好与实用诉求信号，更接近真实兴趣`
-                                : `${secLabel} = 公开展示面（可能经过人设包装）`}
+                                : `${secLabel} = 公开发布的内容（可能有所修饰）`}
                           </span>
                         </div>
                       </div>
@@ -3823,7 +3822,7 @@ export function SocialCollectorPanel({
                     <div>
                       <div className="font-medium text-fg">
                         {buildErrorIsConfig
-                          ? "还没填写 AI 钥匙（读到的内容已保存）"
+                          ? "还没填写 API Key（读到的内容已保存）"
                           : "整理失败（读到的内容已保存）"}
                       </div>
                       <p className="mt-0.5 leading-relaxed text-fg-muted">
@@ -3837,7 +3836,7 @@ export function SocialCollectorPanel({
                       onClick={() => openQuickKeyModal()}
                       className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-line-strong bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-fg-secondary transition-colors hover:bg-hover-strong"
                     >
-                      <span>填写 AI 钥匙</span>
+                      <span>填写 API Key</span>
                       <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
                     </button>
                   )}

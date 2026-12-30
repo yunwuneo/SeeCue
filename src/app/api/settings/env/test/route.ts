@@ -365,7 +365,7 @@ async function probeOpenAiCompatibleEndpoint(params: {
       body: JSON.stringify({
         model: params.model,
         messages: [{ role: "user", content: "hi" }],
-        max_tokens: 4,
+        max_tokens: 64,
       }),
       redirect: "manual",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

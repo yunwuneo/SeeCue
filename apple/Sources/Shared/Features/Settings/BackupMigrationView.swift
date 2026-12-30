@@ -75,7 +75,7 @@ public struct BackupMigrationView: View {
             } header: {
                 SettingsSectionHeader(title: "离线导出备份")
             } footer: {
-                Text("为保护安全，AI 钥匙和社交平台登录状态绝不会被打包进导出文件。")
+                Text("API Key 不会被导出，换设备后需要重新填写；社交平台登录状态也不会打包进导出文件。")
                     .font(SettingsFont.caption)
                     .foregroundStyle(SeeCueColor.fgSubtle)
             }
@@ -234,7 +234,7 @@ public struct BackupImportConfirmSheet: View {
                             importSummaryRow("导出时间", value: BackupFormatters.dateTime(summary.manifest.exportedAt))
                             importSummaryRow("联系人", value: "\(summary.manifest.counts["contacts"] ?? 0) 位")
                             importSummaryRow("印象条目", value: "\(summary.manifest.counts["contact_traits"] ?? 0) 条")
-                            importSummaryRow("聊天会话", value: "\(summary.manifest.counts["chat_sessions"] ?? 0) 段")
+                            importSummaryRow("聊天记录", value: "\(summary.manifest.counts["chat_sessions"] ?? 0) 段")
                             importSummaryRow("含图片附件", value: summary.manifest.includeMediaAssets ? "\(summary.manifest.mediaCount) 张 (\(BackupFormatters.bytes(summary.manifest.totalMediaBytes)))" : "不含图片")
                         } header: {
                             SettingsSectionHeader(title: "备份包摘要")

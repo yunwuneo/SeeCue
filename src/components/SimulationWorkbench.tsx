@@ -217,7 +217,7 @@ export function SimulationWorkbench({
     : activeMode === "coach"
       ? "生成回复"
       : activeMode === "sandbox"
-        ? "开始排雷"
+        ? "发前看看反应"
         : "开始复盘";
 
   const focusSandboxDraft = () => {
@@ -794,7 +794,7 @@ export function SimulationWorkbench({
                 </div>
               ) : !deepseekConfigured ? (
                 <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
-                  <span className="truncate">还没填写 AI 钥匙</span>
+                  <span className="truncate">还没填写 API Key</span>
                   <Button
                     variant="ghost"
                     size="sm"

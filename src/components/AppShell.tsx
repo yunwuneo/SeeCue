@@ -187,6 +187,7 @@ export function AppShell() {
   const pendingOpenChatImportRef = useRef<string | null>(null);
   const [deepLinkNonce, setDeepLinkNonce] = useState(0);
   const [backupGeneration, setBackupGeneration] = useState(0);
+  const [quickCueResetGen, setQuickCueResetGen] = useState(0);
   const [openSocialCollectorSignal, setOpenSocialCollectorSignal] = useState(0);
   const [quickCueRequestedMode, setQuickCueRequestedMode] =
     useState<SimulationMode | null>(null);
@@ -703,6 +704,81 @@ export function AppShell() {
     [refreshHealth, fetchContacts, fetchBundle]
   );
 
+  const handleLocalDataReset = useCallback(
+    async (info: {
+      clearApiKeys: boolean;
+      clearSocialSessions: boolean;
+      warnings: string[];
+    }) => {
+      // Clear business local/session storage while preserving theme preference
+      try {
+        const preservedKeys = new Set(["newmeet.theme"]);
+        const localToRemove: string[] = [];
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const key = window.localStorage.key(i);
+          if (!key || preservedKeys.has(key)) continue;
+          if (key.startsWith("newmeet.") || key.startsWith("seecue.")) {
+            // Keep onboarding dismissed/completed flags so tour never pops again
+            if (key.includes("onboarding")) continue;
+            localToRemove.push(key);
+          }
+        }
+        for (const key of localToRemove) {
+          window.localStorage.removeItem(key);
+        }
+        const sessionToRemove: string[] = [];
+        for (let i = 0; i < window.sessionStorage.length; i += 1) {
+          const key = window.sessionStorage.key(i);
+          if (key && (key.startsWith("newmeet.") || key.startsWith("seecue."))) {
+            sessionToRemove.push(key);
+          }
+        }
+        for (const key of sessionToRemove) {
+          window.sessionStorage.removeItem(key);
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      // Never re-trigger onboarding tour after local reset
+      autoTourCheckedRef.current = true;
+      setTourOpen(false);
+      settingsDirtyRef.current = false;
+      setSettingsMobileInDetail(false);
+      setSettingsFocus(null);
+      setRelationDrawerOpen(false);
+      setPendingSavedSim(null);
+      viewHistoryRef.current = [];
+      bundleReqSeqRef.current += 1;
+      bundleCompletedSeqRef.current = bundleReqSeqRef.current;
+      loadingBundleRef.current = false;
+      setLoadingBundle(false);
+      setBundle(null);
+      setBundleError(null);
+      setSelectedContactId(null);
+      setContacts([]);
+      setLastBackupExportAt(null);
+
+      // Reset keep-alive stages and return cleanly to empty Ask SeeCue view
+      setBackupGeneration((n) => n + 1);
+      setQuickCueResetGen((n) => n + 1);
+      setActiveView("agent");
+      notifySelfProfileUpdated();
+
+      await Promise.all([refreshHealth(), fetchContacts()]);
+
+      const baseToast = info.clearApiKeys
+        ? "已清除本地数据与 API Key"
+        : "已清除本地所有数据";
+      showGlobalToast(
+        info.warnings?.length > 0
+          ? `${baseToast}（部分缓存文件暂被占用，重启后可再试）`
+          : baseToast
+      );
+    },
+    [refreshHealth, fetchContacts, showGlobalToast]
+  );
+
   useEffect(() => {
     void refreshHealth();
     void fetchContacts();
@@ -979,7 +1055,7 @@ export function AppShell() {
       });
       showGlobalToast(
         res.createdContact
-          ? `已新建「${res.contact.nickname}」并存好这次提词`
+          ? `已新建「${res.contact.nickname}」并存好这次建议`
           : `已归入「${res.contact.nickname}」名下`
       );
       try {
@@ -1351,7 +1427,7 @@ export function AppShell() {
           }
         >
           <CueStage
-            key="quick-cue"
+            key={`quick-cue-${quickCueResetGen}`}
             contact={null}
             contacts={contacts}
             visionConfigured={visionConfigured}
@@ -1400,6 +1476,7 @@ export function AppShell() {
               lastBackupExportAt={lastBackupExportAt}
               onAppSettingsChanged={applyAppSettingsSnapshot}
               onBackupChanged={handleBackupChanged}
+              onLocalDataReset={handleLocalDataReset}
               onOpenGuide={() => navigateTo({ view: "guide" })}
               onOpenAbout={() => navigateTo({ view: "about" })}
               onReplayTour={handleReplayTour}
@@ -1482,7 +1559,7 @@ export function AppShell() {
                     新建联系人
                   </Button>
                   <Button variant="ghost" onClick={() => navigateTo({ view: "cue" })}>
-                    先用闪回提词
+                    先召唤军师
                   </Button>
                 </div>
               </div>
@@ -1721,7 +1798,7 @@ export function AppShell() {
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDeleteContact}
         title={deleteTarget ? `删除「${deleteTarget.nickname}」？` : "删除联系人"}
-        description="关于 TA 的印象、记忆和提词记录会一起删掉，无法恢复。"
+        description="关于 TA 的印象、记忆和军师记录会一起删掉，无法恢复。"
         confirmLabel="删除"
         tone="danger"
       />

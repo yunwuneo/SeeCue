@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  AudioLines,
+  Lightbulb,
   MessageCircleMore,
   Settings2,
   UserCircle2,
@@ -46,8 +46,8 @@ export function MobileBottomNav({
     },
     {
       key: "cue",
-      label: "提词",
-      icon: AudioLines,
+      label: "军师",
+      icon: Lightbulb,
       active: isCueActive,
       dot: false,
       tour: "nav-cue",

@@ -4,7 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { BrowserContext, CDPSession, Frame, Page, Route } from "playwright-core";
-import { getSocialBrowserDataDir, resolveSocialBrowserDataDirPath } from "@/db";
+import {
+  getDataRootDir,
+  getSocialBrowserDataDir,
+  resolveSocialBrowserDataDirPath,
+  resolveUploadDirPath,
+} from "@/db";
 import {
   createSocialSnapshot,
   getSocialMediaAnalysisSettings,
@@ -12,6 +17,10 @@ import {
 } from "@/db/repositories";
 import { validateBrowserExecutablePath } from "@/lib/env-config";
 import { AppHttpError } from "@/lib/http";
+import {
+  assertSafeSubdirInsideDataRoot,
+  removeDirectoryTreeSafe,
+} from "@/lib/safe-fs";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
   SocialBrowserRuntimeStatus,
@@ -21,10 +30,24 @@ import type {
   SocialCollectOwnerType,
   SocialCollectPhase,
   SocialCollectWaitReason,
+  SocialPlatform,
   SocialProfileCollection,
   SocialSectionKey,
   SocialSectionStatus,
 } from "@/types/domain";
+import {
+  defaultSocialLoginHints,
+  detectPlatformLoginFromCookies,
+  loadSocialLoginHints,
+  saveSocialLoginHints,
+  SOCIAL_LOGIN_ENTRY_URLS,
+  SOCIAL_LOGIN_PLATFORMS,
+  SOCIAL_PLATFORM_COOKIE_DOMAIN_REGEX,
+  SOCIAL_PLATFORM_COOKIE_URLS,
+  type SocialPlatformSessionInfo,
+  type SocialSessionLoginResponse,
+  type SocialSessionsStatusResponse,
+} from "./session-hints";
 import { getSocialAdapter } from "./adapters";
 import { CollectAbortedError, DEFAULT_MAX_ITEMS_PER_SECTION } from "./adapters/common";
 import {
@@ -121,6 +144,7 @@ interface CollectorGlobalState {
   headless: boolean;
   transitioning: BrowserTransitionMode;
   transitionPromise: Promise<void> | null;
+  sessionOpPromise: Promise<unknown> | null;
   executablePath: string | null;
   dataDir: string | null;
   activeJobId: string | null;
@@ -132,6 +156,11 @@ interface CollectorGlobalState {
   closingPromise: Promise<boolean> | null;
   contextCloseListeners: WeakMap<BrowserContext, () => void>;
   pageCloseListeners: WeakMap<Page, () => void>;
+  loginSessionPlatform: SocialPlatform | null;
+  loginGuardDetach: (() => Promise<void>) | null;
+  loginNavThrottleTimer: NodeJS.Timeout | null;
+  lastLoginHintProbeAt: number;
+  cachedLoginHints: Record<SocialPlatform, SocialPlatformSessionInfo> | null;
 }
 
 declare global {
@@ -146,6 +175,7 @@ function getCollectorState(): CollectorGlobalState {
       headless: true,
       transitioning: "none",
       transitionPromise: null,
+      sessionOpPromise: null,
       executablePath: null,
       dataDir: null,
       activeJobId: null,
@@ -157,6 +187,11 @@ function getCollectorState(): CollectorGlobalState {
       closingPromise: null,
       contextCloseListeners: new WeakMap(),
       pageCloseListeners: new WeakMap(),
+      loginSessionPlatform: null,
+      loginGuardDetach: null,
+      loginNavThrottleTimer: null,
+      lastLoginHintProbeAt: 0,
+      cachedLoginHints: null,
     };
   } else {
     const s = globalThis.__newMeetSocialCollector;
@@ -165,8 +200,14 @@ function getCollectorState(): CollectorGlobalState {
     if (s.headless === undefined) s.headless = true;
     if (s.transitioning === undefined) s.transitioning = "none";
     if (s.transitionPromise === undefined) s.transitionPromise = null;
+    if (s.sessionOpPromise === undefined) s.sessionOpPromise = null;
     if (!s.contextCloseListeners) s.contextCloseListeners = new WeakMap();
     if (!s.pageCloseListeners) s.pageCloseListeners = new WeakMap();
+    if (s.loginSessionPlatform === undefined) s.loginSessionPlatform = null;
+    if (s.loginGuardDetach === undefined) s.loginGuardDetach = null;
+    if (s.loginNavThrottleTimer === undefined) s.loginNavThrottleTimer = null;
+    if (s.lastLoginHintProbeAt === undefined) s.lastLoginHintProbeAt = 0;
+    if (s.cachedLoginHints === undefined) s.cachedLoginHints = null;
   }
   return globalThis.__newMeetSocialCollector;
 }
@@ -1129,6 +1170,7 @@ function handleUnexpectedWindowClose(): void {
   if (state.transitioning !== "none") return;
   const closingByUs = state.closing;
   const activeId = state.activeJobId;
+  clearLoginSessionGuardSync();
   state.context = null;
   state.page = null;
   state.headless = true;
@@ -1200,6 +1242,9 @@ function handleVisibleWindowClose(
 
   if (source === "page" && wasMainPage) {
     state.page = null;
+    if (state.loginSessionPlatform && !state.activeJobId) {
+      clearLoginSessionGuardSync();
+    }
     if (state.activeJobId) {
       abortActiveJobOnPageClose();
     }
@@ -1695,7 +1740,7 @@ export async function startSocialCollectJob(
       "browser_closing"
     );
   }
-  if (state.transitioning !== "none" || state.transitionPromise) {
+  if (state.transitioning !== "none" || state.transitionPromise || state.sessionOpPromise) {
     throw new AppHttpError(
       409,
       "内建浏览器正在切换窗口模式，请稍候再试。",
@@ -1722,6 +1767,16 @@ export async function startSocialCollectJob(
       );
     }
     state.activeJobId = null;
+  }
+
+  // If a manual login window is currently open (idle), flush cookie hints and close it
+  // gracefully before starting headless collection to prevent `profile_locked`.
+  if (state.loginSessionPlatform) {
+    if (state.context) {
+      await probeAndPersistLoginHintsFromContext(state.context).catch(() => {});
+    }
+    await detachLoginSessionGuard();
+    await closeSocialBrowser().catch(() => {});
   }
 
   const jobId = `scj_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
@@ -3325,7 +3380,7 @@ export async function performJobAction(
     return cloneJobState(job.state);
   }
 
-  if (state.transitioning !== "none" || state.transitionPromise) {
+  if (state.transitioning !== "none" || state.transitionPromise || state.sessionOpPromise) {
     throw new AppHttpError(
       409,
       "内建浏览器正在切换窗口模式，请稍候再试。",
@@ -3481,6 +3536,11 @@ export async function closeSocialBrowser(): Promise<{
     return { closed, browser: detectSocialBrowser() };
   }
 
+  if (state.loginSessionPlatform && state.context) {
+    await probeAndPersistLoginHintsFromContext(state.context).catch(() => {});
+  }
+  await detachLoginSessionGuard();
+
   const ctx = state.context;
   if (!ctx) {
     return { closed: false, browser: detectSocialBrowser() };
@@ -3515,6 +3575,7 @@ export async function closeSocialBrowser(): Promise<{
         state.executablePath = null;
         state.dataDir = null;
       }
+      clearLoginSessionGuardSync();
       state.closing = false;
       state.closingPromise = null;
     }
@@ -3525,4 +3586,496 @@ export async function closeSocialBrowser(): Promise<{
   state.closingPromise = closingTask;
   const closed = await closingTask;
   return { closed, browser: detectSocialBrowser() };
+}
+
+// ==========================================
+// Manual Platform Login Session Management
+// ==========================================
+
+const ALL_COOKIE_URLS: string[] = Array.from(
+  new Set([
+    ...SOCIAL_PLATFORM_COOKIE_URLS.douyin,
+    ...SOCIAL_PLATFORM_COOKIE_URLS.xiaohongshu,
+    ...SOCIAL_PLATFORM_COOKIE_URLS.weibo,
+  ])
+);
+
+function clearLoginSessionGuardSync(): void {
+  const state = getCollectorState();
+  if (state.loginNavThrottleTimer) {
+    clearTimeout(state.loginNavThrottleTimer);
+    state.loginNavThrottleTimer = null;
+  }
+  const detach = state.loginGuardDetach;
+  state.loginGuardDetach = null;
+  state.loginSessionPlatform = null;
+  if (detach) {
+    void detach().catch(() => {});
+  }
+}
+
+async function detachLoginSessionGuard(): Promise<void> {
+  const state = getCollectorState();
+  if (state.loginNavThrottleTimer) {
+    clearTimeout(state.loginNavThrottleTimer);
+    state.loginNavThrottleTimer = null;
+  }
+  const detach = state.loginGuardDetach;
+  state.loginGuardDetach = null;
+  state.loginSessionPlatform = null;
+  if (detach) {
+    await detach().catch(() => {});
+  }
+}
+
+async function probeAndPersistLoginHintsFromContext(
+  ctx: BrowserContext
+): Promise<Record<SocialPlatform, SocialPlatformSessionInfo>> {
+  const state = getCollectorState();
+  const cookies = await ctx.cookies(ALL_COOKIE_URLS);
+  const now = Date.now();
+  const hints: Record<SocialPlatform, SocialPlatformSessionInfo> = {
+    douyin: {
+      status: detectPlatformLoginFromCookies("douyin", cookies)
+        ? "logged_in"
+        : "logged_out",
+      checkedAt: now,
+    },
+    xiaohongshu: {
+      status: detectPlatformLoginFromCookies("xiaohongshu", cookies)
+        ? "logged_in"
+        : "logged_out",
+      checkedAt: now,
+    },
+    weibo: {
+      status: detectPlatformLoginFromCookies("weibo", cookies)
+        ? "logged_in"
+        : "logged_out",
+      checkedAt: now,
+    },
+  };
+  state.cachedLoginHints = hints;
+  state.lastLoginHintProbeAt = now;
+  await saveSocialLoginHints(hints).catch(() => {});
+  return hints;
+}
+
+function scheduleThrottledLoginProbe(ctx: BrowserContext): void {
+  const state = getCollectorState();
+  if (state.loginNavThrottleTimer) return;
+  const elapsed = Date.now() - state.lastLoginHintProbeAt;
+  const waitMs = elapsed >= 2000 ? 300 : 2000 - elapsed;
+  const timer = setTimeout(() => {
+    const s = getCollectorState();
+    s.loginNavThrottleTimer = null;
+    if (s.context === ctx && s.loginSessionPlatform) {
+      void probeAndPersistLoginHintsFromContext(ctx).catch(() => {});
+    }
+  }, waitMs);
+  if (typeof timer.unref === "function") {
+    timer.unref();
+  }
+  state.loginNavThrottleTimer = timer;
+}
+
+async function attachLoginWindowGuard(
+  ctx: BrowserContext,
+  page: Page,
+  platform: SocialPlatform
+): Promise<() => Promise<void>> {
+  const routeHandler = async (route: Route) => {
+    const req = route.request();
+    if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
+      const reqUrl = req.url();
+      if (
+        reqUrl &&
+        reqUrl !== "about:blank" &&
+        !isAllowedPlatformUrl(reqUrl, platform)
+      ) {
+        await route.abort("blockedbyclient").catch(() => {});
+        return;
+      }
+    }
+    await route.continue().catch(() => {});
+  };
+
+  const onFrameNavigated = (frame: Frame) => {
+    if (frame !== page.mainFrame()) return;
+    const url = frame.url();
+    if (!url || url === "about:blank") return;
+    if (!isAllowedPlatformUrl(url, platform)) {
+      void page.goto(SOCIAL_LOGIN_ENTRY_URLS[platform]).catch(() => {});
+      return;
+    }
+    scheduleThrottledLoginProbe(ctx);
+  };
+
+  await page.route("**/*", routeHandler);
+  page.on("framenavigated", onFrameNavigated);
+
+  let detached = false;
+  const pollTimer = setInterval(() => {
+    if (detached) return;
+    const s = getCollectorState();
+    if (
+      s.context === ctx &&
+      s.loginSessionPlatform === platform &&
+      !s.closingPromise
+    ) {
+      void probeAndPersistLoginHintsFromContext(ctx).catch(() => {});
+    }
+  }, 2000);
+  if (typeof pollTimer.unref === "function") {
+    pollTimer.unref();
+  }
+
+  return async () => {
+    if (detached) return;
+    detached = true;
+    clearInterval(pollTimer);
+    page.off("framenavigated", onFrameNavigated);
+    await page.unroute("**/*", routeHandler).catch(() => {});
+  };
+}
+
+function getBusyInfo(): {
+  busy: boolean;
+  busyReason?: "collect_job" | "transitioning" | "closing";
+} {
+  const state = getCollectorState();
+  if (state.closingPromise) {
+    return { busy: true, busyReason: "closing" };
+  }
+  if (
+    state.transitioning !== "none" ||
+    state.transitionPromise ||
+    state.sessionOpPromise
+  ) {
+    return { busy: true, busyReason: "transitioning" };
+  }
+  if (state.activeJobId) {
+    const active = state.jobs[state.activeJobId];
+    if (active && RUNNING_STATUSES.has(active.state.status)) {
+      return { busy: true, busyReason: "collect_job" };
+    }
+  }
+  return { busy: false };
+}
+
+export async function getSocialSessionsStatus(): Promise<SocialSessionsStatusResponse> {
+  const state = getCollectorState();
+  const busyInfo = getBusyInfo();
+  let platforms: Record<SocialPlatform, SocialPlatformSessionInfo>;
+  let canDetectStatus = false;
+
+  if (state.context && !state.closingPromise) {
+    try {
+      platforms = await probeAndPersistLoginHintsFromContext(state.context);
+      canDetectStatus = true;
+    } catch {
+      platforms =
+        state.cachedLoginHints ?? (await loadSocialLoginHints());
+      canDetectStatus = SOCIAL_LOGIN_PLATFORMS.some(
+        (p) => platforms[p].checkedAt !== null
+      );
+    }
+  } else {
+    platforms =
+      state.cachedLoginHints ?? (await loadSocialLoginHints());
+    state.cachedLoginHints = platforms;
+    canDetectStatus = SOCIAL_LOGIN_PLATFORMS.some(
+      (p) => platforms[p].checkedAt !== null
+    );
+  }
+
+  return {
+    browser: detectSocialBrowser(),
+    busy: busyInfo.busy,
+    ...(busyInfo.busyReason ? { busyReason: busyInfo.busyReason } : {}),
+    activeLoginPlatform: state.loginSessionPlatform,
+    canDetectStatus,
+    platforms,
+  };
+}
+
+export async function openSocialLoginSession(
+  platform: SocialPlatform
+): Promise<SocialSessionLoginResponse> {
+  const state = getCollectorState();
+  const busyInfo = getBusyInfo();
+  if (busyInfo.busy) {
+    throw new AppHttpError(
+      409,
+      busyInfo.busyReason === "collect_job"
+        ? "当前正在读取 TA 的主页，请等完成后再登录。"
+        : "浏览器正在切换或关闭中，请稍候再试。",
+      "busy"
+    );
+  }
+
+  const browserStatus = detectSocialBrowser();
+  if (!browserStatus.available || !browserStatus.executablePath) {
+    throw new AppHttpError(
+      400,
+      browserStatus.hint || "未探测到可用的本地浏览器，请先安装 Chrome 或 Edge。",
+      "browser_unavailable"
+    );
+  }
+
+  const exeCheck = validateBrowserExecutablePath(browserStatus.executablePath);
+  if (!exeCheck.ok) {
+    throw new AppHttpError(400, exeCheck.error, "invalid_browser_executable");
+  }
+
+  const opPromise = (async (): Promise<SocialSessionLoginResponse> => {
+    clearIdleTimer();
+    registerProcessHooksOnce();
+
+    // Close idle headless context before launching visible window with address bar
+    if (state.context && state.headless) {
+      await closeSocialBrowser().catch(() => {});
+    }
+
+    let context: BrowserContext;
+    let page: Page;
+
+    if (state.context && !state.headless) {
+      context = state.context;
+      const existingPages = context.pages();
+      page =
+        state.page && !state.page.isClosed()
+          ? state.page
+          : existingPages.find((p) => !p.isClosed()) || (await context.newPage());
+      state.page = page;
+      attachWindowCloseListeners(context, page);
+    } else {
+      const launchDataDir = getSocialBrowserDataDir();
+      context = await launchPersistentContextWithOptions({
+        launchDataDir,
+        executablePath: exeCheck.realPath,
+        headless: false,
+        args: NORMAL_VISIBLE_WINDOW_ARGS,
+        viewport: null,
+        retryLockDelaysMs: ESCALATE_LOCK_RETRY_DELAYS_MS,
+        allowTargetClosedRetry: true,
+      });
+      page = context.pages()[0] || (await context.newPage());
+      state.context = context;
+      state.page = page;
+      state.headless = false;
+      state.executablePath = exeCheck.realPath;
+      state.dataDir = launchDataDir;
+      attachWindowCloseListeners(context, page);
+    }
+
+    try {
+      // Detach any old platform guard before attaching new platform guard
+      await detachLoginSessionGuard();
+      state.loginSessionPlatform = platform;
+      state.loginGuardDetach = await attachLoginWindowGuard(context, page, platform);
+
+      await page.goto(SOCIAL_LOGIN_ENTRY_URLS[platform], {
+        waitUntil: "domcontentloaded",
+        timeout: 30000,
+      });
+      void page.bringToFront().catch(() => {});
+    } finally {
+      if (state.context === context) {
+        scheduleIdleClose();
+      }
+    }
+
+    let status: SocialPlatformSessionInfo["status"] = "unknown";
+    try {
+      const hints = await probeAndPersistLoginHintsFromContext(context);
+      status = hints[platform].status;
+    } catch {
+      status = "unknown";
+    }
+
+    return {
+      ok: true,
+      platform,
+      opened: true,
+      status,
+      activeLoginPlatform: state.loginSessionPlatform,
+    };
+  })();
+
+  state.sessionOpPromise = opPromise;
+  try {
+    return await opPromise;
+  } finally {
+    if (state.sessionOpPromise === opPromise) {
+      state.sessionOpPromise = null;
+    }
+  }
+}
+
+export async function closeSocialLoginSession(): Promise<SocialSessionsStatusResponse> {
+  const state = getCollectorState();
+  const prev = state.sessionOpPromise;
+  const opPromise = (async (): Promise<void> => {
+    if (prev) {
+      await prev.catch(() => {});
+    }
+    if (state.context && !state.closingPromise) {
+      await probeAndPersistLoginHintsFromContext(state.context).catch(() => {});
+    }
+    await detachLoginSessionGuard();
+    await closeSocialBrowser().catch(() => {});
+  })();
+
+  state.sessionOpPromise = opPromise;
+  try {
+    await opPromise;
+  } finally {
+    if (state.sessionOpPromise === opPromise) {
+      state.sessionOpPromise = null;
+    }
+  }
+  return getSocialSessionsStatus();
+}
+
+export async function clearSocialBrowserDirectorySafe(): Promise<number> {
+  const state = getCollectorState();
+  await closeSocialBrowser().catch(() => {});
+  const browserDataDir = resolveSocialBrowserDataDirPath();
+  const protectedPaths = [
+    resolveUploadDirPath(),
+    path.join(getDataRootDir(), "backups"),
+  ];
+  const safeReal = assertSafeSubdirInsideDataRoot(
+    browserDataDir,
+    "社交浏览器数据",
+    protectedPaths
+  );
+  let deleted = 0;
+  if (safeReal) {
+    deleted = await removeDirectoryTreeSafe(safeReal, { removeRoot: true });
+  }
+  const now = Date.now();
+  const clearedHints = defaultSocialLoginHints("logged_out", now);
+  state.cachedLoginHints = clearedHints;
+  await saveSocialLoginHints(clearedHints).catch(() => {});
+  return deleted;
+}
+
+export async function clearSocialLoginSession(
+  platform: SocialPlatform | "all"
+): Promise<SocialSessionsStatusResponse> {
+  const state = getCollectorState();
+  const busyInfo = getBusyInfo();
+  if (busyInfo.busy) {
+    throw new AppHttpError(
+      409,
+      busyInfo.busyReason === "collect_job"
+        ? "当前正在读取 TA 的主页，请等完成后再清除登录状态。"
+        : "浏览器正在切换或关闭中，请稍候再试。",
+      "busy"
+    );
+  }
+
+  const opPromise = (async (): Promise<void> => {
+    if (platform === "all") {
+      await clearSocialBrowserDirectorySafe();
+      return;
+    }
+
+    const domainRe = SOCIAL_PLATFORM_COOKIE_DOMAIN_REGEX[platform];
+    const platformOrigins = SOCIAL_PLATFORM_COOKIE_URLS[platform];
+    const wasRunning = Boolean(state.context);
+    let tempContext: BrowserContext | null = null;
+    let targetContext: BrowserContext | null = state.context;
+
+    try {
+      if (!targetContext) {
+        const browserStatus = detectSocialBrowser();
+        if (browserStatus.available && browserStatus.executablePath) {
+          const exeCheck = validateBrowserExecutablePath(browserStatus.executablePath);
+          if (exeCheck.ok) {
+            const launchDataDir = getSocialBrowserDataDir();
+            tempContext = await launchPersistentContextWithOptions({
+              launchDataDir,
+              executablePath: exeCheck.realPath,
+              headless: true,
+              retryLockDelaysMs: ESCALATE_LOCK_RETRY_DELAYS_MS,
+            });
+            targetContext = tempContext;
+          }
+        }
+      }
+
+      if (!targetContext) {
+        throw new AppHttpError(
+          400,
+          "未探测到可用的本地浏览器，无法单独清除该平台登录状态，请改用「清除全部登录状态」。",
+          "browser_unavailable"
+        );
+      }
+
+      // Navigate away if the active login page is currently on the platform being cleared
+      if (wasRunning && state.page && !state.page.isClosed()) {
+        const curUrl = state.page.url();
+        if (curUrl && isAllowedPlatformUrl(curUrl, platform)) {
+          await state.page.goto("about:blank").catch(() => {});
+        }
+      }
+
+      // 1. Clear cookies matching platform auth domains
+      await targetContext.clearCookies({ domain: domainRe }).catch(() => {});
+
+      // 2. Clear origin WebStorage / IndexedDB / Cache via CDP
+      const storagePage =
+        targetContext.pages().find((p) => !p.isClosed()) ||
+        (await targetContext.newPage());
+      let cdp: CDPSession | null = null;
+      try {
+        cdp = await targetContext.newCDPSession(storagePage);
+        for (const origin of platformOrigins) {
+          await cdp
+            .send("Storage.clearDataForOrigin", {
+              origin,
+              storageTypes:
+                "cookies,local_storage,indexeddb,cache_storage,service_workers",
+            })
+            .catch(() => {});
+        }
+      } finally {
+        if (cdp) {
+          await cdp.detach().catch(() => {});
+        }
+      }
+
+      if (wasRunning) {
+        await probeAndPersistLoginHintsFromContext(targetContext).catch(() => {});
+      }
+    } finally {
+      if (tempContext) {
+        await tempContext.close().catch(() => {});
+      }
+    }
+
+    const prev = state.cachedLoginHints ?? (await loadSocialLoginHints());
+    const nextHints: Record<SocialPlatform, SocialPlatformSessionInfo> = {
+      ...prev,
+      [platform]: {
+        status: "logged_out",
+        checkedAt: Date.now(),
+      },
+    };
+    state.cachedLoginHints = nextHints;
+    await saveSocialLoginHints(nextHints).catch(() => {});
+  })();
+
+  state.sessionOpPromise = opPromise;
+  try {
+    await opPromise;
+  } finally {
+    if (state.sessionOpPromise === opPromise) {
+      state.sessionOpPromise = null;
+    }
+  }
+
+  return getSocialSessionsStatus();
 }

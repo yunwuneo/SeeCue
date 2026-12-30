@@ -322,7 +322,7 @@ public enum ContextAssembler {
         }
 
         lines.append("")
-        lines.append("【对方画像 —— 已验证实证（已实锤，高/中置信度，可直接作为推演依据）】")
+        lines.append("【对方画像 —— 已确认印象（高/中置信度，可直接作为推演依据）】")
         if ctx.verifiedTraits.isEmpty {
             lines.append("（暂无经真实聊天验证的画像条目）")
         } else {
@@ -344,7 +344,7 @@ public enum ContextAssembler {
 
         if !ctx.contradictedTraits.isEmpty {
             lines.append("")
-            lines.append("【已被真实互动推翻的旧印象（请避免再按旧印象误判）】")
+            lines.append("【已停用的旧印象（请避免再按旧印象误判）】")
             for t in ctx.contradictedTraits {
                 lines.append("- ~~\(t.traitKey)：\(t.traitValue)~~")
             }

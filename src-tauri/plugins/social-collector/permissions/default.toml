@@ -11,6 +11,8 @@ permissions = [
   "allow-get-cookies",
   "allow-stop-session",
   "allow-clear-session",
+  "allow-open-login",
+  "allow-get-login-status",
   "allow-save-backup-file",
   "allow-register-listener",
   "allow-remove-listener",

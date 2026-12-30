@@ -1,6 +1,6 @@
 [package]
 name = "new-meet"
-version = "0.1.0"
+version = "0.1.1"
 description = "NewMeet - Personalized Social CRM & Chat Simulator"
 edition = "2021"
 

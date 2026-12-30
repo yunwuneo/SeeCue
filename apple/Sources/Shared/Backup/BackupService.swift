@@ -1,7 +1,24 @@
 import Foundation
 
+/// 供备份恢复与「清除本地所有数据」共用的互斥维护屏障。
+public actor LocalDataMaintenanceBarrier {
+    private var isActive = false
+
+    public init() {}
+
+    public func tryBegin() -> Bool {
+        guard !isActive else { return false }
+        isActive = true
+        return true
+    }
+
+    public func end() {
+        isActive = false
+    }
+}
+
 /// 便携 `.seecue` 备份与跨端迁移服务（100% 兼容 Web/Windows/Android `.newmeet` 格式）。
-/// 严禁导出任何 API 钥匙或本地凭证。
+/// 严禁导出任何 API Key 或本地凭证。
 public final class LocalBackupService: BackupServiceProtocol, Sendable {
     public static let formatVersion = 1
     private static let optionalV4Tables: Set<String> = [
@@ -15,20 +32,6 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
     public let appPaths: AppPaths
     public let appVersion: String
     public let appBuild: String?
-
-    private actor RestoreBarrier {
-        private var isRestoring = false
-
-        func tryBegin() -> Bool {
-            guard !isRestoring else { return false }
-            isRestoring = true
-            return true
-        }
-
-        func end() {
-            isRestoring = false
-        }
-    }
 
     private final class RestoreHookRegistry: @unchecked Sendable {
         private let lock = NSLock()
@@ -82,7 +85,7 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
         }
     }
 
-    private let restoreBarrier = RestoreBarrier()
+    private let maintenanceBarrier = LocalDataMaintenanceBarrier()
     private let beforeRestoreHookRegistry = RestoreHookRegistry()
     private let afterRestoreHookRegistry = RestoreHookRegistry()
     private let afterRestoreResultHookRegistry = RestoreResultHookRegistry()
@@ -136,6 +139,20 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
     // MARK: - BackupServiceProtocol
 
     public func exportBackup(includeMedia: Bool) async throws -> URL {
+        guard await maintenanceBarrier.tryBegin() else {
+            throw AppError.backupExportFailed("正在执行另一项数据维护操作，请稍后再试。")
+        }
+        do {
+            let url = try await performExportBackup(includeMedia: includeMedia)
+            await maintenanceBarrier.end()
+            return url
+        } catch {
+            await maintenanceBarrier.end()
+            throw error
+        }
+    }
+
+    private func performExportBackup(includeMedia: Bool) async throws -> URL {
         // 1. 导出全部 15 张表快照（app_settings 仅含安全白名单键，不含 API Key）
         var tables = try await repository.exportAllTablesForBackup()
 
@@ -299,16 +316,24 @@ public final class LocalBackupService: BackupServiceProtocol, Sendable {
         }
     }
 
+    public func tryBeginMaintenance() async -> Bool {
+        await maintenanceBarrier.tryBegin()
+    }
+
+    public func endMaintenance() async {
+        await maintenanceBarrier.end()
+    }
+
     public func importBackup(from url: URL) async throws -> BackupImportResult {
-        guard await restoreBarrier.tryBegin() else {
-            throw AppError.backupImportFailed("正在执行另一项备份恢复，请稍后再试。")
+        guard await maintenanceBarrier.tryBegin() else {
+            throw AppError.backupImportFailed("正在执行另一项数据维护操作，请稍后再试。")
         }
         do {
             let result = try await performImportBackup(from: url)
-            await restoreBarrier.end()
+            await maintenanceBarrier.end()
             return result
         } catch {
-            await restoreBarrier.end()
+            await maintenanceBarrier.end()
             throw error
         }
     }

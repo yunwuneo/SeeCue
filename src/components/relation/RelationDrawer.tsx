@@ -108,7 +108,7 @@ export function RelationDrawer({
         },
         {
           value: "history",
-          label: "提词记录",
+          label: "军师记录",
           count: bundle.simulations.length,
         },
       ]
@@ -119,7 +119,7 @@ export function RelationDrawer({
       open={open}
       onClose={onClose}
       title={bundle ? `${bundle.contact.nickname} · 档案` : "TA 的档案"}
-      description="这里记下的印象和经验，每次提词都会悄悄带上"
+      description="这里记下的印象和经验，每次问军师都会悄悄带上"
       side="right"
       width="lg"
       mobile="sheet"
@@ -197,7 +197,7 @@ export function RelationDrawer({
           >
             <div className="shrink-0 border-b border-line px-4 py-3">
               <SegmentedControl
-                ariaLabel="筛选提词记录"
+                ariaLabel="筛选军师记录"
                 size="sm"
                 value={historyFilter}
                 onChange={setHistoryFilter}
@@ -209,7 +209,7 @@ export function RelationDrawer({
             <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 max-md:pb-safe">
               {filteredSims.length === 0 ? (
                 <p className="py-12 text-center text-xs text-fg-subtle">
-                  {simulations.length === 0 ? "还没和 TA 跑过提词" : "这一类暂时没有记录"}
+                  {simulations.length === 0 ? "还没有军师记录" : "这一类暂时没有记录"}
                 </p>
               ) : (
                 <div className="divide-y divide-line">

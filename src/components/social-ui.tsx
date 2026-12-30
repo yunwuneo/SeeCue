@@ -24,6 +24,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { SOCIAL_PLATFORM_META } from "@/lib/social/url-client";
+import { parseDisplayableEvidence } from "@/lib/evidence-ref";
 import { Button } from "./ui/Button";
 import { isTopOverlay, popOverlay, pushOverlay } from "./ui/overlay-stack";
 import {
@@ -39,52 +40,19 @@ import {
   type TraitEvidenceRef,
 } from "@/types/domain";
 
-const VALID_PLATFORMS = new Set<SocialPlatform>(["douyin", "xiaohongshu", "weibo"]);
-const VALID_SOURCE_SECTIONS = new Set<SocialSourceSection>([
-  "profile",
-  "posts",
-  "recommends",
-  "likes",
-  "favorites",
-  "mixed",
-  "manual",
-]);
-
 export function parseEvidenceRef(raw: string | null): TraitEvidenceRef | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("{")) return null;
-  try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const parsed = parseDisplayableEvidence(raw);
+  if (!parsed) return null;
+  if (!parsed.platform && !parsed.sourceSection) return null;
 
-    const platform =
-      typeof parsed.platform === "string" &&
-      VALID_PLATFORMS.has(parsed.platform as SocialPlatform)
-        ? (parsed.platform as SocialPlatform)
-        : undefined;
-
-    const sourceSection =
-      typeof parsed.sourceSection === "string" &&
-      VALID_SOURCE_SECTIONS.has(parsed.sourceSection as SocialSourceSection)
-        ? (parsed.sourceSection as SocialSourceSection)
-        : undefined;
-
-    if (!platform && !sourceSection) return null;
-
-    return {
-      snapshotId: typeof parsed.snapshotId === "string" ? parsed.snapshotId : undefined,
-      platform,
-      sourceSection,
-      assetIds: Array.isArray(parsed.assetIds)
-        ? parsed.assetIds.filter((id): id is string => typeof id === "string")
-        : undefined,
-      sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : undefined,
-      snippet: typeof parsed.snippet === "string" ? parsed.snippet : undefined,
-    };
-  } catch {
-    return null;
-  }
+  return {
+    snapshotId: parsed.snapshotId,
+    platform: parsed.platform,
+    sourceSection: parsed.sourceSection,
+    assetIds: parsed.assetIds.length > 0 ? parsed.assetIds : undefined,
+    sessionId: parsed.sessionId,
+    snippet: parsed.snippet,
+  };
 }
 
 export function isPreferenceSection(section?: SocialSourceSection): boolean {
@@ -568,7 +536,7 @@ function getSourceSectionLabel(
 ): string {
   if (!sourceSection) return "主页";
   if (sourceSection === "profile") return "主页资料";
-  if (sourceSection === "mixed") return "综合展示面";
+  if (sourceSection === "mixed") return "综合主页内容";
   if (sourceSection === "manual") return "手工补充";
   if (platform) {
     return SOCIAL_PLATFORM_META[platform].sections[sourceSection as SocialSectionKey].label;
@@ -616,7 +584,7 @@ export function EvidenceSourceChip({
       ? "被动偏好信号，通常比主动发布更接近真实兴趣"
       : isManual
         ? "手工录入或截图提取"
-        : "属于刻意展示面，可能经过包装";
+        : "来自公开发布的内容，可能有所修饰";
 
   const Icon = isRecommend
     ? ThumbsUp

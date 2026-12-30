@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getEnvSettings, updateEnvSettings } from "@/lib/env-config";
+import {
+  getEnvSettings,
+  maybeMigrateDesktopModelDefaults,
+  updateEnvSettings,
+} from "@/lib/env-config";
 import { AppHttpError, handleApiError } from "@/lib/http";
 import {
   assertSettingsReadAllowed,
@@ -17,6 +21,7 @@ const NO_STORE_HEADERS = {
 export async function GET(request: Request) {
   try {
     assertSettingsReadAllowed(request);
+    await maybeMigrateDesktopModelDefaults();
     const data = getEnvSettings({
       isLoopbackHost: isLoopbackHostHeader(request),
     });

@@ -777,10 +777,10 @@ export function CueStage({
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-4 md:px-5">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-[13px] font-medium text-fg">闪回提词</span>
+            <span className="truncate text-[13px] font-medium text-fg">召唤军师</span>
           </div>
           <SegmentedControl
-            ariaLabel="选择提词方式"
+            ariaLabel="选择方式"
             size="sm"
             value={quickMode}
             onChange={(next) => {
@@ -806,7 +806,7 @@ export function CueStage({
                 className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-warning-border bg-warning-bg px-3 py-1 text-xs text-warning-fg transition-colors hover:brightness-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
               >
                 <KeyRound className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span>还没连上 AI · 填一下钥匙就能用</span>
+                <span>还没连上 AI · 填写 API Key 就能用</span>
                 <ArrowRight className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               </button>
             )}
@@ -938,12 +938,12 @@ export function CueStage({
       {isQuickCue ? (
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-4 md:px-5">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-[13px] font-medium text-fg">闪回提词</span>
+            <span className="truncate text-[13px] font-medium text-fg">召唤军师</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
             <SegmentedControl
-              ariaLabel="选择提词方式"
+              ariaLabel="选择方式"
               size="sm"
               value={quickMode}
               onChange={(next) => {
@@ -1066,7 +1066,7 @@ export function CueStage({
                 items={[
                   {
                     key: "history",
-                    label: "查看提词记录",
+                    label: "查看军师记录",
                     icon: History,
                     onSelect: () => onOpenRelationDrawer?.("history"),
                   },
@@ -1165,7 +1165,7 @@ export function CueStage({
         </section>
 
         {/* Right / Full-Width Result Canvas */}
-        <section aria-label="提词结果" className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <section aria-label="军师建议" className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {running ? (
             <CueWaveLoader stages={loadingStages} />
           ) : isQuickCue && quickResult ? (
@@ -1192,7 +1192,7 @@ export function CueStage({
                   <div className="space-y-2.5 border-t border-line pt-5">
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3">
                       <p className="text-[13px] text-fg-secondary">
-                        要把这次记到某位 TA 名下吗？下次提词会更懂你们
+                        要把这次记到某位 TA 名下吗？下次建议会更懂你们
                       </p>
                       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         {contacts.length > 0 && (
@@ -1294,7 +1294,7 @@ export function CueStage({
                       },
                       {
                         key: "history",
-                        label: "全部提词记录",
+                        label: "全部军师记录",
                         icon: History,
                         onSelect: () => onOpenRelationDrawer?.("history"),
                       },

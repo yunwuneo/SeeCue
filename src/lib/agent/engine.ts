@@ -71,6 +71,19 @@ interface ActiveAgentRun {
 declare global {
   var __newMeetAgentRuns: Map<string, ActiveAgentRun> | undefined;
   var __newMeetAgentRestoreHookRegistered: boolean | undefined;
+  var __newMeetMaintenanceActive: boolean | undefined;
+}
+
+export function isAgentMaintenanceActive(): boolean {
+  return Boolean(globalThis.__newMeetMaintenanceActive);
+}
+
+export function beginAgentMaintenance(): void {
+  globalThis.__newMeetMaintenanceActive = true;
+}
+
+export function endAgentMaintenance(): void {
+  globalThis.__newMeetMaintenanceActive = false;
 }
 
 function getActiveRuns(): Map<string, ActiveAgentRun> {
@@ -350,6 +363,13 @@ export interface CreateAgentTurnParams {
 export async function createAgentTurnNdjsonResponse(
   params: CreateAgentTurnParams
 ): Promise<Response> {
+  if (isAgentMaintenanceActive()) {
+    return jsonErrorResponse(
+      409,
+      "正在执行数据维护或清除操作，请稍后再试。",
+      "maintenance_active"
+    );
+  }
   const { conversationId, activeContactId, host } = params;
   const content = (params.content || "").trim();
   const rawImages = params.imageDataUrls ?? [];

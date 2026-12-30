@@ -7,6 +7,10 @@
 import type { AiRuntimeStatus } from "@/types/domain";
 
 export const PLACEHOLDER_DEEPSEEK_KEY = "sk-your-deepseek-api-key";
+export const DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com";
+export const DEFAULT_CHAT_MODEL = "deepseek-flash";
+export const DEFAULT_REASONER_MODEL = "deepseek-flash";
+export const DEFAULT_VISION_MODEL = "deepseek-flash";
 
 export interface OpenAiClientConfig {
   apiKey: string;
@@ -51,7 +55,7 @@ export function createNodeEnvConfigProvider(): RuntimeConfigProvider {
     const dsKey = readEnv("DEEPSEEK_API_KEY");
     const hasDsKey = Boolean(dsKey && dsKey !== PLACEHOLDER_DEEPSEEK_KEY);
     const deepseekBaseUrl =
-      readEnv("DEEPSEEK_BASE_URL") || "https://api.deepseek.com";
+      readEnv("DEEPSEEK_BASE_URL") || DEFAULT_DEEPSEEK_BASE_URL;
 
     const rawVisionKey = readEnv("VISION_API_KEY");
     const customVisionKey =
@@ -63,16 +67,21 @@ export function createNodeEnvConfigProvider(): RuntimeConfigProvider {
     const visionConfigured = Boolean(
       customVisionKey || (visionSameOrigin && hasDsKey)
     );
+    const chatModel = readEnv("DEEPSEEK_CHAT_MODEL") || DEFAULT_CHAT_MODEL;
+    const isOfficialDeepSeekVision = isSameOriginUrl(
+      visionBaseUrl,
+      DEFAULT_DEEPSEEK_BASE_URL
+    );
     const visionModel =
       readEnv("VISION_MODEL") ||
       readEnv("DEEPSEEK_VISION_MODEL") ||
-      "deepseek-flash";
+      (isOfficialDeepSeekVision ? DEFAULT_VISION_MODEL : chatModel);
 
     return {
       deepseekConfigured: hasDsKey,
       deepseekBaseUrl,
-      chatModel: readEnv("DEEPSEEK_CHAT_MODEL") || "deepseek-chat",
-      reasonerModel: readEnv("DEEPSEEK_REASONER_MODEL") || "deepseek-chat",
+      chatModel,
+      reasonerModel: chatModel,
       visionConfigured,
       visionBaseUrl,
       visionModel,
@@ -88,7 +97,7 @@ export function createNodeEnvConfigProvider(): RuntimeConfigProvider {
       if (target === "deepseek") {
         if (!status.deepseekConfigured) {
           throw new RuntimeConfigError(
-            "还没连上 AI，请先前往「设置 → AI 连接」填入你的 AI 钥匙，保存后即可使用。",
+            "还没连上 AI，请先前往「设置 → AI 连接」填写 API Key，保存后即可使用。",
             400
           );
         }
@@ -113,7 +122,7 @@ export function createNodeEnvConfigProvider(): RuntimeConfigProvider {
       if (!apiKey) {
         if (!visionSameOrigin) {
           throw new RuntimeConfigError(
-            "看图服务和主 AI 服务地址不一致，为保护你的钥匙安全，请先前往「设置 → AI 连接」单独填写看图服务的钥匙，或改贴文字。",
+            "看图服务和主服务地址不一致，请先前往「设置 → AI 连接」单独填写看图 API Key，或改贴文字。",
             400
           );
         }

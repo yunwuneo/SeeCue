@@ -516,6 +516,16 @@ public actor SQLiteDatabase {
         try executor.exec("UPDATE icloud_sync_control SET suppress_depth = MAX(0, suppress_depth - 1) WHERE id = 1;")
     }
 
+    /// 在事务外彻底回收已删除数据页并截断 WAL 日志，防止已删除隐私明文残留。
+    public func vacuumAndTruncateWAL() throws {
+        guard transactionDepth == 0 else {
+            throw AppError.databaseError("不能在事务内执行 VACUUM 与 WAL 截断")
+        }
+        let executor = try makeExecutor()
+        try executor.exec("VACUUM;")
+        try executor.exec("PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
     /// 在事务外使用 `VACUUM INTO` 生成一致的 SQLite 安全快照。
     public func vacuumInto(destinationURL: URL) throws {
         guard transactionDepth == 0 else {

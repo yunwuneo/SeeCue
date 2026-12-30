@@ -67,7 +67,7 @@ const PROPOSAL_ACTION_META: Record<
     className: "border-warning-border bg-warning-bg text-warning-fg",
   },
   contradict: {
-    label: "推翻",
+    label: "停用",
     className: "border-danger-border bg-danger-bg text-danger-fg",
   },
 };
@@ -154,7 +154,7 @@ export function HomeOverviewView({
     ? [
         {
           id: "ai",
-          title: "填写 AI 钥匙",
+          title: "填写 API Key",
           done: readiness.aiConfigured,
           actionLabel: readiness.aiConfigured ? "已就绪" : "去填写",
           onClick: () =>
@@ -395,7 +395,7 @@ export function HomeOverviewView({
             {readiness && !readiness.aiConfigured && onOpenQuickKey ? (
               <>
                 <Button variant="primary" icon={KeyRound} onClick={onOpenQuickKey}>
-                  填写 AI 钥匙
+                  填写 API Key
                 </Button>
                 {primaryContact ? (
                   <Button

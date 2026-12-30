@@ -247,7 +247,7 @@ export function ContactOverviewView({
     },
     {
       key: "history",
-      label: "提词记录",
+      label: "军师记录",
       count: simulations.length,
       tab: "history",
     },
@@ -301,7 +301,7 @@ export function ContactOverviewView({
               },
               {
                 key: "history",
-                label: "查看提词记录",
+                label: "查看军师记录",
                 icon: History,
                 onSelect: () => onOpenRelationDrawer("history"),
               },
@@ -596,7 +596,7 @@ export function ContactOverviewView({
                   <span>发前看看</span>
                 </span>
                 <span className="truncate text-xs text-fg-muted">
-                  预演 TA 反应排雷
+                  发前先看看 TA 可能的反应
                 </span>
               </button>
 
@@ -731,7 +731,7 @@ export function ContactOverviewView({
                 <div className="min-w-0 md:col-span-7">
                   <div className="mb-3 flex items-center justify-between gap-2">
                     <h2 className="text-xs font-medium text-fg-secondary">
-                      TA 的画像速览
+                      TA 的印象速览
                     </h2>
                     <button
                       type="button"
@@ -859,7 +859,7 @@ export function ContactOverviewView({
                     <h2 className="text-xs font-medium text-fg-secondary">
                       {recentSims.length === 0 && recentSessions.length > 0
                         ? "最近聊天归档"
-                        : "最近提词"}
+                        : "最近建议"}
                     </h2>
                     <button
                       type="button"
@@ -918,7 +918,7 @@ export function ContactOverviewView({
                     </div>
                   ) : (
                     <div className="space-y-1.5 py-2 text-xs text-fg-subtle">
-                      <p className="truncate">还没和 {contact.nickname} 跑过提词</p>
+                      <p className="truncate">还没有和 {contact.nickname} 的军师记录</p>
                       <button
                         type="button"
                         onClick={() => onOpenWorkspace("coach", null)}

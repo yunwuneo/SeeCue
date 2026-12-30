@@ -48,6 +48,25 @@ pub struct CollectorStatusResponse {
     pub browser_running: bool,
     #[serde(default)]
     pub window_visible: bool,
+    #[serde(default)]
+    pub active_login_platform: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenLoginRequest {
+    pub platform: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginStatusResponse {
+    #[serde(default)]
+    pub douyin: bool,
+    #[serde(default)]
+    pub xiaohongshu: bool,
+    #[serde(default)]
+    pub weibo: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

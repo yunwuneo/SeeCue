@@ -28,25 +28,25 @@ public struct OnboardingSheet: View {
         PageItem(
             id: 1,
             mood: .idle,
-            badge: "闪回提词",
+            badge: "召唤军师",
             title: "只想快点回？贴进来就行",
-            subtitle: "在「提词」粘贴聊天文字或截图，马上看到 TA 的语气温度，并拿到 3 档贴合你口吻的回复。",
-            icon: "waveform"
+            subtitle: "在「军师」粘贴聊天文字或截图，马上看到 TA 的语气温度，并拿到 3 档贴合你口吻的回复。",
+            icon: "lightbulb"
         ),
         PageItem(
             id: 2,
             mood: .thinking,
             badge: "越聊越懂",
             title: "记住 TA，也学会你的口吻",
-            subtitle: "读 TA 主页得来的印象先标成「待验证」，聊天核对后再实锤；贴几段你的旧聊天，建议就会更像你本人。",
-            icon: "checkmark.seal"
+            subtitle: "读 TA 主页得来的印象先标成「待验证」，聊天核对后再确认；贴几段你的旧聊天，建议就会更像你本人。",
+            icon: "checkmark.circle"
         ),
         PageItem(
             id: 3,
             mood: .idle,
             badge: "纯本地私密",
             title: "记录只留在你自己的设备",
-            subtitle: "「问问」对话、档案和截图都存在本机，AI 钥匙保存在系统钥匙串。填好一把 DeepSeek 钥匙就能开始。",
+            subtitle: "「问问」对话、档案和截图都存在本机，API Key 保存在本机系统钥匙串。填好 DeepSeek API Key 就能开始。",
             icon: "lock.shield"
         ),
     ]
@@ -104,7 +104,7 @@ public struct OnboardingSheet: View {
                         }
                         .buttonStyle(.glassProminent)
                     } else {
-                        Button(store.needsAIKey ? "去填 AI 钥匙" : "开始问问") {
+                        Button(store.needsAIKey ? "去填 API Key" : "开始问问") {
                             store.activeTab = .agent
                             if store.needsAIKey {
                                 store.openQuickKeyAfterOnboardingDismiss = true

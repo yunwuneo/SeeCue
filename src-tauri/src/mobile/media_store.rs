@@ -161,6 +161,61 @@ impl MediaStore {
         Ok(())
     }
 
+    pub fn clear_all_uploads(&self) -> Result<usize, String> {
+        let mut deleted: usize = 0;
+        let entries = match std::fs::read_dir(&self.uploads_dir) {
+            Ok(e) => e,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(err) => return Err(format!("Failed to list uploads directory: {err}")),
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            // Never follow symlinks or remove unexpected subdirectories
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                continue;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                deleted += 1;
+            }
+        }
+        Ok(deleted)
+    }
+
+    pub fn clear_all_backups(&self) -> Result<usize, String> {
+        let backups_dir = self.app_data_dir.join("backups");
+        let dir_meta = match std::fs::symlink_metadata(&backups_dir) {
+            Ok(m) => m,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(err) => return Err(format!("Failed to stat backups directory: {err}")),
+        };
+        if dir_meta.file_type().is_symlink() || !dir_meta.file_type().is_dir() {
+            return Err("Backups directory is not a regular directory".to_string());
+        }
+        let mut deleted: usize = 0;
+        let entries = std::fs::read_dir(&backups_dir)
+            .map_err(|e| format!("Failed to list backups directory: {e}"))?;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !is_pre_backup_filename(&name) {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                continue;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                deleted += 1;
+            }
+        }
+        Ok(deleted)
+    }
+
     pub fn storage_stats(&self) -> StorageStats {
         let mut used: u64 = 0;
 
@@ -312,7 +367,31 @@ pub async fn mobile_media_delete(
     state.media.delete(&file_path)
 }
 
+fn is_pre_backup_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let has_prefix = lower.starts_with("pre-restore-") || lower.starts_with("pre-icloud-sync-");
+    if !has_prefix {
+        return false;
+    }
+    lower.ends_with(".db")
+        || lower.ends_with(".db-wal")
+        || lower.ends_with(".db-shm")
+        || lower.ends_with(".sqlite")
+        || lower.ends_with(".sqlite-wal")
+        || lower.ends_with(".sqlite-shm")
+}
+
 #[tauri::command]
 pub async fn mobile_storage_stats(state: State<'_, MobileState>) -> Result<StorageStats, String> {
     Ok(state.media.storage_stats())
+}
+
+#[tauri::command]
+pub async fn mobile_media_clear_all(state: State<'_, MobileState>) -> Result<usize, String> {
+    state.media.clear_all_uploads()
+}
+
+#[tauri::command]
+pub async fn mobile_backups_clear_all(state: State<'_, MobileState>) -> Result<usize, String> {
+    state.media.clear_all_backups()
 }

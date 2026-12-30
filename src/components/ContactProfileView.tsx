@@ -10,6 +10,7 @@ import {
 } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
+import { parseDisplayableEvidence } from "@/lib/evidence-ref";
 import { OPEN_SETTINGS_EVENT } from "@/lib/settings-nav";
 import { ImageDropStrip } from "./ImageDropStrip";
 import {
@@ -21,6 +22,7 @@ import { SocialSnapshotHistory } from "./SocialSnapshotHistory";
 import {
   BrowserStatusPill,
   EvidenceSourceChip,
+  getPlatformDotClass,
   isPersonaSection,
   isPreferenceSection,
   parseEvidenceRef,
@@ -60,9 +62,9 @@ type ProfileStatusTab = "verified" | "hypothesis" | "contradicted";
 type HypothesisFilter = "all" | "persona" | "preference";
 
 const STATUS_LABELS: Record<ProfileStatusTab, string> = {
-  verified: "已实锤",
+  verified: "已确认",
   hypothesis: "待验证",
-  contradicted: "已推翻",
+  contradicted: "已停用",
 };
 
 const CONFIDENCE_LABELS: Record<ContactTraitRecord["confidence"], string> = {
@@ -72,7 +74,7 @@ const CONFIDENCE_LABELS: Record<ContactTraitRecord["confidence"], string> = {
 };
 
 const SOURCE_TYPE_LABELS: Record<ContactTraitRecord["sourceType"], string> = {
-  cold_start_social: "主页猜想",
+  cold_start_social: "来自 TA 的主页",
   real_chat: "聊出来的",
   user_manual: "我记的",
 };
@@ -81,47 +83,16 @@ const PROPOSAL_ACTION_LABELS: Record<
   ProfileChangeProposalRecord["action"],
   string
 > = {
-  override: "跟以前不一样",
-  verify: "又对上了",
-  contradict: "好像不准",
-  add: "新发现",
+  override: "更新印象",
+  verify: "确认印象",
+  contradict: "停用旧印象",
+  add: "新增印象",
 };
 
 function getInitialStatus(list: ContactTraitRecord[]): ProfileStatusTab {
   const hasVerified = list.some((t) => t.status === "verified");
   const hasHypothesis = list.some((t) => t.status === "hypothesis");
   return !hasVerified && hasHypothesis ? "hypothesis" : "verified";
-}
-
-function parseEvidenceDetail(raw: string | null): {
-  snapshotId?: string;
-  snippet?: string;
-  assetIds: string[];
-} | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("{")) return null;
-  try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return null;
-    }
-    const assetIds = Array.isArray(parsed.assetIds)
-      ? parsed.assetIds.filter((id): id is string => typeof id === "string")
-      : [];
-    const snippet =
-      typeof parsed.snippet === "string" && parsed.snippet.trim()
-        ? parsed.snippet.trim()
-        : undefined;
-    const snapshotId =
-      typeof parsed.snapshotId === "string" && parsed.snapshotId.trim()
-        ? parsed.snapshotId.trim()
-        : undefined;
-    if (!snippet && assetIds.length === 0 && !snapshotId) return null;
-    return { snapshotId, snippet, assetIds };
-  } catch {
-    return null;
-  }
 }
 
 function formatShortDate(ts: number): string {
@@ -192,12 +163,26 @@ export function ContactProfileView({
   const [proposalsDrawerOpen, setProposalsDrawerOpen] = useState(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [selectedTraitId, setSelectedTraitId] = useState<string | null>(null);
+  const [evidenceSnippetExpanded, setEvidenceSnippetExpanded] = useState(false);
+  const [brokenEvidenceAssets, setBrokenEvidenceAssets] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [previewEvidenceAssetId, setPreviewEvidenceAssetId] = useState<
+    string | null
+  >(null);
+
+  useEffect(() => {
+    setEvidenceSnippetExpanded(false);
+    setBrokenEvidenceAssets(new Set());
+    setPreviewEvidenceAssetId(null);
+  }, [selectedTraitId]);
 
   const closeAllOverlays = useCallback(() => {
     setIntakeDrawerOpen(false);
     setProposalsDrawerOpen(false);
     setAddModalOpen(false);
     setSelectedTraitId(null);
+    setPreviewEvidenceAssetId(null);
   }, []);
 
   useEffect(() => {
@@ -756,20 +741,27 @@ export function ContactProfileView({
     setExternalFillUrlReq({ url, nonce: reqNonceRef.current });
   };
 
-  const selectedEvidenceRef = selectedTrait
-    ? parseEvidenceRef(selectedTrait.evidenceRef)
+  const selectedEvidence = selectedTrait
+    ? parseDisplayableEvidence(selectedTrait.evidenceRef)
     : null;
-  const selectedEvidenceDetail = selectedTrait
-    ? parseEvidenceDetail(selectedTrait.evidenceRef)
-    : null;
-  const selectedEvidenceIsJson = Boolean(
-    selectedTrait?.evidenceRef?.trim().startsWith("{")
-  );
-  const linkedSnapshotId =
-    selectedEvidenceRef?.snapshotId ?? selectedEvidenceDetail?.snapshotId;
+  const linkedSnapshotId = selectedEvidence?.snapshotId;
   const linkedSnapshot = linkedSnapshotId
     ? socialSnapshots.find((s) => s.id === linkedSnapshotId) ?? null
     : null;
+  const visibleEvidenceAssetIds = useMemo(() => {
+    if (!selectedEvidence) return [];
+    return selectedEvidence.assetIds.filter((id) => !brokenEvidenceAssets.has(id));
+  }, [selectedEvidence, brokenEvidenceAssets]);
+  const effectiveEvidenceSourceLabel =
+    selectedEvidence?.sourceLabel ||
+    (visibleEvidenceAssetIds.length > 0 ? "截图资料" : undefined);
+  const showEvidenceSection = Boolean(
+    selectedEvidence &&
+      (selectedEvidence.sourceLabel ||
+        selectedEvidence.snippet ||
+        visibleEvidenceAssetIds.length > 0 ||
+        linkedSnapshot)
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas">
@@ -783,7 +775,7 @@ export function ContactProfileView({
             items={[
               {
                 value: "verified",
-                label: "已实锤",
+                label: "已确认",
                 count: verifiedTraits.length,
               },
               {
@@ -793,7 +785,7 @@ export function ContactProfileView({
               },
               {
                 value: "contradicted",
-                label: "已推翻",
+                label: "已停用",
                 count: contradictedTraits.length,
               },
             ]}
@@ -806,8 +798,8 @@ export function ContactProfileView({
               ariaLabel="筛选来源"
               items={[
                 { value: "all", label: "全部" },
-                { value: "persona", label: "展示面" },
-                { value: "preference", label: "偏好" },
+                { value: "persona", label: "发布内容" },
+                { value: "preference", label: "兴趣偏好" },
               ]}
             />
           )}
@@ -890,12 +882,12 @@ export function ContactProfileView({
             {traits.length === 0
               ? "还没记过 TA 的习惯。可以直接读 TA 主页，或手动记几条小事"
               : activeStatus === "verified"
-                ? "还没有已实锤的印象"
+                ? "还没有已确认的印象"
                 : activeStatus === "hypothesis"
                   ? hypothesisTraits.length === 0
                     ? "还没有待验证的猜想"
                     : "当前筛选下没有待验证的猜想"
-                  : "还没有已推翻的印象"}
+                  : "还没有已停用的印象"}
           </div>
         ) : (
           <div
@@ -971,7 +963,7 @@ export function ContactProfileView({
                       <>
                         <IconButton
                           icon={Check}
-                          label="标为实锤"
+                          label="标为已确认"
                           size="sm"
                           onClick={() =>
                             handleTraitStatus(t.id, "verified", "medium")
@@ -979,7 +971,7 @@ export function ContactProfileView({
                         />
                         <IconButton
                           icon={X}
-                          label="标为已推翻"
+                          label="标为已停用"
                           size="sm"
                           onClick={() =>
                             handleTraitStatus(t.id, "contradicted")
@@ -1005,7 +997,7 @@ export function ContactProfileView({
                         items={[
                           {
                             key: "contradict",
-                            label: "标为已推翻",
+                            label: "标为已停用",
                             icon: X,
                             onSelect: () =>
                               handleTraitStatus(t.id, "contradicted"),
@@ -1027,7 +1019,7 @@ export function ContactProfileView({
                         items={[
                           {
                             key: "verify",
-                            label: "重新实锤",
+                            label: "重新确认",
                             icon: Check,
                             onSelect: () =>
                               handleTraitStatus(t.id, "verified", "medium"),
@@ -1080,7 +1072,7 @@ export function ContactProfileView({
                       handleTraitStatus(selectedTrait.id, "contradicted")
                     }
                   >
-                    推翻
+                    停用
                   </Button>
                   <Button
                     variant="primary"
@@ -1090,7 +1082,7 @@ export function ContactProfileView({
                       handleTraitStatus(selectedTrait.id, "verified", "medium")
                     }
                   >
-                    标为实锤
+                    标为已确认
                   </Button>
                 </>
               )}
@@ -1103,7 +1095,7 @@ export function ContactProfileView({
                     handleTraitStatus(selectedTrait.id, "contradicted")
                   }
                 >
-                  标为已推翻
+                  标为已停用
                 </Button>
               )}
               {selectedTrait.status === "contradicted" && (
@@ -1115,7 +1107,7 @@ export function ContactProfileView({
                     handleTraitStatus(selectedTrait.id, "verified", "medium")
                   }
                 >
-                  重新实锤
+                  重新确认
                 </Button>
               )}
             </>
@@ -1145,14 +1137,6 @@ export function ContactProfileView({
                 {CONFIDENCE_LABELS[selectedTrait.confidence] ||
                   selectedTrait.confidence}
               </span>
-              {selectedEvidenceRef ? (
-                <EvidenceSourceChip evidenceRef={selectedTrait.evidenceRef} />
-              ) : (
-                <span className="rounded-md border border-line bg-hover-subtle px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
-                  {SOURCE_TYPE_LABELS[selectedTrait.sourceType] ||
-                    selectedTrait.sourceType}
-                </span>
-              )}
               {selectedTrait.supersedesTraitId && (
                 <span className="rounded bg-accent/[0.12] px-1.5 py-0.5 text-[10px] font-medium text-accent-fg">
                   已更新旧印象
@@ -1173,13 +1157,9 @@ export function ContactProfileView({
               </p>
             </div>
 
-            {(selectedEvidenceDetail?.snippet ||
-              (selectedEvidenceDetail?.assetIds &&
-                selectedEvidenceDetail.assetIds.length > 0) ||
-              (!selectedEvidenceIsJson && selectedTrait.evidenceRef) ||
-              linkedSnapshot) && (
+            {showEvidenceSection && selectedEvidence && (
               <div className="space-y-3 border-t border-line pt-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-fg-subtle">来源依据</span>
                   {linkedSnapshot && (
                     <Button
@@ -1192,36 +1172,88 @@ export function ContactProfileView({
                   )}
                 </div>
 
-                {selectedEvidenceDetail?.snippet && (
-                  <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-fg-secondary">
-                    {selectedEvidenceDetail.snippet}
-                  </p>
+                {effectiveEvidenceSourceLabel && (
+                  <div>
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                        selectedEvidence.sourceSection === "recommends"
+                          ? "border-accent/35 bg-accent-soft text-accent-fg"
+                          : "border-line bg-hover-subtle text-fg-secondary"
+                      }`}
+                    >
+                      {selectedEvidence.platform && (
+                        <span
+                          className={`inline-block size-1.5 shrink-0 rounded-full ${getPlatformDotClass(selectedEvidence.platform)}`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{effectiveEvidenceSourceLabel}</span>
+                    </span>
+                  </div>
                 )}
 
-                {!selectedEvidenceIsJson && selectedTrait.evidenceRef && (
-                  <p className="rounded-md border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-fg-secondary">
-                    {selectedTrait.evidenceRef}
-                  </p>
+                {selectedEvidence.snippet && (
+                  <div className="space-y-1.5 border-l-2 border-line-strong pl-3">
+                    <p
+                      className={`text-[13px] leading-relaxed text-fg-secondary ${
+                        evidenceSnippetExpanded ? "" : "line-clamp-4"
+                      }`}
+                    >
+                      {selectedEvidence.snippet}
+                    </p>
+                    {(selectedEvidence.snippet.length > 100 ||
+                      selectedEvidence.snippet.split("\n").length > 4) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEvidenceSnippetExpanded((prev) => !prev)
+                        }
+                        className="text-[11px] text-fg-muted transition-colors hover:text-fg"
+                      >
+                        {evidenceSnippetExpanded ? "收起" : "展开全文"}
+                      </button>
+                    )}
+                  </div>
                 )}
 
-                {selectedEvidenceDetail?.assetIds &&
-                  selectedEvidenceDetail.assetIds.length > 0 && (
-                    <div className="grid grid-cols-3 gap-2">
-                      {selectedEvidenceDetail.assetIds.map((assetId) => (
-                        <div
+                {visibleEvidenceAssetIds.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    {visibleEvidenceAssetIds.slice(0, 4).map((assetId, idx) => {
+                      const extraCount =
+                        idx === 3 && visibleEvidenceAssetIds.length > 4
+                          ? visibleEvidenceAssetIds.length - 4
+                          : 0;
+                      return (
+                        <button
                           key={assetId}
-                          className="aspect-square overflow-hidden rounded-md border border-line bg-canvas"
+                          type="button"
+                          onClick={() => setPreviewEvidenceAssetId(assetId)}
+                          className="relative size-14 shrink-0 overflow-hidden rounded-lg border border-line bg-canvas transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                          aria-label="查看关联图片"
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={resolveMediaAssetUrl(assetId)}
-                            alt="关联证据"
+                            alt="关联图片"
+                            onError={() =>
+                              setBrokenEvidenceAssets((prev) => {
+                                const next = new Set(prev);
+                                next.add(assetId);
+                                return next;
+                              })
+                            }
                             className="h-full w-full object-cover"
                           />
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                          {extraCount > 0 && (
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-xs font-medium tabular-nums text-white">
+                              +{extraCount}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1569,6 +1601,24 @@ export function ContactProfileView({
             />
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(previewEvidenceAssetId)}
+        onClose={() => setPreviewEvidenceAssetId(null)}
+        title="来源图片预览"
+        size="lg"
+      >
+        {previewEvidenceAssetId && (
+          <div className="flex max-h-[75vh] items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas p-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={resolveMediaAssetUrl(previewEvidenceAssetId)}
+              alt="来源图片大图"
+              className="max-h-[70vh] w-auto max-w-full rounded object-contain"
+            />
+          </div>
+        )}
       </Modal>
 
       {/* 5-second Undo Toast for nickname update */}

@@ -32,7 +32,7 @@ export function ConnectionTestCard({
   const label = target === "deepseek" ? "测试连接" : "测试看图连接";
 
   const disabledHint = !configured
-    ? "先填入并保存 AI 钥匙"
+    ? "先填写并保存 API Key"
     : hasUnsavedChanges
       ? "先保存当前修改后再测试"
       : otherTesting

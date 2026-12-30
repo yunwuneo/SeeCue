@@ -51,8 +51,11 @@ import {
   executeAgentConfirmation,
 } from "@/lib/agent/confirm";
 import {
+  abortAllActiveAgentRuns,
   abortConversationRun,
+  beginAgentMaintenance,
   createAgentTurnNdjsonResponse,
+  endAgentMaintenance,
   isConversationBusy,
 } from "@/lib/agent/engine";
 import { hydrateAgentMessage } from "@/lib/agent/types";
@@ -72,6 +75,17 @@ import {
 import { buildBackupArchive } from "@/lib/backup/exporter";
 import { importBackupArchive, inspectBackupArchive } from "@/lib/backup/importer";
 import { BACKUP_LIMITS, BackupError } from "@/lib/backup/schema";
+import {
+  resetDatabaseForLocalReset,
+  ResetLocalDataRequestSchema,
+  type ResetLocalDataResponse,
+} from "@/lib/local-reset";
+import {
+  DEFAULT_CHAT_MODEL,
+  DEFAULT_DEEPSEEK_BASE_URL,
+  DEFAULT_REASONER_MODEL,
+  DEFAULT_VISION_MODEL,
+} from "@/lib/runtime-config";
 import { MEMORY_LIMITS, SIMULATE_LIMITS } from "@/lib/simulation-utils";
 import {
   SnapshotBuildError,
@@ -89,14 +103,18 @@ import type {
 import { createMobileAgentHost } from "./mobile-agent-host";
 import { mobileSocialCollector } from "./mobile-collector";
 import {
+  clearMobileConfig,
   getMobilePublicConfig,
   testMobileAiConnection,
   updateMobileConfig,
   type RustPublicConfigResponse,
 } from "./tauri-ai-fetch";
 import {
+  clearMobileBackupsAll,
+  clearMobileUploadsAll,
   createMobilePreRestoreBackup,
   getMobileStorageStats,
+  vacuumAndTruncateMobileDb,
 } from "./tauri-sqlite";
 
 const NO_STORE_HEADERS = {
@@ -314,21 +332,31 @@ async function readBackupBytes(init?: RequestInit): Promise<Uint8Array> {
   return bytes;
 }
 
-let backupLockActive = false;
-async function withBackupLock<T>(fn: () => Promise<T>): Promise<T> {
-  if (backupLockActive) {
+let maintenanceLockActive = false;
+async function withMaintenanceLock<T>(
+  fn: () => Promise<T>,
+  options?: { busyMessage?: string; busyCode?: string }
+): Promise<T> {
+  if (maintenanceLockActive) {
     throw new LocalHttpError(
       409,
-      "正在执行备份导出或恢复任务，请稍候再试。",
-      "backup_busy"
+      options?.busyMessage || "正在执行数据维护任务（备份、恢复或清除），请稍候再试。",
+      options?.busyCode || "reset_busy"
     );
   }
-  backupLockActive = true;
+  maintenanceLockActive = true;
   try {
     return await fn();
   } finally {
-    backupLockActive = false;
+    maintenanceLockActive = false;
   }
+}
+
+function withBackupLock<T>(fn: () => Promise<T>): Promise<T> {
+  return withMaintenanceLock(fn, {
+    busyMessage: "正在执行备份导出或恢复任务，请稍候再试。",
+    busyCode: "backup_busy",
+  });
 }
 
 function buildEnvSettingsResponse(
@@ -384,25 +412,25 @@ function buildEnvSettingsResponse(
       DEEPSEEK_BASE_URL: {
         value: cfg.values.DEEPSEEK_BASE_URL,
         effectiveValue: ai.deepseekBaseUrl,
-        defaultValue: "https://api.deepseek.com",
+        defaultValue: DEFAULT_DEEPSEEK_BASE_URL,
         source: cfg.values.DEEPSEEK_BASE_URL ? "env.local" : "default",
       },
       DEEPSEEK_CHAT_MODEL: {
         value: cfg.values.DEEPSEEK_CHAT_MODEL,
         effectiveValue: ai.chatModel,
-        defaultValue: "deepseek-chat",
+        defaultValue: DEFAULT_CHAT_MODEL,
         source: cfg.values.DEEPSEEK_CHAT_MODEL ? "env.local" : "default",
       },
       DEEPSEEK_REASONER_MODEL: {
         value: cfg.values.DEEPSEEK_REASONER_MODEL,
         effectiveValue: ai.reasonerModel,
-        defaultValue: "deepseek-chat",
+        defaultValue: DEFAULT_REASONER_MODEL,
         source: cfg.values.DEEPSEEK_REASONER_MODEL ? "env.local" : "default",
       },
       DEEPSEEK_VISION_MODEL: {
         value: cfg.values.DEEPSEEK_VISION_MODEL,
         effectiveValue: ai.visionModel,
-        defaultValue: "deepseek-flash",
+        defaultValue: DEFAULT_VISION_MODEL,
         source: cfg.values.DEEPSEEK_VISION_MODEL ? "env.local" : "default",
       },
       VISION_BASE_URL: {
@@ -1236,7 +1264,7 @@ export async function handleMobileApiRequest(
         );
         if (parsed.mode !== "sandbox" && hasDraft) {
           return jsonResponse(
-            { error: "仅草稿排雷模式支持 draftMessage 字段" },
+            { error: "仅发前看看模式支持 draftMessage 字段" },
             400
           );
         }
@@ -1321,6 +1349,108 @@ export async function handleMobileApiRequest(
       return jsonResponse(res);
     }
 
+    // POST /api/settings/reset-local-data
+    if (pathname === "/api/settings/reset-local-data" && method === "POST") {
+      const parsedReset = ResetLocalDataRequestSchema.safeParse(
+        await readJsonBody(init)
+      );
+      if (!parsedReset.success) {
+        throw new LocalHttpError(
+          400,
+          "确认参数不正确，请重新输入确认词后再试。",
+          "invalid_confirmation"
+        );
+      }
+
+      const result = await withMaintenanceLock<ResetLocalDataResponse>(
+        async () => {
+          const warnings: string[] = [];
+          let uploadsDeletedCount = 0;
+          let backupsDeletedCount = 0;
+          let apiKeysCleared = false;
+          let socialSessionsCleared = false;
+
+          beginAgentMaintenance();
+          try {
+            // 1. Drain active Agent runs and close social WebView
+            await abortAllActiveAgentRuns();
+            await mobileSocialCollector.closeBrowser().catch(() => {});
+
+            const db = getDefaultDbAdapter();
+
+            // 2. Single-transaction wipe of 15 tables + FTS5 + blank self seed + FK check
+            await resetDatabaseForLocalReset(db, {
+              preserveDesktopMigrationMark: !parsedReset.data.clearApiKeys,
+            });
+
+            // 3. Outside transaction: erase deleted pages & truncate WAL
+            await vacuumAndTruncateMobileDb();
+
+            // 4. Safe cleanup of uploads/ and pre-restore/pre-icloud-sync backups
+            try {
+              uploadsDeletedCount = await clearMobileUploadsAll();
+            } catch (err) {
+              warnings.push(
+                err instanceof Error
+                  ? `图片目录清理未完成：${err.message}`
+                  : "图片目录清理未完成。"
+              );
+            }
+            try {
+              backupsDeletedCount = await clearMobileBackupsAll();
+            } catch (err) {
+              warnings.push(
+                err instanceof Error
+                  ? `自动备份清理未完成：${err.message}`
+                  : "自动备份清理未完成。"
+              );
+            }
+
+            // 5. Optional: clear mobile config.json & cached AI status
+            if (parsedReset.data.clearApiKeys) {
+              await clearMobileConfig();
+              apiKeysCleared = true;
+            }
+
+            // 6. Optional: clear social platform cookies & allowlisted WebStorage
+            if (parsedReset.data.clearSocialSessions) {
+              try {
+                await mobileSocialCollector.clearLoginSession("all");
+                socialSessionsCleared = true;
+              } catch (err) {
+                warnings.push(
+                  err instanceof Error
+                    ? `社交平台登录态清理未完成：${err.message}`
+                    : "社交平台登录态清理未完成。"
+                );
+              }
+            }
+
+            return {
+              ok: true,
+              resetAt: new Date().toISOString(),
+              cleared: {
+                database: true,
+                uploadsDeletedCount,
+                backupsDeletedCount,
+                apiKeysCleared,
+                socialSessionsCleared,
+              },
+              warnings,
+            };
+          } finally {
+            endAgentMaintenance();
+          }
+        },
+        {
+          busyMessage: "正在执行备份、恢复或清除任务，请稍候再试。",
+          busyCode: "reset_busy",
+        }
+      );
+
+      return jsonResponse(result, 200);
+    }
+
     // GET /api/backup/export
     if (pathname === "/api/backup/export" && method === "GET") {
       const includeMediaParam = url.searchParams.get("includeMedia");
@@ -1390,13 +1520,18 @@ export async function handleMobileApiRequest(
     // POST /api/backup/import
     if (pathname === "/api/backup/import" && method === "POST") {
       const bytes = await readBackupBytes(init);
-      const result = await withBackupLock(() =>
-        importBackupArchive(bytes, {
-          db: getDefaultDbAdapter(),
-          mediaStore: getDefaultMediaStoreAdapter(),
-          createPreRestoreBackup: createMobilePreRestoreBackup,
-        })
-      );
+      const result = await withBackupLock(async () => {
+        beginAgentMaintenance();
+        try {
+          return await importBackupArchive(bytes, {
+            db: getDefaultDbAdapter(),
+            mediaStore: getDefaultMediaStoreAdapter(),
+            createPreRestoreBackup: createMobilePreRestoreBackup,
+          });
+        } finally {
+          endAgentMaintenance();
+        }
+      });
       return jsonResponse(result, 200);
     }
 
@@ -1603,6 +1738,53 @@ export async function handleMobileApiRequest(
     ) {
       const parsed = OpenDebugSchema.parse(await readOptionalJsonBody(init));
       const result = await mobileSocialCollector.openDebugBrowser(parsed?.url);
+      return jsonResponse(result);
+    }
+
+    // GET /api/social-collect/sessions
+    if (pathname === "/api/social-collect/sessions" && method === "GET") {
+      const result = await mobileSocialCollector.getSessionsStatus();
+      return jsonResponse(result);
+    }
+
+    // POST /api/social-collect/sessions/login
+    if (
+      pathname === "/api/social-collect/sessions/login" &&
+      method === "POST"
+    ) {
+      const parsed = z
+        .object({ platform: z.enum(["douyin", "xiaohongshu", "weibo"]) })
+        .strict()
+        .parse(await readJsonBody(init));
+      const result = await mobileSocialCollector.openLoginSession(
+        parsed.platform
+      );
+      return jsonResponse(result);
+    }
+
+    // POST /api/social-collect/sessions/close
+    if (
+      pathname === "/api/social-collect/sessions/close" &&
+      method === "POST"
+    ) {
+      const result = await mobileSocialCollector.closeLoginSession();
+      return jsonResponse(result);
+    }
+
+    // POST /api/social-collect/sessions/clear
+    if (
+      pathname === "/api/social-collect/sessions/clear" &&
+      method === "POST"
+    ) {
+      const parsed = z
+        .object({
+          platform: z.enum(["douyin", "xiaohongshu", "weibo", "all"]),
+        })
+        .strict()
+        .parse(await readJsonBody(init));
+      const result = await mobileSocialCollector.clearLoginSession(
+        parsed.platform
+      );
       return jsonResponse(result);
     }
 

@@ -37,7 +37,7 @@
 - **模型路由**：
   - 全部默认直连 **DeepSeek 官方 API**（单个 `DEEPSEEK_API_KEY` 覆盖全链路）：
     - 多模态截图解析与社媒作品视觉洞察（朋友圈 / 微信聊天截图 / 精选作品配图与视频关键帧）：`deepseek-flash`（原生视觉输入）
-    - 策略推演 / 替身嘴润色 / 记忆抽取 / 社媒快照建档与自身画像融合 / 视觉候选轻量复排：`deepseek-chat` / `deepseek-reasoner`
+    - 策略推演 / 替身嘴润色 / 记忆抽取 / 社媒快照建档与自身画像融合 / 视觉候选轻量复排：默认统一 `deepseek-flash`（运行时 `useReasoner` 统一合流至主模型，兼容保留 `DEEPSEEK_REASONER_MODEL` 类型字段）
   - 同时保留可选 `VISION_*` 环境变量用于自由替换其他 OpenAI 兼容视觉接口；Android 端通过 Rust `reqwest` AI 代理转发（`src-tauri/src/mobile/ai_proxy.rs`），规避 WebView CORS 与密钥暴露；Apple 原生端通过 `URLSession`（`OpenAIClient.swift`）直连并由系统钥匙串（`SecretStore.swift`）安全存储密钥。
 
 ## 3. 核心数据表
@@ -64,7 +64,7 @@
 3. `POST /api/self-profile/social-collect`：本人主页采集入口（`ownerType: "self"`，`selfProfileId: "default"`），校验平台与链接一致性后返回 `202`。
 4. `POST /api/social-collect/[jobId]/action`：支持 `resume`（人工处理后继续）、`capture_current`（立即抓取当前页兜底）、`cancel`（取消任务）、`skip_deep_dive`（跳过剩余媒体深挖并保留已抓资产），支持 `ownerType`。
 5. `POST /api/social-collect/browser/close`：主动关闭内建浏览器并清理引用。
-6. `POST /api/contacts/[id]/social-collect/build`：先触发精选媒体并发视觉分析（按 `itemId` + `assetIds` + `visionModel` 命中 `visual_insights_json` 缓存），再经 `<SOCIAL_DATA>` 定界防注入提示词调用 `deepseek-chat` 生成 4~8 条不重复画像假设（强制 `sourceType: "cold_start_social"`、`confidence: "low"`、`status: "hypothesis"`），关联引用作品已抓取的 `assetIds` 并回写快照摘要（`summaryKind: "contact_cold_start"`、`visualAnalysisStats`）。
+6. `POST /api/contacts/[id]/social-collect/build`：先触发精选媒体并发视觉分析（按 `itemId` + `assetIds` + `visionModel` 命中 `visual_insights_json` 缓存），再经 `<SOCIAL_DATA>` 定界防注入提示词调用主模型（默认 `deepseek-flash`）生成 4~8 条不重复画像假设（强制 `sourceType: "cold_start_social"`、`confidence: "low"`、`status: "hypothesis"`），关联引用作品已抓取的 `assetIds` 并回写快照摘要（`summaryKind: "contact_cold_start"`、`visualAnalysisStats`）。
 7. `POST /api/self-profile/social-collect/build`：针对本人社媒快照执行视觉分析并调用 `distillSelfProfileFromSocial`，严禁修改或建议修改 `surfaceStyle`，输出 `mergedLifeProfile`、`personaSummaryNote` 及逐条可勾选审阅的 `suggestions`（含 `conflict` 反差标记与证据引用），回写 `summaryKind: "self_merge"`。
 8. `PATCH /api/self-profile/social-collect/snapshots/[snapshotId]`：更新本人社媒融合草案状态（`pending` / `merged` / `dismissed` 与 `mergedCount`）。
 9. `GET /api/media-assets/[id]`：同源校验（`assertSettingsReadAllowed`）、严格 ID 正则（`/^[a-zA-Z0-9_-]{1,80}$/`）与 `resolveMediaAssetSafePath` 沙箱校验，仅允许安全光栅图扩展名（`.jpg/.jpeg/.png/.webp/.gif`），附带 `X-Content-Type-Options: nosniff` 返回本地已落盘媒体。
@@ -124,7 +124,7 @@
 
 - 类型与事件契约：`src/lib/app-nav.ts` 定义 `AppView = "agent" | "home" | "cue" | "self" | "contact" | "guide" | "about" | "settings"`、`ContactTabKey`、`RelationDrawerTab`、`AboutTabKey`、`NAVIGATE_EVENT`（`newmeet:navigate`）、`START_TOUR_EVENT`（`newmeet:start-tour`）、`AGENT_DATA_INVALIDATED_EVENT`（`newmeet:agent-data-invalidated`）与 `SELF_PROFILE_UPDATED_EVENT`（`newmeet:self-profile-updated`）。
 - 守卫与挂载策略（`src/components/AppShell.tsx`）：
-  - 应用默认视图为 `"agent"`（「问问 SeeCue」），主导航第二位为 `"cue"`（「闪回提词」）。
+  - 应用默认视图为 `"agent"`（「问问 SeeCue」），主导航第二位为 `"cue"`（「召唤军师」）。
   - 所有跨视图切换统一经 `navigateTo` 与 `runWithSettingsGuard` 处理（离开存在未保存修改的 `settings` 时弹出确认，仅在 `settings` 内切换 section 与切换主题时免检），并自动收起移动端抽屉及向子视图广播 `NAVIGATE_EVENT` 关闭局部浮层。
   - `self` 与 `contact` 采用 `hidden` keep-alive 保护社媒采集轮询与草稿状态；其余视图按当前状态条件挂载或联动缓存失效刷新。
 
@@ -176,7 +176,11 @@
 - **前端本地路由**（`src/runtime/mobile/`）：
   - `local-router.ts` 在进程内完整承接 `/api/*` 契约（含 `POST /api/agent/conversations/:id/messages` 的步骤级 NDJSON 流式镜像与 `confirm` 原子确认接口），直接复用 `src/db/repositories.ts`、`src/lib/agent/**`、`src/lib/ai/workflows.ts` 与 `src/lib/backup/{exporter,importer}.ts`；`detectMobilePlatform()` 统一返回 `"android"`。
   - 配套适配：`tauri-sqlite.ts`、`tauri-media.ts`、`tauri-ai-fetch.ts`、`mobile-collector.ts`、`mobile-agent-host.ts`。
-- **移动端交互导航**：`src/components/shell/MobileBottomNav.tsx` 与 `src/components/AppShell.tsx` 在窄屏及 Android 端下提供 `问问 / 提词 / 联系人 / 我的 / 设置` 五标签底栏及推入式详情页（挂载 `window.__newMeetHandleBack` 配合系统返回键或手势）。
+- **移动端交互导航**：`src/components/shell/MobileBottomNav.tsx` 与 `src/components/AppShell.tsx` 在窄屏及 Android 端下提供 `问问 / 军师 / 联系人 / 我的 / 设置` 五标签底栏及推入式详情页（挂载 `window.__newMeetHandleBack` 配合系统返回键或手势）。
+- **来源依据安全解析**：`src/lib/evidence-ref.ts` 统一负责 `evidenceRef` 的防脏 JSON 解包、内部 ID 过滤与可读来源标签映射，供 `social-ui.tsx` 与 `ContactProfileView.tsx` 复用，杜绝向界面直接暴露原始 JSON。
+- **平台登录与本地数据重置设置接口**：
+  - `GET /api/social-collect/sessions`、`POST /api/social-collect/sessions/{login,close,clear}`：在「设置 → 读 TA 主页」提供独立于调试模式的抖音 / 小红书 / 微博登录入口与单/全平台清除。
+  - `POST /api/settings/reset-local-data`：在「设置 → 存储与更多」底部提供防误触「危险操作 → 清除本地所有数据」，支持可选同步清除 API Key 与社交平台登录状态。
 
 ## 8. 异步 DB / Media / Config 解耦层
 
@@ -230,14 +234,14 @@ Apple 平台（**iOS 26.0+** 与 **macOS 26.0+**）统一由 `apple/` 目录下�
   - `apple/Sources/Shared/Database/`：`SchemaSQL`（严格对齐 `src/db/schema-sql.ts` 的 `CURRENT_SCHEMA_VERSION = 4`、15 张用户表与 FTS5 虚拟表）、`SQLiteDatabase`（启动时调用 `ICloudSyncSchema.bootstrap` 初始化同步表与触发器，并提供 `inSyncSuppressedTransaction`、`beginExternalSyncSuppression` / `endExternalSyncSuppression` 与 `VACUUM INTO` 快照方法）、`Repositories`、`MediaStore`。
   - `apple/Sources/Shared/AI/`：`SecretStore`（系统钥匙串）、`AIConfigStore`、`OpenAIClient`（支持 `native_tools` / `json_react` 双模式 Tool Calling）、`ContextAssembler`、`AIWorkflows`。
   - `apple/Sources/Shared/Agent/`：`AgentModels`、`AgentKnowledge`、`AgentLinks`、`AgentToolArgs`、`AgentTools`、`AgentEngine`、`AppleAgentHostAdapter`（与 `src/lib/agent/` 对齐的「问问 SeeCue」完整原生引擎、33 工具契约、高危确认闭环、`AppleSocialCollectJobCoordinator` 社媒协调器及 `seecue://` 深度链接构建/解析/白名单清洗）。
-  - `apple/Sources/Shared/Backup/`：`ZipArchive`（基于 `libcompression.tbd`）、`BackupService`（导出/预检/恢复 `.seecue` 数据包，兼容 Web/Windows/Android 的 `.newmeet` 格式；`manifest.json` 保持纯 SemVer `appVersion` 并附带可选 `appBuild`；对 `schemaVersion < 4` 的旧备份通过 `optionalV4Tables` 放行缺失的 `agent_conversations` 与 `agent_messages`，提供 `registerBeforeRestoreHook`/`registerAfterRestoreHook` 及 `addBeforeRestoreHook`/`addAfterRestoreResultHook` 协同中断活跃 Agent Run 与暂停/对账 iCloud 同步，含 SHA-256 校验且绝不导出 API 钥匙）。
+  - `apple/Sources/Shared/Backup/`：`ZipArchive`（基于 `libcompression.tbd`）、`BackupService`（导出/预检/恢复 `.seecue` 数据包，兼容 Web/Windows/Android 的 `.newmeet` 格式；`manifest.json` 保持纯 SemVer `appVersion` 并附带可选 `appBuild`；对 `schemaVersion < 4` 的旧备份通过 `optionalV4Tables` 放行缺失的 `agent_conversations` 与 `agent_messages`，提供 `registerBeforeRestoreHook`/`registerAfterRestoreHook` 及 `addBeforeRestoreHook`/`addAfterRestoreResultHook` 协同中断活跃 Agent Run 与暂停/对账 iCloud 同步，含 SHA-256 校验且绝不导出 API Key）。
   - `apple/Sources/Shared/Sync/`：`CloudKitCapabilityProbe`、`ICloudSyncModels`、`ICloudSyncSchema`、`ICloudSyncStore`、`ICloudRecordCodec`、`ICloudSyncConflictResolver`、`ICloudSyncEngineAdapter`、`ICloudSyncCoordinator`、`ICloudPushBridge`（9 个文件，完整原生 iCloud 云同步与静默推送层，详见 11.1 节）。
   - `apple/Sources/Shared/Design/`：`ThemeTokens`、`GlassComponents`、`PlatformBridge`、`SeeCueCatView`、`VersionComponents`（`CopyableVersionBadge` / `CopyableVersionFooter`）。
   - `apple/Sources/Shared/State/`：`AppStore`（`@Observable` 全局状态、`seecue://` 全路由与全局 Sheet 协调）、`AgentSessionController`（流式对话状态与卡片交互控制器）。
   - `apple/Sources/Shared/Features/`：纯原生 SwiftUI 业务模块（`Agent/`［`AgentStageView`、`AgentEmptyStateView`、`AgentMessageRow`、`AgentMarkdownView`、`AgentToolTraceView`、`AgentComposerView`、`AgentConversationsDrawer`、`AgentSmartActionLinksView`、`AgentArtifactViews`］、`QuickCue/`、`Contacts/`、`SelfProfile/`、`Settings/`、`Workbench/`）。
   - `apple/Sources/Shared/Social/`：`SocialURLParser`、`SocialCollectorService`、`SocialSnapshotBuilder`、`SocialLoginCollectorSheet`（**全工程唯一引入 `WebKit` / `WKWebView` 的模块**，使用隔离的 `WKWebsiteDataStore`、桌面端 User-Agent 与桌面主页 URL 归一化，仅在按需登录提取社媒主页 Sheet 中挂载；其余所有业务视图、弹窗、设置与风格学习器均为 0% WebView）。
-  - `apple/Sources/iOS/SeeCueiOSApp.swift`：iOS 26 原生 **5-Tab Liquid Glass `TabView`**（`问问`［默认］ / `提词` / `联系人` / `我的` / `设置`，每个 Tab 独立 `NavigationStack`，使用 `.tabBarMinimizeBehavior(.never)`），根部注册 `seecue://` `.onOpenURL` / `OpenURLAction` 分流与全局 Sheet。
-  - `apple/Sources/macOS/SeeCuemacOSApp.swift`：`NavigationSplitView` + `.inspector` 档案侧栏，顶部置顶可展开的「问问 SeeCue」区块（最近 5 条对话快捷切换 + 新建/全部历史），默认启动落于「问问 SeeCue」，底部固定「我的说话风格」与「设置」；支持 `⌘1..⌘5`（切换主视图）、`⌘N`（新对话）、`⌘⇧N`（新建联系人）、`⌘K`（闪回提词）、`⌘⇧H`（历史对话）、`Esc`（流式回复中停止生成）、`⌘]`（切换档案）、`⌘S`（保存）与 `⌘,`（设置）快捷键，并注册 `seecue://` URL Scheme（`CFBundleURLTypes`）。
+  - `apple/Sources/iOS/SeeCueiOSApp.swift`：iOS 26 原生 **5-Tab Liquid Glass `TabView`**（`问问`［默认］ / `军师` / `联系人` / `我的` / `设置`，每个 Tab 独立 `NavigationStack`，使用 `.tabBarMinimizeBehavior(.never)`），根部注册 `seecue://` `.onOpenURL` / `OpenURLAction` 分流与全局 Sheet。
+  - `apple/Sources/macOS/SeeCuemacOSApp.swift`：`NavigationSplitView` + `.inspector` 档案侧栏，顶部置顶可展开的「问问 SeeCue」区块（最近 5 条对话快捷切换 + 新建/全部历史），默认启动落于「问问 SeeCue」，底部固定「我的说话风格」与「设置」；支持 `⌘1..⌘5`（切换主视图）、`⌘N`（新对话）、`⌘⇧N`（新建联系人）、`⌘K`（召唤军师）、`⌘⇧H`（历史对话）、`Esc`（流式回复中停止生成）、`⌘]`（切换档案）、`⌘S`（保存）与 `⌘,`（设置）快捷键，并注册 `seecue://` URL Scheme（`CFBundleURLTypes`）。
 - **跨端数据互通**：与 Web/Windows（Next.js + `node:sqlite`）和 Android（Tauri + `rusqlite`）共享同一套 SQLite Schema v4（15 表 + FTS5）及 `.seecue`/`.newmeet` SHA-256 便携备份格式，并向后兼容 v1–v3 备份，可双向无缝迁移。
 - **便捷脚本**（`package.json`）：`pnpm apple:gen`、`pnpm apple:macos:build`、`pnpm apple:macos:signed`、`pnpm apple:ios:sim`、`pnpm apple:ios:device`、`pnpm apple:ios:install`（调用 `scripts/ios/install-device.mjs`）。
 

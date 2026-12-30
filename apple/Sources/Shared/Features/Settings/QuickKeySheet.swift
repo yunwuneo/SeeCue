@@ -24,8 +24,8 @@ public struct QuickKeySheet: View {
     @State private var presetTab: PresetTab = .deepseek
     @State private var apiKey = ""
     @State private var showKey = false
-    @State private var customBaseURL = "https://api.deepseek.com"
-    @State private var customModel = "deepseek-chat"
+    @State private var customBaseURL = ""
+    @State private var customModel = ""
     @State private var isSaving = false
     @State private var testState: TestState = .idle
     @FocusState private var isKeyFocused: Bool
@@ -37,7 +37,8 @@ public struct QuickKeySheet: View {
     private var canSubmit: Bool {
         let hasKey = !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.aiStatus.deepseekConfigured
         let hasURL = presetTab == .deepseek || !customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return hasKey && hasURL && !isSaving
+        let hasModel = presetTab == .deepseek || !customModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasKey && hasURL && hasModel && !isSaving
     }
 
     public var body: some View {
@@ -54,16 +55,13 @@ public struct QuickKeySheet: View {
 
                     HStack(spacing: 8) {
                         Group {
+                            let keyPrompt = Text(store.aiStatus.deepseekConfigured ? "已保存，留空保持不变" : "粘贴 sk- 开头的 API Key")
                             if showKey {
-                                TextField("钥匙", text: $apiKey, prompt: Text("粘贴 API Key（sk-...）"))
+                                TextField("API Key", text: $apiKey, prompt: keyPrompt)
                                     .labelsHidden()
                             } else {
-                                SecureField(
-                                    "钥匙",
-                                    text: $apiKey,
-                                    prompt: Text(store.aiStatus.deepseekConfigured ? "已存钥匙，留空保持不变" : "粘贴 API Key（sk-...）")
-                                )
-                                .labelsHidden()
+                                SecureField("API Key", text: $apiKey, prompt: keyPrompt)
+                                    .labelsHidden()
                             }
                         }
                         .font(.subheadline)
@@ -93,8 +91,20 @@ public struct QuickKeySheet: View {
                         .buttonStyle(.glass)
                     }
 
+                    if presetTab == .deepseek, let apiKeyURL = URL(string: "https://platform.deepseek.com/api_keys") {
+                        Link(destination: apiKeyURL) {
+                            HStack(spacing: 4) {
+                                Text("去 DeepSeek 获取 API Key")
+                                    .font(.caption)
+                                Image(systemName: "arrow.up.right")
+                                    .font(.caption2)
+                            }
+                            .foregroundStyle(SeeCueColor.accentFg)
+                        }
+                    }
+
                     if presetTab == .custom {
-                        TextField("地址", text: $customBaseURL, prompt: Text("如 https://api.openai.com/v1"))
+                        TextField("服务地址", text: $customBaseURL, prompt: Text("如 https://api.openai.com/v1"))
                             .font(.subheadline)
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
@@ -113,8 +123,8 @@ public struct QuickKeySheet: View {
                     }
                 } footer: {
                     Text(presetTab == .deepseek
-                         ? "一把 DeepSeek 钥匙就能同时搞定文字读心与看截图，仅保存在本机钥匙串。"
-                         : "钥匙仅保存在本机钥匙串，不会上传到任何第三方服务器。")
+                         ? "默认使用 deepseek-flash，仅保存在本机系统钥匙串。"
+                         : "API Key 仅保存在本机系统钥匙串，不会上传到第三方服务器。")
                         .font(.caption)
                         .foregroundStyle(SeeCueColor.fgSubtle)
                 }
@@ -131,11 +141,12 @@ public struct QuickKeySheet: View {
             }
             .formStyle(.grouped)
             .warmPaperCanvas()
-            .navigationTitle("填写 AI 钥匙")
+            .navigationTitle("填写 API Key")
             .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("稍后再填") { dismiss() }
+                    Button("取消") { dismiss() }
+                        .disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -153,19 +164,20 @@ public struct QuickKeySheet: View {
             }
             .onAppear {
                 presetTab = store.aiConfig.providerPreset == .custom ? .custom : .deepseek
-                customBaseURL = store.aiConfig.baseURL
-                customModel = store.aiConfig.chatModel
+                customBaseURL = store.aiConfig.providerPreset == .custom ? store.aiConfig.baseURL : ""
+                customModel = store.aiConfig.providerPreset == .custom ? store.aiConfig.chatModel : ""
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                     isKeyFocused = true
                 }
             }
         }
+        .interactiveDismissDisabled(isSaving)
         #if os(iOS)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(SeeCueColor.canvas)
         #else
-        .frame(width: 440, height: presetTab == .custom ? 390 : 300)
+        .frame(width: 440, height: presetTab == .custom ? 390 : 320)
         #endif
     }
 
@@ -189,7 +201,7 @@ public struct QuickKeySheet: View {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(SeeCueColor.success)
                 Text(message)
-                    .font(.footnote.weight(.medium))
+                    .font(.footnote.weight(.medium).monospacedDigit())
                     .foregroundStyle(SeeCueColor.success)
             }
             .padding(.horizontal, 12)
@@ -200,7 +212,7 @@ public struct QuickKeySheet: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(SeeCueColor.danger)
                 Text(message)
-                    .font(.footnote)
+                    .font(.footnote.monospacedDigit())
                     .foregroundStyle(SeeCueColor.danger)
             }
             .padding(.horizontal, 12)
@@ -217,14 +229,18 @@ public struct QuickKeySheet: View {
         var config = store.aiConfig
         if presetTab == .deepseek {
             config.providerPreset = .deepseek
-            config.baseURL = "https://api.deepseek.com"
-            config.chatModel = "deepseek-chat"
-            config.reasonerModel = "deepseek-reasoner"
+            config.baseURL = LocalAIConfigStore.defaultBaseURL
+            config.chatModel = LocalAIConfigStore.defaultChatModel
+            config.reasonerModel = LocalAIConfigStore.defaultChatModel
             config.visionEnabled = true
         } else {
             config.providerPreset = .custom
             config.baseURL = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            config.chatModel = customModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "deepseek-chat" : customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedModel = customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedModel.isEmpty {
+                config.chatModel = trimmedModel
+                config.reasonerModel = trimmedModel
+            }
         }
 
         do {
@@ -238,12 +254,13 @@ public struct QuickKeySheet: View {
             let result = try await store.testAIConnection(target: .chat)
             if result.ok {
                 withAnimation(.snappy(duration: 0.24)) {
-                    testState = .success("连接成功 · \(result.latencyMs) ms")
+                    let formattedSec = String(format: "%.1f", Double(result.latencyMs) / 1000.0)
+                    testState = .success("连接成功 · \(formattedSec) 秒")
                 }
                 PlatformHaptics.success()
                 try? await Task.sleep(for: .milliseconds(650))
                 dismiss()
-                store.showToast("AI 已连接，可以开始提词了", tone: .success)
+                store.showToast("AI 已连接，可以开始使用了", tone: .success)
             } else {
                 withAnimation(.snappy(duration: 0.24)) {
                     testState = .failure(result.message)

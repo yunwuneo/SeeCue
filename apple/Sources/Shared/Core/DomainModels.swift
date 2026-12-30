@@ -136,8 +136,8 @@ public enum SimulationMode: String, Codable, Sendable, Hashable, CaseIterable, I
     public var subtitle: String {
         switch self {
         case .coach: return "拆解潜台词，给你 3 档可直接抄的回复"
-        case .sandbox: return "发前先排雷，预判对方可能的反应"
-        case .postmortem: return "上帝视角复盘，找出拐点与可沉淀经验"
+        case .sandbox: return "发前先看看 TA 可能的反应"
+        case .postmortem: return "回看这段聊天，理清变冷的原因并记住经验"
         }
     }
 
@@ -243,7 +243,7 @@ public enum TraitSourceType: String, Codable, Sendable, Hashable, CaseIterable, 
 
     public var displayName: String {
         switch self {
-        case .coldStartSocial: return "主页冷启动"
+        case .coldStartSocial: return "来自 TA 的主页"
         case .realChat: return "真实聊天"
         case .userManual: return "手动记录"
         }
@@ -275,9 +275,9 @@ public enum ConfidenceLevel: String, Codable, Sendable, Hashable, CaseIterable, 
 
     public var displayName: String {
         switch self {
-        case .low: return "低把握"
-        case .medium: return "较可信"
-        case .high: return "高把握"
+        case .low: return "待验证"
+        case .medium: return "较确定"
+        case .high: return "很确定"
         }
     }
 
@@ -305,7 +305,7 @@ public enum TraitStatus: String, Codable, Sendable, Hashable, CaseIterable, Iden
     case contradicted
     case archived
 
-    /// 语义别名：与 `contradicted` 等价（已推翻）。
+    /// 语义别名：与 `contradicted` 等价（已停用）。
     public static let refuted: TraitStatus = .contradicted
 
     public var id: String { rawValue }
@@ -313,17 +313,17 @@ public enum TraitStatus: String, Codable, Sendable, Hashable, CaseIterable, Iden
     public var displayName: String {
         switch self {
         case .hypothesis: return "待验证"
-        case .verified: return "已实锤"
-        case .contradicted: return "已推翻"
+        case .verified: return "已确认"
+        case .contradicted: return "已停用"
         case .archived: return "已归档"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .hypothesis: return "来自冷启动或初步判断，暂未证实"
-        case .verified: return "已被真实聊天或你手动确认"
-        case .contradicted: return "与实际情况不符，不再作为依据"
+        case .hypothesis: return "来自主页或初步判断，暂未确认"
+        case .verified: return "已通过聊天或你手动确认"
+        case .contradicted: return "与实际情况不符，不再作为参考"
         case .archived: return "已过时或暂时收纳"
         }
     }
@@ -331,7 +331,7 @@ public enum TraitStatus: String, Codable, Sendable, Hashable, CaseIterable, Iden
     public var symbolName: String {
         switch self {
         case .hypothesis: return "questionmark.circle"
-        case .verified: return "checkmark.seal.fill"
+        case .verified: return "checkmark.circle.fill"
         case .contradicted: return "xmark.circle"
         case .archived: return "archivebox"
         }
@@ -349,9 +349,9 @@ public enum ProposalAction: String, Codable, Sendable, Hashable, CaseIterable, I
     public var displayName: String {
         switch self {
         case .add: return "新增印象"
-        case .verify: return "实锤确认"
-        case .override: return "更新描述"
-        case .contradict: return "推翻旧印象"
+        case .verify: return "确认印象"
+        case .override: return "更新印象"
+        case .contradict: return "停用旧印象"
         }
     }
 
@@ -367,7 +367,7 @@ public enum ProposalAction: String, Codable, Sendable, Hashable, CaseIterable, I
     public var symbolName: String {
         switch self {
         case .add: return "plus.circle"
-        case .verify: return "checkmark.seal"
+        case .verify: return "checkmark.circle"
         case .override: return "arrow.triangle.2.circlepath"
         case .contradict: return "minus.circle"
         }
@@ -391,9 +391,9 @@ public enum ProposalStatus: String, Codable, Sendable, Hashable, CaseIterable, I
 
     public var subtitle: String {
         switch self {
-        case .pending: return "等待你审核是否合入画像"
-        case .accepted: return "已应用到对方画像"
-        case .rejected: return "未合入对方画像"
+        case .pending: return "等待你审核是否合入印象"
+        case .accepted: return "已应用到对方印象"
+        case .rejected: return "未合入对方印象"
         }
     }
 
@@ -2739,8 +2739,8 @@ public struct AIConfiguration: Codable, Sendable, Hashable {
     public init(
         providerPreset: AIProviderPreset = .deepseek,
         baseURL: String = "https://api.deepseek.com",
-        chatModel: String = "deepseek-chat",
-        reasonerModel: String = "deepseek-reasoner",
+        chatModel: String = "deepseek-flash",
+        reasonerModel: String = "deepseek-flash",
         visionEnabled: Bool = true,
         visionBaseURL: String = "",
         visionModel: String = "",
@@ -2776,8 +2776,8 @@ public struct AIRuntimeStatus: Codable, Sendable, Hashable {
         visionConfigured: Bool,
         sameOriginVisionFallback: Bool,
         effectiveBaseURL: String = "https://api.deepseek.com",
-        chatModel: String = "deepseek-chat",
-        reasonerModel: String = "deepseek-reasoner",
+        chatModel: String = "deepseek-flash",
+        reasonerModel: String = "deepseek-flash",
         effectiveVisionBaseURL: String = "",
         effectiveVisionModel: String = ""
     ) {

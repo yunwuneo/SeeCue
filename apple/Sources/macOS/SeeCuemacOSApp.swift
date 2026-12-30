@@ -109,7 +109,7 @@ struct SeeCuemacOSApp: App {
 
                 Divider()
 
-                Button("闪回提词") {
+                Button("召唤军师") {
                     store?.activeTab = .cue
                 }
                 .keyboardShortcut("k", modifiers: .command)
@@ -121,7 +121,7 @@ struct SeeCuemacOSApp: App {
                 }
                 .keyboardShortcut("1", modifiers: .command)
 
-                Button("闪回提词") {
+                Button("召唤军师") {
                     store?.activeTab = .cue
                 }
                 .keyboardShortcut("2", modifiers: .command)
@@ -469,7 +469,7 @@ struct MacRootSplitView: View {
                     )
                 }
 
-                sidebarNavButton(title: "闪回提词", icon: "waveform", isActive: store.activeTab == .cue) {
+                sidebarNavButton(title: "召唤军师", icon: "lightbulb", isActive: store.activeTab == .cue) {
                     store.activeTab = .cue
                 }
             }

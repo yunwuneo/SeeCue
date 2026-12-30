@@ -240,7 +240,7 @@ export function BackupMigrationSection({
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="text-[13px] font-medium text-fg">导出数据包</div>
             <p className="text-[11px] leading-relaxed text-fg-muted">
-              导出为 SeeCue 数据包（.seecue，兼容导入旧版 .newmeet）· 换设备或留底时使用
+              保存为 .seecue 文件，用于换设备或留底
               {lastBackupExportAt && (
                 <span className="ml-1.5 inline-block tabular-nums text-fg-subtle">
                   上次导出：{formatDateLabel(lastBackupExportAt)}
@@ -272,7 +272,7 @@ export function BackupMigrationSection({
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="text-[13px] font-medium text-fg">导入数据包</div>
             <p className="text-[11px] leading-relaxed text-fg-muted">
-              支持 SeeCue 数据包（.seecue，兼容导入旧版 .newmeet）
+              支持 .seecue 文件（兼容旧版 .newmeet）
             </p>
             {inspectError && (
               <p className="inline-flex items-center gap-1.5 pt-0.5 text-[11px] text-danger-fg">
@@ -354,7 +354,7 @@ export function BackupMigrationSection({
             <span>包含截图和图片（文件会更大）</span>
           </label>
           <p className="text-xs leading-relaxed text-fg-muted">
-            AI 钥匙不会被导出，换设备后需要重新填写。
+            API Key 不会被导出，换设备后需要重新填写。
           </p>
           {exportError && (
             <div

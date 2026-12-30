@@ -500,7 +500,7 @@ async fn probe_endpoint(
     let chat_payload = json!({
         "model": model,
         "messages": [{ "role": "user", "content": "hi" }],
-        "max_tokens": 4
+        "max_tokens": 64
     });
 
     let chat_resp = match client

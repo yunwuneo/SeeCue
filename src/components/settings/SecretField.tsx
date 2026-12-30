@@ -61,7 +61,7 @@ export function SecretField({
   resetNonce = 0,
   focusNonce = 0,
   helperText,
-  placeholder = "输入 AI 钥匙",
+  placeholder = "输入 API Key",
   originChangedWarning = false,
   plainCopy = false,
 }: SecretFieldProps) {
@@ -188,7 +188,7 @@ export function SecretField({
             className="inline-flex items-center gap-1 rounded-md border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg"
             title={state.source === "process" ? PROCESS_TITLE : undefined}
           >
-            {state.isPlaceholder ? "示例占位值" : "未配置"}
+            {state.isPlaceholder ? "示例占位值" : "未填写"}
           </span>
         )}
       </div>
@@ -281,7 +281,7 @@ export function SecretField({
                 disabled={disabled}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder={plainCopy ? "输入新钥匙，留空保留原值" : "输入新 AI 钥匙，留空保留原值"}
+                placeholder={plainCopy ? "输入新的 API Key，留空保留原值" : "输入新的 API Key，留空保留原值"}
                 className="w-full rounded-lg border border-accent/50 bg-surface px-3 py-2 pr-9 font-mono text-[12px] max-md:text-[13px] text-fg placeholder:font-sans placeholder:text-[12px] placeholder:text-fg-subtle transition-colors focus:border-accent focus:bg-elevated focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
               />
               <button
@@ -334,7 +334,7 @@ export function SecretField({
       {isPlaceholderInput && (
         <div className="flex items-center gap-1.5 text-[11px] text-warning-fg">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-fg" strokeWidth={1.75} />
-          <span>{plainCopy ? "这是示例占位值，请填入真实钥匙" : "这是示例占位值，请填入真实 AI 钥匙"}</span>
+          <span>这是示例占位值，请填入真实 API Key</span>
         </div>
       )}
 
@@ -345,11 +345,11 @@ export function SecretField({
           <span className="break-words [overflow-wrap:anywhere]">
             {isStateC
               ? plainCopy
-                ? "已修改服务地址，请重新填写 AI 钥匙，或点击取消后清除。"
-                : "已修改服务地址（Base URL），请在此填写新的 AI 钥匙（API Key），或点取消后清除。"
+                ? "已修改服务地址，请重新填写 API Key，或点击取消后清除。"
+                : "已修改服务地址（Base URL），请在此填写新的 API Key，或点取消后清除。"
               : plainCopy
-                ? "服务地址已变更。为保护你的钥匙安全，请点「修改」重新填写或点「清除」后再保存。"
-                : "服务地址（Base URL）已变更。为防止钥匙发到其他服务器，请点「修改」重新填写 AI 钥匙或点「清除」后再保存。"}
+                ? "服务地址已变更。为保护你的 API Key 安全，请点「修改」重新填写或点「清除」后再保存。"
+                : "服务地址（Base URL）已变更。为防止 API Key 发到其他服务器，请点「修改」重新填写或点「清除」后再保存。"}
           </span>
         </div>
       )}

@@ -12,8 +12,15 @@ import {
   resolveSocialBrowserDataDirPath,
   resolveUploadDirPath,
 } from "@/db";
+import { getDefaultDbAdapter } from "@/db/adapter";
 import { getAiStatus, isSameOriginUrl } from "@/lib/ai/client";
 import { AppHttpError } from "@/lib/http";
+import {
+  DEFAULT_CHAT_MODEL,
+  DEFAULT_DEEPSEEK_BASE_URL,
+  DEFAULT_REASONER_MODEL,
+  DEFAULT_VISION_MODEL,
+} from "@/lib/runtime-config";
 import { isWebEnvEditEnabled } from "@/lib/settings-guard";
 import {
   detectSocialBrowser,
@@ -52,11 +59,33 @@ const ENV_SETTING_KEY_SET = new Set<string>([
   ...ENV_PLAIN_KEYS,
 ]);
 
+export const AI_ENV_KEYS = [
+  "DEEPSEEK_API_KEY",
+  "VISION_API_KEY",
+  "DEEPSEEK_BASE_URL",
+  "DEEPSEEK_CHAT_MODEL",
+  "DEEPSEEK_REASONER_MODEL",
+  "DEEPSEEK_VISION_MODEL",
+  "VISION_BASE_URL",
+  "VISION_MODEL",
+] as const satisfies readonly EnvSettingKey[];
+
+export const LEGACY_DEEPSEEK_MODELS = new Set([
+  "deepseek-chat",
+  "deepseek-reasoner",
+]);
+
+export function isOfficialDeepSeekBaseUrl(baseUrl: string | undefined | null): boolean {
+  const trimmed = (baseUrl ?? "").trim();
+  if (!trimmed) return true;
+  return isSameOriginUrl(trimmed, DEFAULT_DEEPSEEK_BASE_URL);
+}
+
 const DEFAULT_PLAIN_VALUES: Record<EnvPlainKey, string> = {
-  DEEPSEEK_BASE_URL: "https://api.deepseek.com",
-  DEEPSEEK_CHAT_MODEL: "deepseek-chat",
-  DEEPSEEK_REASONER_MODEL: "deepseek-chat",
-  DEEPSEEK_VISION_MODEL: "deepseek-flash",
+  DEEPSEEK_BASE_URL: DEFAULT_DEEPSEEK_BASE_URL,
+  DEEPSEEK_CHAT_MODEL: DEFAULT_CHAT_MODEL,
+  DEEPSEEK_REASONER_MODEL: DEFAULT_REASONER_MODEL,
+  DEEPSEEK_VISION_MODEL: DEFAULT_VISION_MODEL,
   VISION_BASE_URL: "",
   VISION_MODEL: "",
   DATABASE_PATH: "./data/social-crm.db",
@@ -226,7 +255,15 @@ function getEnvLocalPath(): string {
   return getEnvTargetInfo().filePath;
 }
 
-function comparePathsEqual(a: string, b: string): boolean {
+export function getEnvLocalFilePathSafe(): string | null {
+  try {
+    return getEnvLocalPath();
+  } catch {
+    return null;
+  }
+}
+
+export function comparePathsEqual(a: string, b: string): boolean {
   const normA = path.resolve(a);
   const normB = path.resolve(b);
   return process.platform === "win32"
@@ -234,7 +271,7 @@ function comparePathsEqual(a: string, b: string): boolean {
     : normA === normB;
 }
 
-function isSameOrInsidePath(parentReal: string, childReal: string): boolean {
+export function isSameOrInsidePath(parentReal: string, childReal: string): boolean {
   const rel = path.relative(parentReal, childReal);
   return (
     rel === "" ||
@@ -242,7 +279,7 @@ function isSameOrInsidePath(parentReal: string, childReal: string): boolean {
   );
 }
 
-function isStrictlyInsidePath(parentReal: string, childReal: string): boolean {
+export function isStrictlyInsidePath(parentReal: string, childReal: string): boolean {
   const rel = path.relative(parentReal, childReal);
   return (
     rel !== "" &&
@@ -252,7 +289,7 @@ function isStrictlyInsidePath(parentReal: string, childReal: string): boolean {
   );
 }
 
-function resolveRealWithExistingAncestor(targetPath: string): string {
+export function resolveRealWithExistingAncestor(targetPath: string): string {
   const resolved = path.resolve(targetPath);
   const missingParts: string[] = [];
   let current = resolved;
@@ -1323,17 +1360,26 @@ function buildSettingsSnapshot(options: {
   const effectiveDeepseekBaseUrl =
     resolvedPlainRaw.DEEPSEEK_BASE_URL.rawValue ||
     defaultPlainValues.DEEPSEEK_BASE_URL;
+  const effectiveChatModel =
+    resolvedPlainRaw.DEEPSEEK_CHAT_MODEL.rawValue ||
+    defaultPlainValues.DEEPSEEK_CHAT_MODEL;
+  const effectiveVisionBaseUrl =
+    resolvedPlainRaw.VISION_BASE_URL.rawValue || effectiveDeepseekBaseUrl;
+  const effectiveVisionFallback = isOfficialDeepSeekBaseUrl(effectiveVisionBaseUrl)
+    ? defaultPlainValues.DEEPSEEK_VISION_MODEL
+    : effectiveChatModel;
   const effectiveDeepseekVisionModel =
-    resolvedPlainRaw.DEEPSEEK_VISION_MODEL.rawValue ||
-    defaultPlainValues.DEEPSEEK_VISION_MODEL;
+    resolvedPlainRaw.DEEPSEEK_VISION_MODEL.rawValue || effectiveVisionFallback;
 
   const values = {} as Record<EnvPlainKey, EnvPlainFieldState>;
   for (const key of ENV_PLAIN_KEYS) {
     const item = resolvedPlainRaw[key];
     const defaultValue = defaultPlainValues[key];
     let effectiveValue = item.rawValue || defaultValue;
-    if (key === "VISION_BASE_URL") {
-      effectiveValue = item.rawValue || effectiveDeepseekBaseUrl;
+    if (key === "DEEPSEEK_REASONER_MODEL") {
+      effectiveValue = effectiveChatModel;
+    } else if (key === "VISION_BASE_URL") {
+      effectiveValue = effectiveVisionBaseUrl;
     } else if (key === "VISION_MODEL") {
       effectiveValue = item.rawValue || effectiveDeepseekVisionModel;
     }
@@ -1650,6 +1696,21 @@ export async function updateEnvSettings(
         );
         updatedKeys.push(key);
       }
+
+      // Single-model unification: when saving DEEPSEEK_CHAT_MODEL without an explicit
+      // non-empty DEEPSEEK_REASONER_MODEL override, clear DEEPSEEK_REASONER_MODEL so
+      // legacy configs never keep calling an old reasoner model silently.
+      const chatModelPassed = parsed.values.DEEPSEEK_CHAT_MODEL !== undefined;
+      const reasonerPassed = parsed.values.DEEPSEEK_REASONER_MODEL;
+      const reasonerExplicitlySet =
+        typeof reasonerPassed === "string" && reasonerPassed.trim() !== "";
+      if (chatModelPassed && !reasonerExplicitlySet) {
+        nextPlain.DEEPSEEK_REASONER_MODEL = "";
+        updates.set("DEEPSEEK_REASONER_MODEL", { action: "clear" });
+        if (!updatedKeys.includes("DEEPSEEK_REASONER_MODEL")) {
+          updatedKeys.push("DEEPSEEK_REASONER_MODEL");
+        }
+      }
     }
 
     // 3. Cross-field validation: UPLOAD_DIR vs SOCIAL_BROWSER_DATA_DIR collision check
@@ -1734,5 +1795,148 @@ export async function updateEnvSettings(
       isLoopbackHost: options.isLoopbackHost,
       updatedKeys,
     });
+  });
+}
+
+const DESKTOP_MODEL_MIGRATION_KEY = "ai_model_defaults_migrated_v2";
+
+/**
+ * One-shot safe migration for Windows Desktop (`NEWMEET_DESKTOP_MODE=1`) only.
+ * Never mutates Web `.env.local` on GET.
+ * Skips third-party custom `DEEPSEEK_BASE_URL` completely.
+ */
+export async function maybeMigrateDesktopModelDefaults(): Promise<boolean> {
+  if (!isDesktopMode()) {
+    return false;
+  }
+
+  return withEnvWriteLock(async () => {
+    const db = getDefaultDbAdapter();
+    try {
+      const existing = await db.get<{ value_json: string }>(
+        "SELECT value_json FROM app_settings WHERE key = ?",
+        [DESKTOP_MODEL_MIGRATION_KEY]
+      );
+      if (existing) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+
+    const { exists, doc } = readEnvLocalDocument();
+    const fallbackMap = readFallbackEnvMap();
+    const dsBaseUrl =
+      resolveFieldState("DEEPSEEK_BASE_URL", doc.valuesMap, fallbackMap).rawValue ||
+      DEFAULT_DEEPSEEK_BASE_URL;
+
+    let migrated = false;
+    let skippedCustom = false;
+
+    if (!isOfficialDeepSeekBaseUrl(dsBaseUrl)) {
+      skippedCustom = true;
+    } else if (exists) {
+      const chatRaw = doc.valuesMap.DEEPSEEK_CHAT_MODEL?.trim() || "";
+      const reasonerRaw = doc.valuesMap.DEEPSEEK_REASONER_MODEL?.trim() || "";
+      const updates = new Map<
+        EnvSettingKey,
+        { action: "set"; value: string } | { action: "clear" }
+      >();
+
+      if (chatRaw && LEGACY_DEEPSEEK_MODELS.has(chatRaw)) {
+        updates.set("DEEPSEEK_CHAT_MODEL", { action: "clear" });
+      }
+      if (reasonerRaw) {
+        updates.set("DEEPSEEK_REASONER_MODEL", { action: "clear" });
+      }
+
+      if (updates.size > 0) {
+        const serialized = applyUpdatesToDocument(doc, updates, fallbackMap);
+        await writeFileAtomically(getEnvLocalPath(), serialized);
+        for (const key of updates.keys()) {
+          delete process.env[key];
+        }
+        migrated = true;
+      }
+    }
+
+    try {
+      await db.run(
+        `INSERT INTO app_settings (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+        [
+          DESKTOP_MODEL_MIGRATION_KEY,
+          JSON.stringify({
+            migratedAt: Date.now(),
+            migrated,
+            skippedCustom,
+          }),
+          Date.now(),
+        ]
+      );
+    } catch {
+      // Ignore marker persistence errors
+    }
+
+    return migrated;
+  });
+}
+
+/**
+ * Clears ONLY the 8 AI whitelisted env variables from `.env.local` / `config.env`
+ * while preserving unrelated env variables and comments. Never creates a new file
+ * when the env file does not exist.
+ */
+export async function clearAiEnvSettings(): Promise<{
+  cleared: boolean;
+  warnings: string[];
+}> {
+  return withEnvWriteLock(async () => {
+    const warnings: string[] = [];
+    const { filePath, targetFile } = getEnvTargetInfo();
+    const { exists, doc } = readEnvLocalDocument();
+    const fallbackMap = readFallbackEnvMap();
+
+    const hadProcessOverrides: string[] = [];
+    for (const key of AI_ENV_KEYS) {
+      const resolved = resolveFieldState(key, doc.valuesMap, fallbackMap);
+      if (resolved.isProcessOverride) {
+        hadProcessOverrides.push(key);
+      }
+    }
+
+    if (exists) {
+      const updates = new Map<
+        EnvSettingKey,
+        { action: "set"; value: string } | { action: "clear" }
+      >();
+      for (const key of AI_ENV_KEYS) {
+        updates.set(key, { action: "clear" });
+      }
+      const serialized = applyUpdatesToDocument(doc, updates, fallbackMap);
+      await writeFileAtomically(filePath, serialized);
+    }
+
+    for (const key of AI_ENV_KEYS) {
+      delete process.env[key];
+    }
+
+    if (hadProcessOverrides.length > 0) {
+      warnings.push(
+        `以下环境变量来自外部启动环境，已从当前运行进程移除，若重启后仍存在请检查启动配置：${hadProcessOverrides.join("、")}。`
+      );
+    }
+    if (!exists && hadProcessOverrides.length === 0) {
+      // File did not exist; we did not create one.
+      return { cleared: true, warnings };
+    }
+    if (Object.keys(fallbackMap).some((k) => (AI_ENV_KEYS as readonly string[]).includes(k))) {
+      warnings.push(
+        `已清除 ${targetFile} 中的 AI 配置，如项目根目录 .env 仍含相关变量，请手动核对。`
+      );
+    }
+
+    return { cleared: true, warnings };
   });
 }

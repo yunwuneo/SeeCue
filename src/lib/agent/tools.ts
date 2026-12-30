@@ -833,13 +833,13 @@ const TOOL_SPECS: AgentToolSpec[] = [
   {
     name: "run_reply_coach",
     description:
-      "调用专业「帮我回」两阶段参谋引擎，分析潜台词与情绪温度并生成符合用户本人风格的稳妥/平衡/大胆三档回复建议卡片。支持传入 contactId（持久化并关联档案）或省略 contactId（闪回提词模式）。",
+      "调用专业「帮我回」两阶段参谋引擎，分析潜台词与情绪温度并生成符合用户本人风格的稳妥/平衡/大胆三档回复建议卡片。支持传入 contactId（持久化并关联档案）或省略 contactId（召唤军师模式）。",
     runningLabel: "正在生成回复参谋建议",
     doneLabel: "已生成回复参谋卡片",
     parameters: {
       type: "object",
       properties: {
-        contactId: { type: "string", description: "可选：已建档联系人 ID；不传则走闪回提词模式" },
+        contactId: { type: "string", description: "可选：已建档联系人 ID；不传则走召唤军师模式" },
         inputContext: { type: "string", description: "对方说的话、聊天背景或情境描述" },
         userGoal: { type: "string", description: "可选：这轮回复想达成的目标" },
         stageOverride: {
@@ -1004,12 +1004,12 @@ const TOOL_SPECS: AgentToolSpec[] = [
               (o) => `${o.riskLabel}:${o.strategyName}`
             ),
           },
-          note: "完整闪回提词卡片已推送给用户界面展示。可自然提议是否要顺便为对方建档以便长期记住偏好。",
+          note: "完整回复建议卡片已推送给用户界面展示。可自然提议是否要顺便为对方建档以便长期记住偏好。",
         },
         {
           artifacts: [artifact],
           links: [link],
-          traceDetail: "闪回提词",
+          traceDetail: "召唤军师",
         }
       );
     },
@@ -1017,7 +1017,7 @@ const TOOL_SPECS: AgentToolSpec[] = [
   {
     name: "run_draft_sandbox",
     description:
-      "调用专业「发前看看」沙盘排雷引擎，体检用户准备发出的消息草稿，预测高兴趣/平淡/戒备三种反应分支与更稳妥改写。",
+      "调用专业「发前看看」引擎，检查用户准备发出的消息草稿，预测高兴趣/平淡/戒备三种反应分支与更稳妥改写。",
     runningLabel: "正在给草稿做发前体检",
     doneLabel: "已完成发前体检卡片",
     parameters: {
@@ -1450,9 +1450,9 @@ const TOOL_SPECS: AgentToolSpec[] = [
   {
     name: "cold_start_contact_from_input",
     description:
-      "从用户提供的社媒截图或文字简介冷启动生成原子化画像假设条目（强制标记 low/hypothesis）与破冰切入点。",
-    runningLabel: "正在冷启动构建画像",
-    doneLabel: "已完成冷启动建档",
+      "从用户提供的社媒截图或文字简介整理 TA 的初步印象条目（强制标记 low/hypothesis）与破冰切入点。",
+    runningLabel: "正在整理 TA 的初步印象",
+    doneLabel: "已整理出初步印象",
     parameters: {
       type: "object",
       properties: {
@@ -1559,7 +1559,7 @@ const TOOL_SPECS: AgentToolSpec[] = [
               kind: "mutation",
               id: newEntityId("art"),
               mutationType: "cold_start_built",
-              summary: `已为「${contact.nickname}」新增 ${createdTraits.length} 条冷启动画像假设（低置信度）`,
+              summary: `已为「${contact.nickname}」新增 ${createdTraits.length} 条初步印象（待验证）`,
               count: createdTraits.length,
               link,
             },
@@ -1849,7 +1849,7 @@ const TOOL_SPECS: AgentToolSpec[] = [
   {
     name: "analyze_social_snapshot",
     description:
-      "对已采集完成的社媒快照执行 AI 分析：联系人快照生成冷启动原子化画像与破冰建议；本人快照生成自我生活画像融合草案。",
+      "对已采集完成的社媒快照执行 AI 分析：联系人快照生成初步印象与破冰建议；本人快照生成自我生活画像融合草案。",
     runningLabel: "正在分析社媒主页快照",
     doneLabel: "已完成主页分析卡片",
     parameters: {

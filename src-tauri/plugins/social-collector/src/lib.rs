@@ -4,9 +4,9 @@ mod url_resolver;
 
 use models::{
     ClearSessionRequest, CollectorStatusResponse, FetchMediaImageRequest, FetchMediaImageResponse,
-    GetCookiesRequest, GetCookiesResponse, JobIdRequest, OkResponse, OpenVisibleRequest,
-    ResolveUrlRequest, ResolveUrlResponse, SaveBackupFileRequest, SaveBackupFileResponse,
-    StartSessionRequest,
+    GetCookiesRequest, GetCookiesResponse, JobIdRequest, LoginStatusResponse, OkResponse,
+    OpenLoginRequest, OpenVisibleRequest, ResolveUrlRequest, ResolveUrlResponse,
+    SaveBackupFileRequest, SaveBackupFileResponse, StartSessionRequest,
 };
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
@@ -58,7 +58,51 @@ async fn get_status<R: Runtime>(app: AppHandle<R>) -> Result<CollectorStatusResp
             webview_version: None,
             browser_running: false,
             window_visible: false,
+            active_login_platform: None,
         })
+    }
+}
+
+#[tauri::command]
+async fn open_login<R: Runtime>(
+    app: AppHandle<R>,
+    request: OpenLoginRequest,
+) -> Result<OkResponse, String> {
+    #[cfg(mobile)]
+    {
+        let handle = app.state::<SocialCollectorState<R>>().handle.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            handle
+                .run_mobile_plugin::<OkResponse>("openLogin", request)
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|_| "open_login task failed".to_string())?
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = (app, request);
+        Err("social-collector open_login is only available on mobile".to_string())
+    }
+}
+
+#[tauri::command]
+async fn get_login_status<R: Runtime>(app: AppHandle<R>) -> Result<LoginStatusResponse, String> {
+    #[cfg(mobile)]
+    {
+        let handle = app.state::<SocialCollectorState<R>>().handle.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            handle
+                .run_mobile_plugin::<LoginStatusResponse>("getLoginStatus", serde_json::json!({}))
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|_| "get_login_status task failed".to_string())?
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = app;
+        Ok(LoginStatusResponse::default())
     }
 }
 
@@ -343,6 +387,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             get_cookies,
             stop_session,
             clear_session,
+            open_login,
+            get_login_status,
             save_backup_file,
             register_listener,
             remove_listener,

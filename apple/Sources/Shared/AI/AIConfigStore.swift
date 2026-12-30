@@ -17,20 +17,51 @@ public struct ResolvedAIClientConfig: Sendable {
 /// 配置保存在 `AppPaths.configFileURL`，若注入 `DatabaseRepositoryProtocol` 则同步写入 `app_settings`。
 public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
     private struct PersistedConfigFile: Codable, Sendable {
+        var configSchemaVersion: Int = 1
         var ai: AIConfiguration
         var socialDeepDive: SocialDeepDivePolicy
         var theme: ThemePreference
 
+        enum CodingKeys: String, CodingKey {
+            case configSchemaVersion
+            case ai
+            case socialDeepDive
+            case theme
+        }
+
+        init(
+            configSchemaVersion: Int = LocalAIConfigStore.currentConfigSchemaVersion,
+            ai: AIConfiguration,
+            socialDeepDive: SocialDeepDivePolicy,
+            theme: ThemePreference
+        ) {
+            self.configSchemaVersion = configSchemaVersion
+            self.ai = ai
+            self.socialDeepDive = socialDeepDive
+            self.theme = theme
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.configSchemaVersion = try container.decodeIfPresent(Int.self, forKey: .configSchemaVersion) ?? 1
+            self.ai = try container.decodeIfPresent(AIConfiguration.self, forKey: .ai) ?? .default
+            self.socialDeepDive = try container.decodeIfPresent(SocialDeepDivePolicy.self, forKey: .socialDeepDive) ?? .default
+            self.theme = try container.decodeIfPresent(ThemePreference.self, forKey: .theme) ?? .system
+        }
+
         static let `default` = PersistedConfigFile(
+            configSchemaVersion: LocalAIConfigStore.currentConfigSchemaVersion,
             ai: .default,
             socialDeepDive: .default,
             theme: .system
         )
     }
 
+    public static let currentConfigSchemaVersion = 2
+    public static let legacyDefaultModels: Set<String> = ["deepseek-chat", "deepseek-reasoner"]
     public static let defaultBaseURL = "https://api.deepseek.com"
-    public static let defaultChatModel = "deepseek-chat"
-    public static let defaultReasonerModel = "deepseek-reasoner"
+    public static let defaultChatModel = "deepseek-flash"
+    public static let defaultReasonerModel = "deepseek-flash"
     public static let defaultVisionModel = "deepseek-flash"
 
     private static let aiSettingKey = "ai_configuration"
@@ -78,19 +109,44 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
         return "\(scheme)://\(host):\(effectivePort)"
     }
 
+    public static func isOfficialDeepSeekBaseURL(_ rawURL: String) -> Bool {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        return isSameOriginURL(trimmed, defaultBaseURL)
+    }
+
     // MARK: - AIConfigStoreProtocol
 
     public func loadConfiguration() async throws -> AIConfiguration {
         if let fileConfig = withLock({ loadPersistedFileOrNil() }) {
-            return Self.normalized(fileConfig.ai)
+            let (migrated, didMigrate) = Self.migrateIfNeeded(fileConfig)
+            let normalized = Self.normalized(migrated.ai)
+            if didMigrate {
+                var updated = migrated
+                updated.ai = normalized
+                updated.configSchemaVersion = Self.currentConfigSchemaVersion
+                try? withLock { try savePersistedFile(updated) }
+                if let repo = repository, let json = encodeJSONString(normalized) {
+                    try? await repo.saveAppSetting(key: Self.aiSettingKey, valueJSON: json)
+                }
+            }
+            return normalized
         }
         if let repo = repository,
            let json = try? await repo.fetchAppSetting(key: Self.aiSettingKey),
            let data = json.data(using: .utf8),
            let decoded = try? JSONDecoder().decode(AIConfiguration.self, from: data) {
-            let normalized = Self.normalized(decoded)
+            let legacyFile = PersistedConfigFile(
+                configSchemaVersion: 1,
+                ai: decoded,
+                socialDeepDive: .default,
+                theme: .system
+            )
+            let (migrated, _) = Self.migrateIfNeeded(legacyFile)
+            let normalized = Self.normalized(migrated.ai)
             try? withLock {
                 var file = loadPersistedFileOrDefault()
+                file.configSchemaVersion = Self.currentConfigSchemaVersion
                 file.ai = normalized
                 try savePersistedFile(file)
             }
@@ -103,6 +159,7 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
         let normalized = Self.normalized(config)
         try withLock {
             var file = loadPersistedFileOrDefault()
+            file.configSchemaVersion = Self.currentConfigSchemaVersion
             file.ai = normalized
             try savePersistedFile(file)
         }
@@ -120,13 +177,19 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
         let hasDsKey = dsKey != nil
         let effectiveBaseURL = config.baseURL.isEmpty ? Self.defaultBaseURL : config.baseURL
         let effectiveChatModel = config.chatModel.isEmpty ? Self.defaultChatModel : config.chatModel
-        let effectiveReasonerModel = config.reasonerModel.isEmpty ? Self.defaultReasonerModel : config.reasonerModel
+        let effectiveReasonerModel = effectiveChatModel
 
         let trimmedVisionBaseURL = config.visionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveVisionBaseURL = trimmedVisionBaseURL.isEmpty ? effectiveBaseURL : trimmedVisionBaseURL
-        let effectiveVisionModel = config.visionModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? Self.defaultVisionModel
-            : config.visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedVisionModel = config.visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveVisionModel: String
+        if !trimmedVisionModel.isEmpty {
+            effectiveVisionModel = trimmedVisionModel
+        } else if Self.isSameOriginURL(effectiveVisionBaseURL, Self.defaultBaseURL) {
+            effectiveVisionModel = Self.defaultVisionModel
+        } else {
+            effectiveVisionModel = effectiveChatModel
+        }
 
         // 严格同源隔离：仅当 visionBaseURL 为空或与 baseURL 同源（scheme + host + port 一致）时才允许复用 DEEPSEEK_API_KEY
         let sameOriginFallback = trimmedVisionBaseURL.isEmpty
@@ -224,21 +287,20 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
         if target == .chat {
             guard let dsKey else {
                 throw AppError.aiNotConfigured(
-                    "还没连上 AI，请先前往「设置 → AI 与模型」填入你的 API Key，保存后即可使用。"
+                    "还没连上 AI，请先前往「设置 → AI 连接」填写 API Key，保存后即可使用。"
                 )
             }
-            let model = useReasoner ? status.reasonerModel : status.chatModel
             return ResolvedAIClientConfig(
                 apiKey: dsKey,
                 baseURL: status.effectiveBaseURL,
-                model: model
+                model: status.chatModel
             )
         }
 
         // target == .vision
         guard config.visionEnabled else {
             throw AppError.visionNotConfigured(
-                "当前已关闭看图能力，请前往「设置 → AI 与模型」开启后再试，或改贴文字。"
+                "当前已关闭看图能力，请前往「设置 → AI 连接」开启后再试，或改贴文字。"
             )
         }
 
@@ -249,13 +311,13 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
             effectiveKey = dsKey
         } else {
             throw AppError.visionNotConfigured(
-                "看图服务和主 AI 服务地址不同源。为保护你的钥匙安全，请在「设置 → AI 与模型」中单独填写看图服务的 API Key，或改贴文字。"
+                "看图服务和主服务地址不同源。为保护你的 API Key 安全，请在「设置 → AI 连接」中单独填写看图 API Key，或改贴文字。"
             )
         }
 
         guard let effectiveKey else {
             throw AppError.visionNotConfigured(
-                "还不能直接读截图，请先前往「设置 → AI 与模型」配置可用的看图服务或 API Key，或改贴文字。"
+                "还不能直接读截图，请先前往「设置 → AI 连接」配置可用的看图服务或 API Key，或改贴文字。"
             )
         }
 
@@ -277,6 +339,24 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
         return trimmed
     }
 
+    private static func migrateIfNeeded(_ file: PersistedConfigFile) -> (PersistedConfigFile, Bool) {
+        guard file.configSchemaVersion < currentConfigSchemaVersion else {
+            return (file, false)
+        }
+        var copy = file
+        if copy.ai.providerPreset == .deepseek && isOfficialDeepSeekBaseURL(copy.ai.baseURL) {
+            let trimmedChat = copy.ai.chatModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedChat.isEmpty || legacyDefaultModels.contains(trimmedChat.lowercased()) {
+                copy.ai.chatModel = defaultChatModel
+            } else {
+                copy.ai.chatModel = trimmedChat
+            }
+            copy.ai.reasonerModel = copy.ai.chatModel
+        }
+        copy.configSchemaVersion = currentConfigSchemaVersion
+        return (copy, true)
+    }
+
     private static func normalized(_ config: AIConfiguration) -> AIConfiguration {
         var copy = config
         copy.baseURL = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -287,10 +367,8 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
         if copy.chatModel.isEmpty {
             copy.chatModel = defaultChatModel
         }
-        copy.reasonerModel = config.reasonerModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if copy.reasonerModel.isEmpty {
-            copy.reasonerModel = defaultReasonerModel
-        }
+        // 统一路由：reasonerModel 始终镜像 chatModel，保留字段以维持向后兼容
+        copy.reasonerModel = copy.chatModel
         copy.visionBaseURL = config.visionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.visionModel = config.visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.deepDiveImageLimit = max(0, min(20, config.deepDiveImageLimit))
