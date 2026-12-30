@@ -6,6 +6,7 @@ import {
   saveMediaAsset,
 } from "@/db/repositories";
 import { extractColdStartProfile } from "@/lib/ai/workflows";
+import { assertAiConsentForTargets } from "@/lib/compliance";
 import { handleApiError } from "@/lib/http";
 
 const ColdStartSchema = z.object({
@@ -33,6 +34,9 @@ export async function POST(
         { status: 400 }
       );
     }
+
+    const hasImages = Boolean(parsed.imageDataUrls && parsed.imageDataUrls.length > 0);
+    await assertAiConsentForTargets(hasImages ? ["deepseek", "vision"] : ["deepseek"]);
 
     const extracted = await extractColdStartProfile({
       contactNickname: contact.nickname,

@@ -235,6 +235,8 @@ public protocol DatabaseRepositoryProtocol: Sendable {
         id: String,
         patch: AgentMessagePatch
     ) async throws -> AgentMessageRecord?
+    @discardableResult
+    func deleteAgentMessage(id: String) async throws -> Bool
     func recoverInterruptedStreamingMessages() async throws -> Int
     func executeAgentConfirmation(
         conversationId: String,
@@ -291,6 +293,12 @@ public protocol AIConfigStoreProtocol: Sendable {
     func saveDeepDivePolicy(_ policy: SocialDeepDivePolicy) async throws
     func loadThemePreference() async throws -> ThemePreference
     func saveThemePreference(_ preference: ThemePreference) async throws
+    func loadComplianceConsent() async throws -> ComplianceConsentRecord
+    func saveComplianceConsent(_ record: ComplianceConsentRecord) async throws
+    func resolveAIConsentEndpoints(targets: [ConnectionTestTarget]) async -> [AIConsentEndpointInfo]
+    func assertPrivacyPolicyAccepted() async throws
+    func assertAIConsentAllowed(purpose: AIRequestPurpose, origins: [String]) async throws
+    func assertAIConsentAllowed(targets: [ConnectionTestTarget]) async throws
 }
 
 // MARK: - AI Workflow Service Protocol

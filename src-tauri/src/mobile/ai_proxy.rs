@@ -1,11 +1,11 @@
 use crate::mobile::config_store::{
-    effective_chat_model, effective_deepseek_base_url, effective_vision_base_url,
+    canonical_origin, effective_chat_model, effective_deepseek_base_url, effective_vision_base_url,
     effective_vision_model, has_effective_key, is_allowed_http_loopback_host, is_blocked_ip,
     is_blocked_metadata_hostname, is_loopback_ip, is_same_origin, MobileSecretConfig,
 };
 use crate::mobile::MobileState;
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
-use reqwest::{Method, redirect::Policy};
+use reqwest::{redirect::Policy, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
@@ -19,6 +19,84 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(8);
 const TEST_COOLDOWN: Duration = Duration::from_millis(1500);
 const MAX_MODELS_BODY_BYTES: usize = 512 * 1024;
 const MAX_PROXY_BODY_BYTES: usize = 16 * 1024 * 1024;
+const COMPLIANCE_SETTINGS_KEY: &str = "compliance_consent";
+/// 与 `src/types/domain.ts` 中的 `CURRENT_PRIVACY_POLICY_VERSION` 保持一致。
+const CURRENT_PRIVACY_POLICY_VERSION: i64 = 1;
+/// 与 `src/types/domain.ts` 中的 `CURRENT_AI_CONSENT_VERSION` 保持一致。
+const CURRENT_AI_CONSENT_VERSION: i64 = 1;
+
+fn ensure_privacy_policy_accepted(state: &MobileState) -> Result<serde_json::Value, String> {
+    let raw = state
+        .sqlite
+        .get_app_setting(COMPLIANCE_SETTINGS_KEY)
+        .map_err(|_| {
+            "COMPLIANCE_ERROR:privacy_policy_required:无法读取隐私政策同意状态，已拦截请求。"
+                .to_string()
+        })?;
+    let Some(json_str) = raw else {
+        return Err(
+            "COMPLIANCE_ERROR:privacy_policy_required:请先阅读并同意隐私政策后再继续使用此功能。"
+                .to_string(),
+        );
+    };
+    let parsed: serde_json::Value = serde_json::from_str(&json_str).map_err(|_| {
+        "COMPLIANCE_ERROR:privacy_policy_required:隐私政策同意记录无效，请重新确认。".to_string()
+    })?;
+    let accepted_at_ok = parsed
+        .get("privacyPolicyAcceptedAt")
+        .map(|v| v.is_number())
+        .unwrap_or(false);
+    let policy_version_ok = parsed
+        .get("policyVersion")
+        .and_then(|v| v.as_i64())
+        .map(|v| v >= CURRENT_PRIVACY_POLICY_VERSION)
+        .unwrap_or(false);
+    if !accepted_at_ok || !policy_version_ok {
+        return Err(
+            "COMPLIANCE_ERROR:privacy_policy_required:请先阅读并同意隐私政策后再继续使用此功能。"
+                .to_string(),
+        );
+    }
+    Ok(parsed)
+}
+
+fn ensure_ai_consent_for_base_url(state: &MobileState, base_url: &str) -> Result<(), String> {
+    let consent = ensure_privacy_policy_accepted(state)?;
+    let granted_at_ok = consent
+        .get("aiConsentGrantedAt")
+        .map(|v| v.is_number())
+        .unwrap_or(false);
+    let version_ok = consent
+        .get("aiConsentVersion")
+        .and_then(|v| v.as_i64())
+        .map(|v| v >= CURRENT_AI_CONSENT_VERSION)
+        .unwrap_or(false);
+    if !granted_at_ok || !version_ok {
+        return Err(
+            "COMPLIANCE_ERROR:ai_consent_required:使用 AI 功能前，请先确认并授权数据传输。"
+                .to_string(),
+        );
+    }
+    let target_origin = canonical_origin(base_url).ok_or_else(|| {
+        "COMPLIANCE_ERROR:ai_consent_required:无法解析目标 AI 服务地址，已拦截请求。".to_string()
+    })?;
+    let origin_allowed = consent
+        .get("aiConsentedOrigins")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str())
+                .filter_map(canonical_origin)
+                .any(|o| o == target_origin)
+        })
+        .unwrap_or(false);
+    if !origin_allowed {
+        return Err(format!(
+            "COMPLIANCE_ERROR:ai_consent_required:当前 AI 服务地址（{target_origin}）尚未获得授权，请先在应用内确认。"
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 struct TestGuardState {
@@ -124,7 +202,7 @@ fn resolve_target_credentials(
     }
 }
 
-fn validate_proxy_path(raw_path: &str) -> Result<String, String> {
+fn validate_proxy_path(raw_path: &str, method: &Method) -> Result<String, String> {
     let trimmed = raw_path.trim();
     if !trimmed.starts_with('/') {
         return Err("AI proxy path must start with '/'".to_string());
@@ -135,14 +213,31 @@ fn validate_proxy_path(raw_path: &str) -> Result<String, String> {
     if trimmed.contains("..")
         || trimmed.contains('@')
         || trimmed.contains('\\')
+        || trimmed.contains('#')
         || trimmed.chars().any(|c| c.is_control())
     {
         return Err("AI proxy path contains forbidden characters".to_string());
     }
+    let path_only = trimmed.split('?').next().unwrap_or(trimmed);
+    let path_normalized = path_only.trim_end_matches('/');
+    let allowed = match *method {
+        Method::POST => {
+            path_normalized == "/chat/completions" || path_normalized.ends_with("/chat/completions")
+        }
+        Method::GET => path_normalized == "/models" || path_normalized.ends_with("/models"),
+        _ => false,
+    };
+    if !allowed {
+        return Err(format!(
+            "AI proxy endpoint is not allowed for method {method}: {path_normalized}"
+        ));
+    }
     Ok(trimmed.to_string())
 }
 
-fn validate_and_resolve_host(base_url: &str) -> Result<(Url, Option<(String, SocketAddr)>), String> {
+fn validate_and_resolve_host(
+    base_url: &str,
+) -> Result<(Url, Option<(String, SocketAddr)>), String> {
     let parsed = Url::parse(base_url.trim()).map_err(|_| "接口地址不是合法的 URL。".to_string())?;
     let scheme = parsed.scheme();
     if scheme != "https" && scheme != "http" {
@@ -238,22 +333,21 @@ pub async fn mobile_ai_proxy_request(
 ) -> Result<AiProxyResponse, String> {
     let cfg = state.config.snapshot();
     let (base_url_str, api_key) = resolve_target_credentials(&cfg, request.target.as_str())?;
-    let safe_path = validate_proxy_path(&request.path)?;
+    ensure_ai_consent_for_base_url(&state, &base_url_str)?;
 
-    let (parsed_base, pinned) = tauri::async_runtime::spawn_blocking(move || {
-        validate_and_resolve_host(&base_url_str)
-    })
-    .await
-    .map_err(|_| "DNS resolution task failed".to_string())??;
-
-    let full_url = join_base_and_path(&parsed_base, &safe_path);
     let method = match request.method.trim().to_ascii_uppercase().as_str() {
         "GET" => Method::GET,
         "POST" => Method::POST,
-        "PUT" => Method::PUT,
-        "DELETE" => Method::DELETE,
         other => return Err(format!("Unsupported HTTP method for AI proxy: {other}")),
     };
+    let safe_path = validate_proxy_path(&request.path, &method)?;
+
+    let (parsed_base, pinned) =
+        tauri::async_runtime::spawn_blocking(move || validate_and_resolve_host(&base_url_str))
+            .await
+            .map_err(|_| "DNS resolution task failed".to_string())??;
+
+    let full_url = join_base_and_path(&parsed_base, &safe_path);
 
     let client = build_pinned_client(PROXY_TIMEOUT, pinned.as_ref())?;
     let mut req = client
@@ -265,16 +359,13 @@ pub async fn mobile_ai_proxy_request(
         req = req.header(CONTENT_TYPE, "application/json").body(body);
     }
 
-    let mut resp = req
-        .send()
-        .await
-        .map_err(|e| {
-            if e.is_timeout() {
-                "AI 上游请求超时（超过 120 秒）。".to_string()
-            } else {
-                format!("AI 网络请求失败：{e}")
-            }
-        })?;
+    let mut resp = req.send().await.map_err(|e| {
+        if e.is_timeout() {
+            "AI 上游请求超时（超过 120 秒）。".to_string()
+        } else {
+            format!("AI 网络请求失败：{e}")
+        }
+    })?;
 
     let status = resp.status().as_u16();
     let content_type = resp
@@ -315,10 +406,9 @@ async fn probe_endpoint(
     reused_deepseek: Option<bool>,
 ) -> EnvConnectionTestTargetResult {
     let base_for_check = base_url.clone();
-    let resolved = tauri::async_runtime::spawn_blocking(move || {
-        validate_and_resolve_host(&base_for_check)
-    })
-    .await;
+    let resolved =
+        tauri::async_runtime::spawn_blocking(move || validate_and_resolve_host(&base_for_check))
+            .await;
 
     let (parsed_base, pinned) = match resolved {
         Ok(Ok(pair)) => pair,
@@ -386,7 +476,10 @@ async fn probe_endpoint(
             let (code, msg) = if e.is_timeout() {
                 ("timeout", "连接测试超时（超过 8 秒）。")
             } else {
-                ("network_error", "网络请求失败，请检查网络连通性或接口地址。")
+                (
+                    "network_error",
+                    "网络请求失败，请检查网络连通性或接口地址。",
+                )
             };
             return EnvConnectionTestTargetResult {
                 configured: true,
@@ -517,7 +610,10 @@ async fn probe_endpoint(
             let (code, msg) = if e.is_timeout() {
                 ("timeout", "连接测试超时（超过 8 秒）。")
             } else {
-                ("network_error", "网络请求失败，请检查网络连通性或接口地址。")
+                (
+                    "network_error",
+                    "网络请求失败，请检查网络连通性或接口地址。",
+                )
             };
             return EnvConnectionTestTargetResult {
                 configured: true,
@@ -620,6 +716,8 @@ pub async fn mobile_ai_test_connection(
     state: State<'_, MobileState>,
     request: AiTestRequest,
 ) -> Result<EnvConnectionTestResponse, String> {
+    ensure_privacy_policy_accepted(&state)?;
+
     {
         let mut guard = state
             .ai_proxy
@@ -719,9 +817,8 @@ pub async fn mobile_ai_test_connection(
                 });
             }
             Some(key) => {
-                out.vision = Some(
-                    probe_endpoint(vision_base, key, vision_model, Some(reused_ds)).await,
-                );
+                out.vision =
+                    Some(probe_endpoint(vision_base, key, vision_model, Some(reused_ds)).await);
             }
         }
     }

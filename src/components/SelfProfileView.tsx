@@ -763,6 +763,9 @@ export function SelfProfileView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rawChatText: rawChats }),
       });
+      if (res.status === 428) {
+        return;
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "分析失败");
 

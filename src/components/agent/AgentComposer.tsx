@@ -5,7 +5,7 @@ import { ArrowRight, ArrowUp, ImagePlus, Square, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { extractImagesFromClipboard, fileToDataUrl } from "@/lib/image-paste";
 import { openSettings } from "@/lib/settings-nav";
-import { IconButton } from "@/components/ui";
+import { AiDisclaimer, IconButton } from "@/components/ui";
 
 export const AGENT_MAX_IMAGES = 4;
 
@@ -342,6 +342,7 @@ export function AgentComposer({
             )}
           </div>
         </div>
+        <AiDisclaimer variant="default" className="mt-2 justify-center" />
       </div>
     </div>
   );

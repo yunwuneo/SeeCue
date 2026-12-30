@@ -202,6 +202,8 @@ public struct TargetMaterialImportSheet: View {
                     .font(.caption)
                     .foregroundStyle(SeeCueColor.fgSubtle)
 
+                AIDisclosureNote(.profile)
+
                 if let errorMessage, !errorMessage.isEmpty {
                     Text(errorMessage)
                         .font(.footnote)
@@ -300,6 +302,18 @@ public struct TargetMaterialImportSheet: View {
             .toggleStyle(.switch)
             .tint(SeeCueColor.accent)
             .font(.footnote)
+
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "checkmark.shield")
+                    .font(.caption2)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+                    .padding(.top, 1)
+                Text("仅限查看公开或你合法可见的信息，请遵守平台规范并尊重他人隐私；登录态与读取结果仅留本机隔离空间。")
+                    .font(.caption2)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 2)
         }
     }
 
@@ -372,6 +386,8 @@ public struct TargetMaterialImportSheet: View {
                 PlatformHaptics.warning()
                 return
             }
+            let noticeAccepted = await store.requestSocialCollectNoticeIfNeeded()
+            guard noticeAccepted else { return }
             pendingSocialPayload = nil
             activeSheet = .collector(
                 SocialCollectorPresentation(
@@ -389,7 +405,7 @@ public struct TargetMaterialImportSheet: View {
 
         do {
             let note = supplementaryNote.trimmingCharacters(in: .whitespacesAndNewlines)
-            let result = try await store.aiService.extractTargetMaterials(
+            let result = try await store.extractTargetMaterials(
                 contactId: contactId,
                 text: activeTab == .text ? rawText : "",
                 images: activeTab == .screenshots ? selectedImages : [],
@@ -400,6 +416,8 @@ public struct TargetMaterialImportSheet: View {
             PlatformHaptics.success()
             dismiss()
             store.showToast("已整理出 \(result.traits.count) 条待验证印象", tone: .success)
+        } catch let appError as AppError where appError.isComplianceCancelledOrRequired {
+            return
         } catch {
             errorMessage = error.localizedDescription
             PlatformHaptics.warning()
@@ -430,7 +448,7 @@ public struct TargetMaterialImportSheet: View {
                 ownerId: contactId
             )
             let note = supplementaryNote.trimmingCharacters(in: .whitespacesAndNewlines)
-            let result = try await store.aiService.distillSocialSnapshotForTarget(
+            let result = try await store.distillSocialSnapshotForTarget(
                 snapshotId: snapshot.id,
                 contactId: contactId,
                 supplementaryNote: note.isEmpty ? nil : note
@@ -440,6 +458,8 @@ public struct TargetMaterialImportSheet: View {
             PlatformHaptics.success()
             dismiss()
             store.showToast("已整理出 \(result.traits.count) 条待验证印象", tone: .success)
+        } catch let appError as AppError where appError.isComplianceCancelledOrRequired {
+            return
         } catch {
             errorMessage = error.localizedDescription
             PlatformHaptics.warning()

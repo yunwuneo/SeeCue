@@ -688,6 +688,79 @@ export interface AppSettingsSnapshot {
   visionModel: string;
   updatedAt: number | null;
   runtime?: RuntimeInfo;
+  compliance: ComplianceStatusSummary;
+}
+
+// ==========================================
+// Mainland China Privacy & AI Compliance
+// ==========================================
+
+export const COMPLIANCE_SETTINGS_KEY = "compliance_consent" as const;
+export const CURRENT_PRIVACY_POLICY_VERSION = 1 as const;
+export const CURRENT_AI_CONSENT_VERSION = 1 as const;
+export const CURRENT_SOCIAL_COLLECT_NOTICE_VERSION = 1 as const;
+
+export interface ComplianceConsentRecord {
+  schemaVersion: 1;
+  policyVersion: number | null;
+  privacyPolicyAcceptedAt: number | null;
+  privacyPolicyDeclinedAt: number | null;
+  aiConsentVersion: number | null;
+  aiConsentGrantedAt: number | null;
+  aiConsentedOrigins: string[];
+  aiConsentedOriginTimestamps?: Record<string, number>;
+  aiConsentRevokedAt: number | null;
+  socialCollectNoticeVersion: number | null;
+  socialCollectNoticeAcceptedAt: number | null;
+  updatedAt: number;
+}
+
+export interface AiConsentEndpointInfo {
+  origin: string;
+  roles: Array<"chat" | "vision">;
+  models: string[];
+  providerLabel: string; // "DeepSeek 官方" | "本机/局域网自建服务" | "自定义第三方服务"
+  isDefaultOfficial: boolean;
+  isLocalOrLan: boolean;
+  crossBorderRisk: boolean; // 非 DeepSeek 官方且非本机/内网时 true
+}
+
+export type AiConsentRequiredReason =
+  | "never_granted"
+  | "version_outdated"
+  | "new_origin"
+  | "revoked";
+
+export interface AuthorizedAiEndpointInfo {
+  origin: string;
+  providerLabel: string;
+  isDefaultOfficial: boolean;
+  consentedAt: number | null;
+}
+
+export interface ComplianceStatusSummary {
+  consent: ComplianceConsentRecord;
+  requiredVersions: {
+    privacyPolicy: number;
+    aiConsent: number;
+    socialCollectNotice: number;
+  };
+  privacyPolicyAccepted: boolean;
+  privacyPolicyDeclined: boolean;
+  socialCollectNoticeAccepted: boolean;
+  aiConsentState: "granted" | "needs_consent" | "privacy_required";
+  configuredEndpoints: AiConsentEndpointInfo[];
+  missingOrigins: string[];
+  authorizedEndpoints: AuthorizedAiEndpointInfo[];
+}
+
+export interface ComplianceErrorPayload {
+  error: string;
+  code: "privacy_policy_required" | "ai_consent_required";
+  reason?: AiConsentRequiredReason;
+  requiredVersion: number;
+  missingOrigins?: string[];
+  endpoints?: AiConsentEndpointInfo[];
 }
 
 // ==========================================

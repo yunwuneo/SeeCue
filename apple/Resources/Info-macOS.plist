@@ -88,10 +88,8 @@
 			</dict>
 		</dict>
 	</dict>
-	<key>NSCameraUsageDescription</key>
-	<string>用于拍摄照片或截图，帮助你整理联系人印象和沟通素材。所有图片仅保存在本机。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>用于从相册选取聊天或社交主页截图进行解析。所有图片仅在分析时发往你配置的 AI 服务，不会上传至其他服务器。</string>
+	<string>用于选取你主动指定的聊天或社交主页截图。图片仅保存在本机应用目录，并仅在你主动发起看图分析且明确同意后，直连发往你自行配置的 AI 服务。</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   ArchiveRestore,
   BookOpen,
   BookUser,
@@ -16,6 +17,7 @@ import {
   RotateCcw,
   Settings2,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   SunMoon,
   Trash2,
@@ -24,7 +26,13 @@ import {
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { Button, IconButton, SegmentedControl, type TabItem } from "@/components/ui";
-import { ABOUT_INFO, PRIVACY_POLICY } from "@/content/about-privacy";
+import {
+  ABOUT_INFO,
+  EXTERNAL_SERVICE_CHECKLIST,
+  PERSONAL_INFO_CHECKLIST,
+  PRIVACY_POLICY,
+  USER_TERMS,
+} from "@/content/about-privacy";
 import { cn } from "@/lib/cn";
 import {
   APP_BUILD,
@@ -45,7 +53,8 @@ export interface AboutViewProps {
 
 const ABOUT_TABS: Array<TabItem<AboutTabKey>> = [
   { value: "about", label: "关于 SeeCue" },
-  { value: "privacy", label: "隐私声明" },
+  { value: "privacy", label: "隐私政策" },
+  { value: "terms", label: "须知与清单" },
 ];
 
 const FEATURE_ICONS: LucideIcon[] = [
@@ -60,9 +69,10 @@ const FEATURE_ICONS: LucideIcon[] = [
 const PRIVACY_SECTION_ICONS: Record<string, LucideIcon> = {
   storage: HardDrive,
   network: Globe,
+  "ai-boundary": AlertCircle,
   backup: ArchiveRestore,
-  secrets: FileText,
-  control: Trash2,
+  rights: Trash2,
+  updates: FileText,
 };
 
 export function AboutView({
@@ -137,10 +147,26 @@ export function AboutView({
       ? `SeeCue 版本 ${APP_VERSION}，第 ${APP_BUILD} 次构建，点击复制版本信息`
       : `SeeCue 版本 ${APP_VERSION}，点击复制版本信息`;
 
+  const renderPolicyFooter = () => (
+    <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4 text-xs">
+      <span className="tabular-nums text-fg-subtle">
+        更新日期：{PRIVACY_POLICY.updatedAt}
+      </span>
+      <button
+        type="button"
+        onClick={() => onOpenSettings("advanced")}
+        className="inline-flex items-center gap-1.5 text-accent-fg transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+      >
+        <SlidersHorizontal className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <span>管理隐私与授权</span>
+      </button>
+    </footer>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas text-fg">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4 md:px-6">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-4 md:px-6">
+        <div className="flex min-w-0 items-center gap-2">
           <IconButton
             icon={ChevronLeft}
             label="返回"
@@ -156,7 +182,7 @@ export function AboutView({
             items={ABOUT_TABS}
           />
         </div>
-        <span className="shrink-0 text-xs tabular-nums">
+        <span className="hidden shrink-0 text-xs tabular-nums sm:inline">
           <span className="text-fg-muted">v{APP_VERSION}</span>
           {APP_BUILD && <span className="text-fg-subtle"> ({APP_BUILD})</span>}
         </span>
@@ -297,8 +323,10 @@ export function AboutView({
                   检查 AI 配置
                 </Button>
               </section>
+
+              {renderPolicyFooter()}
             </div>
-          ) : (
+          ) : tab === "privacy" ? (
             <div className="space-y-8">
               <section
                 aria-label="隐私要点"
@@ -306,7 +334,7 @@ export function AboutView({
               >
                 <div className="flex items-center gap-2 text-info-fg">
                   <ShieldCheck className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <h1 className="text-[13px] font-medium">3 句话省流版</h1>
+                  <h1 className="text-[13px] font-medium">3 句话看懂</h1>
                 </div>
                 <ol className="mt-2.5 space-y-1.5">
                   {PRIVACY_POLICY.tldr.map((line, idx) => (
@@ -369,9 +397,178 @@ export function AboutView({
                 })}
               </div>
 
-              <footer className="border-t border-line pt-4 text-xs tabular-nums text-fg-subtle">
-                更新日期：{PRIVACY_POLICY.updatedAt}
-              </footer>
+              {renderPolicyFooter()}
+            </div>
+          ) : (
+            <div className="space-y-8">
+              {/* User Terms */}
+              <section aria-label="用户须知" className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <FileText
+                    className="size-4 shrink-0 text-fg-subtle"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <h1 className="text-sm font-medium text-fg">用户须知</h1>
+                </div>
+                <div className="divide-y divide-line border-y border-line">
+                  {USER_TERMS.map((term) => (
+                    <div key={term.id} className="space-y-1.5 py-4">
+                      <h2 className="text-[13px] font-medium text-fg">
+                        {term.title}
+                      </h2>
+                      {term.paragraphs.map((p) => (
+                        <p
+                          key={p}
+                          className="text-[13px] leading-relaxed text-fg-muted"
+                        >
+                          {p}
+                        </p>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Personal Info Checklist */}
+              <section aria-label="本机处理数据清单" className="space-y-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-medium text-fg">
+                    本机处理数据清单
+                  </h2>
+                  <span className="text-[11px] font-medium tabular-nums text-success-fg">
+                    开发者云端收集：0 项
+                  </span>
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden overflow-hidden border-y border-line sm:block">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-line text-[11px] font-medium text-fg-subtle">
+                        <th className="py-2.5 pr-3 font-medium">数据类型</th>
+                        <th className="py-2.5 pr-3 font-medium">包含内容与用途</th>
+                        <th className="py-2.5 pr-3 font-medium">存放位置</th>
+                        <th className="py-2.5 font-medium">云端收集</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {PERSONAL_INFO_CHECKLIST.map((item) => (
+                        <tr key={item.category} className="align-top">
+                          <td className="w-[120px] py-3 pr-3 font-medium text-fg">
+                            {item.category}
+                          </td>
+                          <td className="py-3 pr-3 leading-relaxed text-fg-muted">
+                            <div className="text-fg-secondary">{item.content}</div>
+                            <div className="mt-0.5 text-[11px] text-fg-subtle">
+                              用途：{item.purpose}
+                            </div>
+                          </td>
+                          <td className="w-[156px] py-3 pr-3 leading-relaxed text-fg-muted">
+                            {item.storage}
+                          </td>
+                          <td className="w-[100px] py-3 tabular-nums text-success-fg">
+                            {item.cloudCollected}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Stacked Rows */}
+                <div className="divide-y divide-line border-y border-line sm:hidden">
+                  {PERSONAL_INFO_CHECKLIST.map((item) => (
+                    <div key={item.category} className="space-y-1 py-3.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-fg">
+                          {item.category}
+                        </span>
+                        <span className="shrink-0 text-[11px] tabular-nums text-success-fg">
+                          {item.cloudCollected}
+                        </span>
+                      </div>
+                      <p className="leading-relaxed text-fg-secondary">
+                        {item.content}
+                      </p>
+                      <p className="text-[11px] text-fg-muted">
+                        用途：{item.purpose}
+                      </p>
+                      <p className="text-[11px] text-fg-subtle">
+                        位置：{item.storage}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* External Services Checklist */}
+              <section aria-label="外部服务直连说明清单" className="space-y-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-medium text-fg">
+                    外部服务直连说明清单
+                  </h2>
+                  <span className="text-[11px] font-medium text-success-fg">
+                    零广告 / 统计 SDK
+                  </span>
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden overflow-hidden border-y border-line sm:block">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-line text-[11px] font-medium text-fg-subtle">
+                        <th className="py-2.5 pr-3 font-medium">服务</th>
+                        <th className="py-2.5 pr-3 font-medium">触发时机与内容</th>
+                        <th className="py-2.5 font-medium">目标与说明</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {EXTERNAL_SERVICE_CHECKLIST.map((item) => (
+                        <tr key={item.service} className="align-top">
+                          <td className="w-[150px] py-3 pr-3 font-medium text-fg">
+                            {item.service}
+                          </td>
+                          <td className="py-3 pr-3 leading-relaxed text-fg-muted">
+                            <div className="text-fg-secondary">{item.trigger}</div>
+                            <div className="mt-0.5 text-[11px] text-fg-subtle">
+                              发送：{item.dataSent}
+                            </div>
+                          </td>
+                          <td className="w-[190px] py-3 leading-relaxed text-fg-muted">
+                            <div className="text-fg-secondary">
+                              {item.destination}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-fg-subtle">
+                              {item.note}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Stacked Rows */}
+                <div className="divide-y divide-line border-y border-line sm:hidden">
+                  {EXTERNAL_SERVICE_CHECKLIST.map((item) => (
+                    <div key={item.service} className="space-y-1 py-3.5 text-xs">
+                      <div className="font-medium text-fg">{item.service}</div>
+                      <p className="leading-relaxed text-fg-secondary">
+                        {item.trigger}
+                      </p>
+                      <p className="text-[11px] text-fg-muted">
+                        发送：{item.dataSent}
+                      </p>
+                      <p className="text-[11px] text-fg-subtle">
+                        去向：{item.destination} · {item.note}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {renderPolicyFooter()}
             </div>
           )}
         </div>

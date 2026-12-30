@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getContactById, updateSimulationFeedback } from "@/db/repositories";
 import { runSimulationWorkflow } from "@/lib/ai/workflows";
+import { assertAiConsentForTargets } from "@/lib/compliance";
 import { handleApiError } from "@/lib/http";
 import { SIMULATE_LIMITS } from "@/lib/simulation-utils";
 
@@ -60,6 +61,8 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+
+    await assertAiConsentForTargets(hasImages ? ["deepseek", "vision"] : ["deepseek"]);
 
     const simulation = await runSimulationWorkflow(parsed);
     return NextResponse.json({ simulation }, { status: 201 });

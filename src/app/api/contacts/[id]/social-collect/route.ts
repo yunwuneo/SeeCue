@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getContactById } from "@/db/repositories";
+import { assertPrivacyPolicyAccepted } from "@/lib/compliance";
 import { AppHttpError, handleApiError } from "@/lib/http";
 import { assertSettingsWriteAllowed } from "@/lib/settings-guard";
 import { startSocialCollectJob } from "@/lib/social/browser-manager";
@@ -29,6 +30,7 @@ export async function POST(
 ) {
   try {
     assertSettingsWriteAllowed(request, { checkEditable: false });
+    await assertPrivacyPolicyAccepted();
     const { id } = await context.params;
     const contact = await getContactById(id);
     if (!contact) {

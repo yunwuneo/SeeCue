@@ -279,6 +279,13 @@ struct MacRootSplitView: View {
                 detailContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(SeeCueColor.canvas)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if store.complianceConsent.isPrivacyPolicyDeclined && !store.complianceConsent.isPrivacyPolicyAccepted {
+                            OfflineBrowseBanner {
+                                Task { _ = await store.requestPrivacyPolicyIfNeeded(triggeredByAction: false) }
+                            }
+                        }
+                    }
                     .inspector(isPresented: Binding(
                         get: { store.showRelationArchive && store.activeTab == .contacts && store.selectedContactId != nil },
                         set: { store.showRelationArchive = $0 }
@@ -345,7 +352,14 @@ struct MacRootSplitView: View {
         }
         .sheet(isPresented: $store.showMacAboutSheet) {
             NavigationStack {
-                AboutNativeView(initialTab: store.activeAboutTab)
+                AboutNativeView(
+                    initialTab: store.activeAboutTab,
+                    onOpenPrivacySettings: {
+                        store.showMacAboutSheet = false
+                        store.activeSettingsSection = .storage
+                        store.activeTab = .settings
+                    }
+                )
                     .id(store.activeAboutTab)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -354,8 +368,9 @@ struct MacRootSplitView: View {
                         }
                     }
             }
-            .frame(width: 560, height: 560)
+            .frame(width: 560, height: 580)
         }
+        .complianceSheetPresenter(store: store)
         .alert("重命名对话", isPresented: Binding(
             get: { conversationPendingRename != nil },
             set: { if !$0 { conversationPendingRename = nil } }

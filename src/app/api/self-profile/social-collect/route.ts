@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { assertPrivacyPolicyAccepted } from "@/lib/compliance";
 import { AppHttpError, handleApiError } from "@/lib/http";
 import { assertSettingsWriteAllowed } from "@/lib/settings-guard";
 import { startSocialCollectJob } from "@/lib/social/browser-manager";
@@ -69,6 +70,7 @@ function normalizeSelfSections(
 export async function POST(request: Request) {
   try {
     assertSettingsWriteAllowed(request, { checkEditable: false });
+    await assertPrivacyPolicyAccepted();
     const body = await request.json();
     const parsed = SelfSocialCollectSchema.parse(body);
     const inputText = (parsed.url ?? parsed.inputText ?? "").trim();

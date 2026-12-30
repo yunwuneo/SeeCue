@@ -199,64 +199,72 @@ struct iOSRootTabView: View {
 
     var body: some View {
         ZStack {
-            TabView(selection: $store.activeTab) {
-                Tab("问问", systemImage: "bubble.left.and.text.bubble.right", value: AppStore.MainTab.agent) {
-                    NavigationStack {
-                        AgentStageView(
-                            controller: store.agentController,
-                            contacts: store.contacts,
-                            aiStatus: store.aiStatus,
-                            lessonsForContact: { cid in
-                                store.activeBundles[cid]?.lessons ?? []
-                            },
-                            showConversationsSheet: $store.showAgentConversationsSheet,
-                            onOpenSeeCueLink: { url in
-                                store.handleSeeCueLink(url)
-                            },
-                            onOpenQuickKey: {
-                                store.showQuickKeySheet = true
-                            },
-                            onOpenAISettings: {
-                                store.navigate(to: .settings(settingsSection: "ai"))
-                            },
-                            onSaveQuickCueFromCoach: { artifact in
-                                store.prepareSaveQuickCueFromAgentCoach(artifact)
-                            },
-                            onSavePostmortemLesson: { cid, suggested in
-                                try await store.savePostmortemLessonIdempotent(contactId: cid, suggested: suggested)
-                            },
-                            onDeletePostmortemLesson: { cid, lessonId in
-                                try await store.deletePostmortemLessonForContact(contactId: cid, lessonId: lessonId)
-                            },
-                            onShowToast: { text, tone in
-                                store.showToast(text, tone: tone)
-                            }
-                        )
+            VStack(spacing: 0) {
+                if store.complianceConsent.isPrivacyPolicyDeclined && !store.complianceConsent.isPrivacyPolicyAccepted {
+                    OfflineBrowseBanner {
+                        Task { _ = await store.requestPrivacyPolicyIfNeeded(triggeredByAction: false) }
                     }
                 }
 
-                Tab("军师", systemImage: "lightbulb", value: AppStore.MainTab.cue) {
-                    NavigationStack {
-                        QuickCueView(store: store)
+                TabView(selection: $store.activeTab) {
+                    Tab("问问", systemImage: "bubble.left.and.text.bubble.right", value: AppStore.MainTab.agent) {
+                        NavigationStack {
+                            AgentStageView(
+                                controller: store.agentController,
+                                contacts: store.contacts,
+                                aiStatus: store.aiStatus,
+                                lessonsForContact: { cid in
+                                    store.activeBundles[cid]?.lessons ?? []
+                                },
+                                showConversationsSheet: $store.showAgentConversationsSheet,
+                                onOpenSeeCueLink: { url in
+                                    store.handleSeeCueLink(url)
+                                },
+                                onOpenQuickKey: {
+                                    store.showQuickKeySheet = true
+                                },
+                                onOpenAISettings: {
+                                    store.navigate(to: .settings(settingsSection: "ai"))
+                                },
+                                onSaveQuickCueFromCoach: { artifact in
+                                    store.prepareSaveQuickCueFromAgentCoach(artifact)
+                                },
+                                onSavePostmortemLesson: { cid, suggested in
+                                    try await store.savePostmortemLessonIdempotent(contactId: cid, suggested: suggested)
+                                },
+                                onDeletePostmortemLesson: { cid, lessonId in
+                                    try await store.deletePostmortemLessonForContact(contactId: cid, lessonId: lessonId)
+                                },
+                                onShowToast: { text, tone in
+                                    store.showToast(text, tone: tone)
+                                }
+                            )
+                        }
+                    }
+
+                    Tab("军师", systemImage: "lightbulb", value: AppStore.MainTab.cue) {
+                        NavigationStack {
+                            QuickCueView(store: store)
+                        }
+                    }
+
+                    Tab("联系人", systemImage: "person.2", value: AppStore.MainTab.contacts) {
+                        ContactsListView(store: store)
+                    }
+                    .badge(store.totalPendingProposalsCount)
+
+                    Tab("我的", systemImage: "person.text.rectangle", value: AppStore.MainTab.selfProfile) {
+                        NavigationStack {
+                            SelfProfileView(store: store)
+                        }
+                    }
+
+                    Tab("设置", systemImage: "gearshape", value: AppStore.MainTab.settings) {
+                        SettingsRootView(store: store)
                     }
                 }
-
-                Tab("联系人", systemImage: "person.2", value: AppStore.MainTab.contacts) {
-                    ContactsListView(store: store)
-                }
-                .badge(store.totalPendingProposalsCount)
-
-                Tab("我的", systemImage: "person.text.rectangle", value: AppStore.MainTab.selfProfile) {
-                    NavigationStack {
-                        SelfProfileView(store: store)
-                    }
-                }
-
-                Tab("设置", systemImage: "gearshape", value: AppStore.MainTab.settings) {
-                    SettingsRootView(store: store)
-                }
+                .tabBarMinimizeBehavior(.never)
             }
-            .tabBarMinimizeBehavior(.never)
 
             GlassToastOverlay(
                 toast: store.toast,
@@ -309,5 +317,6 @@ struct iOSRootTabView: View {
                 }
             }
         }
+        .complianceSheetPresenter(store: store)
     }
 }

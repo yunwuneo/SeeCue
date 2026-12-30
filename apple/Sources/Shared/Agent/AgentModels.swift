@@ -1532,6 +1532,15 @@ public struct AgentMessagePatch: Sendable, Hashable {
 
 // MARK: - Stream Events & Confirmation Result
 
+public enum AgentComplianceErrorDetail: Sendable, Equatable {
+    case privacyPolicyRequired(requiredVersion: Int)
+    case aiConsentRequired(
+        reason: AIConsentMissingReason,
+        missingOrigins: [String],
+        endpoints: [AIConsentEndpointInfo]
+    )
+}
+
 public enum AgentStreamEvent: Sendable {
     case runStarted(conversationId: String, userMessage: AgentMessageRecord, assistantMessageId: String)
     case conversationUpdated(conversationId: String, title: String?, lastContactId: String?, hasLastContactId: Bool, updatedAt: Int64)
@@ -1542,7 +1551,7 @@ public enum AgentStreamEvent: Sendable {
     case textDelta(String)
     case done(message: AgentMessageRecord, invalidatedScopes: [AgentInvalidatedScope], affectedContactIds: [String])
     case aborted(message: AgentMessageRecord, invalidatedScopes: [AgentInvalidatedScope], affectedContactIds: [String])
-    case error(message: String, code: String?, actionLink: AgentActionLink?, partialMessage: AgentMessageRecord?, invalidatedScopes: [AgentInvalidatedScope], affectedContactIds: [String])
+    case error(message: String, code: String?, actionLink: AgentActionLink?, partialMessage: AgentMessageRecord?, invalidatedScopes: [AgentInvalidatedScope], affectedContactIds: [String], complianceDetail: AgentComplianceErrorDetail? = nil)
 }
 
 public struct AgentConfirmResult: Sendable, Hashable {

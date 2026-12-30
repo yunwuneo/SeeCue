@@ -256,7 +256,7 @@ public struct ChatImportSheet: View {
         defer { isParsing = false }
 
         do {
-            let preview = try await store.aiService.parseChatPreview(
+            let preview = try await store.parseChatPreview(
                 contactId: contactId,
                 rawText: inputSource == .text ? rawText : "",
                 images: inputSource == .screenshots ? selectedImages : [],
@@ -266,6 +266,8 @@ public struct ChatImportSheet: View {
             previewMessages = preview.messages
             isSwapped = false
             navPath.append(.preview)
+        } catch let appError as AppError where appError.isComplianceCancelledOrRequired {
+            return
         } catch {
             errorMessage = error.localizedDescription
             PlatformHaptics.warning()
@@ -291,7 +293,7 @@ public struct ChatImportSheet: View {
         }
 
         do {
-            let saved = try await store.aiService.commitImportedChat(
+            let saved = try await store.commitImportedChat(
                 contactId: contactId,
                 title: previewTitle,
                 messages: finalMessages,
@@ -303,6 +305,8 @@ public struct ChatImportSheet: View {
             PlatformHaptics.success()
             dismiss()
             store.showToast("已存下 \(saved.messages.count) 条聊天记录", tone: .success)
+        } catch let appError as AppError where appError.isComplianceCancelledOrRequired {
+            return
         } catch {
             errorMessage = error.localizedDescription
             PlatformHaptics.warning()

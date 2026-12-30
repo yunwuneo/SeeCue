@@ -298,6 +298,17 @@ public struct QuickCueView: View {
     private func resultView(_ result: QuickCueResult) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                HStack(spacing: 6) {
+                    Text(result.mode.displayName)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SeeCueColor.fgSecondary)
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                    AIDisclosureNote(.inline)
+                    Spacer()
+                }
+
                 switch result.output {
                 case .coach(let output):
                     CoachResultView(
@@ -364,6 +375,11 @@ public struct QuickCueView: View {
                     }
                     .buttonStyle(.plain)
                     .padding(.top, 4)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HairlineDivider()
+                    AIDisclosureNote(.standard)
                 }
             }
             .frame(maxWidth: 700, alignment: .leading)
@@ -460,6 +476,9 @@ public struct QuickCueView: View {
                 sandboxDraft.images = []
             }
         } catch let appError as AppError {
+            if appError.isComplianceCancelledOrRequired {
+                return
+            }
             errorMessage = appError.errorDescription
         } catch {
             errorMessage = error.localizedDescription

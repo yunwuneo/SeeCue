@@ -624,6 +624,8 @@ public struct SelfStyleLearnerSheet: View {
                 PlatformHaptics.warning()
                 return
             }
+            let noticeAccepted = await store.requestSocialCollectNoticeIfNeeded()
+            guard noticeAccepted else { return }
             var opts = collectOptions
             opts.ownerType = .selfProfile
             pendingSocialPayload = nil
@@ -641,13 +643,15 @@ public struct SelfStyleLearnerSheet: View {
         defer { isAnalyzing = false }
 
         do {
-            let result = try await store.aiService.distillSelfStyle(
+            let result = try await store.distillSelfStyle(
                 rawText: sourceMode == .text ? rawText : "",
                 images: sourceMode == .screenshots ? selectedImages : []
             )
             activeSnapshotId = nil
             preparePreview(with: result)
             navPath.append(.mergePreview)
+        } catch let appError as AppError where appError.isComplianceCancelledOrRequired {
+            return
         } catch {
             errorMessage = error.localizedDescription
             PlatformHaptics.warning()
@@ -678,9 +682,11 @@ public struct SelfStyleLearnerSheet: View {
                 ownerId: store.selfProfile.id
             )
             activeSnapshotId = snapshot.id
-            let result = try await store.aiService.distillSocialSnapshotForSelf(snapshotId: snapshot.id)
+            let result = try await store.distillSocialSnapshotForSelf(snapshotId: snapshot.id)
             preparePreview(with: result)
             navPath.append(.mergePreview)
+        } catch let appError as AppError where appError.isComplianceCancelledOrRequired {
+            return
         } catch {
             errorMessage = error.localizedDescription
             PlatformHaptics.warning()

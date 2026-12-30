@@ -13,7 +13,7 @@ export type AppView =
   | "settings";
 export type ContactTabKey = "workbench" | "profile" | "memory";
 export type RelationDrawerTab = "profile" | "memory" | "history";
-export type AboutTabKey = "about" | "privacy";
+export type AboutTabKey = "about" | "privacy" | "terms";
 
 export interface NavigateDetail {
   view: AppView;

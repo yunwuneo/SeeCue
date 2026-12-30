@@ -18,7 +18,7 @@ const MARKDOWN_LINK_RE = /\[([^\]\n]+)\]\(([^)\s]+)\)/g;
 
 const VALID_RELATION_TABS = new Set(["profile", "memory", "history"]);
 const VALID_SIMULATION_MODES = new Set(["coach", "sandbox", "postmortem"]);
-const VALID_ABOUT_TABS = new Set(["about", "privacy"]);
+const VALID_ABOUT_TABS = new Set(["about", "privacy", "terms"]);
 
 function normalizeSettingsAlias(raw: string | undefined | null): SettingsSectionId {
   const lower = (raw || "").trim().toLowerCase();
@@ -232,7 +232,7 @@ export function parseSeeCueHref(href: string): AgentActionLinkTarget | null {
   if (host === "about") {
     const tabRaw = (segments[0] || url.searchParams.get("tab") || "").toLowerCase();
     const aboutTab = VALID_ABOUT_TABS.has(tabRaw)
-      ? (tabRaw as "about" | "privacy")
+      ? (tabRaw as "about" | "privacy" | "terms")
       : undefined;
     return {
       view: "about",

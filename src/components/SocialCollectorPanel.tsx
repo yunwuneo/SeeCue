@@ -29,6 +29,12 @@ import {
   XCircle,
 } from "lucide-react";
 import { apiFetch, getClientRuntimePlatform, isMobilePlatform } from "@/lib/api-client";
+import {
+  fetchComplianceStatus,
+  postComplianceAction,
+  requestPrivacyPolicySingleFlight,
+} from "@/lib/compliance-client";
+import { SocialCollectNoticeModal } from "./compliance/SocialCollectNoticeModal";
 import { openExternalUrl } from "@/lib/external-url";
 import {
   parseSocialInput,
@@ -796,6 +802,10 @@ export function SocialCollectorPanel({
   const [buildError, setBuildError] = useState("");
   const [buildErrorIsConfig, setBuildErrorIsConfig] = useState(false);
   const [builtResult, setBuiltResult] = useState<BuiltResultState | null>(null);
+  const [collectNoticeOpen, setCollectNoticeOpen] = useState(false);
+  const [collectNoticeSubmitting, setCollectNoticeSubmitting] = useState(false);
+  const [collectNoticeError, setCollectNoticeError] = useState<string | null>(null);
+  const pendingCollectOverrideRef = useRef<string | undefined>(undefined);
 
   // Nickname suggestion
   const [dismissedNicknameSnapIds, setDismissedNicknameSnapIds] = useState<
@@ -1105,6 +1115,10 @@ export function SocialCollectorPanel({
           body: JSON.stringify(bodyPayload),
           signal: controller.signal,
         });
+        if (res.status === 428) {
+          setPreviewSnapshot(targetSnapshot);
+          return;
+        }
         const data = await res.json();
         if (controller.signal.aborted || activeOwnerKeyRef.current !== targetOwnerKey) {
           return;
@@ -1700,7 +1714,7 @@ export function SocialCollectorPanel({
     window.setTimeout(() => textareaRef.current?.focus(), 200);
   }, [externalFillUrlRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleStartCollect = async (overrideText?: string) => {
+  const executeStartCollect = async (overrideText?: string) => {
     const raw = (overrideText ?? inputText).trim();
     if (!raw || starting || isJobRunning || busyOtherContact) return;
 
@@ -1772,6 +1786,9 @@ export function SocialCollectorPanel({
           maxItemsPerSection: effectiveLimit,
         }),
       });
+      if (res.status === 428) {
+        return;
+      }
       const data = await res.json();
       if (activeOwnerKeyRef.current !== targetOwnerKey) return;
       if (!res.ok) {
@@ -1812,6 +1829,33 @@ export function SocialCollectorPanel({
         setStarting(false);
       }
     }
+  };
+
+  const handleStartCollect = async (overrideText?: string) => {
+    const raw = (overrideText ?? inputText).trim();
+    if (!raw || starting || isJobRunning || busyOtherContact) return;
+
+    try {
+      const status = await fetchComplianceStatus();
+      if (!status.privacyPolicyAccepted) {
+        const accepted = await requestPrivacyPolicySingleFlight({
+          code: "privacy_policy_required",
+          error: "请先阅读并同意隐私政策后再继续。",
+          requiredVersion: status.requiredVersions.privacyPolicy,
+        });
+        if (!accepted) return;
+      }
+      if (!status.socialCollectNoticeAccepted) {
+        pendingCollectOverrideRef.current = overrideText;
+        setCollectNoticeError(null);
+        setCollectNoticeOpen(true);
+        return;
+      }
+    } catch {
+      // Fall through so backend compliance checks still enforce safely
+    }
+
+    await executeStartCollect(overrideText);
   };
 
   const handleJobAction = async (
@@ -1906,6 +1950,9 @@ export function SocialCollectorPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(urlCandidate ? { url: urlCandidate } : {}),
       });
+      if (res.status === 428) {
+        return;
+      }
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(body.error || "打开调试窗口失败");
@@ -4543,18 +4590,52 @@ export function SocialCollectorPanel({
           </div>
 
           {/* Privacy footnote */}
-          <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-fg-subtle">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} />
+          <div className="flex items-start gap-1.5 pt-0.5 text-[11px] leading-relaxed text-fg-subtle">
+            <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} />
             <span>
               {isSelf
-                ? "只读取你主页公开可见（或当前登录账号可见）的内容，数据只保存在这台设备上。"
-                : "只读取对方公开可见（或你的账号可见）的内容，数据只保存在这台设备上。"}
+                ? "仅限个人合理使用，只读取你主页公开或当前账号可见内容；登录态与数据仅留本机，请遵守对应平台规范。"
+                : "仅限个人合理使用，只读取对方公开或你的账号可见内容；登录态与数据仅留本机，请遵守对应平台规范。"}
             </span>
           </div>
 
           {renderDebugPanel(job)}
         </div>
       )}
+
+      <SocialCollectNoticeModal
+        open={collectNoticeOpen}
+        isSelf={isSelf}
+        submitting={collectNoticeSubmitting}
+        error={collectNoticeError}
+        onCancel={() => {
+          if (collectNoticeSubmitting) return;
+          setCollectNoticeOpen(false);
+          setCollectNoticeError(null);
+          pendingCollectOverrideRef.current = undefined;
+        }}
+        onConfirm={() => {
+          void (async () => {
+            setCollectNoticeSubmitting(true);
+            setCollectNoticeError(null);
+            try {
+              await postComplianceAction({
+                action: "accept_social_collect_notice",
+              });
+              const pendingOverride = pendingCollectOverrideRef.current;
+              pendingCollectOverrideRef.current = undefined;
+              setCollectNoticeOpen(false);
+              await executeStartCollect(pendingOverride);
+            } catch (err) {
+              setCollectNoticeError(
+                err instanceof Error ? err.message : "保存确认状态失败，稍后再试"
+              );
+            } finally {
+              setCollectNoticeSubmitting(false);
+            }
+          })();
+        }}
+      />
 
       {/* Local fallback Undo Toast (when rendered standalone without ContactProfileView host) */}
       {!onShowNicknameToast && localToast && (

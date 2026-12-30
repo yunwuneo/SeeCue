@@ -202,6 +202,9 @@ export function ContactMemoryView({
           imageDataUrls: images.length > 0 ? images : undefined,
         }),
       });
+      if (res.status === 428) {
+        return;
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "解析失败");
       setDraftTitle(data.inferredTitle || "新聊天记录");
@@ -254,6 +257,9 @@ export function ContactMemoryView({
           runExtraction,
         }),
       });
+      if (res.status === 428) {
+        return;
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "保存失败");
 

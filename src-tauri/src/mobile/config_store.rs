@@ -201,10 +201,7 @@ impl ConfigStore {
     }
 
     pub fn snapshot(&self) -> MobileSecretConfig {
-        self.inner
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        self.inner.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     pub fn get_ai_status(&self) -> AiRuntimeStatus {
@@ -393,6 +390,9 @@ pub fn has_effective_key(raw: &str) -> bool {
 
 pub fn url_origin_key(raw_url: &str) -> Option<(String, String, u16)> {
     let parsed = Url::parse(raw_url.trim()).ok()?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
     let scheme = parsed.scheme().to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
         return None;
@@ -400,6 +400,21 @@ pub fn url_origin_key(raw_url: &str) -> Option<(String, String, u16)> {
     let host = parsed.host_str()?.to_ascii_lowercase();
     let port = parsed.port_or_known_default()?;
     Some((scheme, host, port))
+}
+
+pub fn canonical_origin(raw_url: &str) -> Option<String> {
+    let (scheme, raw_host, port) = url_origin_key(raw_url)?;
+    let host = if raw_host.contains(':') && !raw_host.starts_with('[') {
+        format!("[{raw_host}]")
+    } else {
+        raw_host
+    };
+    let is_default_port = (scheme == "https" && port == 443) || (scheme == "http" && port == 80);
+    if is_default_port {
+        Some(format!("{scheme}://{host}"))
+    } else {
+        Some(format!("{scheme}://{host}:{port}"))
+    }
 }
 
 pub fn is_same_origin(url_a: &str, url_b: &str) -> bool {
@@ -697,10 +712,7 @@ fn write_config_atomic(path: &PathBuf, cfg: &MobileSecretConfig) -> Result<(), S
         .map_err(|e| format!("Failed to serialize config.json: {e}"))?;
     let mut rand_bytes = [0u8; 8];
     OsRng.fill_bytes(&mut rand_bytes);
-    let tmp_name = format!(
-        ".config.json.{}.tmp",
-        hex::encode(rand_bytes)
-    );
+    let tmp_name = format!(".config.json.{}.tmp", hex::encode(rand_bytes));
     let tmp_path = path
         .parent()
         .map(|p| p.join(&tmp_name))

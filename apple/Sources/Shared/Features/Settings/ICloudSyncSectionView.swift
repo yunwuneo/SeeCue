@@ -364,7 +364,7 @@ public struct ICloudSyncSectionView: View {
                 titleVisibility: .visible
             ) {
                 Button(store.hasLocalUserData ? "开启并合并" : "开启同步") {
-                    Task { await coordinator.enableSync() }
+                    Task { await store.enableICloudSyncWithCompliance() }
                 }
                 Button("暂不开启", role: .cancel) {}
             } message: {
@@ -469,7 +469,7 @@ public struct ICloudSyncSectionView: View {
         } header: {
             SettingsSectionHeader(title: "iCloud 云同步")
         } footer: {
-            Text("仅存放在你自己的私人 iCloud 空间，API Key 和社交平台登录状态绝不会上传。")
+            Text("仅存放在你自己的私人 iCloud 空间并遵循 Apple 隐私政策，API Key 和社交平台登录状态绝不会上传。如需清理云端数据，请前往系统「设置 → Apple 账户 → iCloud → 管理储存空间」。")
                 .font(SettingsFont.caption)
                 .foregroundStyle(SeeCueColor.fgSubtle)
         }
@@ -531,6 +531,9 @@ public struct ICloudSyncSectionView: View {
 
     private func handleActionButtonTap() {
         Task {
+            let ok = await store.requestPrivacyPolicyIfNeeded(triggeredByAction: true)
+            guard ok else { return }
+            await store.ensureICloudSyncBootstrappedIfNeeded()
             if isUnavailableDueToAccountOrPolicy {
                 await coordinator.recheckAvailability()
             } else {

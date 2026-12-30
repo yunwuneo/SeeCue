@@ -464,6 +464,10 @@ public struct ContactCueWorkspaceView: View {
                 .font(.caption)
                 .monospacedDigit()
                 .foregroundStyle(SeeCueColor.fgSubtle)
+            Text("·")
+                .font(.caption)
+                .foregroundStyle(SeeCueColor.fgSubtle)
+            AIDisclosureNote(.inline)
             Spacer()
             #if os(macOS)
             Button {
@@ -556,6 +560,11 @@ public struct ContactCueWorkspaceView: View {
                         }
                     )
                 }
+
+                HairlineDivider()
+                    .padding(.top, 20)
+                    .padding(.bottom, 10)
+                AIDisclosureNote(.standard)
             }
             .frame(maxWidth: 700, alignment: .leading)
             .padding(.horizontal, 22)
@@ -680,6 +689,14 @@ public struct ContactCueWorkspaceView: View {
             case .postmortem: postmortemDraft.images = []
             }
         } catch let appError as AppError {
+            if appError.isComplianceCancelledOrRequired {
+                #if os(iOS)
+                if launchedFromCompactSheet {
+                    showCompactComposerSheet = true
+                }
+                #endif
+                return
+            }
             errorMessage = appError.errorDescription
             #if os(iOS)
             if launchedFromCompactSheet && !appError.isConfigurationIssue {

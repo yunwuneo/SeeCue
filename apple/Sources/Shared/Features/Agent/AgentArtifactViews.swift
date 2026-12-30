@@ -1213,6 +1213,9 @@ public struct SocialAnalysisArtifactCard: View {
                             .font(.caption)
                             .foregroundStyle(SeeCueColor.fgSubtle)
                     }
+
+                    AIDisclosureNote(.profile)
+                        .padding(.top, 2)
                 }
             },
             footer: {

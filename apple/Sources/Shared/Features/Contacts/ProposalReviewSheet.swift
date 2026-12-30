@@ -59,6 +59,13 @@ public struct ProposalReviewSheet: View {
                                     .tint(SeeCueColor.fgMuted)
                                 }
                         }
+
+                        Section {
+                            AIDisclosureNote(.profile)
+                                .padding(.top, 2)
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                     .listStyle(.plain)
                     .warmPaperCanvas()

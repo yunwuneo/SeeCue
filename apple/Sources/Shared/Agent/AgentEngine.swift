@@ -76,11 +76,22 @@ public actor AgentEngine {
     /// 备份恢复前调用：置位互斥守卫、中断全部活跃会话并等待最长 2 秒收敛。
     public func abortAllForBackupRestore() async {
         isRestoringBackup = true
+        await abortAllActiveRuns(forRestore: true)
+    }
+
+    /// 撤回隐私政策或 AI 数据发送授权时调用：中断活跃会话并允许 checkpoint 正常落库为 `aborted`。
+    public func abortAllForConsentRevocation() async {
+        await abortAllActiveRuns(forRestore: false)
+    }
+
+    private func abortAllActiveRuns(forRestore: Bool) async {
         guard !activeRuns.isEmpty else { return }
 
         var targetIds: [String] = []
         for (convId, var run) in activeRuns {
-            run.abortedByRestore = true
+            if forRestore {
+                run.abortedByRestore = true
+            }
             run.task?.cancel()
             activeRuns[convId] = run
             targetIds.append(convId)
@@ -154,6 +165,9 @@ public actor AgentEngine {
             throw AppError.agentBusy("该对话正在生成中，请先等待完成或点击停止。")
         }
 
+        // 若未同意隐私政策，优先拦截（在检查视觉配置、保存附件与写入消息之前）
+        try await configStore.assertPrivacyPolicyAccepted()
+
         // 若附带图片，提前校验视觉模型就绪状态（Fail-fast，绝不静默丢图）
         let aiStatus = try await configStore.computeRuntimeStatus()
         if !imageDataList.isEmpty && !aiStatus.visionConfigured {
@@ -161,6 +175,11 @@ public actor AgentEngine {
                 "当前尚未配置可用的看图服务，暂时无法读取图片。请前往「设置 → AI 连接」配置，或改为发送文字。"
             )
         }
+
+        // 合规硬网关：在保存附件图片与写入消息之前校验对应 AI Origin 授权
+        try await configStore.assertAIConsentAllowed(
+            targets: imageDataList.isEmpty ? [.chat] : [.chat, .vision]
+        )
 
         // 预处理与校验图片：HEIC 等非安全位图自动转 JPEG，并严格校验魔数与 6MB 上限
         var validatedImages: [(data: Data, detected: DetectedRasterImage, dataURL: String)] = []
@@ -634,6 +653,8 @@ public actor AgentEngine {
                             throw CancellationError()
                         } catch let appErr as AppError where appErr == .cancelled {
                             throw CancellationError()
+                        } catch let appErr as AppError where appErr.isComplianceCancelledOrRequired {
+                            throw appErr
                         } catch {
                             if Task.isCancelled {
                                 throw CancellationError()
@@ -807,7 +828,47 @@ public actor AgentEngine {
             )
         } catch {
             let safeMessage = Self.sanitizeSecrets(error.localizedDescription)
-            let isConfigErr = (error as? AppError)?.isConfigurationIssue ?? false
+            let appErr = error as? AppError
+            let isConfigErr = appErr?.isConfigurationIssue ?? false
+            let errorCode: String? = {
+                switch appErr {
+                case .privacyPolicyRequired: return "privacy_policy_required"
+                case .aiConsentRequired: return "ai_consent_required"
+                default: return isConfigErr ? "ai_config_error" : nil
+                }
+            }()
+            let complianceDetail: AgentComplianceErrorDetail? = {
+                switch appErr {
+                case .privacyPolicyRequired(let requiredVersion):
+                    return .privacyPolicyRequired(requiredVersion: requiredVersion)
+                case .aiConsentRequired(let reason, let missingOrigins, let endpoints):
+                    return .aiConsentRequired(
+                        reason: reason,
+                        missingOrigins: missingOrigins,
+                        endpoints: endpoints
+                    )
+                default:
+                    return nil
+                }
+            }()
+            let hasWriteSideEffects = !invalidatedScopes.isEmpty || !affectedContactIds.isEmpty || !artifacts.isEmpty
+            if complianceDetail != nil && !hasWriteSideEffects {
+                _ = try? await repository.deleteAgentMessage(id: assistantPlaceholder.id)
+                _ = try? await repository.deleteAgentMessage(id: userMessage.id)
+                continuation.yield(
+                    .error(
+                        message: safeMessage,
+                        code: errorCode,
+                        actionLink: nil,
+                        partialMessage: nil,
+                        invalidatedScopes: [],
+                        affectedContactIds: [],
+                        complianceDetail: complianceDetail
+                    )
+                )
+                return
+            }
+
             let actionLink = isConfigErr
                 ? AgentLinks.createActionLink(
                     label: "前往 AI 连接设置",
@@ -833,11 +894,12 @@ public actor AgentEngine {
             continuation.yield(
                 .error(
                     message: safeMessage,
-                    code: isConfigErr ? "ai_config_error" : nil,
+                    code: errorCode,
                     actionLink: actionLink,
                     partialMessage: finalMessage,
                     invalidatedScopes: Array(invalidatedScopes),
-                    affectedContactIds: Array(affectedContactIds)
+                    affectedContactIds: Array(affectedContactIds),
+                    complianceDetail: complianceDetail
                 )
             )
         }

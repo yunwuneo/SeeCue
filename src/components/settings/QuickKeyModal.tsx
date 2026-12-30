@@ -178,8 +178,8 @@ export function QuickKeyModal({
               )}
             </button>
           </div>
-          <p className="text-[11px] text-fg-subtle">
-            默认使用 deepseek-flash，API Key 仅保存在本机。
+          <p className="text-[11px] leading-relaxed text-fg-subtle">
+            默认使用 deepseek-flash，API Key 仅存本机；首次使用 AI 前会请你单独确认发送内容至所选服务商。保存后自动做一次最小连通性探测，不含联系人、聊天或截图。
           </p>
         </div>
 

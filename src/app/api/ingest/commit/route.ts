@@ -5,6 +5,7 @@ import {
   getContactById,
 } from "@/db/repositories";
 import { extractMemoryFromSession } from "@/lib/ai/workflows";
+import { assertAiConsentForTargets } from "@/lib/compliance";
 import { handleApiError } from "@/lib/http";
 
 const CommitIngestSchema = z.object({
@@ -32,6 +33,10 @@ export async function POST(request: Request) {
     const contact = await getContactById(parsed.contactId);
     if (!contact) {
       return NextResponse.json({ error: "联系人不存在" }, { status: 404 });
+    }
+
+    if (parsed.runExtraction) {
+      await assertAiConsentForTargets(["deepseek"]);
     }
 
     const { session, messages } = await createChatSessionWithMessages({

@@ -3241,3 +3241,202 @@ public struct SocialSnapshotBuildCommitResult: Sendable, Hashable {
         self.deletedCount = deletedCount
     }
 }
+
+// MARK: - Compliance & Consent Models (China Mainland Compliance)
+
+public enum ComplianceConstants {
+    public static let settingsKey = "compliance_consent"
+    public static let currentPrivacyPolicyVersion: Int = 1
+    public static let currentAIConsentVersion: Int = 1
+    public static let currentSocialCollectNoticeVersion: Int = 1
+}
+
+/// 存储在 SQLite `app_settings(key = 'compliance_consent')` 中的合规同意记录。
+/// JSON 字段名与 Web / Android 端 camelCase 100% 对齐；绝不纳入备份或 iCloud 同步白名单。
+public struct ComplianceConsentRecord: Codable, Sendable, Equatable {
+    public var schemaVersion: Int
+    public var policyVersion: Int?
+    public var privacyPolicyAcceptedAt: Int64?
+    public var privacyPolicyDeclinedAt: Int64?
+    public var aiConsentVersion: Int?
+    public var aiConsentGrantedAt: Int64?
+    public var aiConsentedOrigins: [String]
+    public var aiConsentedOriginTimestamps: [String: Int64]?
+    public var aiConsentRevokedAt: Int64?
+    public var socialCollectNoticeVersion: Int?
+    public var socialCollectNoticeAcceptedAt: Int64?
+    public var updatedAt: Int64
+
+    public init(
+        schemaVersion: Int = 1,
+        policyVersion: Int? = nil,
+        privacyPolicyAcceptedAt: Int64? = nil,
+        privacyPolicyDeclinedAt: Int64? = nil,
+        aiConsentVersion: Int? = nil,
+        aiConsentGrantedAt: Int64? = nil,
+        aiConsentedOrigins: [String] = [],
+        aiConsentedOriginTimestamps: [String: Int64]? = nil,
+        aiConsentRevokedAt: Int64? = nil,
+        socialCollectNoticeVersion: Int? = nil,
+        socialCollectNoticeAcceptedAt: Int64? = nil,
+        updatedAt: Int64 = 0
+    ) {
+        self.schemaVersion = schemaVersion
+        self.policyVersion = policyVersion
+        self.privacyPolicyAcceptedAt = privacyPolicyAcceptedAt
+        self.privacyPolicyDeclinedAt = privacyPolicyDeclinedAt
+        self.aiConsentVersion = aiConsentVersion
+        self.aiConsentGrantedAt = aiConsentGrantedAt
+        self.aiConsentedOrigins = aiConsentedOrigins
+        self.aiConsentedOriginTimestamps = aiConsentedOriginTimestamps
+        self.aiConsentRevokedAt = aiConsentRevokedAt
+        self.socialCollectNoticeVersion = socialCollectNoticeVersion
+        self.socialCollectNoticeAcceptedAt = socialCollectNoticeAcceptedAt
+        self.updatedAt = updatedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case policyVersion
+        case privacyPolicyAcceptedAt
+        case privacyPolicyDeclinedAt
+        case aiConsentVersion
+        case aiConsentGrantedAt
+        case aiConsentedOrigins
+        case aiConsentedOriginTimestamps
+        case aiConsentRevokedAt
+        case socialCollectNoticeVersion
+        case socialCollectNoticeAcceptedAt
+        case updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        self.policyVersion = try container.decodeIfPresent(Int.self, forKey: .policyVersion)
+        self.privacyPolicyAcceptedAt = try container.decodeIfPresent(Int64.self, forKey: .privacyPolicyAcceptedAt)
+        self.privacyPolicyDeclinedAt = try container.decodeIfPresent(Int64.self, forKey: .privacyPolicyDeclinedAt)
+        self.aiConsentVersion = try container.decodeIfPresent(Int.self, forKey: .aiConsentVersion)
+        self.aiConsentGrantedAt = try container.decodeIfPresent(Int64.self, forKey: .aiConsentGrantedAt)
+        self.aiConsentedOrigins = try container.decodeIfPresent([String].self, forKey: .aiConsentedOrigins) ?? []
+        self.aiConsentedOriginTimestamps = try container.decodeIfPresent([String: Int64].self, forKey: .aiConsentedOriginTimestamps)
+        self.aiConsentRevokedAt = try container.decodeIfPresent(Int64.self, forKey: .aiConsentRevokedAt)
+        self.socialCollectNoticeVersion = try container.decodeIfPresent(Int.self, forKey: .socialCollectNoticeVersion)
+        self.socialCollectNoticeAcceptedAt = try container.decodeIfPresent(Int64.self, forKey: .socialCollectNoticeAcceptedAt)
+        self.updatedAt = try container.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
+    }
+
+    public static let empty = ComplianceConsentRecord()
+
+    public var isPrivacyPolicyAccepted: Bool {
+        guard let version = policyVersion,
+              version >= ComplianceConstants.currentPrivacyPolicyVersion,
+              let acceptedAt = privacyPolicyAcceptedAt else {
+            return false
+        }
+        if let declinedAt = privacyPolicyDeclinedAt, declinedAt >= acceptedAt {
+            return false
+        }
+        return true
+    }
+
+    public var isPrivacyPolicyDeclined: Bool {
+        guard let declinedAt = privacyPolicyDeclinedAt else {
+            return false
+        }
+        if let acceptedAt = privacyPolicyAcceptedAt, acceptedAt > declinedAt {
+            return false
+        }
+        return true
+    }
+
+    public var isSocialCollectNoticeAccepted: Bool {
+        guard let version = socialCollectNoticeVersion,
+              version >= ComplianceConstants.currentSocialCollectNoticeVersion,
+              socialCollectNoticeAcceptedAt != nil else {
+            return false
+        }
+        return true
+    }
+}
+
+public enum AIRequestPurpose: Sendable, Equatable {
+    case userContent
+    case connectivityProbe
+}
+
+public enum AIConsentMissingReason: String, Codable, Sendable {
+    case neverGranted = "never_granted"
+    case versionOutdated = "version_outdated"
+    case newOrigin = "new_origin"
+    case revoked = "revoked"
+}
+
+public enum AIConsentEndpointRole: String, Codable, Sendable {
+    case chat
+    case vision
+}
+
+public struct AIConsentEndpointInfo: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { origin }
+    public var origin: String
+    public var roles: [AIConsentEndpointRole]
+    public var models: [String]
+    public var providerLabel: String
+    public var isDefaultOfficial: Bool
+    public var isLocalOrLan: Bool
+    public var crossBorderRisk: Bool
+
+    public init(
+        origin: String,
+        roles: [AIConsentEndpointRole],
+        models: [String],
+        providerLabel: String,
+        isDefaultOfficial: Bool,
+        isLocalOrLan: Bool,
+        crossBorderRisk: Bool
+    ) {
+        self.origin = origin
+        self.roles = roles
+        self.models = models
+        self.providerLabel = providerLabel
+        self.isDefaultOfficial = isDefaultOfficial
+        self.isLocalOrLan = isLocalOrLan
+        self.crossBorderRisk = crossBorderRisk
+    }
+}
+
+public struct AIConsentPromptContext: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var reason: AIConsentMissingReason
+    public var missingOrigins: [String]
+    public var endpoints: [AIConsentEndpointInfo]
+
+    public init(
+        id: UUID = UUID(),
+        reason: AIConsentMissingReason,
+        missingOrigins: [String],
+        endpoints: [AIConsentEndpointInfo]
+    ) {
+        self.id = id
+        self.reason = reason
+        self.missingOrigins = missingOrigins
+        self.endpoints = endpoints
+    }
+}
+
+public struct PrivacyPolicyGateContext: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var requiredVersion: Int
+    public var isTriggeredByAction: Bool
+
+    public init(
+        id: UUID = UUID(),
+        requiredVersion: Int = ComplianceConstants.currentPrivacyPolicyVersion,
+        isTriggeredByAction: Bool
+    ) {
+        self.id = id
+        self.requiredVersion = requiredVersion
+        self.isTriggeredByAction = isTriggeredByAction
+    }
+}

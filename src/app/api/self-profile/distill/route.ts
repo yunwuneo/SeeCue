@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { distillSelfProfileFromChats } from "@/lib/ai/workflows";
+import { assertAiConsentForTargets } from "@/lib/compliance";
 import { handleApiError } from "@/lib/http";
 
 const DistillSchema = z.object({
@@ -11,6 +12,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { rawChatText } = DistillSchema.parse(body);
+    await assertAiConsentForTargets(["deepseek"]);
     const result = await distillSelfProfileFromChats(rawChatText);
     return NextResponse.json({ distilled: result });
   } catch (err) {

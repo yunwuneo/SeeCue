@@ -540,7 +540,12 @@ public struct SettingsRootView: View {
                             if let section { store.activeGuideSection = section }
                         }
                 case .about(let tab):
-                    AboutNativeView(initialTab: tab)
+                    AboutNativeView(
+                        initialTab: tab,
+                        onOpenPrivacySettings: {
+                            store.settingsNavigationPath = [.storage]
+                        }
+                    )
                         .id(tab)
                 }
             }
@@ -983,6 +988,20 @@ struct AIConnectionSettingsView: View {
         return chatModelSummary
     }
 
+    private var aiConsentSummaryLine: String {
+        let consent = store.complianceConsent
+        let isRevoked: Bool = {
+            guard let revokedAt = consent.aiConsentRevokedAt else { return false }
+            let grantedAt = consent.aiConsentGrantedAt ?? 0
+            return consent.aiConsentGrantedAt == nil || revokedAt >= grantedAt
+        }()
+        guard !isRevoked, consent.aiConsentGrantedAt != nil, !consent.aiConsentedOrigins.isEmpty else {
+            return "AI 发送授权：未授权"
+        }
+        let hosts = consent.aiConsentedOrigins.map { AIPrivacyConsentSheet.extractHost(from: $0) }
+        return "已授权：\(hosts.joined(separator: "、"))"
+    }
+
     var body: some View {
         Form {
             if let saveErrorMessage, !saveErrorMessage.isEmpty {
@@ -1102,8 +1121,8 @@ struct AIConnectionSettingsView: View {
                 }
             } footer: {
                 Text(draftConfig.providerPreset == .deepseek
-                     ? "默认使用 deepseek-flash，同时支持文字与看图，保存在本机系统钥匙串。"
-                     : "API Key 仅保存在本机系统钥匙串，不会上传到第三方服务器。")
+                     ? "默认使用 deepseek-flash，同时支持文字与看图，保存在本机系统钥匙串。「测试连接」仅发最小连通性探测，不含联系人、聊天或截图。"
+                     : "API Key 仅保存在本机系统钥匙串。「测试连接」仅发最小连通性探测，不含联系人、聊天或截图。")
                     .font(SettingsFont.caption)
                     .foregroundStyle(SeeCueColor.fgSubtle)
             }
@@ -1235,6 +1254,10 @@ struct AIConnectionSettingsView: View {
                 .tint(SeeCueColor.fgMuted)
             } header: {
                 SettingsSectionHeader(title: "看图能力")
+            } footer: {
+                Text("附带截图发送前会请你单独确认；「测试看图连接」仅发最小连通性探测，不含你的聊天记录或截图。")
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
             }
             .listRowBackground(SeeCueColor.elevated)
             .listRowSeparatorTint(SeeCueColor.line)
@@ -1253,6 +1276,37 @@ struct AIConnectionSettingsView: View {
                 .listRowBackground(SeeCueColor.elevated)
                 .listRowSeparatorTint(SeeCueColor.line)
             }
+
+            Section {
+                Button {
+                    #if os(iOS)
+                    store.settingsNavigationPath.append(.storage)
+                    #else
+                    store.activeSettingsSection = .storage
+                    #endif
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "hand.raised")
+                            .font(SettingsFont.value)
+                            .foregroundStyle(SeeCueColor.accent)
+                        Text(aiConsentSummaryLine)
+                            .font(SettingsFont.caption)
+                            .foregroundStyle(SeeCueColor.fgSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 6)
+                        Text("管理授权")
+                            .font(SettingsFont.captionMedium)
+                            .foregroundStyle(SeeCueColor.accentFg)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            .listRowBackground(SeeCueColor.elevated)
+            .listRowSeparatorTint(SeeCueColor.line)
         }
         .formStyle(.grouped)
         .warmPaperCanvas()
@@ -1578,6 +1632,11 @@ struct AIConnectionSettingsView: View {
         }
         do {
             let result = try await store.testAIConnection(target: target)
+            if result.errorCode == "privacy_policy_required" {
+                testOK = nil
+                testMessage = nil
+                return
+            }
             testOK = result.ok
             let formattedSec = String(format: "%.1f", Double(result.latencyMs) / 1000.0)
             testMessage = result.ok ? "连接成功（\(formattedSec) 秒 · \(result.model)）" : result.message
@@ -1818,8 +1877,12 @@ struct DeepDiveSettingsView: View {
             Spacer(minLength: 6)
 
             Button(state == true ? "重新登录" : "去登录") {
-                lastLoginPlatform = platform
-                loginPresentation = SocialPlatformLoginPresentation(platform: platform)
+                Task {
+                    let ok = await store.requestPrivacyPolicyIfNeeded(triggeredByAction: true)
+                    guard ok else { return }
+                    lastLoginPlatform = platform
+                    loginPresentation = SocialPlatformLoginPresentation(platform: platform)
+                }
             }
             .font(SettingsFont.captionMedium)
             .buttonStyle(.glass)
@@ -1888,6 +1951,30 @@ struct StorageMoreSettingsView: View {
     @Bindable var store: AppStore
     @State private var stats: DatabaseStats?
     @State private var showResetSheet = false
+    @State private var showRevokePrivacyConfirm = false
+
+    private var isAIConsentActive: Bool {
+        let consent = store.complianceConsent
+        if let revokedAt = consent.aiConsentRevokedAt {
+            let grantedAt = consent.aiConsentGrantedAt ?? 0
+            if consent.aiConsentGrantedAt == nil || revokedAt >= grantedAt {
+                return false
+            }
+        }
+        return consent.aiConsentGrantedAt != nil && !consent.aiConsentedOrigins.isEmpty
+    }
+
+    private var authorizedHostList: String {
+        let hosts = store.complianceConsent.aiConsentedOrigins.map { AIPrivacyConsentSheet.extractHost(from: $0) }
+        return hosts.joined(separator: "、")
+    }
+
+    private static let consentDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter
+    }()
 
     var body: some View {
         Form {
@@ -1946,6 +2033,119 @@ struct StorageMoreSettingsView: View {
             .listRowSeparatorTint(SeeCueColor.line)
 
             Section {
+                if !store.complianceConsent.isPrivacyPolicyAccepted {
+                    HStack(spacing: 10) {
+                        Image(systemName: "info.circle")
+                            .font(SettingsFont.value)
+                            .foregroundStyle(SeeCueColor.warning)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("尚未同意《隐私政策》")
+                                .font(SettingsFont.rowTitleMedium)
+                                .foregroundStyle(SeeCueColor.fg)
+                            Text("当前为仅离线浏览模式，确认后可使用记录与 AI 功能")
+                                .font(SettingsFont.caption)
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                        }
+                        Spacer(minLength: 8)
+                        Button("去确认") {
+                            Task { _ = await store.requestPrivacyPolicyIfNeeded(triggeredByAction: false) }
+                        }
+                        .font(SettingsFont.captionMedium)
+                        .buttonStyle(.glassProminent)
+                        .controlSize(.small)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("AI 内容发送授权")
+                                .font(SettingsFont.rowTitle)
+                                .foregroundStyle(SeeCueColor.fg)
+                            Spacer(minLength: 8)
+                            SettingsStatusPill(
+                                text: isAIConsentActive ? "已授权" : "未授权",
+                                foreground: isAIConsentActive ? SeeCueColor.success : SeeCueColor.fgMuted,
+                                background: isAIConsentActive ? SeeCueColor.successSoft : SeeCueColor.surface2,
+                                dotColor: isAIConsentActive ? SeeCueColor.success : nil
+                            )
+                        }
+
+                        if isAIConsentActive {
+                            Text("已授权服务：\(authorizedHostList)")
+                                .font(SettingsFont.caption)
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                            if let grantedAt = store.complianceConsent.aiConsentGrantedAt {
+                                Text("授权时间：\(Self.consentDateFormatter.string(from: grantedAt.unixMillisecondsDate))")
+                                    .font(SettingsFont.captionDigits)
+                                    .foregroundStyle(SeeCueColor.fgSubtle)
+                            }
+                        } else {
+                            Text("下次使用 AI 功能时会再次弹窗请你确认接收方与发送范围。")
+                                .font(SettingsFont.caption)
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                        }
+                    }
+                    .padding(.vertical, 2)
+
+                    if isAIConsentActive {
+                        Button {
+                            Task { await store.revokeAIConsent() }
+                        } label: {
+                            Text("撤回 AI 授权")
+                                .font(SettingsFont.rowTitleMedium)
+                                .foregroundStyle(SeeCueColor.warning)
+                        }
+                    }
+
+                    Button {
+                        showRevokePrivacyConfirm = true
+                    } label: {
+                        Text("撤回隐私声明同意")
+                            .font(SettingsFont.value)
+                            .foregroundStyle(SeeCueColor.fgMuted)
+                    }
+                }
+
+                #if os(iOS)
+                NavigationLink(value: SettingsRoute.about(tab: .privacy)) {
+                    Text("隐私政策")
+                        .font(SettingsFont.rowTitle)
+                        .foregroundStyle(SeeCueColor.fg)
+                }
+                NavigationLink(value: SettingsRoute.about(tab: .terms)) {
+                    Text("用户须知与数据清单")
+                        .font(SettingsFont.rowTitle)
+                        .foregroundStyle(SeeCueColor.fg)
+                }
+                #else
+                Button {
+                    store.activeAboutTab = .privacy
+                    store.showMacAboutSheet = true
+                } label: {
+                    docEntryRow("隐私政策")
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.activeAboutTab = .terms
+                    store.showMacAboutSheet = true
+                } label: {
+                    docEntryRow("用户须知与数据清单")
+                }
+                .buttonStyle(.plain)
+                #endif
+            } header: {
+                SettingsSectionHeader(title: "隐私与授权")
+            } footer: {
+                Text("撤回授权不会删除你的 API Key 与本地数据。iCloud 云同步遵循 Apple 隐私政策，如需清理云端数据，请前往系统「设置 → Apple 账户 → iCloud → 管理储存空间」。")
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+            }
+            .listRowBackground(SeeCueColor.elevated)
+            .listRowSeparatorTint(SeeCueColor.line)
+
+            Section {
                 Button(role: .destructive) {
                     showResetSheet = true
                 } label: {
@@ -1970,6 +2170,14 @@ struct StorageMoreSettingsView: View {
         #endif
         .sheet(isPresented: $showResetSheet) {
             LocalDataResetSheet(store: store)
+        }
+        .confirmationDialog("撤回《隐私政策》同意？", isPresented: $showRevokePrivacyConfirm, titleVisibility: .visible) {
+            Button("撤回并退回离线浏览", role: .destructive) {
+                Task { await store.revokePrivacyPolicy() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("撤回后将停止 AI 请求与 iCloud 同步，退回仅离线浏览模式；本地已有联系人、对话和 API Key 会完整保留。")
         }
         .task {
             await refreshStats()
@@ -2000,6 +2208,21 @@ struct StorageMoreSettingsView: View {
                 .foregroundStyle(SeeCueColor.fg)
         }
     }
+
+    #if os(macOS)
+    private func docEntryRow(_ title: String) -> some View {
+        HStack {
+            Text(title)
+                .font(SettingsFont.rowTitle)
+                .foregroundStyle(SeeCueColor.fg)
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(SeeCueColor.fgSubtle)
+        }
+        .contentShape(Rectangle())
+    }
+    #endif
 }
 
 // MARK: - Local Data Reset Confirmation Sheet
@@ -2042,7 +2265,7 @@ struct LocalDataResetSheet: View {
                                 .font(.footnote)
                                 .foregroundStyle(SeeCueColor.warning)
                                 .padding(.top, 1)
-                            Text("仅清除本机数据，并暂停本机 iCloud 同步，不影响云端。")
+                            Text("仅清除本机数据，并暂停本机 iCloud 同步，不影响云端。如需删除云端数据，请前往系统「设置 → Apple 账户 → iCloud → 管理储存空间」。")
                                 .font(SettingsFont.caption)
                                 .foregroundStyle(SeeCueColor.warning)
                         }

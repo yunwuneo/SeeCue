@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type { z } from "zod";
 import { newEntityId } from "@/lib/bytes";
+import { assertAiConsentForTargets } from "@/lib/compliance";
 import {
   getRuntimeConfigProvider,
   isSameOriginUrl,
@@ -300,6 +301,7 @@ export async function generateStructuredJson<S extends z.ZodTypeAny>(params: {
   temperature?: number;
   signal?: AbortSignal;
 }): Promise<z.output<S>> {
+  await assertAiConsentForTargets(["deepseek"]);
   const client = createDeepSeekClient();
   const status = getAiStatus();
   // Unified single-model routing: keep `useReasoner` param for signature compatibility,
@@ -364,6 +366,7 @@ export async function generateVisionStructuredJson<S extends z.ZodTypeAny>(param
   schemaHint: string;
   signal?: AbortSignal;
 }): Promise<z.output<S>> {
+  await assertAiConsentForTargets(["vision"]);
   const { client, model } = createVisionClient();
   const fullSystem = `${params.systemPrompt}
 
@@ -614,6 +617,7 @@ export async function createAgentChatCompletion(params: {
   signal?: AbortSignal;
   forceJsonReAct?: boolean;
 }): Promise<AgentChatCompletionResult> {
+  await assertAiConsentForTargets(["deepseek"]);
   const client = createDeepSeekClient();
   const status = getAiStatus();
   const model = status.chatModel;

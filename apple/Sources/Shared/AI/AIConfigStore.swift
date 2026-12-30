@@ -72,6 +72,7 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
     private let secretStore: any SecretStoreProtocol
     private let repository: (any DatabaseRepositoryProtocol)?
     private let lock = NSLock()
+    private var inMemoryComplianceConsent: ComplianceConsentRecord = .empty
 
     public init(
         appPaths: AppPaths = .default,
@@ -83,36 +84,119 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
         self.repository = repository
     }
 
-    // MARK: - Same-Origin Utility
+    // MARK: - Same-Origin & Compliance Origin Utilities
 
     /// 判断两个 URL 是否同源（scheme + host + effective port 完全一致）。
     public static func isSameOriginURL(_ urlA: String, _ urlB: String) -> Bool {
-        guard let originA = normalizedOrigin(for: urlA),
-              let originB = normalizedOrigin(for: urlB) else {
+        guard let originA = canonicalOrigin(for: urlA),
+              let originB = canonicalOrigin(for: urlB) else {
             return false
         }
         return originA == originB
     }
 
-    private static func normalizedOrigin(for rawURL: String) -> String? {
+    /// 归一化 URL 的 Origin：
+    /// - 仅允许 `http` / `https`
+    /// - 拒绝包含 user / password 的 URL
+    /// - `scheme` 与 `host` 小写，IPv6 字面量加方括号
+    /// - 省略默认端口（`https:443` / `http:80`），保留非默认端口
+    public static func canonicalOrigin(for rawURL: String) -> String? {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let components = URLComponents(string: trimmed),
+              components.user == nil,
+              components.password == nil,
               let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let host = components.host?.lowercased(),
-              !host.isEmpty else {
+              let rawHost = components.host?.lowercased(),
+              !rawHost.isEmpty else {
             return nil
         }
+
+        let formattedHost: String
+        if rawHost.contains(":") && !(rawHost.hasPrefix("[") && rawHost.hasSuffix("]")) {
+            formattedHost = "[\(rawHost)]"
+        } else {
+            formattedHost = rawHost
+        }
+
         let defaultPort = scheme == "https" ? 443 : 80
-        let effectivePort = components.port ?? defaultPort
-        return "\(scheme)://\(host):\(effectivePort)"
+        if let port = components.port, port != defaultPort {
+            return "\(scheme)://\(formattedHost):\(port)"
+        }
+        return "\(scheme)://\(formattedHost)"
     }
 
     public static func isOfficialDeepSeekBaseURL(_ rawURL: String) -> Bool {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return true }
         return isSameOriginURL(trimmed, defaultBaseURL)
+    }
+
+    /// 判断主机名是否属于本机或局域网私网地址。
+    public static func isLocalOrLANHost(_ rawHost: String) -> Bool {
+        var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if host.hasPrefix("[") && host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        guard !host.isEmpty else { return false }
+
+        if host == "localhost" || host == "127.0.0.1" || host == "::1"
+            || host.hasSuffix(".local") || host.hasSuffix(".localhost") {
+            return true
+        }
+
+        // IPv6 私有/链路本地地址（ULA fc00::/7 与 link-local fe80::/10）
+        if host.contains(":") {
+            if host.hasPrefix("fc") || host.hasPrefix("fd") || host.hasPrefix("fe80:") {
+                return true
+            }
+            return false
+        }
+
+        // IPv4 私有网段
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 4 {
+            let octets = parts.compactMap { Int($0) }
+            if octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) {
+                let (a, b) = (octets[0], octets[1])
+                if a == 10 || a == 127 { return true }
+                if a == 192 && b == 168 { return true }
+                if a == 169 && b == 254 { return true }
+                if a == 172 && (16...31).contains(b) { return true }
+            }
+        }
+        return false
+    }
+
+    public static func makeEndpointInfo(
+        origin rawOrigin: String,
+        roles: [AIConsentEndpointRole],
+        models: [String]
+    ) -> AIConsentEndpointInfo {
+        let normalized = canonicalOrigin(for: rawOrigin) ?? rawOrigin.trimmingCharacters(in: .whitespacesAndNewlines)
+        let officialOrigin = canonicalOrigin(for: defaultBaseURL) ?? defaultBaseURL
+        let isDefaultOfficial = normalized == officialOrigin
+        let host = URLComponents(string: normalized)?.host?.lowercased()
+        let isLocalOrLan = !isDefaultOfficial && (host.map(isLocalOrLANHost) ?? false)
+        let providerLabel: String
+        if isDefaultOfficial {
+            providerLabel = "DeepSeek 官方"
+        } else if isLocalOrLan {
+            providerLabel = "本机/局域网自建服务"
+        } else {
+            providerLabel = "自定义第三方服务"
+        }
+        let crossBorderRisk = !isDefaultOfficial && !isLocalOrLan
+        return AIConsentEndpointInfo(
+            origin: normalized,
+            roles: roles,
+            models: models,
+            providerLabel: providerLabel,
+            isDefaultOfficial: isDefaultOfficial,
+            isLocalOrLan: isLocalOrLan,
+            crossBorderRisk: crossBorderRisk
+        )
     }
 
     // MARK: - AIConfigStoreProtocol
@@ -269,6 +353,188 @@ public final class LocalAIConfigStore: AIConfigStoreProtocol, Sendable {
         if let repo = repository,
            let json = encodeJSONString(preference) {
             try? await repo.saveAppSetting(key: Self.themeSettingKey, valueJSON: json)
+        }
+    }
+
+    // MARK: - Compliance Consent Persistence (SQLite app_settings only)
+
+    public func loadComplianceConsent() async throws -> ComplianceConsentRecord {
+        guard let repo = repository else {
+            return withLock { inMemoryComplianceConsent }
+        }
+        guard let json = try await repo.fetchAppSetting(key: ComplianceConstants.settingsKey),
+              let data = json.data(using: .utf8),
+              !data.isEmpty else {
+            return .empty
+        }
+        return (try? JSONDecoder().decode(ComplianceConsentRecord.self, from: data)) ?? .empty
+    }
+
+    public func saveComplianceConsent(_ record: ComplianceConsentRecord) async throws {
+        var mutable = record
+        if mutable.updatedAt <= 0 {
+            mutable.updatedAt = .nowUnixMilliseconds()
+        }
+        guard let repo = repository else {
+            withLock { inMemoryComplianceConsent = mutable }
+            return
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(mutable)
+        guard let json = String(data: data, encoding: .utf8) else {
+            throw AppError.databaseError("合规授权记录序列化失败")
+        }
+        try await repo.saveAppSetting(key: ComplianceConstants.settingsKey, valueJSON: json)
+    }
+
+    public func resolveAIConsentEndpoints(targets: [ConnectionTestTarget]) async -> [AIConsentEndpointInfo] {
+        let targetList = targets.isEmpty ? [.chat] : targets
+        let config = (try? await loadConfiguration()) ?? .default
+
+        let effectiveChatBaseURL = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.defaultBaseURL
+            : config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveChatModel = config.chatModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.defaultChatModel
+            : config.chatModel.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let trimmedVisionBaseURL = config.visionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveVisionBaseURL = trimmedVisionBaseURL.isEmpty ? effectiveChatBaseURL : trimmedVisionBaseURL
+        let trimmedVisionModel = config.visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveVisionModel: String
+        if !trimmedVisionModel.isEmpty {
+            effectiveVisionModel = trimmedVisionModel
+        } else if Self.isSameOriginURL(effectiveVisionBaseURL, Self.defaultBaseURL) {
+            effectiveVisionModel = Self.defaultVisionModel
+        } else {
+            effectiveVisionModel = effectiveChatModel
+        }
+
+        var orderedOrigins: [String] = []
+        var rolesByOrigin: [String: [AIConsentEndpointRole]] = [:]
+        var modelsByOrigin: [String: [String]] = [:]
+
+        func appendEntry(rawURL: String, role: AIConsentEndpointRole, model: String) {
+            let origin = Self.canonicalOrigin(for: rawURL) ?? rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !origin.isEmpty else { return }
+            if !orderedOrigins.contains(origin) {
+                orderedOrigins.append(origin)
+            }
+            var roles = rolesByOrigin[origin] ?? []
+            if !roles.contains(role) {
+                roles.append(role)
+            }
+            rolesByOrigin[origin] = roles
+
+            var models = modelsByOrigin[origin] ?? []
+            let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanModel.isEmpty && !models.contains(cleanModel) {
+                models.append(cleanModel)
+            }
+            modelsByOrigin[origin] = models
+        }
+
+        for target in targetList {
+            switch target {
+            case .chat:
+                appendEntry(rawURL: effectiveChatBaseURL, role: .chat, model: effectiveChatModel)
+            case .vision:
+                appendEntry(rawURL: effectiveVisionBaseURL, role: .vision, model: effectiveVisionModel)
+            }
+        }
+
+        return orderedOrigins.map { origin in
+            Self.makeEndpointInfo(
+                origin: origin,
+                roles: rolesByOrigin[origin] ?? [],
+                models: modelsByOrigin[origin] ?? []
+            )
+        }
+    }
+
+    public func assertPrivacyPolicyAccepted() async throws {
+        let consent = try await loadComplianceConsent()
+        guard consent.isPrivacyPolicyAccepted else {
+            throw AppError.privacyPolicyRequired(requiredVersion: ComplianceConstants.currentPrivacyPolicyVersion)
+        }
+    }
+
+    public func assertAIConsentAllowed(purpose: AIRequestPurpose, origins: [String]) async throws {
+        try await assertPrivacyPolicyAccepted()
+        if purpose == .connectivityProbe {
+            return
+        }
+
+        var normalizedOrigins: [String] = []
+        for raw in origins {
+            guard let origin = Self.canonicalOrigin(for: raw) else {
+                throw AppError.invalidInput("AI 接口地址格式无效：\(raw)")
+            }
+            if !normalizedOrigins.contains(origin) {
+                normalizedOrigins.append(origin)
+            }
+        }
+
+        let configuredEndpoints = await resolveAIConsentEndpoints(targets: [.chat, .vision])
+        let configuredByOrigin = Dictionary(uniqueKeysWithValues: configuredEndpoints.map { ($0.origin, $0) })
+        let fallbackEndpoints = normalizedOrigins.map { origin in
+            configuredByOrigin[origin] ?? Self.makeEndpointInfo(origin: origin, roles: [.chat], models: [])
+        }
+        try await verifyAIConsentRecord(origins: normalizedOrigins, endpoints: fallbackEndpoints)
+    }
+
+    public func assertAIConsentAllowed(targets: [ConnectionTestTarget]) async throws {
+        try await assertPrivacyPolicyAccepted()
+        let endpoints = await resolveAIConsentEndpoints(targets: targets)
+        let origins = endpoints.map(\.origin)
+        try await verifyAIConsentRecord(origins: origins, endpoints: endpoints)
+    }
+
+    private func verifyAIConsentRecord(
+        origins normalizedOrigins: [String],
+        endpoints: [AIConsentEndpointInfo]
+    ) async throws {
+        guard !normalizedOrigins.isEmpty else { return }
+        let consent = try await loadComplianceConsent()
+
+        if let revokedAt = consent.aiConsentRevokedAt {
+            let grantedAt = consent.aiConsentGrantedAt ?? 0
+            if consent.aiConsentGrantedAt == nil || revokedAt >= grantedAt {
+                throw AppError.aiConsentRequired(
+                    reason: .revoked,
+                    missingOrigins: normalizedOrigins,
+                    endpoints: endpoints
+                )
+            }
+        }
+
+        guard consent.aiConsentGrantedAt != nil else {
+            throw AppError.aiConsentRequired(
+                reason: .neverGranted,
+                missingOrigins: normalizedOrigins,
+                endpoints: endpoints
+            )
+        }
+
+        guard let consentVersion = consent.aiConsentVersion,
+              consentVersion >= ComplianceConstants.currentAIConsentVersion else {
+            throw AppError.aiConsentRequired(
+                reason: .versionOutdated,
+                missingOrigins: normalizedOrigins,
+                endpoints: endpoints
+            )
+        }
+
+        let consentedSet = Set(consent.aiConsentedOrigins.compactMap { Self.canonicalOrigin(for: $0) })
+        let missingOrigins = normalizedOrigins.filter { !consentedSet.contains($0) }
+        if !missingOrigins.isEmpty {
+            let missingEndpoints = endpoints.filter { missingOrigins.contains($0.origin) }
+            throw AppError.aiConsentRequired(
+                reason: .newOrigin,
+                missingOrigins: missingOrigins,
+                endpoints: missingEndpoints.isEmpty ? endpoints : missingEndpoints
+            )
         }
     }
 

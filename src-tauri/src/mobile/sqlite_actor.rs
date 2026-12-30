@@ -84,6 +84,10 @@ enum DbCommand {
         asset_id: String,
         reply: mpsc::Sender<Result<Option<String>, String>>,
     },
+    LookupAppSetting {
+        key: String,
+        reply: mpsc::Sender<Result<Option<String>, String>>,
+    },
 }
 
 pub struct SqliteActor {
@@ -196,11 +200,10 @@ impl SqliteActor {
                             let res = match active_tx.as_ref() {
                                 Some((active_id, _)) if active_id == &tx_id => {
                                     active_tx = None;
-                                    conn.execute_batch("COMMIT;")
-                                        .map_err(|e| {
-                                            let _ = conn.execute_batch("ROLLBACK;");
-                                            format!("COMMIT failed: {e}")
-                                        })
+                                    conn.execute_batch("COMMIT;").map_err(|e| {
+                                        let _ = conn.execute_batch("ROLLBACK;");
+                                        format!("COMMIT failed: {e}")
+                                    })
                                 }
                                 Some(_) => Err("Transaction ID mismatch on commit".to_string()),
                                 None => Err("No active transaction to commit".to_string()),
@@ -221,8 +224,10 @@ impl SqliteActor {
                         }
                         DbCommand::PreRestoreBackup { reply } => {
                             let res = if active_tx.is_some() {
-                                Err("Cannot create pre-restore backup during an active transaction"
-                                    .to_string())
+                                Err(
+                                    "Cannot create pre-restore backup during an active transaction"
+                                        .to_string(),
+                                )
                             } else {
                                 create_pre_restore_backup(&conn, &backups_dir)
                             };
@@ -253,6 +258,22 @@ impl SqliteActor {
                                 });
                             let _ = reply.send(res);
                         }
+                        DbCommand::LookupAppSetting { key, reply } => {
+                            let res = conn
+                                .query_row(
+                                    "SELECT value_json FROM app_settings WHERE key = ?1",
+                                    [key],
+                                    |row| row.get::<_, String>(0),
+                                )
+                                .map(Some)
+                                .or_else(|e| match e {
+                                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                                    other => {
+                                        Err(format!("SQLite app_settings lookup failed: {other}"))
+                                    }
+                                });
+                            let _ = reply.send(res);
+                        }
                     }
                 }
             })
@@ -270,6 +291,18 @@ impl SqliteActor {
         self.sender
             .send(DbCommand::LookupMediaPath {
                 asset_id: asset_id.to_string(),
+                reply: tx,
+            })
+            .map_err(|_| "SQLite actor thread stopped".to_string())?;
+        rx.recv()
+            .map_err(|_| "SQLite actor reply dropped".to_string())?
+    }
+
+    pub fn get_app_setting(&self, key: &str) -> Result<Option<String>, String> {
+        let (tx, rx) = mpsc::channel();
+        self.sender
+            .send(DbCommand::LookupAppSetting {
+                key: key.to_string(),
                 reply: tx,
             })
             .map_err(|_| "SQLite actor thread stopped".to_string())?;
@@ -296,8 +329,12 @@ fn init_connection(db_path: &PathBuf) -> Result<Connection, String> {
             .map_err(|e| format!("Failed to create DB directory: {e}"))?;
     }
 
-    let conn = Connection::open(db_path)
-        .map_err(|e| format!("Failed to open SQLite database at {}: {e}", db_path.display()))?;
+    let conn = Connection::open(db_path).map_err(|e| {
+        format!(
+            "Failed to open SQLite database at {}: {e}",
+            db_path.display()
+        )
+    })?;
 
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
@@ -340,7 +377,13 @@ fn init_connection(db_path: &PathBuf) -> Result<Connection, String> {
     }
 
     // Idempotent migration for social_snapshots (owner_type / nullable contact_id / self_profile_id / visual_insights_json / archive_digest_json)
-    let (has_owner_type, has_self_profile_id, has_visual_insights, has_archive_digest, contact_id_not_null) = {
+    let (
+        has_owner_type,
+        has_self_profile_id,
+        has_visual_insights,
+        has_archive_digest,
+        contact_id_not_null,
+    ) = {
         let mut stmt = conn
             .prepare("PRAGMA table_info(social_snapshots)")
             .map_err(|e| format!("Failed to inspect social_snapshots schema: {e}"))?;
@@ -380,8 +423,9 @@ fn init_connection(db_path: &PathBuf) -> Result<Connection, String> {
         conn.execute_batch("PRAGMA foreign_keys = OFF;")
             .map_err(|e| format!("Failed to disable foreign keys for migration: {e}"))?;
         let migration_res = (|| -> Result<(), String> {
-            conn.execute_batch("BEGIN IMMEDIATE;")
-                .map_err(|e| format!("BEGIN IMMEDIATE failed for social_snapshots migration: {e}"))?;
+            conn.execute_batch("BEGIN IMMEDIATE;").map_err(|e| {
+                format!("BEGIN IMMEDIATE failed for social_snapshots migration: {e}")
+            })?;
             conn.execute_batch("DROP TABLE IF EXISTS social_snapshots_v2_tmp;")
                 .map_err(|e| format!("Failed to drop temp social_snapshots table: {e}"))?;
             conn.execute_batch(
@@ -493,8 +537,10 @@ CREATE INDEX IF NOT EXISTS idx_social_snapshots_created
             .map_err(|e| format!("Failed to re-enable foreign keys after migration: {e}"))?;
     } else {
         if !has_visual_insights {
-            conn.execute_batch("ALTER TABLE social_snapshots ADD COLUMN visual_insights_json TEXT;")
-                .map_err(|e| format!("Failed to add visual_insights_json column: {e}"))?;
+            conn.execute_batch(
+                "ALTER TABLE social_snapshots ADD COLUMN visual_insights_json TEXT;",
+            )
+            .map_err(|e| format!("Failed to add visual_insights_json column: {e}"))?;
         }
         if !has_archive_digest {
             conn.execute_batch("ALTER TABLE social_snapshots ADD COLUMN archive_digest_json TEXT;")
@@ -568,7 +614,9 @@ fn verify_and_touch_tx(
 ) -> Result<bool, String> {
     match (active_tx.as_mut(), tx_id) {
         (None, None) => Ok(false),
-        (None, Some(_)) => Err("Transaction is no longer active (expired or rolled back)".to_string()),
+        (None, Some(_)) => {
+            Err("Transaction is no longer active (expired or rolled back)".to_string())
+        }
         (Some((active_id, last_used)), Some(req_id)) if active_id == req_id => {
             *last_used = Instant::now();
             Ok(true)
@@ -637,7 +685,11 @@ fn row_to_json(row: &rusqlite::Row<'_>, col_names: &[String]) -> rusqlite::Resul
     Ok(JsonValue::Object(map))
 }
 
-fn query_one(conn: &Connection, sql: &str, params: &[JsonValue]) -> Result<Option<JsonValue>, String> {
+fn query_one(
+    conn: &Connection,
+    sql: &str,
+    params: &[JsonValue],
+) -> Result<Option<JsonValue>, String> {
     let bound: Vec<SqlValue> = params
         .iter()
         .map(json_to_sql_value)
@@ -698,11 +750,7 @@ fn run_stmt(conn: &Connection, sql: &str, params: &[JsonValue]) -> Result<DbRunR
     })
 }
 
-fn run_batch(
-    conn: &Connection,
-    statements: &[BatchStatement],
-    in_tx: bool,
-) -> Result<(), String> {
+fn run_batch(conn: &Connection, statements: &[BatchStatement], in_tx: bool) -> Result<(), String> {
     if statements.is_empty() {
         return Ok(());
     }

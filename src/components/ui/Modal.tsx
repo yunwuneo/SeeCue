@@ -37,6 +37,7 @@ export interface ModalProps {
   hideCloseButton?: boolean;
   onBeforeClose?: () => boolean;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  panelClassName?: string;
   children: React.ReactNode;
 }
 
@@ -72,6 +73,7 @@ export function Modal({
   hideCloseButton = false,
   onBeforeClose,
   initialFocusRef,
+  panelClassName,
   children,
 }: ModalProps) {
   const [mounted, setMounted] = useState(false);
@@ -183,7 +185,8 @@ export function Modal({
         tabIndex={-1}
         className={cn(
           "relative z-10 flex max-h-[85vh] w-full flex-col overflow-hidden rounded-2xl border border-line-strong bg-elevated shadow-[0_6px_24px_rgb(28_22_18/0.08)] focus:outline-none motion-safe:animate-fade-up",
-          SIZE_CLASSES[size]
+          SIZE_CLASSES[size],
+          panelClassName
         )}
       >
         <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-5">

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getContactById, saveMediaAsset } from "@/db/repositories";
 import { parseChatToMessages } from "@/lib/ai/workflows";
+import { assertAiConsentForTargets } from "@/lib/compliance";
 import { handleApiError } from "@/lib/http";
 
 const ParseChatSchema = z.object({
@@ -22,6 +23,9 @@ export async function POST(request: Request) {
     if (!parsed.rawText?.trim() && (!parsed.imageDataUrls || parsed.imageDataUrls.length === 0)) {
       return NextResponse.json({ error: "请粘贴聊天文本或上传聊天截图" }, { status: 400 });
     }
+
+    const hasImages = Boolean(parsed.imageDataUrls && parsed.imageDataUrls.length > 0);
+    await assertAiConsentForTargets(hasImages ? ["deepseek", "vision"] : ["deepseek"]);
 
     const result = await parseChatToMessages({
       contactNickname: contact.nickname,

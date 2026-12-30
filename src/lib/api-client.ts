@@ -4,7 +4,13 @@
  * or to the registered local mobile handler inside Android/iOS WebViews.
  */
 
-import type { RuntimePlatform } from "@/types/domain";
+import {
+  requestAiConsentSingleFlight,
+  requestPrivacyPolicySingleFlight,
+  type AiConsentPromptRequest,
+  type PrivacyPolicyPromptRequest,
+} from "@/lib/compliance-client";
+import type { ComplianceErrorPayload, RuntimePlatform } from "@/types/domain";
 
 export type MobileApiHandler = (
   input: string,
@@ -66,7 +72,7 @@ export function getClientRuntimePlatform(): RuntimePlatform {
   return "web";
 }
 
-export async function apiFetch(
+export async function rawApiFetch(
   input: string,
   init?: RequestInit
 ): Promise<Response> {
@@ -78,6 +84,89 @@ export async function apiFetch(
     return window.fetch(input, init);
   }
   return globalThis.fetch(input, init);
+}
+
+function isReadableStreamBody(body: BodyInit | null | undefined): boolean {
+  if (!body || typeof ReadableStream === "undefined") return false;
+  return body instanceof ReadableStream;
+}
+
+export async function apiFetch(
+  input: string,
+  init?: RequestInit
+): Promise<Response> {
+  let privacyRetried = false;
+  let aiConsentRetried = false;
+
+  while (true) {
+    const response = await rawApiFetch(input, init);
+
+    const canIntercept =
+      response.status === 428 &&
+      input.startsWith("/api/") &&
+      !input.startsWith("/api/settings/compliance") &&
+      !isReadableStreamBody(init?.body) &&
+      !init?.signal?.aborted;
+
+    if (!canIntercept) {
+      return response;
+    }
+
+    let payload: Partial<ComplianceErrorPayload> | null = null;
+    try {
+      payload = (await response.clone().json()) as Partial<ComplianceErrorPayload>;
+    } catch {
+      return response;
+    }
+
+    if (!payload || typeof payload !== "object") {
+      return response;
+    }
+
+    let approved = false;
+    if (payload.code === "privacy_policy_required") {
+      if (privacyRetried) {
+        return response;
+      }
+      privacyRetried = true;
+      const req: PrivacyPolicyPromptRequest = {
+        code: "privacy_policy_required",
+        error:
+          typeof payload.error === "string"
+            ? payload.error
+            : "请先阅读并同意隐私政策后再继续。",
+        requiredVersion:
+          typeof payload.requiredVersion === "number" ? payload.requiredVersion : 1,
+      };
+      approved = await requestPrivacyPolicySingleFlight(req, init?.signal);
+    } else if (payload.code === "ai_consent_required") {
+      if (aiConsentRetried) {
+        return response;
+      }
+      aiConsentRetried = true;
+      const req: AiConsentPromptRequest = {
+        code: "ai_consent_required",
+        error:
+          typeof payload.error === "string"
+            ? payload.error
+            : "请先确认允许将相关内容发送至已配置的 AI 服务处理。",
+        reason: payload.reason,
+        requiredVersion:
+          typeof payload.requiredVersion === "number" ? payload.requiredVersion : 1,
+        missingOrigins: Array.isArray(payload.missingOrigins)
+          ? payload.missingOrigins.filter((v): v is string => typeof v === "string")
+          : [],
+        endpoints: Array.isArray(payload.endpoints) ? payload.endpoints : [],
+      };
+      approved = await requestAiConsentSingleFlight(req, init?.signal);
+    } else {
+      return response;
+    }
+
+    if (!approved || init?.signal?.aborted) {
+      return response;
+    }
+  }
 }
 
 export function resolveMediaAssetUrl(assetId: string): string {

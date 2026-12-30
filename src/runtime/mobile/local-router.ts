@@ -61,6 +61,19 @@ import {
 import { hydrateAgentMessage } from "@/lib/agent/types";
 import { AiConfigError, getAiStatus, isSameOriginUrl } from "@/lib/ai/client";
 import {
+  AiConsentRequiredError,
+  PrivacyPolicyRequiredError,
+  acceptPrivacyPolicy,
+  acceptSocialCollectNotice,
+  assertAiConsentForTargets,
+  assertPrivacyPolicyAccepted,
+  declinePrivacyPolicy,
+  getComplianceStatusSummary,
+  grantAiConsent,
+  revokeAiConsent,
+  revokePrivacyPolicy,
+} from "@/lib/compliance";
+import {
   QuickCueRequestSchema,
   SaveQuickCueRequestSchema,
 } from "@/lib/ai/schemas";
@@ -160,6 +173,29 @@ function jsonResponse(
 }
 
 function handleLocalError(err: unknown): Response {
+  if (err instanceof PrivacyPolicyRequiredError) {
+    return jsonResponse(
+      {
+        error: err.message,
+        code: err.code,
+        requiredVersion: err.requiredVersion,
+      },
+      err.statusCode
+    );
+  }
+  if (err instanceof AiConsentRequiredError) {
+    return jsonResponse(
+      {
+        error: err.message,
+        code: err.code,
+        reason: err.reason,
+        requiredVersion: err.requiredVersion,
+        missingOrigins: err.missingOrigins,
+        endpoints: err.endpoints,
+      },
+      err.statusCode
+    );
+  }
   if (err instanceof LocalHttpError) {
     return jsonResponse(
       {
@@ -682,6 +718,44 @@ const EnvTestSchema = z
   })
   .strict();
 
+const ComplianceActionSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.literal("accept_privacy_policy"),
+      version: z.number().int().min(1).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("decline_privacy_policy"),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("grant_ai_consent"),
+      version: z.number().int().min(1).optional(),
+      origins: z.array(z.string().min(1)).min(1, "至少需要指定一个 AI 服务地址"),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("revoke_ai_consent"),
+      origins: z.array(z.string().min(1)).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("revoke_privacy_policy"),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("accept_social_collect_notice"),
+      version: z.number().int().min(1).optional(),
+    })
+    .strict(),
+]);
+
 const MaxItemsPerSectionSchema = z
   .number()
   .int()
@@ -927,6 +1001,12 @@ export async function handleMobileApiRequest(
           400
         );
       }
+      const hasImages = Boolean(
+        parsed.imageDataUrls && parsed.imageDataUrls.length > 0
+      );
+      await assertAiConsentForTargets(
+        hasImages ? ["deepseek", "vision"] : ["deepseek"]
+      );
       const extracted = await extractColdStartProfile({
         contactNickname: contact.nickname,
         rawText: parsed.rawText,
@@ -1087,6 +1167,7 @@ export async function handleMobileApiRequest(
     // POST /api/self-profile/distill
     if (pathname === "/api/self-profile/distill" && method === "POST") {
       const { rawChatText } = DistillSchema.parse(await readJsonBody(init));
+      await assertAiConsentForTargets(["deepseek"]);
       const result = await distillSelfProfileFromChats(rawChatText);
       assertNotAborted(signal);
       return jsonResponse({ distilled: result });
@@ -1163,6 +1244,12 @@ export async function handleMobileApiRequest(
       ) {
         return jsonResponse({ error: "请粘贴聊天文本或上传聊天截图" }, 400);
       }
+      const hasImages = Boolean(
+        parsed.imageDataUrls && parsed.imageDataUrls.length > 0
+      );
+      await assertAiConsentForTargets(
+        hasImages ? ["deepseek", "vision"] : ["deepseek"]
+      );
       const result = await parseChatToMessages({
         contactNickname: contact.nickname,
         rawText: parsed.rawText,
@@ -1192,6 +1279,9 @@ export async function handleMobileApiRequest(
       const contact = await getContactById(parsed.contactId);
       if (!contact) {
         return jsonResponse({ error: "联系人不存在" }, 404);
+      }
+      if (parsed.runExtraction) {
+        await assertAiConsentForTargets(["deepseek"]);
       }
       const { session, messages } = await createChatSessionWithMessages({
         contactId: contact.id,
@@ -1230,6 +1320,12 @@ export async function handleMobileApiRequest(
     // POST /api/quick-cue
     if (pathname === "/api/quick-cue" && method === "POST") {
       const parsed = QuickCueRequestSchema.parse(await readJsonBody(init));
+      const hasImages = Boolean(
+        parsed.imageDataUrls && parsed.imageDataUrls.length > 0
+      );
+      await assertAiConsentForTargets(
+        hasImages ? ["deepseek", "vision"] : ["deepseek"]
+      );
       const quickCue = await runQuickCueWorkflow(parsed);
       assertNotAborted(signal);
       return jsonResponse({ quickCue }, 200);
@@ -1281,6 +1377,9 @@ export async function handleMobileApiRequest(
             400
           );
         }
+        await assertAiConsentForTargets(
+          hasImages ? ["deepseek", "vision"] : ["deepseek"]
+        );
         const simulation = await runSimulationWorkflow(parsed);
         assertNotAborted(signal);
         return jsonResponse({ simulation }, 201);
@@ -1342,8 +1441,45 @@ export async function handleMobileApiRequest(
       }
     }
 
+    // GET/POST /api/settings/compliance
+    if (pathname === "/api/settings/compliance") {
+      if (method === "GET") {
+        const summary = await getComplianceStatusSummary();
+        return jsonResponse(summary);
+      }
+      if (method === "POST") {
+        const parsed = ComplianceActionSchema.parse(await readJsonBody(init));
+        switch (parsed.action) {
+          case "accept_privacy_policy":
+            await acceptPrivacyPolicy(parsed.version);
+            break;
+          case "decline_privacy_policy":
+            await abortAllActiveAgentRuns({ forRestore: false });
+            await declinePrivacyPolicy();
+            break;
+          case "grant_ai_consent":
+            await grantAiConsent(parsed.version, parsed.origins);
+            break;
+          case "revoke_ai_consent":
+            await abortAllActiveAgentRuns({ forRestore: false });
+            await revokeAiConsent(parsed.origins);
+            break;
+          case "revoke_privacy_policy":
+            await abortAllActiveAgentRuns({ forRestore: false });
+            await revokePrivacyPolicy();
+            break;
+          case "accept_social_collect_notice":
+            await acceptSocialCollectNotice(parsed.version);
+            break;
+        }
+        const summary = await getComplianceStatusSummary();
+        return jsonResponse(summary);
+      }
+    }
+
     // POST /api/settings/env/test
     if (pathname === "/api/settings/env/test" && method === "POST") {
+      await assertPrivacyPolicyAccepted();
       const { target } = EnvTestSchema.parse(await readJsonBody(init));
       const res = await testMobileAiConnection(target);
       return jsonResponse(res);
@@ -1601,6 +1737,7 @@ export async function handleMobileApiRequest(
       /^\/api\/contacts\/([^/]+)\/social-collect$/
     );
     if (contactCollectMatch && method === "POST") {
+      await assertPrivacyPolicyAccepted();
       const id = decodeURIComponent(contactCollectMatch[1]);
       const contact = await getContactById(id);
       if (!contact) {
@@ -1641,6 +1778,7 @@ export async function handleMobileApiRequest(
 
     // POST /api/self-profile/social-collect
     if (pathname === "/api/self-profile/social-collect" && method === "POST") {
+      await assertPrivacyPolicyAccepted();
       const parsed = SelfSocialCollectSchema.parse(await readJsonBody(init));
       const inputText = (parsed.url ?? parsed.inputText ?? "").trim();
       const urlCheck = parseSocialInput(inputText, parsed.selectedIndex ?? 0);
@@ -1736,6 +1874,7 @@ export async function handleMobileApiRequest(
       pathname === "/api/social-collect/browser/open-debug" &&
       method === "POST"
     ) {
+      await assertPrivacyPolicyAccepted();
       const parsed = OpenDebugSchema.parse(await readOptionalJsonBody(init));
       const result = await mobileSocialCollector.openDebugBrowser(parsed?.url);
       return jsonResponse(result);
@@ -1752,6 +1891,7 @@ export async function handleMobileApiRequest(
       pathname === "/api/social-collect/sessions/login" &&
       method === "POST"
     ) {
+      await assertPrivacyPolicyAccepted();
       const parsed = z
         .object({ platform: z.enum(["douyin", "xiaohongshu", "weibo"]) })
         .strict()

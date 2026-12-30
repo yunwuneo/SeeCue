@@ -4,6 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Loader2, X } from "lucide-react";
 import { apiFetch, resolveMediaAssetUrl } from "@/lib/api-client";
 import {
+  requestAiConsentSingleFlight,
+  requestPrivacyPolicySingleFlight,
+} from "@/lib/compliance-client";
+import {
   notifyAgentDataInvalidated,
   type NavigateDetail,
 } from "@/lib/app-nav";
@@ -475,6 +479,18 @@ export function AgentStage({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isVisible, handleNewChat, handleStop]);
 
+  const sendTurnRef = useRef<
+    | ((params: {
+        text: string;
+        imageDataUrls: string[];
+        activeContactId?: string;
+        removeTempUserId?: string;
+        onRestoreDraft?: () => void;
+        _complianceRetried?: boolean;
+      }) => Promise<void>)
+    | null
+  >(null);
+
   const sendTurn = useCallback(
     async (params: {
       text: string;
@@ -482,7 +498,8 @@ export function AgentStage({
       activeContactId?: string;
       removeTempUserId?: string;
       onRestoreDraft?: () => void;
-    }) => {
+      _complianceRetried?: boolean;
+    }): Promise<void> => {
       const trimmed = params.text.trim();
       if (!trimmed && params.imageDataUrls.length === 0) return;
 
@@ -499,8 +516,12 @@ export function AgentStage({
 
       let controller: AbortController | null = null;
       let convId = targetConvIdAtStart;
+      let createdEmptyConvId: string | null = null;
       let currentConv = activeConversation;
       let currentAssistantId: string | null = null;
+      let shouldRetryAfterCompliance = false;
+      let complianceErrorEvent: Extract<AgentStreamEvent, { type: "error" }> | null =
+        null;
 
       try {
         // Ensure conversation exists before streaming
@@ -519,7 +540,9 @@ export function AgentStage({
           if (!createRes.ok) {
             if (sendingRunTokenRef.current === runToken) {
               params.onRestoreDraft?.();
-              showNotice("这次没连上，再试一次吧");
+              if (createRes.status !== 428) {
+                showNotice("这次没连上，再试一次吧");
+              }
             }
             return;
           }
@@ -538,6 +561,7 @@ export function AgentStage({
           }
 
           convId = createdData.conversation.id;
+          createdEmptyConvId = convId;
           currentConv = createdData.conversation;
           activeConversationIdRef.current = convId;
           setActiveConversation(currentConv);
@@ -793,6 +817,21 @@ export function AgentStage({
                   affectedContactIds: event.affectedContactIds,
                 });
               }
+              if (
+                !event.message &&
+                (event.code === "ai_consent_required" ||
+                  event.code === "privacy_policy_required")
+              ) {
+                complianceErrorEvent = event;
+                if (isCurrentViewRun()) {
+                  setMessages((prev) =>
+                    prev.filter(
+                      (m) => m.id !== currentUserId && m.id !== currentAssistantId
+                    )
+                  );
+                }
+                break;
+              }
               if (!isCurrentViewRun()) return;
               setMessages((prev) =>
                 prev.map((m) => {
@@ -833,6 +872,35 @@ export function AgentStage({
           }
         );
 
+        if (res.status === 428) {
+          if (isCurrentViewRun()) {
+            setMessages((prev) =>
+              prev.filter(
+                (m) => m.id !== currentUserId && m.id !== currentAssistantId
+              )
+            );
+          }
+          if (createdEmptyConvId) {
+            const toDelete = createdEmptyConvId;
+            createdEmptyConvId = null;
+            if (activeConversationIdRef.current === toDelete) {
+              activeConversationIdRef.current = null;
+              setActiveConversation(null);
+            }
+            setConversations((prev) => prev.filter((c) => c.id !== toDelete));
+            try {
+              await apiFetch(
+                `/api/agent/conversations/${encodeURIComponent(toDelete)}`,
+                { method: "DELETE" }
+              );
+            } catch {
+              // ignore cleanup failure
+            }
+          }
+          params.onRestoreDraft?.();
+          return;
+        }
+
         if (!res.ok || !res.body) {
           const data = await res.json().catch(() => ({}));
           throw new Error(data?.error || "这次没连上，再试一次吧");
@@ -866,6 +934,48 @@ export function AgentStage({
             applyEvent(event);
           } catch {
             // ignore trailing non-JSON fragment
+          }
+        }
+
+        if (complianceErrorEvent) {
+          const ce: Extract<AgentStreamEvent, { type: "error" }> =
+            complianceErrorEvent;
+          let approved = false;
+          if (ce.code === "privacy_policy_required") {
+            approved = await requestPrivacyPolicySingleFlight(
+              {
+                code: "privacy_policy_required",
+                error: ce.error || "请先阅读并同意隐私政策后再继续。",
+                requiredVersion:
+                  typeof ce.requiredVersion === "number"
+                    ? ce.requiredVersion
+                    : 1,
+              },
+              controller.signal
+            ).catch(() => false);
+          } else if (ce.code === "ai_consent_required") {
+            approved = await requestAiConsentSingleFlight(
+              {
+                code: "ai_consent_required",
+                error:
+                  ce.error || "请先确认允许将相关内容发送至已配置的 AI 服务处理。",
+                reason: ce.reason,
+                requiredVersion:
+                  typeof ce.requiredVersion === "number"
+                    ? ce.requiredVersion
+                    : 1,
+                missingOrigins: Array.isArray(ce.missingOrigins)
+                  ? ce.missingOrigins
+                  : [],
+                endpoints: Array.isArray(ce.endpoints) ? ce.endpoints : [],
+              },
+              controller.signal
+            ).catch(() => false);
+          }
+          if (approved && !params._complianceRetried && !controller.signal.aborted) {
+            shouldRetryAfterCompliance = true;
+          } else if (!approved) {
+            params.onRestoreDraft?.();
           }
         }
       } catch (err) {
@@ -914,6 +1024,11 @@ export function AgentStage({
           setLiveStatusLabel(null);
         }
         void fetchConversations();
+        if (shouldRetryAfterCompliance) {
+          window.setTimeout(() => {
+            void sendTurnRef.current?.({ ...params, _complianceRetried: true });
+          }, 0);
+        }
       }
     },
     [
@@ -925,6 +1040,7 @@ export function AgentStage({
       showNotice,
     ]
   );
+  sendTurnRef.current = sendTurn;
 
   const hasPendingConfirmation = useMemo(() => {
     return messages.some((m) =>

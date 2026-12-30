@@ -29,6 +29,7 @@ import {
 } from "./social-ui";
 import {
   ActionMenu,
+  AiDisclaimer,
   Button,
   Drawer,
   IconButton,
@@ -613,6 +614,9 @@ export function ContactProfileView({
           imageDataUrls: coldImages.length > 0 ? coldImages : undefined,
         }),
       });
+      if (res.status === 428) {
+        return;
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "分析失败");
       setColdResult({
@@ -1039,6 +1043,10 @@ export function ContactProfileView({
                 </div>
               );
             })}
+            {activeStatus === "hypothesis" &&
+              displayedTraits.some((t) => t.sourceType === "cold_start_social") && (
+                <AiDisclaimer variant="profile" className="px-1 pt-2" />
+              )}
           </div>
         )}
       </div>

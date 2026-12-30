@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAiStatus, isSameOriginUrl } from "@/lib/ai/client";
+import { assertPrivacyPolicyAccepted } from "@/lib/compliance";
 import {
   isAllowedHttpPlaintextHost,
   isBlockedIpAddress,
@@ -462,6 +463,7 @@ export async function POST(request: Request) {
 
   try {
     assertSettingsWriteAllowed(request, { checkEditable: false });
+    await assertPrivacyPolicyAccepted();
 
     let body: unknown;
     try {

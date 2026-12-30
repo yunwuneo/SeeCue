@@ -92,7 +92,12 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
         self.mediaStore = mediaStore
         self.secretStore = secretStore
         self.configStore = configStore
-        self.openAIClient = OpenAICompatibleClient(timeoutSeconds: timeoutSeconds)
+        self.openAIClient = OpenAICompatibleClient(
+            timeoutSeconds: timeoutSeconds,
+            consentAuthorizer: { [configStore] purpose, origin in
+                try await configStore.assertAIConsentAllowed(purpose: purpose, origins: [origin])
+            }
+        )
     }
 
     /// 解析主文本/推理客户端配置（严格保持同源密钥隔离）。
@@ -109,15 +114,25 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
 
     public func testConnection(target: ConnectionTestTarget) async throws -> ConnectionTestResult {
         do {
+            try await configStore.assertPrivacyPolicyAccepted()
             let resolved = try await resolveConfig(for: target, useReasoner: false)
             return await client.testConnection(config: resolved, target: target)
         } catch let appError as AppError {
+            let errorCode: String
+            switch appError {
+            case .privacyPolicyRequired:
+                errorCode = "privacy_policy_required"
+            case .aiConsentRequired:
+                errorCode = "ai_consent_required"
+            default:
+                errorCode = appError.isConfigurationIssue ? "not_configured" : "config_error"
+            }
             return ConnectionTestResult(
                 ok: false,
                 latencyMs: 0,
                 model: "",
                 message: appError.localizedDescription,
-                errorCode: appError.isConfigurationIssue ? "not_configured" : "config_error"
+                errorCode: errorCode
             )
         }
     }
@@ -139,6 +154,8 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
         if request.mode == .coach && rawContext.isEmpty && !hasImages {
             throw AppError.invalidInput("请输入对方说的话或上传聊天截图。")
         }
+
+        try await configStore.assertAIConsentAllowed(targets: hasImages ? [.chat, .vision] : [.chat])
 
         // Fail-fast：先核对主模型与视觉模型配置，避免静默丢弃用户截图
         let chatConfig = try await resolveConfig(for: .chat, useReasoner: false)
@@ -323,6 +340,8 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
         if request.mode == .sandbox && rawDraft.isEmpty && rawContext.isEmpty && !hasImages {
             throw AppError.invalidInput("请填写你打算发出去的草稿内容。")
         }
+
+        try await configStore.assertAIConsentAllowed(targets: hasImages ? [.chat, .vision] : [.chat])
 
         let chatConfig = try await resolveConfig(for: .chat, useReasoner: false)
         let reasonerConfig = try await resolveConfig(for: .chat, useReasoner: true)
@@ -770,6 +789,8 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
             throw AppError.invalidInput("请先粘贴对方主页文案或上传至少一张截图。")
         }
 
+        try await configStore.assertAIConsentAllowed(targets: hasImages ? [.vision] : [.chat])
+
         let existingTraits = try await repository.listTraits(contactId: contactId, status: nil)
             .filter { $0.status == .hypothesis || $0.status == .verified }
 
@@ -869,6 +890,8 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
             throw AppError.invalidInput("请先粘贴聊天记录或上传聊天截图。")
         }
 
+        try await configStore.assertAIConsentAllowed(targets: hasImages ? [.chat, .vision] : [.chat])
+
         let chatConfig = try await resolveConfig(for: .chat, useReasoner: false)
         let visionConfig: ResolvedAIClientConfig? = hasImages
             ? try await resolveConfig(for: .vision, useReasoner: false)
@@ -920,6 +943,10 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
         }
         guard !cleanedMessages.isEmpty else {
             throw AppError.invalidInput("没有可导入的有效聊天消息。")
+        }
+
+        if autoExtractMemory {
+            try await configStore.assertAIConsentAllowed(targets: [.chat])
         }
 
         let chatConfig: ResolvedAIClientConfig? = autoExtractMemory
@@ -1016,6 +1043,8 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
             throw AppError.invalidInput("请先粘贴你的聊天原话，或上传包含你发言的聊天截图。")
         }
 
+        try await configStore.assertAIConsentAllowed(targets: hasImages ? [.vision] : [.chat])
+
         let systemPrompt = """
         你是一位资深的语言风格分析专家与人物写作教练。
         任务：从用户提供的历史真实聊天记录或截图中，深度蒸馏出用户的“个人沟通风格档案”。
@@ -1110,6 +1139,8 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
             throw AppError.invalidInput("当前没有可识读的图片附件。")
         }
 
+        try await configStore.assertAIConsentAllowed(targets: [.vision])
+
         let visionConfig = try await resolveVisionClientConfig()
         try Task.checkCancellation()
 
@@ -1157,6 +1188,9 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
         guard var snapshot = try await repository.fetchSocialSnapshot(id: snapshotId) else {
             throw AppError.recordNotFound("社交主页快照")
         }
+
+        let selfPreflightTargets = await resolveSnapshotPreflightTargets(snapshot: snapshot)
+        try await configStore.assertAIConsentAllowed(targets: selfPreflightTargets)
 
         let currentProfile = try await repository.fetchSelfProfile()
         let (visualInsights, visualStats) = try await analyzeSnapshotMedia(
@@ -1214,6 +1248,7 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
         supplementaryNote: String?
     ) async throws -> SelfSocialFusionDraft {
         try Task.checkCancellation()
+        try await configStore.assertAIConsentAllowed(targets: [.chat])
         let chatConfig = try await resolveConfig(for: .chat, useReasoner: false)
 
         let digest = ContextAssembler.buildSocialDigestBlocks(
@@ -1370,6 +1405,9 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
             throw AppError.recordNotFound("联系人")
         }
 
+        let targetPreflightTargets = await resolveSnapshotPreflightTargets(snapshot: snapshot)
+        try await configStore.assertAIConsentAllowed(targets: targetPreflightTargets)
+
         let existingTraits = try await repository.listTraits(contactId: contactId, status: nil)
             .filter { $0.status == .hypothesis || $0.status == .verified }
 
@@ -1426,6 +1464,7 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
         supplementaryNote: String?
     ) async throws -> ColdStartExtractionResult {
         try Task.checkCancellation()
+        try await configStore.assertAIConsentAllowed(targets: [.chat])
         let chatConfig = try await resolveConfig(for: .chat, useReasoner: false)
 
         let digest = ContextAssembler.buildSocialDigestBlocks(
@@ -1536,6 +1575,20 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
     }
 
     // MARK: - Private Shared Workflows
+
+    private func resolveSnapshotPreflightTargets(snapshot: SocialSnapshotRecord) async -> [ConnectionTestTarget] {
+        guard let policy = try? await configStore.loadDeepDivePolicy(),
+              policy.enabled,
+              policy.maxItemsPerSnapshot > 0,
+              let status = try? await configStore.computeRuntimeStatus(),
+              status.visionConfigured else {
+            return [.chat]
+        }
+        let hasMedia = snapshot.sections.values.contains { section in
+            section.items.contains { !($0.media?.capturedAssetIds ?? []).isEmpty }
+        }
+        return hasMedia ? [.chat, .vision] : [.chat]
+    }
 
     private func resolveConfig(
         for target: ConnectionTestTarget,
@@ -1930,6 +1983,20 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
             )
         }
 
+        let hasUncachedItem = capped.contains { candidate in
+            let assetIds = candidate.item.media?.capturedAssetIds ?? []
+            guard !assetIds.isEmpty else { return false }
+            if let existing = insightsMap[candidate.item.id],
+               existing.visionModel == visionConfig.model,
+               existing.assetIds == assetIds {
+                return false
+            }
+            return true
+        }
+        if hasUncachedItem {
+            try await configStore.assertAIConsentAllowed(targets: [.vision])
+        }
+
         var analyzedCount = 0
         var cachedCount = 0
         var failedCount = 0
@@ -2000,6 +2067,8 @@ public final class LiveAIWorkflowService: AIWorkflowServiceProtocol, Sendable {
                 )
                 analyzedCount += 1
             } catch let appError as AppError where appError == .cancelled {
+                throw appError
+            } catch let appError as AppError where appError.isComplianceCancelledOrRequired {
                 throw appError
             } catch is CancellationError {
                 throw AppError.cancelled

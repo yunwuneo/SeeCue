@@ -18,7 +18,7 @@ import {
 } from "@/types/domain";
 import { MediaThumbStrip } from "./social-deepdive-ui";
 import { formatRelativeTime, PlatformBadge } from "./social-ui";
-import { Button, UnderlineTabs } from "./ui";
+import { AiDisclaimer, Button, UnderlineTabs } from "./ui";
 
 export type FusionScalarMode = "replace" | "merge";
 
@@ -700,6 +700,8 @@ export function SelfFusionReviewPanel({
           </div>
         )}
       </div>
+
+      <AiDisclaimer variant="profile" className="px-0.5 pb-1" />
 
       {/* Sticky Bottom Action Bar */}
       <div className="sticky -bottom-4 -mx-4 mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-4 py-3 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]">

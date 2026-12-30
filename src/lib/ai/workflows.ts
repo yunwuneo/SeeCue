@@ -22,6 +22,7 @@ import {
   getAiStatus,
   isAiAbortError,
 } from "./client";
+import { isComplianceError } from "@/lib/compliance";
 import {
   getRuntimeConfigProvider,
   RuntimeConfigError,
@@ -461,6 +462,9 @@ ${escapePromptTagContent(workContextText)}
         );
         analyzedCount += 1;
       } catch (err) {
+        if (isComplianceError(err)) {
+          throw err;
+        }
         if (signal?.aborted) {
           throw new DOMException("Aborted", "AbortError");
         }

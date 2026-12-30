@@ -410,6 +410,15 @@ public struct RelationArchiveView: View {
                         }
                     }
                 }
+
+                if filteredTraits.contains(where: { $0.status == .hypothesis }) {
+                    Section {
+                        AIDisclosureNote(.profile)
+                            .padding(.top, 2)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
             }
         }
         .listStyle(.plain)

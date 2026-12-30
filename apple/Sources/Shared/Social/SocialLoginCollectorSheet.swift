@@ -51,6 +51,7 @@ public struct SocialLoginCollectorSheet: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var controller: SocialCollectorController
+    @State private var isCollectNoticeDismissed = false
 
     public init(
         initialURL: URL,
@@ -123,6 +124,11 @@ public struct SocialLoginCollectorSheet: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if let banner = controller.statusBanner {
                     statusBannerView(banner)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if !isCollectNoticeDismissed {
+                    collectNoticeBar
                         .padding(.horizontal, 16)
                         .padding(.bottom, 16)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -274,13 +280,47 @@ public struct SocialLoginCollectorSheet: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(SeeCueColor.fg)
             } else {
-                Text("完成登录后，点右上角「完成」返回")
-                    .font(.caption)
-                    .foregroundStyle(SeeCueColor.fgSecondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("完成登录后，点右上角「完成」返回")
+                        .font(.caption)
+                        .foregroundStyle(SeeCueColor.fgSecondary)
+                    Text("登录态仅留本机隔离网页空间，不上传云端")
+                        .font(.caption2)
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var collectNoticeBar: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "lock.shield")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(SeeCueColor.fgMuted)
+                .padding(.top, 1)
+            Text("仅限整理公开或你合法可见的信息，请尊重他人隐私并遵守平台规范。登录态仅留本机。")
+                .font(.caption2)
+                .foregroundStyle(SeeCueColor.fgSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button {
+                withAnimation(reduceMotion ? .easeInOut(duration: 0.14) : .snappy(duration: 0.2)) {
+                    isCollectNoticeDismissed = true
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("收起提示")
+        }
+        .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }

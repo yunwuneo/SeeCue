@@ -40,9 +40,17 @@ import {
   normalizeSettingsSectionId,
   type SettingsSectionId,
 } from "@/lib/settings-nav";
-import { Button, SegmentedControl, type TabItem } from "@/components/ui";
+import type { AboutTabKey } from "@/lib/app-nav";
+import {
+  COMPLIANCE_UPDATED_EVENT,
+  fetchComplianceStatus,
+  postComplianceAction,
+  requestPrivacyPolicySingleFlight,
+} from "@/lib/compliance-client";
+import { Button, ConfirmModal, SegmentedControl, type TabItem } from "@/components/ui";
 import type {
   AppSettingsSnapshot,
+  ComplianceStatusSummary,
   EnvConnectionTestResponse,
   EnvConnectionTestTargetResult,
   EnvPlainKey,
@@ -85,7 +93,7 @@ export interface EnvSettingsViewProps {
     warnings: string[];
   }) => Promise<void> | void;
   onOpenGuide?: () => void;
-  onOpenAbout?: () => void;
+  onOpenAbout?: (tab?: AboutTabKey) => void;
   onReplayTour?: () => void;
   onMobileDetailChange?: (inDetail: boolean) => void;
   mobilePopSignal?: number;
@@ -284,6 +292,12 @@ export function EnvSettingsView({
   >(propLastBackupExportAt ?? null);
   const [inlineToast, setInlineToast] = useState<string | null>(null);
   const [versionCopied, setVersionCopied] = useState(false);
+  const [compliance, setCompliance] = useState<ComplianceStatusSummary | null>(
+    null
+  );
+  const [revokingAiConsent, setRevokingAiConsent] = useState(false);
+  const [revokePolicyConfirmOpen, setRevokePolicyConfirmOpen] = useState(false);
+  const [revokingPolicy, setRevokingPolicy] = useState(false);
 
   // Connection test states
   const [testingTarget, setTestingTarget] = useState<
@@ -505,11 +519,102 @@ export function EnvSettingsView({
       if (!mountedRef.current) return;
       setLocalDebugMode(Boolean(snap.debugMode));
       setLocalLastBackupExportAt(snap.lastBackupExportAt ?? null);
+      if (snap.compliance) {
+        setCompliance(snap.compliance);
+      }
       onAppSettingsChanged?.(snap);
     } catch {
       // ignore transient error
     }
   }, [onAppSettingsChanged]);
+
+  useEffect(() => {
+    const onComplianceUpdated = (ev: Event) => {
+      const custom = ev as CustomEvent<ComplianceStatusSummary>;
+      if (custom.detail) {
+        setCompliance(custom.detail);
+      }
+    };
+    window.addEventListener(COMPLIANCE_UPDATED_EVENT, onComplianceUpdated);
+    return () => {
+      window.removeEventListener(COMPLIANCE_UPDATED_EVENT, onComplianceUpdated);
+    };
+  }, []);
+
+  const formatConsentDate = (ts: number | null | undefined): string => {
+    if (!ts) return "";
+    try {
+      const d = new Date(ts);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    } catch {
+      return "";
+    }
+  };
+
+  const formatOriginHost = (origin: string): string => {
+    try {
+      return new URL(origin).host;
+    } catch {
+      return origin.replace(/^https?:\/\//i, "");
+    }
+  };
+
+  const handleRevokeAiConsent = async () => {
+    if (revokingAiConsent) return;
+    setRevokingAiConsent(true);
+    try {
+      const updated = await postComplianceAction({ action: "revoke_ai_consent" });
+      if (!mountedRef.current) return;
+      setCompliance(updated);
+      showInlineToast("已撤回 AI 发送授权，下次使用 AI 前会重新请你确认");
+    } catch (err) {
+      if (mountedRef.current) {
+        showInlineToast(
+          err instanceof Error ? err.message : "撤回授权失败，稍后再试"
+        );
+      }
+    } finally {
+      if (mountedRef.current) setRevokingAiConsent(false);
+    }
+  };
+
+  const handleConfirmRevokePolicy = async () => {
+    if (revokingPolicy) return;
+    setRevokingPolicy(true);
+    try {
+      const updated = await postComplianceAction({
+        action: "revoke_privacy_policy",
+      });
+      if (!mountedRef.current) return;
+      setCompliance(updated);
+      setRevokePolicyConfirmOpen(false);
+      showInlineToast("已撤回隐私政策同意，当前已切换为仅离线浏览模式");
+    } catch (err) {
+      if (mountedRef.current) {
+        showInlineToast(
+          err instanceof Error ? err.message : "操作失败，稍后再试"
+        );
+      }
+    } finally {
+      if (mountedRef.current) setRevokingPolicy(false);
+    }
+  };
+
+  const handleOpenPrivacyConfirm = async () => {
+    try {
+      const status = compliance ?? (await fetchComplianceStatus());
+      await requestPrivacyPolicySingleFlight({
+        code: "privacy_policy_required",
+        error: "请先阅读并同意隐私政策后再继续。",
+        requiredVersion: status.requiredVersions.privacyPolicy,
+      });
+    } catch {
+      showInlineToast("打开确认框失败，稍后再试");
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -667,6 +772,9 @@ export function EnvSettingsView({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ target }),
         });
+        if (res.status === 428) {
+          return;
+        }
         const body = await res.json().catch(() => ({}));
         if (!mountedRef.current) return;
         if (res.status === 429) {
@@ -1339,7 +1447,7 @@ export function EnvSettingsView({
             {onOpenAbout ? (
               <button
                 type="button"
-                onClick={onOpenAbout}
+                onClick={() => onOpenAbout("about")}
                 className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-hover-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
               >
                 <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-line bg-surface">
@@ -1461,7 +1569,7 @@ export function EnvSettingsView({
               {onOpenAbout ? (
                 <button
                   type="button"
-                  onClick={onOpenAbout}
+                  onClick={() => onOpenAbout("about")}
                   className={cn(
                     CARD_CLASS,
                     "flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-hover-subtle active:bg-hover"
@@ -1852,8 +1960,8 @@ export function EnvSettingsView({
                       placeholder="sk-..."
                       helperText={
                         providerPreset === "deepseek"
-                          ? "默认使用 deepseek-flash，同时支持文字与看图，仅保存在本机。"
-                          : "API Key 仅保存在本机，不会上传到第三方服务器。"
+                          ? "默认使用 deepseek-flash，API Key 仅存本机；首次使用 AI 前会请你单独确认发送内容。"
+                          : "API Key 仅存本机；自定义第三方接口会单独提示你确认隐私与合规要求。"
                       }
                       originChangedWarning={originWarnings.deepseek}
                       plainCopy
@@ -1973,7 +2081,7 @@ export function EnvSettingsView({
                   )}
 
                   {/* Connection test footer strip */}
-                  <div className="bg-hover-subtle/50 px-3.5 py-2.5">
+                  <div className="space-y-1.5 bg-hover-subtle/50 px-3.5 py-2.5">
                     <ConnectionTestCard
                       target="deepseek"
                       configured={dsConfigured}
@@ -1987,6 +2095,9 @@ export function EnvSettingsView({
                       onTest={() => void runConnectionTest("deepseek")}
                       plainCopy
                     />
+                    <p className="text-[11px] text-fg-subtle">
+                      测试连接仅做最小连通性探测，不包含联系人、聊天记录或截图。
+                    </p>
                   </div>
                 </div>
               </div>
@@ -2033,7 +2144,7 @@ export function EnvSettingsView({
                     </summary>
                     <div className="space-y-3.5 border-t border-line px-3.5 py-3">
                       <p className="text-[11px] text-fg-subtle">
-                        服务地址与主服务不同时，需单独填写 API Key。
+                        独立看图服务地址与主服务不同时，需单独填写 API Key；更换新地址后会重新请你确认发送范围。
                       </p>
                       <SecretField
                         label="看图 API Key"
@@ -2090,7 +2201,7 @@ export function EnvSettingsView({
                       </div>
                     </div>
 
-                    <div className="border-t border-line bg-hover-subtle/50 px-3.5 py-2.5">
+                    <div className="space-y-1.5 border-t border-line bg-hover-subtle/50 px-3.5 py-2.5">
                       <ConnectionTestCard
                         target="vision"
                         configured={data.aiStatus.visionConfigured}
@@ -2107,9 +2218,30 @@ export function EnvSettingsView({
                         onTest={() => void runConnectionTest("vision")}
                         plainCopy
                       />
+                      <p className="text-[11px] text-fg-subtle">
+                        测试看图连接仅做最小连通性探测，不含任何真实截图或聊天内容。
+                      </p>
                     </div>
                   </details>
                 </div>
+              </div>
+
+              {/* Authorization status 1-line link */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-fg-subtle">
+                <span>
+                  {compliance?.authorizedEndpoints?.length
+                    ? `已授权发送至：${compliance.authorizedEndpoints
+                        .map((ep) => formatOriginHost(ep.origin))
+                        .join("、")}`
+                    : "尚未授权向 AI 服务发送内容，首次使用时将弹窗确认"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => jumpToSection("advanced")}
+                  className="shrink-0 font-medium text-accent-fg transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                >
+                  管理授权 →
+                </button>
               </div>
             </fieldset>
 
@@ -2258,7 +2390,130 @@ export function EnvSettingsView({
                 </div>
               </div>
 
-              {/* Card 2: Appearance & Debug */}
+              {/* Card 2: Privacy & Authorization */}
+              <div className="space-y-1.5">
+                <div className={SECTION_LABEL_CLASS}>隐私与授权</div>
+                <div className={cn(CARD_CLASS, "divide-y divide-line overflow-hidden")}>
+                  {!compliance?.privacyPolicyAccepted ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[13px] font-medium text-fg">
+                          尚未同意《隐私政策》
+                        </div>
+                        <p className="text-[11px] text-fg-muted">
+                          当前为仅离线浏览模式，同意后可正常使用记录与 AI 功能
+                        </p>
+                      </div>
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        onClick={() => void handleOpenPrivacyConfirm()}
+                      >
+                        去确认
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-2.5 px-3.5 py-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-[13px] font-medium text-fg">
+                              AI 内容发送授权
+                            </div>
+                            <p className="text-[11px] tabular-nums text-fg-muted">
+                              {compliance.authorizedEndpoints.length > 0
+                                ? `已授权 ${compliance.authorizedEndpoints.length} 个服务地址`
+                                : "尚未授权，首次使用 AI 前会请你单独确认"}
+                            </p>
+                          </div>
+                          {compliance.authorizedEndpoints.length > 0 && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              loading={revokingAiConsent}
+                              onClick={() => void handleRevokeAiConsent()}
+                              className="border border-line-strong bg-surface text-fg hover:bg-surface-2"
+                            >
+                              撤回 AI 授权
+                            </Button>
+                          )}
+                        </div>
+
+                        {compliance.authorizedEndpoints.length > 0 && (
+                          <ul className="divide-y divide-line rounded-lg border border-line bg-surface/60">
+                            {compliance.authorizedEndpoints.map((ep) => (
+                              <li
+                                key={ep.origin}
+                                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]"
+                              >
+                                <span className="min-w-0 break-all text-fg-secondary">
+                                  <span className="font-medium text-fg">
+                                    {ep.providerLabel}
+                                  </span>
+                                  <span className="mx-1.5 text-fg-subtle">·</span>
+                                  <span className="font-mono">
+                                    {formatOriginHost(ep.origin)}
+                                  </span>
+                                </span>
+                                <span className="shrink-0 tabular-nums text-fg-subtle">
+                                  {ep.consentedAt
+                                    ? `授权于 ${formatConsentDate(ep.consentedAt)}`
+                                    : "已授权"}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-fg-subtle">
+                          <span className="tabular-nums">
+                            隐私政策已同意
+                            {compliance.consent.privacyPolicyAcceptedAt
+                              ? ` · ${formatConsentDate(
+                                  compliance.consent.privacyPolicyAcceptedAt
+                                )}`
+                              : ""}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setRevokePolicyConfirmOpen(true)}
+                            className="text-fg-muted underline-offset-2 transition-colors hover:text-danger-fg hover:underline"
+                          >
+                            撤回隐私政策同意
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {onOpenAbout && (
+                    <div className="divide-y divide-line">
+                      {(
+                        [
+                          { tab: "privacy", label: "隐私政策" },
+                          { tab: "terms", label: "用户须知与数据清单" },
+                        ] as Array<{ tab: AboutTabKey; label: string }>
+                      ).map((row) => (
+                        <button
+                          key={row.label}
+                          type="button"
+                          onClick={() => onOpenAbout(row.tab)}
+                          className="flex min-h-10 w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-[13px] text-fg-secondary transition-colors hover:bg-hover-subtle hover:text-fg"
+                        >
+                          <span>{row.label}</span>
+                          <ChevronRight
+                            className="size-3.5 shrink-0 text-fg-subtle"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Card 3: Appearance & Debug */}
               <div className="space-y-1.5">
                 <div className={SECTION_LABEL_CLASS}>
                   <span className="hidden md:inline">外观与调试</span>
@@ -2438,6 +2693,18 @@ export function EnvSettingsView({
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={revokePolicyConfirmOpen}
+        onCancel={() => {
+          if (!revokingPolicy) setRevokePolicyConfirmOpen(false);
+        }}
+        onConfirm={() => void handleConfirmRevokePolicy()}
+        title="撤回隐私政策同意？"
+        description="撤回后将退回仅离线浏览模式，并同步撤回 AI 发送授权；你保存在这台设备上的原有数据不会被删除。"
+        confirmLabel="撤回并离线浏览"
+        tone="danger"
+      />
 
       <ResetLocalDataModal
         open={resetModalOpen}

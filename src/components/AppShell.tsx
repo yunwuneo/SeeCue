@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
+  Info,
   Loader2,
   Monitor,
   Moon,
@@ -13,7 +14,17 @@ import {
 } from "lucide-react";
 import { apiFetch, getClientRuntimePlatform } from "@/lib/api-client";
 import {
+  COMPLIANCE_UPDATED_EVENT,
+  postComplianceAction,
+  registerComplianceUiHandlers,
+  requestPrivacyPolicySingleFlight,
+  type AiConsentPromptRequest,
+  type PrivacyPolicyPromptRequest,
+} from "@/lib/compliance-client";
+import {
+  CURRENT_PRIVACY_POLICY_VERSION,
   type AppSettingsSnapshot,
+  type ComplianceStatusSummary,
   type ContactBundle,
   type ContactRecord,
   type RelationshipStage,
@@ -53,6 +64,8 @@ import { NewContactModal } from "./NewContactModal";
 import { SelfProfileView } from "./SelfProfileView";
 import { EnvSettingsView } from "./settings/EnvSettingsView";
 import { QuickKeyModal } from "./settings/QuickKeyModal";
+import { PrivacyPolicyModal } from "./compliance/PrivacyPolicyModal";
+import { AiPrivacyConsentModal } from "./compliance/AiPrivacyConsentModal";
 import { GuideView } from "./guide/GuideView";
 import { AboutView } from "./about/AboutView";
 import { OnboardingTour } from "./onboarding/OnboardingTour";
@@ -118,6 +131,22 @@ export function AppShell() {
     useState<SocialMediaAnalysisSettings | null>(null);
   const [debugMode, setDebugMode] = useState(false);
   const [lastBackupExportAt, setLastBackupExportAt] = useState<string | null>(null);
+  const [compliance, setCompliance] = useState<ComplianceStatusSummary | null>(null);
+  const [privacyPrompt, setPrivacyPrompt] =
+    useState<PrivacyPolicyPromptRequest | null>(null);
+  const [privacyPromptSubmitting, setPrivacyPromptSubmitting] = useState(false);
+  const [privacyPromptError, setPrivacyPromptError] = useState<string | null>(null);
+  const privacyPromptResolverRef = useRef<((accepted: boolean) => void) | null>(
+    null
+  );
+  const [aiConsentPrompt, setAiConsentPrompt] =
+    useState<AiConsentPromptRequest | null>(null);
+  const [aiConsentSubmitting, setAiConsentSubmitting] = useState(false);
+  const [aiConsentError, setAiConsentError] = useState<string | null>(null);
+  const aiConsentResolverRef = useRef<((approved: boolean) => void) | null>(
+    null
+  );
+  const initialPrivacyPromptShownRef = useRef(false);
   const [runtimePlatform, setRuntimePlatform] = useState<RuntimePlatform>(() =>
     getClientRuntimePlatform()
   );
@@ -350,6 +379,9 @@ export function AppShell() {
     setDeepDivePolicy(appData.socialMediaAnalysis);
     setDebugMode(Boolean(appData.debugMode));
     setLastBackupExportAt(appData.lastBackupExportAt ?? null);
+    if (appData.compliance) {
+      setCompliance(appData.compliance);
+    }
     if (appData.runtime?.platform) {
       setRuntimePlatform(appData.runtime.platform);
     }
@@ -740,8 +772,9 @@ export function AppShell() {
         // ignore storage errors
       }
 
-      // Never re-trigger onboarding tour after local reset
+      // Never re-trigger onboarding tour after local reset; re-open first-launch privacy gate
       autoTourCheckedRef.current = true;
+      initialPrivacyPromptShownRef.current = false;
       setTourOpen(false);
       settingsDirtyRef.current = false;
       setSettingsMobileInDetail(false);
@@ -783,6 +816,149 @@ export function AppShell() {
     void refreshHealth();
     void fetchContacts();
   }, [refreshHealth, fetchContacts]);
+
+  // Register global compliance prompt handlers & listen for updates
+  useEffect(() => {
+    const unregister = registerComplianceUiHandlers({
+      onPromptPrivacyPolicy: (req) =>
+        new Promise<boolean>((resolve) => {
+          privacyPromptResolverRef.current = resolve;
+          setPrivacyPromptError(null);
+          setPrivacyPrompt(req);
+        }),
+      onPromptAiConsent: (req) =>
+        new Promise<boolean>((resolve) => {
+          aiConsentResolverRef.current = resolve;
+          setAiConsentError(null);
+          setAiConsentPrompt(req);
+        }),
+      onAiConsentPromptMerged: (merged) => {
+        setAiConsentPrompt(merged);
+      },
+      onComplianceUpdated: (summary) => {
+        setCompliance(summary);
+      },
+    });
+
+    const handleComplianceUpdated = (ev: Event) => {
+      const custom = ev as CustomEvent<ComplianceStatusSummary>;
+      if (custom.detail) {
+        setCompliance(custom.detail);
+      }
+    };
+    window.addEventListener(COMPLIANCE_UPDATED_EVENT, handleComplianceUpdated);
+
+    return () => {
+      unregister();
+      window.removeEventListener(
+        COMPLIANCE_UPDATED_EVENT,
+        handleComplianceUpdated
+      );
+      if (privacyPromptResolverRef.current) {
+        privacyPromptResolverRef.current(false);
+        privacyPromptResolverRef.current = null;
+      }
+      if (aiConsentResolverRef.current) {
+        aiConsentResolverRef.current(false);
+        aiConsentResolverRef.current = null;
+      }
+    };
+  }, []);
+
+  // First-launch privacy policy gate (before OnboardingTour)
+  useEffect(() => {
+    if (!healthLoaded || !compliance) return;
+    if (
+      !compliance.privacyPolicyAccepted &&
+      !compliance.privacyPolicyDeclined &&
+      !initialPrivacyPromptShownRef.current
+    ) {
+      initialPrivacyPromptShownRef.current = true;
+      void requestPrivacyPolicySingleFlight({
+        code: "privacy_policy_required",
+        error: "",
+        requiredVersion: compliance.requiredVersions.privacyPolicy,
+      });
+    }
+  }, [healthLoaded, compliance]);
+
+  const handleAcceptPrivacyPolicy = useCallback(async (version: number) => {
+    setPrivacyPromptSubmitting(true);
+    setPrivacyPromptError(null);
+    try {
+      const summary = await postComplianceAction({
+        action: "accept_privacy_policy",
+        version,
+      });
+      setCompliance(summary);
+      setPrivacyPrompt(null);
+      const resolve = privacyPromptResolverRef.current;
+      privacyPromptResolverRef.current = null;
+      resolve?.(true);
+    } catch (err) {
+      setPrivacyPromptError(
+        err instanceof Error ? err.message : "保存同意状态失败，稍后再试"
+      );
+    } finally {
+      setPrivacyPromptSubmitting(false);
+    }
+  }, []);
+
+  const handleDeclinePrivacyPolicy = useCallback(async () => {
+    setPrivacyPromptSubmitting(true);
+    setPrivacyPromptError(null);
+    try {
+      const summary = await postComplianceAction({
+        action: "decline_privacy_policy",
+      });
+      setCompliance(summary);
+      setPrivacyPrompt(null);
+      const resolve = privacyPromptResolverRef.current;
+      privacyPromptResolverRef.current = null;
+      resolve?.(false);
+    } catch (err) {
+      setPrivacyPromptError(
+        err instanceof Error ? err.message : "操作失败，稍后再试"
+      );
+    } finally {
+      setPrivacyPromptSubmitting(false);
+    }
+  }, []);
+
+  const handleApproveAiConsent = useCallback(
+    async (origins: string[], version: number) => {
+      setAiConsentSubmitting(true);
+      setAiConsentError(null);
+      try {
+        const summary = await postComplianceAction({
+          action: "grant_ai_consent",
+          version,
+          origins,
+        });
+        setCompliance(summary);
+        setAiConsentPrompt(null);
+        const resolve = aiConsentResolverRef.current;
+        aiConsentResolverRef.current = null;
+        resolve?.(true);
+      } catch (err) {
+        setAiConsentError(
+          err instanceof Error ? err.message : "保存授权状态失败，稍后再试"
+        );
+      } finally {
+        setAiConsentSubmitting(false);
+      }
+    },
+    []
+  );
+
+  const handleCancelAiConsent = useCallback(() => {
+    if (aiConsentSubmitting) return;
+    setAiConsentPrompt(null);
+    setAiConsentError(null);
+    const resolve = aiConsentResolverRef.current;
+    aiConsentResolverRef.current = null;
+    resolve?.(false);
+  }, [aiConsentSubmitting]);
 
   useEffect(() => {
     if (activeView === "contact" && selectedContactId) {
@@ -983,11 +1159,13 @@ export function AppShell() {
     };
   }, [handleBackFromHistory]);
 
-  // Auto-start onboarding tour once on first visit when AgentStage is ready
+  // Auto-start onboarding tour once on first visit when AgentStage is ready AND privacy policy is accepted
   useEffect(() => {
     if (
       autoTourCheckedRef.current ||
       !healthLoaded ||
+      !compliance?.privacyPolicyAccepted ||
+      Boolean(privacyPrompt) ||
       activeView !== "agent" ||
       settingsDirtyRef.current
     ) {
@@ -1011,7 +1189,7 @@ export function AppShell() {
       setTourOpen(true);
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [healthLoaded, activeView]);
+  }, [healthLoaded, compliance?.privacyPolicyAccepted, privacyPrompt, activeView]);
 
   const handleRefreshActive = useCallback(async () => {
     const targetId = selectedContactIdRef.current;
@@ -1392,6 +1570,40 @@ export function AppShell() {
             "max-md:pb-safe"
         )}
       >
+        {/* Offline Browse Mode Persistent Banner */}
+        {compliance && !compliance.privacyPolicyAccepted && !privacyPrompt && (
+            <div
+              role="status"
+              className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-4 text-xs"
+            >
+              <span className="flex min-w-0 items-center gap-2 text-fg-secondary">
+                <Info
+                  className="size-3.5 shrink-0 text-fg-subtle"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  当前为仅离线浏览模式，同意隐私声明后可使用记录与 AI 功能
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void requestPrivacyPolicySingleFlight({
+                    code: "privacy_policy_required",
+                    error: "",
+                    requiredVersion:
+                      compliance.requiredVersions.privacyPolicy ??
+                      CURRENT_PRIVACY_POLICY_VERSION,
+                  });
+                }}
+                className="shrink-0 font-medium text-accent-fg transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+              >
+                去确认
+              </button>
+            </div>
+          )}
+
         {/* Keep-alive: Ask SeeCue Agent Stage */}
         <div
           className={
@@ -1478,7 +1690,9 @@ export function AppShell() {
               onBackupChanged={handleBackupChanged}
               onLocalDataReset={handleLocalDataReset}
               onOpenGuide={() => navigateTo({ view: "guide" })}
-              onOpenAbout={() => navigateTo({ view: "about" })}
+              onOpenAbout={(tab) =>
+                navigateTo({ view: "about", aboutTab: tab ?? "about" })
+              }
               onReplayTour={handleReplayTour}
               onMobileDetailChange={setSettingsMobileInDetail}
               mobilePopSignal={settingsMobilePopSignal}
@@ -1823,6 +2037,30 @@ export function AppShell() {
       />
 
       <OnboardingTour open={tourOpen} onClose={() => setTourOpen(false)} />
+
+      {/* Compliance Modals */}
+      <PrivacyPolicyModal
+        open={Boolean(privacyPrompt)}
+        requiredVersion={
+          privacyPrompt?.requiredVersion ??
+          compliance?.requiredVersions.privacyPolicy ??
+          CURRENT_PRIVACY_POLICY_VERSION
+        }
+        submitting={privacyPromptSubmitting}
+        error={privacyPromptError}
+        onAccept={(version) => void handleAcceptPrivacyPolicy(version)}
+        onDecline={() => void handleDeclinePrivacyPolicy()}
+      />
+
+      <AiPrivacyConsentModal
+        request={aiConsentPrompt}
+        submitting={aiConsentSubmitting}
+        error={aiConsentError}
+        onApprove={(origins, version) =>
+          void handleApproveAiConsent(origins, version)
+        }
+        onCancel={handleCancelAiConsent}
+      />
     </div>
   );
 }

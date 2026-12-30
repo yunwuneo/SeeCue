@@ -9,10 +9,12 @@ import {
   getContactById,
   getSelfProfile,
   getSelfSocialSnapshotById,
+  getSocialMediaAnalysisSettings,
   getSocialSnapshotById,
   listContactTraits,
   updateSelfSocialSnapshotSummary,
 } from "@/db/repositories";
+import { assertAiConsentForTargets } from "@/lib/compliance";
 import {
   analyzeSnapshotSelectedMedia,
   distillSelfProfileFromSocial,
@@ -48,6 +50,36 @@ function assertNotAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new DOMException("The operation was aborted.", "AbortError");
   }
+}
+
+async function assertSnapshotBuildAiConsent(
+  snapshot: SocialSnapshotRecord,
+  includedSections: Set<SocialSectionKey>,
+  excludedItemIds: Set<string>
+): Promise<void> {
+  const mediaSettings = (await getSocialMediaAnalysisSettings()).settings;
+  let hasCapturedMedia = false;
+  if (mediaSettings.enabled && mediaSettings.maxItemsPerSnapshot > 0) {
+    for (const key of ALL_SOCIAL_SECTION_KEYS) {
+      if (!includedSections.has(key)) continue;
+      const items = snapshot.sections[key]?.items || [];
+      if (
+        items.some(
+          (item) =>
+            !excludedItemIds.has(item.id) &&
+            item.media?.selectedForDeepDive &&
+            Array.isArray(item.media.capturedAssetIds) &&
+            item.media.capturedAssetIds.length > 0
+        )
+      ) {
+        hasCapturedMedia = true;
+        break;
+      }
+    }
+  }
+  await assertAiConsentForTargets(
+    hasCapturedMedia ? ["deepseek", "vision"] : ["deepseek"]
+  );
 }
 
 export interface BuildContactSocialSnapshotParams {
@@ -216,6 +248,11 @@ export async function buildContactSocialSnapshotProfile(
 
   const includedSectionKeys = ALL_SOCIAL_SECTION_KEYS.filter(
     (k) => includeSections[k]
+  );
+  await assertSnapshotBuildAiConsent(
+    snapshot,
+    new Set(includedSectionKeys),
+    excludedSet
   );
   const itemsById = new Map<string, { assetIds: string[] }>();
   for (const key of includedSectionKeys) {
@@ -408,6 +445,12 @@ export async function buildSelfSocialSnapshotProfile(
       "empty_input"
     );
   }
+
+  await assertSnapshotBuildAiConsent(
+    snapshot,
+    includedSectionSet,
+    excludedItemIds
+  );
 
   const { visualInsights, stats: visualAnalysisStats } =
     await analyzeSnapshotSelectedMedia({

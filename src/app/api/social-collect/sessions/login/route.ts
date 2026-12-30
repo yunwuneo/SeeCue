@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { assertPrivacyPolicyAccepted } from "@/lib/compliance";
 import { AppHttpError, handleApiError } from "@/lib/http";
 import { assertSettingsWriteAllowed } from "@/lib/settings-guard";
 import { openSocialLoginSession } from "@/lib/social/browser-manager";
@@ -20,6 +21,7 @@ const LoginSchema = z
 export async function POST(request: Request) {
   try {
     assertSettingsWriteAllowed(request, { checkEditable: false });
+    await assertPrivacyPolicyAccepted();
 
     let body: unknown;
     try {

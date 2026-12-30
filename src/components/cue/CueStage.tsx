@@ -42,6 +42,7 @@ import { SeeCueCatHead, SeeCueCatPeek, SeeCueDots } from "@/components/SeeCueCat
 import { formatRelativeTime } from "@/components/agent/shared";
 import {
   ActionMenu,
+  AiDisclaimer,
   Button,
   IconButton,
   SegmentedControl,
@@ -449,6 +450,10 @@ export function CueStage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (res.status === 428) {
+        setCompactInputOpen(true);
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.quickCue) {
         throw new Error(data?.error || "这次没连上，再试一次吧");
@@ -523,6 +528,10 @@ export function CueStage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (res.status === 428) {
+        setCompactInputOpen(true);
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.simulation) {
         throw new Error(data?.error || "这次没连上，再试一次吧");
@@ -1232,6 +1241,10 @@ export function CueStage({
                       </button>
                     )}
                   </div>
+
+                  <div className="mt-6 border-t border-line pt-3">
+                    <AiDisclaimer variant="default" />
+                  </div>
                 </div>
               </div>
             </>
@@ -1249,6 +1262,10 @@ export function CueStage({
                   <span className="shrink-0 tabular-nums text-fg-subtle">
                     {formatShortDateTime(activeSim.createdAt)}
                   </span>
+                  <span className="text-fg-subtle" aria-hidden="true">
+                    ·
+                  </span>
+                  <AiDisclaimer variant="inline" className="text-xs" />
                   {activeOriginSim && (
                     <button
                       type="button"
@@ -1333,6 +1350,9 @@ export function CueStage({
                       onRefresh={onRefresh ?? (async () => {})}
                     />
                   )}
+                  <div className="mt-6 border-t border-line pt-3">
+                    <AiDisclaimer variant="default" />
+                  </div>
                 </div>
               </div>
 

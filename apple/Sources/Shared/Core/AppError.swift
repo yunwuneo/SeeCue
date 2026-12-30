@@ -45,6 +45,14 @@ public enum AppError: LocalizedError, Sendable, Equatable {
     case agentConfirmationExpired(String)
     case agentInvalidPayload(String)
 
+    // MARK: - 合规与隐私授权
+    case privacyPolicyRequired(requiredVersion: Int)
+    case aiConsentRequired(
+        reason: AIConsentMissingReason,
+        missingOrigins: [String],
+        endpoints: [AIConsentEndpointInfo]
+    )
+
     // MARK: - 通用
     case cancelled
     case unknown(String)
@@ -128,6 +136,20 @@ public enum AppError: LocalizedError, Sendable, Equatable {
         case .agentInvalidPayload(let detail):
             return detail.isEmpty ? "操作数据校验失败，请重新发起请求。" : detail
 
+        case .privacyPolicyRequired:
+            return "请先阅读并同意《隐私政策》与《用户须知》，再继续使用该功能。"
+        case .aiConsentRequired(let reason, _, _):
+            switch reason {
+            case .neverGranted:
+                return "使用 AI 分析前，需要你先同意将当前内容发送至你配置的 AI 服务。"
+            case .versionOutdated:
+                return "AI 数据发送说明已更新，请重新确认后再继续使用。"
+            case .newOrigin:
+                return "检测到新的 AI 服务地址，请先确认是否同意将当前内容发送至该地址。"
+            case .revoked:
+                return "你已撤回 AI 数据发送授权，如需继续使用请重新同意。"
+            }
+
         case .cancelled:
             return "操作已取消。"
         case .unknown(let detail):
@@ -150,6 +172,15 @@ public enum AppError: LocalizedError, Sendable, Equatable {
     public var isConfigurationIssue: Bool {
         switch self {
         case .aiNotConfigured, .visionNotConfigured, .aiAuthFailed, .aiModelNotFound:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public var isComplianceCancelledOrRequired: Bool {
+        switch self {
+        case .cancelled, .privacyPolicyRequired, .aiConsentRequired:
             return true
         default:
             return false

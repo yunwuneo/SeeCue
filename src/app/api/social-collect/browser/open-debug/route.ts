@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { assertPrivacyPolicyAccepted } from "@/lib/compliance";
 import { AppHttpError, handleApiError } from "@/lib/http";
 import { assertSameOriginOptionalJsonWriteAllowed } from "@/lib/settings-guard";
 import { openDebugBrowserWindow } from "@/lib/social/browser-manager";
@@ -16,6 +17,7 @@ const OpenDebugSchema = z
 export async function POST(request: Request) {
   try {
     assertSameOriginOptionalJsonWriteAllowed(request);
+    await assertPrivacyPolicyAccepted();
     let rawBody: unknown = undefined;
     const text = await request.text();
     if (text.trim()) {

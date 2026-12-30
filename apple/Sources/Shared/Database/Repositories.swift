@@ -2900,6 +2900,17 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    @discardableResult
+    public func deleteAgentMessage(id: String) async throws -> Bool {
+        try await database.execute { exec in
+            let changed = try exec.run(
+                "DELETE FROM agent_messages WHERE id = ?",
+                bindings: [.text(id)]
+            )
+            return changed > 0
+        }
+    }
+
     public func recoverInterruptedStreamingMessages() async throws -> Int {
         let now = Self.nowMs()
         return try await database.execute { exec in

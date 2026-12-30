@@ -27,6 +27,7 @@ import {
   getAiStatus,
   isAiAbortError,
 } from "./client";
+import { isComplianceError } from "@/lib/compliance";
 import { ArchiveBatchDigestSchema } from "./schemas";
 
 export const RECENT_FOCUS_PER_SECTION = 20;
@@ -1104,6 +1105,9 @@ ${escapedChunk}
             }
           }
         } catch (err) {
+          if (isComplianceError(err)) {
+            throw err;
+          }
           if (params.signal?.aborted) {
             throw new DOMException("Aborted", "AbortError");
           }

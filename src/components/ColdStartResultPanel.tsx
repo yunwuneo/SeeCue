@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, XCircle } from "lucide-react";
+import { AiDisclaimer } from "@/components/ui";
 
 export interface ColdStartIcebreaker {
   angle: string;
@@ -162,6 +163,8 @@ export function ColdStartResultPanel({
           })}
         </div>
       )}
+
+      <AiDisclaimer variant="profile" className="pt-0.5" />
     </div>
   );
 }

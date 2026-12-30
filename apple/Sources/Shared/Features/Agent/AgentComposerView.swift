@@ -176,7 +176,12 @@ public struct AgentComposerView: View {
             .frame(maxWidth: SeeCueLayout.readableWidth)
             .padding(.horizontal, horizontalOuter)
             .padding(.top, 8)
-            .padding(.bottom, bottomOuter)
+            .padding(.bottom, 4)
+
+            AIDisclosureNote(.standard)
+                .frame(maxWidth: SeeCueLayout.readableWidth, alignment: .center)
+                .padding(.horizontal, horizontalOuter)
+                .padding(.bottom, bottomOuter)
         }
         .frame(maxWidth: .infinity)
         .background(SeeCueColor.canvas)

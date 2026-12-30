@@ -2,6 +2,10 @@ import "@/db/node-bootstrap";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AiConfigError } from "@/lib/ai/client";
+import {
+  AiConsentRequiredError,
+  PrivacyPolicyRequiredError,
+} from "@/lib/compliance";
 
 export class AppHttpError extends Error {
   statusCode: number;
@@ -23,6 +27,29 @@ export class AppHttpError extends Error {
 }
 
 export function handleApiError(err: unknown) {
+  if (err instanceof PrivacyPolicyRequiredError) {
+    return NextResponse.json(
+      {
+        error: err.message,
+        code: err.code,
+        requiredVersion: err.requiredVersion,
+      },
+      { status: err.statusCode }
+    );
+  }
+  if (err instanceof AiConsentRequiredError) {
+    return NextResponse.json(
+      {
+        error: err.message,
+        code: err.code,
+        reason: err.reason,
+        requiredVersion: err.requiredVersion,
+        missingOrigins: err.missingOrigins,
+        endpoints: err.endpoints,
+      },
+      { status: err.statusCode }
+    );
+  }
   if (err instanceof AppHttpError) {
     return NextResponse.json(
       {

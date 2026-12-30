@@ -34,7 +34,7 @@ public struct SanitizedMarkdownResult: Sendable {
 public enum AgentLinks {
     private static let validRelationTabs: Set<String> = ["profile", "memory", "history"]
     private static let validSimulationModes: Set<String> = ["coach", "sandbox", "postmortem"]
-    private static let validAboutTabs: Set<String> = ["about", "privacy"]
+    private static let validAboutTabs: Set<String> = ["about", "privacy", "terms"]
 
     private static let dangerousSchemeRegex: NSRegularExpression = {
         try! NSRegularExpression(pattern: "^(?:javascript|data|vbscript|file):", options: [.caseInsensitive])

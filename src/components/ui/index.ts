@@ -11,6 +11,11 @@ export { Modal, type ModalProps, type ModalSize } from "./Modal";
 export { ConfirmModal, type ConfirmModalProps } from "./ConfirmModal";
 export { ActionMenu, type ActionMenuProps, type ActionMenuItem } from "./ActionMenu";
 export {
+  AiDisclaimer,
+  type AiDisclaimerProps,
+  type AiDisclaimerVariant,
+} from "./AiDisclaimer";
+export {
   pushOverlay,
   popOverlay,
   getOverlayIndex,

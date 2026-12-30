@@ -99,6 +99,7 @@ public final class ICloudSyncCoordinator {
         self.database = database
         self.appPaths = appPaths
         self.backupService = backupService
+        self.capabilityStatus = CloudKitCapabilityProbe.check(containerIdentifier: containerIdentifier)
         self.store = ICloudSyncStore(database: database, appPaths: appPaths)
         self.engine = ICloudSyncEngineAdapter(
             store: self.store,
@@ -331,7 +332,7 @@ public final class ICloudSyncCoordinator {
     }
 
     /// 关闭 iCloud 云同步：停引擎、关捕获、清本地同步元数据；保留全部本地业务数据与云端数据。
-    public func disableSync() async {
+    public func disableSync(showToast: Bool = true) async {
         cancelScheduledPush()
         await engine.stop()
         try? await store.clearAllSyncMetadata()
@@ -343,7 +344,9 @@ public final class ICloudSyncCoordinator {
         lastSyncedAt = nil
         lastFetchedAt = nil
         publishSnapshot(phase: .disabled)
-        onToast?("已关闭 iCloud 同步，本机数据均已保留。", .info)
+        if showToast {
+            onToast?("已关闭 iCloud 同步，本机数据均已保留。", .info)
+        }
     }
 
     /// 切换“同步图片与截图”子开关。

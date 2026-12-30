@@ -6,6 +6,7 @@ import {
 } from "./adapter";
 import { DEFAULT_SELF_PROFILE_SEED } from "./schema-sql";
 import { getAiStatus } from "@/lib/ai/client";
+import { getComplianceStatusSummary } from "@/lib/compliance";
 import { base64ToBytes, newEntityId } from "@/lib/bytes";
 import { isAllowedPlatformUrl } from "@/lib/social/url-client";
 import {
@@ -486,6 +487,7 @@ export async function getAppSettingsSnapshot(
   const { settings, updatedAt } = await getSocialMediaAnalysisSettings();
   const { debugMode, lastBackupExportAt } = await getUiPreferences();
   const aiStatus = getAiStatus();
+  const compliance = await getComplianceStatusSummary();
   return {
     socialMediaAnalysis: settings,
     debugMode,
@@ -495,6 +497,7 @@ export async function getAppSettingsSnapshot(
     visionModel: aiStatus.visionModel,
     updatedAt,
     ...(runtime ? { runtime } : {}),
+    compliance,
   };
 }
 
@@ -3872,6 +3875,12 @@ export async function updateAgentConversation(
 export async function deleteAgentConversation(id: string): Promise<boolean> {
   const db = getDbAdapter();
   const res = await db.run("DELETE FROM agent_conversations WHERE id = ?", [id]);
+  return Number(res.changes ?? 0) > 0;
+}
+
+export async function deleteAgentMessage(id: string): Promise<boolean> {
+  const db = getDbAdapter();
+  const res = await db.run("DELETE FROM agent_messages WHERE id = ?", [id]);
   return Number(res.changes ?? 0) > 0;
 }
 

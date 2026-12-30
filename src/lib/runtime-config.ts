@@ -26,21 +26,40 @@ export interface RuntimeConfigProvider {
   getFetch?(): typeof globalThis.fetch | undefined;
 }
 
-function tryGetUrlOrigin(rawUrl: string): string | null {
+export function normalizeAiOrigin(rawUrl: string): string | null {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
   try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    const parsed = new URL(trimmed);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol !== "http:" && protocol !== "https:") {
       return null;
     }
-    return parsed.origin.toLowerCase();
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    let hostname = parsed.hostname.toLowerCase();
+    if (!hostname) return null;
+    if (hostname.includes(":") && !hostname.startsWith("[")) {
+      hostname = `[${hostname}]`;
+    }
+    const rawPort = parsed.port;
+    const isDefaultPort =
+      !rawPort ||
+      (protocol === "https:" && rawPort === "443") ||
+      (protocol === "http:" && rawPort === "80");
+    return isDefaultPort
+      ? `${protocol}//${hostname}`
+      : `${protocol}//${hostname}:${rawPort}`;
   } catch {
     return null;
   }
 }
 
 export function isSameOriginUrl(urlA: string, urlB: string): boolean {
-  const originA = tryGetUrlOrigin(urlA);
-  const originB = tryGetUrlOrigin(urlB);
+  const originA = normalizeAiOrigin(urlA);
+  const originB = normalizeAiOrigin(urlB);
   if (!originA || !originB) return false;
   return originA === originB;
 }
@@ -169,4 +188,8 @@ export function getRuntimeConfigProvider(): RuntimeConfigProvider {
     globalThis.__newMeetRuntimeConfigProvider = createNodeEnvConfigProvider();
   }
   return globalThis.__newMeetRuntimeConfigProvider;
+}
+
+export function getRuntimeAiConfig(): AiRuntimeStatus {
+  return getRuntimeConfigProvider().getAiStatus();
 }

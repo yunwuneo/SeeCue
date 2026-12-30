@@ -123,8 +123,8 @@ public struct QuickKeySheet: View {
                     }
                 } footer: {
                     Text(presetTab == .deepseek
-                         ? "默认使用 deepseek-flash，仅保存在本机系统钥匙串。"
-                         : "API Key 仅保存在本机系统钥匙串，不会上传到第三方服务器。")
+                         ? "默认使用 deepseek-flash，仅保存在本机系统钥匙串。发送内容前会请你单独确认；「测试连接」仅做最小连通性探测，不含联系人、聊天或截图。"
+                         : "API Key 仅保存在本机系统钥匙串。发送内容前会请你单独确认；「测试连接」仅做最小连通性探测，不含联系人、聊天或截图。")
                         .font(.caption)
                         .foregroundStyle(SeeCueColor.fgSubtle)
                 }
@@ -252,6 +252,12 @@ public struct QuickKeySheet: View {
             )
 
             let result = try await store.testAIConnection(target: .chat)
+            if result.errorCode == "privacy_policy_required" {
+                withAnimation(.snappy(duration: 0.2)) {
+                    testState = .idle
+                }
+                return
+            }
             if result.ok {
                 withAnimation(.snappy(duration: 0.24)) {
                     let formattedSec = String(format: "%.1f", Double(result.latencyMs) / 1000.0)

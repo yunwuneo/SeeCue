@@ -1,6 +1,7 @@
 "use client";
 
 import { ScanSearch } from "lucide-react";
+import { AiDisclaimer } from "@/components/ui";
 import type { AgentActionLinkTarget, AgentArtifact } from "@/lib/agent/types";
 import type { ContactRecord } from "@/types/domain";
 import { isSeeCueTargetValid, StatusBadge } from "../shared";
@@ -124,11 +125,7 @@ export function SocialAnalysisArtifact({
           </div>
         )}
 
-        {ownerType === "contact" && (
-          <p className="text-xs text-fg-subtle">
-            新印象都先标成待确认，可以去档案里逐条核对。
-          </p>
-        )}
+        <AiDisclaimer variant="profile" className="pt-0.5" />
       </div>
     </ArtifactShell>
   );

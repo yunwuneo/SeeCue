@@ -95,6 +95,9 @@ public final class AgentSessionController {
     private let onDataInvalidated: @MainActor ([AgentInvalidatedScope], [String]) async -> Void
     private let onShowToast: @MainActor (String) -> Void
     public var onStreamFinished: ((String) -> Void)?
+    public var onRequestPrivacyPolicy: (@MainActor (Bool) async -> Bool)?
+    public var onRequestAIConsent: (@MainActor (AIConsentMissingReason, [String], [AIConsentEndpointInfo]) async -> Bool)?
+    public var onRequestSocialCollectNotice: (@MainActor () async -> Bool)?
 
     // MARK: Conversation & Message State
 
@@ -552,6 +555,22 @@ public final class AgentSessionController {
         attachments: [PendingImageAttachment] = [],
         restoreDraftOnFailure: Bool = false
     ) async {
+        await sendMessageInternal(
+            content: rawContent,
+            attachments: attachments,
+            restoreDraftOnFailure: restoreDraftOnFailure,
+            didRetryPrivacy: false,
+            didRetryAIConsent: false
+        )
+    }
+
+    private func sendMessageInternal(
+        content rawContent: String,
+        attachments: [PendingImageAttachment],
+        restoreDraftOnFailure: Bool,
+        didRetryPrivacy: Bool,
+        didRetryAIConsent: Bool
+    ) async {
         let content = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty || !attachments.isEmpty else { return }
         guard attachments.count <= Self.maxDraftImages else {
@@ -575,8 +594,10 @@ public final class AgentSessionController {
 
         // 确保存在活跃会话
         let conversation: AgentConversationRecord
+        let didCreateConversation: Bool
         if let existing = activeConversation {
             conversation = existing
+            didCreateConversation = false
         } else {
             do {
                 let created = try await repository.createAgentConversation(
@@ -585,6 +606,7 @@ public final class AgentSessionController {
                 )
                 activeConversation = created
                 conversation = created
+                didCreateConversation = true
                 await loadConversations()
             } catch {
                 if restoreDraftOnFailure {
@@ -642,20 +664,129 @@ public final class AgentSessionController {
             streamTask?.cancel()
             streamTask = Task { @MainActor [weak self] in
                 guard let self else { return }
+                var startedUserMessageId: String?
+                var pendingComplianceError: AgentComplianceErrorDetail?
                 for await event in stream {
-                    self.handleStreamEvent(
+                    if case .runStarted(_, let userMsg, _) = event {
+                        startedUserMessageId = userMsg.id
+                    }
+                    if let retryDetail = self.handleStreamEvent(
                         event,
                         conversationId: convId,
                         tempUserId: tempUserId,
-                        tempAssistantId: tempAssistantId
-                    )
+                        tempAssistantId: tempAssistantId,
+                        startedUserMessageId: startedUserMessageId
+                    ) {
+                        pendingComplianceError = retryDetail
+                    }
                 }
                 if self.streamingConversationId == convId {
                     self.clearLiveState()
                     self.streamingConversationId = nil
                 }
+                if let pendingComplianceError {
+                    await self.handleMidStreamComplianceRetry(
+                        pendingComplianceError,
+                        conversationId: convId,
+                        didCreateConversation: didCreateConversation,
+                        content: content,
+                        attachments: attachments,
+                        restoreDraftOnFailure: restoreDraftOnFailure,
+                        didRetryPrivacy: didRetryPrivacy,
+                        didRetryAIConsent: didRetryAIConsent
+                    )
+                    return
+                }
                 await self.loadConversations()
                 self.onStreamFinished?(convId)
+            }
+        } catch AppError.privacyPolicyRequired {
+            // 回滚乐观消息并恢复用户输入草稿与附件
+            messages.removeAll { $0.id == tempUserId || $0.id == tempAssistantId }
+            clearLiveState()
+            streamingConversationId = nil
+            if draftText.isEmpty { draftText = content }
+            if draftImages.isEmpty { draftImages = attachments }
+
+            guard !didRetryPrivacy, let handler = onRequestPrivacyPolicy else {
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: convId,
+                    didCreate: didCreateConversation
+                )
+                return
+            }
+            let accepted = await handler(true)
+            guard accepted else {
+                // 用户取消：保留草稿，静默清理本次新建的空对话
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: convId,
+                    didCreate: didCreateConversation
+                )
+                return
+            }
+            guard activeConversation?.id == convId else {
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: convId,
+                    didCreate: didCreateConversation
+                )
+                return
+            }
+            if draftText == content { draftText = "" }
+            if draftImages == attachments { draftImages = [] }
+            await sendMessageInternal(
+                content: content,
+                attachments: attachments,
+                restoreDraftOnFailure: restoreDraftOnFailure,
+                didRetryPrivacy: true,
+                didRetryAIConsent: didRetryAIConsent
+            )
+        } catch AppError.aiConsentRequired(let reason, let missingOrigins, let endpoints) {
+            // 回滚乐观消息并恢复用户输入草稿与附件
+            messages.removeAll { $0.id == tempUserId || $0.id == tempAssistantId }
+            clearLiveState()
+            streamingConversationId = nil
+            if draftText.isEmpty { draftText = content }
+            if draftImages.isEmpty { draftImages = attachments }
+
+            guard !didRetryAIConsent, let handler = onRequestAIConsent else {
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: convId,
+                    didCreate: didCreateConversation
+                )
+                return
+            }
+            let granted = await handler(reason, missingOrigins, endpoints)
+            guard granted else {
+                // 用户取消：保留草稿，静默清理本次新建的空对话
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: convId,
+                    didCreate: didCreateConversation
+                )
+                return
+            }
+            guard activeConversation?.id == convId else {
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: convId,
+                    didCreate: didCreateConversation
+                )
+                return
+            }
+            if draftText == content { draftText = "" }
+            if draftImages == attachments { draftImages = [] }
+            await sendMessageInternal(
+                content: content,
+                attachments: attachments,
+                restoreDraftOnFailure: restoreDraftOnFailure,
+                didRetryPrivacy: didRetryPrivacy,
+                didRetryAIConsent: true
+            )
+        } catch AppError.cancelled {
+            messages.removeAll { $0.id == tempUserId || $0.id == tempAssistantId }
+            clearLiveState()
+            streamingConversationId = nil
+            if restoreDraftOnFailure {
+                if draftText.isEmpty { draftText = content }
+                if draftImages.isEmpty { draftImages = attachments }
             }
         } catch {
             // 回滚乐观消息并恢复草稿
@@ -705,18 +836,135 @@ public final class AgentSessionController {
 
     // MARK: - Stream Event Handling
 
+    private func handleMidStreamComplianceRetry(
+        _ detail: AgentComplianceErrorDetail,
+        conversationId: String,
+        didCreateConversation: Bool,
+        content: String,
+        attachments: [PendingImageAttachment],
+        restoreDraftOnFailure: Bool,
+        didRetryPrivacy: Bool,
+        didRetryAIConsent: Bool
+    ) async {
+        guard activeConversation?.id == conversationId else {
+            await cleanupEmptyCreatedConversationIfNeeded(
+                conversationId: conversationId,
+                didCreate: didCreateConversation
+            )
+            await loadConversations()
+            return
+        }
+
+        if draftText.isEmpty { draftText = content }
+        if draftImages.isEmpty { draftImages = attachments }
+
+        switch detail {
+        case .privacyPolicyRequired:
+            guard !didRetryPrivacy, let handler = onRequestPrivacyPolicy else {
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: conversationId,
+                    didCreate: didCreateConversation
+                )
+                await loadConversations()
+                return
+            }
+            let accepted = await handler(true)
+            guard accepted else {
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: conversationId,
+                    didCreate: didCreateConversation
+                )
+                await loadConversations()
+                return
+            }
+            guard activeConversation?.id == conversationId else {
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: conversationId,
+                    didCreate: didCreateConversation
+                )
+                await loadConversations()
+                return
+            }
+            if draftText == content { draftText = "" }
+            if draftImages == attachments { draftImages = [] }
+            await sendMessageInternal(
+                content: content,
+                attachments: attachments,
+                restoreDraftOnFailure: restoreDraftOnFailure,
+                didRetryPrivacy: true,
+                didRetryAIConsent: didRetryAIConsent
+            )
+
+        case .aiConsentRequired(let reason, let missingOrigins, let endpoints):
+            guard !didRetryAIConsent, let handler = onRequestAIConsent else {
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: conversationId,
+                    didCreate: didCreateConversation
+                )
+                await loadConversations()
+                return
+            }
+            let granted = await handler(reason, missingOrigins, endpoints)
+            guard granted else {
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: conversationId,
+                    didCreate: didCreateConversation
+                )
+                await loadConversations()
+                return
+            }
+            guard activeConversation?.id == conversationId else {
+                await cleanupEmptyCreatedConversationIfNeeded(
+                    conversationId: conversationId,
+                    didCreate: didCreateConversation
+                )
+                await loadConversations()
+                return
+            }
+            if draftText == content { draftText = "" }
+            if draftImages == attachments { draftImages = [] }
+            await sendMessageInternal(
+                content: content,
+                attachments: attachments,
+                restoreDraftOnFailure: restoreDraftOnFailure,
+                didRetryPrivacy: didRetryPrivacy,
+                didRetryAIConsent: true
+            )
+        }
+    }
+
+    private func cleanupEmptyCreatedConversationIfNeeded(
+        conversationId: String,
+        didCreate: Bool
+    ) async {
+        guard didCreate else { return }
+        let existingMessages = (try? await repository.listAgentMessages(conversationId: conversationId, limit: 1)) ?? []
+        guard existingMessages.isEmpty else { return }
+        _ = try? await repository.deleteAgentConversation(id: conversationId)
+        conversations.removeAll { $0.id == conversationId }
+        if activeConversation?.id == conversationId {
+            activeConversation = nil
+            messages = []
+            if streamingConversationId == nil {
+                clearLiveState()
+            }
+        }
+    }
+
+    @discardableResult
     private func handleStreamEvent(
         _ event: AgentStreamEvent,
         conversationId: String,
         tempUserId: String,
-        tempAssistantId: String
-    ) {
+        tempAssistantId: String,
+        startedUserMessageId: String? = nil
+    ) -> AgentComplianceErrorDetail? {
         let isViewing = activeConversation?.id == conversationId
 
         switch event {
         case .runStarted(_, let userMessage, let assistantMessageId):
             activeAssistantMessageId = assistantMessageId
-            guard isViewing else { return }
+            guard isViewing else { return nil }
             if let uIdx = messages.firstIndex(where: { $0.id == tempUserId }) {
                 messages[uIdx] = userMessage
             } else {
@@ -729,6 +977,7 @@ public final class AgentSessionController {
                 messages[aIdx] = placeholder
             }
             scrollToBottomTrigger += 1
+            return nil
 
         case .conversationUpdated(let cid, let title, let lastContactId, let hasLastContactId, let updatedAt):
             if activeConversation?.id == cid {
@@ -744,10 +993,12 @@ public final class AgentSessionController {
                 if hasLastContactId { conversations[idx].lastContactId = lastContactId }
                 conversations[idx].updatedAt = updatedAt
             }
+            return nil
 
         case .status(let label, let step):
             liveStatusLabel = label
             liveStatusStep = step
+            return nil
 
         case .toolStart(let trace):
             liveStatusLabel = AgentCopy.runningLabel(for: trace.toolName, fallback: trace.displayLabel)
@@ -758,6 +1009,7 @@ public final class AgentSessionController {
                 liveTraces.append(trace)
             }
             syncLiveIntoActiveAssistantMessage(isViewing: isViewing)
+            return nil
 
         case .toolEnd(let trace, let scopes, let affectedIds):
             if let idx = liveTraces.firstIndex(where: { $0.callId == trace.callId }) {
@@ -769,6 +1021,7 @@ public final class AgentSessionController {
             if !scopes.isEmpty || !affectedIds.isEmpty {
                 Task { await onDataInvalidated(scopes, affectedIds) }
             }
+            return nil
 
         case .artifact(let artifact):
             if let idx = liveArtifacts.firstIndex(where: { $0.id == artifact.id }) {
@@ -787,10 +1040,12 @@ public final class AgentSessionController {
                     softScrollToBottomTrigger += 1
                 }
             }
+            return nil
 
         case .textDelta(let delta):
             liveContent = delta
             syncLiveIntoActiveAssistantMessage(isViewing: isViewing)
+            return nil
 
         case .done(let finalMessage, let scopes, let affectedIds):
             replaceAssistantMessage(finalMessage, tempAssistantId: tempAssistantId, isViewing: isViewing)
@@ -800,6 +1055,7 @@ public final class AgentSessionController {
                 Task { await onDataInvalidated(scopes, affectedIds) }
             }
             if isViewing { softScrollToBottomTrigger += 1 }
+            return nil
 
         case .aborted(let finalMessage, let scopes, let affectedIds):
             replaceAssistantMessage(finalMessage, tempAssistantId: tempAssistantId, isViewing: isViewing)
@@ -808,8 +1064,29 @@ public final class AgentSessionController {
             if !scopes.isEmpty || !affectedIds.isEmpty {
                 Task { await onDataInvalidated(scopes, affectedIds) }
             }
+            return nil
 
-        case .error(let message, _, _, let partialMessage, let scopes, let affectedIds):
+        case .error(let message, let code, _, let partialMessage, let scopes, let affectedIds, let complianceDetail):
+            let resolvedCompliance: AgentComplianceErrorDetail? = {
+                if let complianceDetail { return complianceDetail }
+                switch code {
+                case "privacy_policy_required":
+                    return .privacyPolicyRequired(requiredVersion: ComplianceConstants.currentPrivacyPolicyVersion)
+                case "ai_consent_required":
+                    return .aiConsentRequired(reason: .neverGranted, missingOrigins: [], endpoints: [])
+                default:
+                    return nil
+                }
+            }()
+            if partialMessage == nil, let resolvedCompliance {
+                let idsToRemove = Set([tempUserId, tempAssistantId, activeAssistantMessageId, startedUserMessageId].compactMap { $0 })
+                if isViewing {
+                    messages.removeAll { idsToRemove.contains($0.id) }
+                }
+                clearLiveState()
+                streamingConversationId = nil
+                return resolvedCompliance
+            }
             if let partialMessage {
                 replaceAssistantMessage(partialMessage, tempAssistantId: tempAssistantId, isViewing: isViewing)
             } else if isViewing {
@@ -823,6 +1100,7 @@ public final class AgentSessionController {
             if !scopes.isEmpty || !affectedIds.isEmpty {
                 Task { await onDataInvalidated(scopes, affectedIds) }
             }
+            return nil
         }
     }
 
@@ -933,6 +1211,21 @@ public final class AgentSessionController {
     // MARK: - Social Collect Sheet & Snapshot Analysis Closure
 
     public func openSocialCollectSheet(
+        artifact: AgentSocialCollectArtifact,
+        messageId: String
+    ) {
+        if let noticeHandler = onRequestSocialCollectNotice {
+            Task { @MainActor [weak self] in
+                let accepted = await noticeHandler()
+                guard accepted, let self else { return }
+                self.presentSocialCollectSheetNow(artifact: artifact, messageId: messageId)
+            }
+            return
+        }
+        presentSocialCollectSheetNow(artifact: artifact, messageId: messageId)
+    }
+
+    private func presentSocialCollectSheetNow(
         artifact: AgentSocialCollectArtifact,
         messageId: String
     ) {
@@ -1067,6 +1360,22 @@ public final class AgentSessionController {
         artifactId: String,
         messageId: String
     ) async {
+        await analyzeCollectedSnapshotInternal(
+            job: job,
+            artifactId: artifactId,
+            messageId: messageId,
+            didRetryPrivacy: false,
+            didRetryAIConsent: false
+        )
+    }
+
+    private func analyzeCollectedSnapshotInternal(
+        job: SocialCollectJobState,
+        artifactId: String,
+        messageId: String,
+        didRetryPrivacy: Bool,
+        didRetryAIConsent: Bool
+    ) async {
         guard let snapshotId = job.snapshotId, !snapshotId.isEmpty else {
             onShowToast("还没读到主页内容，请先打开网页提取")
             return
@@ -1139,6 +1448,32 @@ public final class AgentSessionController {
                 PlatformHaptics.success()
                 onShowToast("已新增 \(output.createdTraits.count) 条待确认印象")
             }
+        } catch AppError.privacyPolicyRequired {
+            socialCollectAnalysisByArtifactId[artifactId] = .idle
+            guard !didRetryPrivacy, let handler = onRequestPrivacyPolicy else { return }
+            let accepted = await handler(true)
+            guard accepted else { return }
+            await analyzeCollectedSnapshotInternal(
+                job: job,
+                artifactId: artifactId,
+                messageId: messageId,
+                didRetryPrivacy: true,
+                didRetryAIConsent: didRetryAIConsent
+            )
+        } catch AppError.aiConsentRequired(let reason, let missingOrigins, let endpoints) {
+            socialCollectAnalysisByArtifactId[artifactId] = .idle
+            guard !didRetryAIConsent, let handler = onRequestAIConsent else { return }
+            let granted = await handler(reason, missingOrigins, endpoints)
+            guard granted else { return }
+            await analyzeCollectedSnapshotInternal(
+                job: job,
+                artifactId: artifactId,
+                messageId: messageId,
+                didRetryPrivacy: didRetryPrivacy,
+                didRetryAIConsent: true
+            )
+        } catch AppError.cancelled {
+            socialCollectAnalysisByArtifactId[artifactId] = .idle
         } catch {
             let text = Self.friendlyErrorMessage(error)
             socialCollectAnalysisByArtifactId[artifactId] = .failed(message: text)

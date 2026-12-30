@@ -8,6 +8,8 @@ import type { SelfProfileDistillSchema } from "@/lib/ai/schemas";
 import type { SettingsSectionId } from "@/lib/settings-nav";
 import type {
   AgentMessageStoredRecord,
+  AiConsentEndpointInfo,
+  AiConsentRequiredReason,
   CoachSimulationOutput,
   PostmortemSimulationOutput,
   RelationshipStage,
@@ -60,7 +62,7 @@ export type AgentActionLinkTarget =
     }
   | { view: "settings"; settingsSection?: SettingsSectionId }
   | { view: "guide"; guideSection?: string }
-  | { view: "about"; aboutTab?: "about" | "privacy" };
+  | { view: "about"; aboutTab?: "about" | "privacy" | "terms" };
 
 export type AgentActionLinkIconKind =
   | "contact"
@@ -287,6 +289,10 @@ export type AgentStreamEvent =
       type: "error";
       error: string;
       code?: string;
+      reason?: AiConsentRequiredReason;
+      requiredVersion?: number;
+      missingOrigins?: string[];
+      endpoints?: AiConsentEndpointInfo[];
       actionLink?: AgentActionLink;
       message?: AgentMessageView;
       invalidatedScopes?: AgentInvalidatedScope[];

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { generateStructuredJson, getAiStatus } from "@/lib/ai/client";
+import { hasValidAiConsentForTargets } from "@/lib/compliance";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
   SocialMediaAnalysisSettings,
@@ -564,7 +565,8 @@ export async function selectSocialItemsForDeepDive(params: {
   const canUseAi =
     settings.useAiSelection &&
     candidates.length > maxItems &&
-    getAiStatus().deepseekConfigured;
+    getAiStatus().deepseekConfigured &&
+    (await hasValidAiConsentForTargets(["deepseek"]));
 
   if (canUseAi) {
     const shortlist = buildShortlistForAi(candidates);

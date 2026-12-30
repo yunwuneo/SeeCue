@@ -195,9 +195,14 @@ public final class OpenAICompatibleClient: Sendable {
 
     private let session: URLSession
     private let defaultTimeoutSeconds: TimeInterval
+    private let consentAuthorizer: (@Sendable (AIRequestPurpose, String) async throws -> Void)?
 
-    public init(timeoutSeconds: TimeInterval = 90) {
+    public init(
+        timeoutSeconds: TimeInterval = 90,
+        consentAuthorizer: (@Sendable (AIRequestPurpose, String) async throws -> Void)? = nil
+    ) {
         self.defaultTimeoutSeconds = timeoutSeconds
+        self.consentAuthorizer = consentAuthorizer
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeoutSeconds
         configuration.timeoutIntervalForResource = timeoutSeconds + 30
@@ -641,7 +646,8 @@ public final class OpenAICompatibleClient: Sendable {
                 temperature: nil,
                 forceJSONObject: false,
                 maxTokens: 64,
-                timeoutSeconds: 20
+                timeoutSeconds: 20,
+                purpose: .connectivityProbe
             )
             guard (200...299).contains(raw.statusCode) else {
                 throw Self.mapHTTPError(statusCode: raw.statusCode, data: raw.rawData)
@@ -689,11 +695,18 @@ public final class OpenAICompatibleClient: Sendable {
         forceJSONObject: Bool,
         maxTokens: Int? = nil,
         extraBody: [String: Any] = [:],
-        timeoutSeconds: TimeInterval? = nil
+        timeoutSeconds: TimeInterval? = nil,
+        purpose: AIRequestPurpose = .userContent
     ) async throws -> (message: [String: Any]?, statusCode: Int, rawData: Data) {
         try Task.checkCancellation()
 
         let endpointURL = try Self.normalizeChatCompletionsURL(from: config.baseURL)
+        if let consentAuthorizer {
+            guard let origin = LocalAIConfigStore.canonicalOrigin(for: endpointURL.absoluteString) else {
+                throw AppError.invalidInput("AI 接口地址格式无效：\(config.baseURL)")
+            }
+            try await consentAuthorizer(purpose, origin)
+        }
         var request = URLRequest(url: endpointURL)
         request.httpMethod = "POST"
         request.timeoutInterval = timeoutSeconds ?? defaultTimeoutSeconds
@@ -1277,6 +1290,8 @@ public final class OpenAICompatibleClient: Sendable {
         case .aiNetworkError: return "network_error"
         case .aiTimeout: return "timeout"
         case .aiUpstreamError(let code, _): return code.map { "http_\($0)" } ?? "upstream_error"
+        case .privacyPolicyRequired: return "privacy_policy_required"
+        case .aiConsentRequired: return "ai_consent_required"
         case .cancelled: return "cancelled"
         default: return "error"
         }

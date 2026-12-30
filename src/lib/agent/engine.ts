@@ -5,6 +5,7 @@
 
 import {
   createAgentMessage,
+  deleteAgentMessage,
   getAgentConversationById,
   getSelfProfile,
   listAgentMessages,
@@ -24,6 +25,12 @@ import { ImageDataUrlSchema } from "@/lib/ai/schemas";
 import { registerBeforeBackupRestoreHook } from "@/lib/backup/importer";
 import { detectSafeRasterMagic } from "@/lib/backup/schema";
 import { base64ToBytes, utf8ToBytes } from "@/lib/bytes";
+import {
+  AiConsentRequiredError,
+  PrivacyPolicyRequiredError,
+  assertAiConsentForTargets,
+  isComplianceError,
+} from "@/lib/compliance";
 import type { AgentMessageAttachment, AgentMessageStoredRecord } from "@/types/domain";
 import { buildAgentSystemPrompt } from "./knowledge";
 import {
@@ -119,17 +126,25 @@ export function abortConversationRun(conversationId: string): boolean {
   return true;
 }
 
-export async function abortAllActiveAgentRuns(): Promise<void> {
+export async function abortAllActiveAgentRuns(options?: {
+  forRestore?: boolean;
+}): Promise<void> {
+  const forRestore = options?.forRestore ?? true;
   const runs = getActiveRuns();
   const entries = Array.from(runs.values());
   if (entries.length === 0) return;
   const settledPromises: Promise<void>[] = [];
   for (const run of entries) {
-    run.abortedByRestore = true;
+    if (forRestore) {
+      run.abortedByRestore = true;
+    }
     settledPromises.push(run.settledPromise);
     try {
       run.controller.abort(
-        new DOMException("Backup restore started", "AbortError")
+        new DOMException(
+          forRestore ? "Backup restore started" : "Consent revoked",
+          "AbortError"
+        )
       );
     } catch {
       // Ignore abort listener errors during shutdown
@@ -415,6 +430,50 @@ export async function createAgentTurnNdjsonResponse(
       "当前尚未配置可用的看图服务，暂时无法读取图片。请前往「设置 → AI 连接」配置，或改为发送文字。",
       "vision_not_configured"
     );
+  }
+
+  // Pre-stream compliance preflight BEFORE acquiring run lock, persisting images/DB rows, or opening NDJSON stream
+  try {
+    await assertAiConsentForTargets(
+      rawImages.length > 0 ? ["deepseek", "vision"] : ["deepseek"]
+    );
+  } catch (consentErr) {
+    if (consentErr instanceof PrivacyPolicyRequiredError) {
+      return new Response(
+        JSON.stringify({
+          error: consentErr.message,
+          code: consentErr.code,
+          requiredVersion: consentErr.requiredVersion,
+        }),
+        {
+          status: consentErr.statusCode,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store, max-age=0",
+          },
+        }
+      );
+    }
+    if (consentErr instanceof AiConsentRequiredError) {
+      return new Response(
+        JSON.stringify({
+          error: consentErr.message,
+          code: consentErr.code,
+          reason: consentErr.reason,
+          requiredVersion: consentErr.requiredVersion,
+          missingOrigins: consentErr.missingOrigins,
+          endpoints: consentErr.endpoints,
+        }),
+        {
+          status: consentErr.statusCode,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store, max-age=0",
+          },
+        }
+      );
+    }
+    throw consentErr;
   }
 
   // Validate image data URLs + binary magic bytes BEFORE persisting anything
@@ -817,6 +876,9 @@ export async function createAgentTurnNdjsonResponse(
                         ? `${rawJson.slice(0, MAX_TOOL_RESULT_STRING_CHARS - 30)}…(结果已裁剪)`
                         : rawJson;
                   } catch (toolErr) {
+                    if (isComplianceError(toolErr)) {
+                      throw toolErr;
+                    }
                     if (isAiAbortError(toolErr) || runController.signal.aborted) {
                       throw toolErr;
                     }
@@ -991,6 +1053,52 @@ export async function createAgentTurnNdjsonResponse(
             const rawErrMessage =
               err instanceof Error ? err.message : "处理请求时出错，请稍后重试。";
             const errMessage = sanitizeErrorSecrets(rawErrMessage);
+            const isComplianceErr =
+              err instanceof PrivacyPolicyRequiredError ||
+              err instanceof AiConsentRequiredError;
+            const hasSideEffects =
+              invalidatedScopesSet.size > 0 ||
+              affectedContactIdsSet.size > 0 ||
+              artifacts.length > 0;
+
+            if (
+              isComplianceErr &&
+              !hasSideEffects &&
+              !activeRun.abortedByRestore
+            ) {
+              try {
+                await Promise.all([
+                  deleteAgentMessage(userMessageStored.id),
+                  deleteAgentMessage(assistantMessageStored.id),
+                ]);
+              } catch {
+                // Ignore cleanup failure before emitting compliance error
+              }
+              if (err instanceof PrivacyPolicyRequiredError) {
+                emit({
+                  type: "error",
+                  error: err.message,
+                  code: err.code,
+                  requiredVersion: err.requiredVersion,
+                  invalidatedScopes: [],
+                  affectedContactIds: [],
+                });
+              } else {
+                emit({
+                  type: "error",
+                  error: err.message,
+                  code: err.code,
+                  reason: err.reason,
+                  requiredVersion: err.requiredVersion,
+                  missingOrigins: err.missingOrigins,
+                  endpoints: err.endpoints,
+                  invalidatedScopes: [],
+                  affectedContactIds: [],
+                });
+              }
+              return;
+            }
+
             const isConfigErr = err instanceof AiConfigError;
             const actionLink = isConfigErr
               ? createActionLink({
@@ -1023,15 +1131,40 @@ export async function createAgentTurnNdjsonResponse(
               }
             );
 
-            emit({
-              type: "error",
-              error: errMessage,
-              ...(isConfigErr ? { code: "ai_config_error" } : {}),
-              ...(actionLink ? { actionLink } : {}),
-              message: finalMsg,
-              invalidatedScopes: Array.from(invalidatedScopesSet),
-              affectedContactIds: Array.from(affectedContactIdsSet),
-            });
+            if (err instanceof PrivacyPolicyRequiredError) {
+              emit({
+                type: "error",
+                error: err.message,
+                code: err.code,
+                requiredVersion: err.requiredVersion,
+                message: finalMsg,
+                invalidatedScopes: Array.from(invalidatedScopesSet),
+                affectedContactIds: Array.from(affectedContactIdsSet),
+              });
+            } else if (err instanceof AiConsentRequiredError) {
+              emit({
+                type: "error",
+                error: err.message,
+                code: err.code,
+                reason: err.reason,
+                requiredVersion: err.requiredVersion,
+                missingOrigins: err.missingOrigins,
+                endpoints: err.endpoints,
+                message: finalMsg,
+                invalidatedScopes: Array.from(invalidatedScopesSet),
+                affectedContactIds: Array.from(affectedContactIdsSet),
+              });
+            } else {
+              emit({
+                type: "error",
+                error: errMessage,
+                ...(isConfigErr ? { code: "ai_config_error" } : {}),
+                ...(actionLink ? { actionLink } : {}),
+                message: finalMsg,
+                invalidatedScopes: Array.from(invalidatedScopesSet),
+                affectedContactIds: Array.from(affectedContactIdsSet),
+              });
+            }
           } finally {
             if (heartbeatTimer) {
               clearInterval(heartbeatTimer);

@@ -22,6 +22,7 @@ import {
 } from "@/lib/simulation-utils";
 import {
   ActionMenu,
+  AiDisclaimer,
   Button,
   SegmentedControl,
   type TabItem,
@@ -314,6 +315,9 @@ export function SimulationWorkbench({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (res.status === 428) {
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data?.error || "推演失败");
@@ -866,6 +870,10 @@ export function SimulationWorkbench({
                   <span className="shrink-0 tabular-nums text-fg-subtle">
                     {formatShortDateTime(activeSim.createdAt)}
                   </span>
+                  <span className="text-fg-subtle" aria-hidden="true">
+                    ·
+                  </span>
+                  <AiDisclaimer variant="inline" className="text-xs" />
                   {activeOriginSim && (
                     <Button
                       variant="ghost"
@@ -941,6 +949,9 @@ export function SimulationWorkbench({
                       onRefresh={onRefresh}
                     />
                   )}
+                  <div className="mt-6 border-t border-line pt-3">
+                    <AiDisclaimer variant="default" />
+                  </div>
                 </div>
               </div>
 
