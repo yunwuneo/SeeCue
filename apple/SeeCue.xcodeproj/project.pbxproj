@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		08145ABADA65E2186D05F636 /* Repositories.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E0052195BB9E79A6241BAA9 /* Repositories.swift */; };
+		0A38A3585B4F130B5C8DB9FC /* TraitEvidenceDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0013212A698230462833CB8D /* TraitEvidenceDisplay.swift */; };
 		0C75583DACBF7067E259EC1E /* SecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F371EDF0E7DFD316CEB0BB0 /* SecretStore.swift */; };
 		0DE155D5561066B052B3D063 /* AIConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6ACED634182AFAAC9284ADD /* AIConfigStore.swift */; };
 		0E413B84CE1D49D940312370 /* OnboardingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1509BFCFFE2D8258A4B5A06 /* OnboardingSheet.swift */; };
@@ -48,6 +49,7 @@
 		484FEB0CF70D49F2928B2972 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 62D12A08A23B908F10BE41ED /* Assets.xcassets */; };
 		494A28B22188DA911F424C6D /* AIWorkflows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A41B13063E2BB62C5A2829 /* AIWorkflows.swift */; };
 		4A56AE9D20D2A21C8C6C5104 /* ICloudSyncConflictResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = F59ACC22BC80D25BBA9429D1 /* ICloudSyncConflictResolver.swift */; };
+		4B1DD714C21455D3CAB2B6BC /* TraitEvidenceDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0013212A698230462833CB8D /* TraitEvidenceDisplay.swift */; };
 		4E14E739BE07EB00322F1431 /* SocialURLParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9611F1BF4AE93A5EFB2F3BF1 /* SocialURLParser.swift */; };
 		50127EAC6AEC7CE2E996A218 /* AgentEmptyStateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70A85E4C76F97579F8A9C863 /* AgentEmptyStateView.swift */; };
 		50BD4B013418E15041203541 /* ContactsListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34F4BFCCFA37DE56C11EF3ED /* ContactsListView.swift */; };
@@ -172,6 +174,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0013212A698230462833CB8D /* TraitEvidenceDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraitEvidenceDisplay.swift; sourceTree = "<group>"; };
 		011D9DA3D4EF79AA54ED1FFA /* SchemaSQL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchemaSQL.swift; sourceTree = "<group>"; };
 		02A352A851E58DDCDE1D2491 /* ContactCueWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactCueWorkspaceView.swift; sourceTree = "<group>"; };
 		03B441117F03C3A0B58745A1 /* TargetMaterialImportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetMaterialImportSheet.swift; sourceTree = "<group>"; };
@@ -396,6 +399,7 @@
 				ABE7B49C36FF244E1C731F8F /* AppVersionInfo.swift */,
 				468D7A1AA512A6FB2371D667 /* DomainModels.swift */,
 				8DEF2AB519813A50B0B6232A /* ServiceProtocols.swift */,
+				0013212A698230462833CB8D /* TraitEvidenceDisplay.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -735,6 +739,7 @@
 				4E14E739BE07EB00322F1431 /* SocialURLParser.swift in Sources */,
 				982CB7112004053F6630174C /* TargetMaterialImportSheet.swift in Sources */,
 				EBC42B5107A177FBAB37176B /* ThemeTokens.swift in Sources */,
+				4B1DD714C21455D3CAB2B6BC /* TraitEvidenceDisplay.swift in Sources */,
 				87EB0A73F48C19D554CECA85 /* VersionComponents.swift in Sources */,
 				84E8C203DE4E0113135BE1E8 /* ZipArchive.swift in Sources */,
 			);
@@ -819,6 +824,7 @@
 				E6E6D14182253C3647256AAC /* SocialURLParser.swift in Sources */,
 				F8AA3DFED42D6790AED7E73D /* TargetMaterialImportSheet.swift in Sources */,
 				19BA49DD2F36C86E86D7AF91 /* ThemeTokens.swift in Sources */,
+				0A38A3585B4F130B5C8DB9FC /* TraitEvidenceDisplay.swift in Sources */,
 				C2ADFD833CD3E49FC1EEDB1D /* VersionComponents.swift in Sources */,
 				654E3929D621DE674E815976 /* ZipArchive.swift in Sources */,
 			);
@@ -920,7 +926,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = FQ6BA9L999;
@@ -943,7 +949,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1014,7 +1020,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = FQ6BA9L999;
@@ -1031,7 +1037,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.neo7.seecue;

@@ -20,7 +20,7 @@ public enum AgentCopy {
         "run_draft_sandbox": ("正在帮你发前看看", "已看完这句的反应"),
         "run_chat_postmortem": ("正在复盘这段聊天", "已整理好复盘"),
         "archive_and_extract_chat": ("正在存下这段聊天", "已存好聊天并记下要点"),
-        "cold_start_contact_from_input": ("正在帮 TA 建档", "已建好 TA 的档案"),
+        "cold_start_contact_from_input": ("正在整理 TA 的初步印象", "已整理出初步印象"),
         "inspect_social_url": ("正在识别主页链接", "已识别主页链接"),
         "start_social_collect": ("正在准备读主页", "已准备好读主页"),
         "get_social_collect_status": ("正在看看读主页进度", "已查看读主页进度"),
@@ -284,7 +284,7 @@ public struct AgentToolTraceView: View {
                             }
                         }
 
-                        if let detail = trace.detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if let detail = TraitEvidenceDisplay.sanitizeTraceDetail(trace.detail) {
                             Text(detail)
                                 .font(.caption)
                                 .foregroundStyle(trace.status == .error ? SeeCueColor.danger : SeeCueColor.fgSubtle)

@@ -117,7 +117,7 @@ public struct AgentComposerView: View {
             return ("hand.raised", "先处理上面的确认", nil, SeeCueColor.fgMuted, nil)
         }
         if needsAIKey && !hideAIKeyHint {
-            return ("key", "还没连上 AI", "去填钥匙", SeeCueColor.warning, onOpenQuickKey)
+            return ("key", "还没连上 AI", "去填 API Key", SeeCueColor.warning, onOpenQuickKey)
         }
         if hasVisionBlocker {
             return ("photo.badge.exclamationmark", "截图识别还没配置，附带截图暂时发不出", "去设置", SeeCueColor.warning, onOpenAISettings)

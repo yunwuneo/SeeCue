@@ -3327,6 +3327,56 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    /// 原子清空本机 15 张业务表与 FTS5 索引，重种空白默认自我画像并校验外键。
+    /// 调用方必须已先断开并清理 iCloud 同步元数据，防止触发器写入脏队列或生成云端墓碑。
+    public func resetAllLocalBusinessData(preserveAIConfiguration: Bool) async throws {
+        let seedJSON = try SchemaSQL.defaultSelfProfileSeedJSON()
+        let seed = SchemaSQL.defaultSelfProfileSeed
+        let now = Self.nowMs()
+
+        try await database.inTransaction { exec in
+            try exec.exec("PRAGMA defer_foreign_keys = ON;")
+
+            for table in SchemaSQL.backupTablesReverseOrder {
+                if table == "app_settings" {
+                    if preserveAIConfiguration {
+                        try exec.exec("DELETE FROM app_settings WHERE key NOT IN ('ai_configuration', 'theme_preference');")
+                    } else {
+                        try exec.exec("DELETE FROM app_settings WHERE key != 'theme_preference';")
+                    }
+                } else {
+                    try exec.run("DELETE FROM \(table)")
+                    if table == "memory_facts" {
+                        try exec.exec("DELETE FROM memory_facts_fts;")
+                    }
+                }
+            }
+
+            try exec.run(
+                """
+                INSERT INTO self_profiles (id, name, surface_style, core_persona, anti_patterns, life_profile, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                bindings: [
+                    .text(seed.id),
+                    .text(seed.name),
+                    .text(seedJSON.surfaceStyleJSON),
+                    .text(seedJSON.corePersonaJSON),
+                    .text(seedJSON.antiPatternsJSON),
+                    .text(seedJSON.lifeProfileJSON),
+                    .integer(now),
+                ]
+            )
+
+            try exec.exec("INSERT INTO memory_facts_fts(memory_facts_fts) VALUES('rebuild');")
+
+            let fkViolations = try exec.query("PRAGMA foreign_key_check;")
+            if !fkViolations.isEmpty {
+                throw AppError.databaseError("清空后外键校验未通过，已自动回滚。")
+            }
+        }
+    }
+
     // MARK: - Private Sync Query Helpers
 
     private static func fetchContactRow(id: String, exec: SQLiteExecutor) throws -> SQLiteRow? {

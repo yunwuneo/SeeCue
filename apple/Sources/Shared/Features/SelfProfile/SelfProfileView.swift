@@ -424,7 +424,7 @@ public struct SelfProfileView: View {
                         Text("或者，30 秒点一点捏出你的习惯")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(SeeCueColor.fg)
-                        Text("不用打字，没填 AI 钥匙也能立刻定好口吻。")
+                        Text("点选标签，30 秒定好你的说话口吻。")
                             .font(.caption)
                             .foregroundStyle(SeeCueColor.fgMuted)
                     }
@@ -797,7 +797,7 @@ public struct SelfProfileView: View {
                 }
                 .padding(.vertical, 4)
             } header: {
-                sectionHeader("快捷微调", subtitle: "不用打字，立刻调整整体语气")
+                sectionHeader("快捷微调", subtitle: "点选标签，立刻调整整体语气")
             }
             .listRowBackground(Color.clear)
             .listRowSeparatorTint(SeeCueColor.line)

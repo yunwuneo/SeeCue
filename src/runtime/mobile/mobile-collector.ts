@@ -20,6 +20,13 @@ import {
   parseSocialInput,
   SOCIAL_PLATFORM_META,
 } from "@/lib/social/url-client";
+import {
+  defaultSocialLoginHints,
+  saveSocialLoginHints,
+  type SocialPlatformSessionInfo,
+  type SocialSessionLoginResponse,
+  type SocialSessionsStatusResponse,
+} from "@/lib/social/session-hints";
 import { ALL_SOCIAL_SECTION_KEYS } from "@/types/domain";
 import type {
   SocialBrowserRuntimeStatus,
@@ -58,6 +65,18 @@ interface PluginStatusResponse {
   webviewVersion?: string | null;
   browserRunning?: boolean;
   windowVisible?: boolean;
+  activeLoginPlatform?: SocialPlatform | null;
+}
+
+interface PluginLoginStatusResponse {
+  douyin: boolean;
+  xiaohongshu: boolean;
+  weibo: boolean;
+}
+
+interface PluginLoginClosedEvent {
+  platform: SocialPlatform;
+  loggedIn: boolean;
 }
 
 interface PluginResolveUrlResponse {
@@ -213,6 +232,7 @@ function getMobileWebViewMeta(): {
 class MobileSocialCollector {
   private jobs = new Map<string, InternalJobContext>();
   private activeJobId: string | null = null;
+  private activeLoginPlatform: SocialPlatform | null = null;
   private listenersReady = false;
   private listenerHandles: PluginListener[] = [];
   private cachedBrowserStatus: SocialBrowserRuntimeStatus | null = null;
@@ -251,6 +271,7 @@ class MobileSocialCollector {
     const meta = getMobileWebViewMeta();
     try {
       const res = await invoke<PluginStatusResponse>("plugin:social-collector|get_status");
+      this.activeLoginPlatform = res.activeLoginPlatform ?? null;
       this.cachedBrowserStatus = {
         available: res.available !== false,
         browserName: res.webviewVersion
@@ -340,7 +361,34 @@ class MobileSocialCollector {
         "modal-action",
         (ev) => this.handleModalAction(ev)
       );
-      this.listenerHandles.push(apiL, pageL, modalL);
+      const loginClosedL = await addPluginListener<PluginLoginClosedEvent>(
+        "social-collector",
+        "login-closed",
+        (ev) => {
+          this.activeLoginPlatform = null;
+          if (this.cachedBrowserStatus) {
+            this.cachedBrowserStatus.browserRunning = false;
+            this.cachedBrowserStatus.windowVisible = false;
+            this.cachedBrowserStatus.windowOpen = false;
+          }
+          // Persist status hint without raw cookies and notify settings UI immediately
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("newmeet:social-sessions-updated", { detail: ev })
+            );
+          }
+          void this.refreshAndPersistLoginHints()
+            .catch(() => {})
+            .finally(() => {
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(
+                  new CustomEvent("newmeet:social-sessions-updated", { detail: ev })
+                );
+              }
+            });
+        }
+      );
+      this.listenerHandles.push(apiL, pageL, modalL, loginClosedL);
     } catch (err) {
       this.listenersReady = false;
       throw err;
@@ -476,6 +524,10 @@ class MobileSocialCollector {
   }
 
   async startJob(params: MobileStartCollectParams): Promise<SocialCollectJobState> {
+    if (this.activeLoginPlatform) {
+      await this.stopPluginSession("*");
+      this.activeLoginPlatform = null;
+    }
     if (this.activeJobId) {
       const existing = this.jobs.get(this.activeJobId);
       if (existing && ACTIVE_STATUSES.has(existing.state.status)) {
@@ -1301,6 +1353,145 @@ class MobileSocialCollector {
     return { browser: this.getBrowserStatus(), url: targetUrl };
   }
 
+  private async refreshAndPersistLoginHints(): Promise<
+    Record<SocialPlatform, SocialPlatformSessionInfo>
+  > {
+    const res = await invoke<PluginLoginStatusResponse>(
+      "plugin:social-collector|get_login_status"
+    );
+    const now = Date.now();
+    const hints: Record<SocialPlatform, SocialPlatformSessionInfo> = {
+      douyin: {
+        status: res?.douyin ? "logged_in" : "logged_out",
+        checkedAt: now,
+      },
+      xiaohongshu: {
+        status: res?.xiaohongshu ? "logged_in" : "logged_out",
+        checkedAt: now,
+      },
+      weibo: {
+        status: res?.weibo ? "logged_in" : "logged_out",
+        checkedAt: now,
+      },
+    };
+    await saveSocialLoginHints(hints).catch(() => {});
+    return hints;
+  }
+
+  async getSessionsStatus(): Promise<SocialSessionsStatusResponse> {
+    await this.refreshBrowserStatus();
+    const activeCtx = this.activeJobId ? this.jobs.get(this.activeJobId) : undefined;
+    const busy = Boolean(activeCtx && ACTIVE_STATUSES.has(activeCtx.state.status));
+    let platforms: Record<SocialPlatform, SocialPlatformSessionInfo>;
+    try {
+      platforms = await this.refreshAndPersistLoginHints();
+    } catch {
+      platforms = defaultSocialLoginHints("unknown", null);
+    }
+    return {
+      browser: this.getBrowserStatus(),
+      busy,
+      ...(busy ? { busyReason: "collect_job" as const } : {}),
+      activeLoginPlatform: this.activeLoginPlatform,
+      canDetectStatus: true,
+      platforms,
+    };
+  }
+
+  async openLoginSession(
+    platform: SocialPlatform
+  ): Promise<SocialSessionLoginResponse> {
+    const activeCtx = this.activeJobId ? this.jobs.get(this.activeJobId) : undefined;
+    if (activeCtx && ACTIVE_STATUSES.has(activeCtx.state.status)) {
+      throw createHttpError(
+        409,
+        "当前正在读取 TA 的主页，请等完成后再登录。",
+        "busy"
+      );
+    }
+
+    await this.ensurePluginListeners();
+    try {
+      await invoke("plugin:social-collector|open_login", {
+        request: { platform },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith("BUSY:")) {
+        throw createHttpError(409, msg.slice("BUSY:".length).trim(), "busy");
+      }
+      throw createHttpError(500, msg, "login_open_failed");
+    }
+
+    this.activeLoginPlatform = platform;
+    const browserStatus = this.ensureBrowserStatus();
+    browserStatus.browserRunning = true;
+    browserStatus.windowVisible = true;
+    browserStatus.windowOpen = true;
+
+    let status: SocialPlatformSessionInfo["status"] = "unknown";
+    try {
+      const hints = await this.refreshAndPersistLoginHints();
+      status = hints[platform].status;
+    } catch {
+      status = "unknown";
+    }
+
+    return {
+      ok: true,
+      platform,
+      opened: true,
+      status,
+      activeLoginPlatform: this.activeLoginPlatform,
+    };
+  }
+
+  async closeLoginSession(): Promise<SocialSessionsStatusResponse> {
+    if (this.activeLoginPlatform) {
+      await this.stopPluginSession("*");
+      this.activeLoginPlatform = null;
+    }
+    return this.getSessionsStatus();
+  }
+
+  async clearLoginSession(
+    platform: SocialPlatform | "all"
+  ): Promise<SocialSessionsStatusResponse> {
+    const activeCtx = this.activeJobId ? this.jobs.get(this.activeJobId) : undefined;
+    if (activeCtx && ACTIVE_STATUSES.has(activeCtx.state.status)) {
+      throw createHttpError(
+        409,
+        "当前正在读取 TA 的主页，请等完成后再清除登录状态。",
+        "busy"
+      );
+    }
+
+    try {
+      await invoke("plugin:social-collector|clear_session", {
+        request: { platform: platform === "all" ? null : platform },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith("BUSY:")) {
+        throw createHttpError(409, msg.slice("BUSY:".length).trim(), "busy");
+      }
+      throw createHttpError(500, msg, "clear_session_failed");
+    }
+
+    if (platform === "all" || this.activeLoginPlatform === platform) {
+      this.activeLoginPlatform = null;
+    }
+    const status = await this.getSessionsStatus();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("newmeet:social-sessions-updated", {
+          detail: { platform, cleared: true },
+        })
+      );
+    }
+    return status;
+  }
+
   private async stopPluginSession(jobId: string): Promise<void> {
     try {
       await invoke("plugin:social-collector|stop_session", {
@@ -1311,6 +1502,9 @@ class MobileSocialCollector {
     }
     if (this.activeJobId === jobId || jobId === "*") {
       this.activeJobId = null;
+    }
+    if (jobId === "*") {
+      this.activeLoginPlatform = null;
     }
     const status = this.ensureBrowserStatus();
     status.browserRunning = false;

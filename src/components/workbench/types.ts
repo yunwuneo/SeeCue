@@ -120,7 +120,7 @@ export interface FeedbackOptionItem {
 }
 
 export const FEEDBACK_PREFIX_BY_MODE: Record<SimulationMode, string> = {
-  coach: "这次提词",
+  coach: "这次建议",
   sandbox: "这次预演",
   postmortem: "这次复盘",
 };

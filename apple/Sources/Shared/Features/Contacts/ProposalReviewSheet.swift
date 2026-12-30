@@ -130,7 +130,7 @@ public struct ProposalReviewSheet: View {
                     .foregroundStyle(SeeCueColor.fgMuted)
             }
 
-            if let snippet = proposal.proposedPayload.evidenceSnippet, !snippet.isEmpty {
+            if let snippet = TraitEvidenceDisplay.sanitizeReadableSnippet(proposal.proposedPayload.evidenceSnippet) {
                 Text("“\(snippet)”")
                     .font(.caption2)
                     .foregroundStyle(SeeCueColor.fgSubtle)

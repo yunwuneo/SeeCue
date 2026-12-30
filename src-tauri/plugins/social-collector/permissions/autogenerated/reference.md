@@ -14,6 +14,8 @@ Default permissions for the NewMeet social-collector plugin
 - `allow-get-cookies`
 - `allow-stop-session`
 - `allow-clear-session`
+- `allow-open-login`
+- `allow-get-login-status`
 - `allow-save-backup-file`
 - `allow-register-listener`
 - `allow-remove-listener`
@@ -108,6 +110,32 @@ Denies the get_cookies command without any pre-configured scope.
 <tr>
 <td>
 
+`social-collector:allow-get-login-status`
+
+</td>
+<td>
+
+Enables the get_login_status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:deny-get-login-status`
+
+</td>
+<td>
+
+Denies the get_login_status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `social-collector:allow-get-status`
 
 </td>
@@ -153,6 +181,32 @@ Enables the hide_visible command without any pre-configured scope.
 <td>
 
 Denies the hide_visible command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:allow-open-login`
+
+</td>
+<td>
+
+Enables the open_login command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`social-collector:deny-open-login`
+
+</td>
+<td>
+
+Denies the open_login command without any pre-configured scope.
 
 </td>
 </tr>

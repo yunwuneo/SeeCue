@@ -61,11 +61,11 @@ public enum AppError: LocalizedError, Sendable, Equatable {
             return detail.isEmpty ? "图片处理失败，请确认图片格式有效。" : "图片处理失败：\(detail)"
 
         case .aiNotConfigured(let detail):
-            return detail.isEmpty ? "还没有配置 AI 钥匙，请先前往「设置 → AI 与模型」填写 API Key。" : detail
+            return detail.isEmpty ? "还没有配置 API Key，请先前往「设置 → AI 连接」填写。" : detail
         case .visionNotConfigured(let detail):
-            return detail.isEmpty ? "当前未开启看图能力，请在「设置 → AI 与模型」中配置支持图片的模型。" : detail
+            return detail.isEmpty ? "当前未开启看图能力，请在「设置 → AI 连接」中配置支持图片的模型。" : detail
         case .aiAuthFailed(let detail):
-            return detail.isEmpty ? "AI 钥匙验证失败，请检查 API Key 是否填写正确或已过期。" : detail
+            return detail.isEmpty ? "API Key 验证失败，请检查是否填写正确或已过期。" : detail
         case .aiRateLimited(let detail):
             return detail.isEmpty ? "请求太频繁或额度已达上限，请稍后再试。" : detail
         case .aiModelNotFound(let detail):
@@ -87,7 +87,7 @@ public enum AppError: LocalizedError, Sendable, Equatable {
             return detail.isEmpty ? "AI 返回的结果格式有误，已自动重试仍未成功，请再试一次。" : "AI 结果解析失败：\(detail)"
 
         case .secretStoreError(let detail):
-            return detail.isEmpty ? "安全存储钥匙失败，请重试。" : "安全存储钥匙失败：\(detail)"
+            return detail.isEmpty ? "安全保存 API Key 失败，请重试。" : "安全保存 API Key 失败：\(detail)"
         case .invalidInput(let detail):
             return detail.isEmpty ? "输入内容不符合要求，请检查后重试。" : detail
 

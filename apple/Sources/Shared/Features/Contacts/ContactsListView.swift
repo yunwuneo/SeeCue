@@ -88,7 +88,7 @@ public struct ContactsListView: View {
                 }
                 Button("取消", role: .cancel) { contactPendingDelete = nil }
             } message: {
-                Text("TA 的印象、聊天记录、记忆和提词记录会一并清除，无法恢复。")
+                Text("TA 的印象、聊天记录、记忆和军师记录会一并清除，无法恢复。")
             }
         }
     }
@@ -183,7 +183,7 @@ public struct ContactsListView: View {
             Text("还没有联系人")
                 .font(.headline)
                 .foregroundStyle(SeeCueColor.fg)
-            Text("常聊的人收进这里，以后提词会自动带上你们的记忆。")
+            Text("常聊的人收进这里，以后召唤军师会自动带上你们的记忆。")
                 .font(.footnote)
                 .foregroundStyle(SeeCueColor.fgMuted)
                 .multilineTextAlignment(.center)

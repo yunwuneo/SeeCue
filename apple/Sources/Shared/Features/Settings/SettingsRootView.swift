@@ -153,7 +153,7 @@ enum SettingsStatusSummary {
     }
 
     static func aiPillText(store: AppStore) -> String {
-        guard store.aiStatus.deepseekConfigured else { return "未填写钥匙" }
+        guard store.aiStatus.deepseekConfigured else { return "未填写 API Key" }
         return "已连接 · \(aiShortLabel(store: store))"
     }
 
@@ -288,7 +288,7 @@ enum SettingsStatusSummary {
     static func identitySubtitle(store: AppStore) -> String {
         let aiPart = store.aiStatus.deepseekConfigured
             ? (store.aiConfig.providerPreset == .deepseek ? "DeepSeek" : "自定义 AI")
-            : "未填钥匙"
+            : "未填写 API Key"
         let syncPart = backupDisplay(store: store).identityText
         return "\(aiPart) · \(syncPart)"
     }
@@ -917,6 +917,12 @@ struct AIConnectionSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private static let deepseekQuickModels: [(id: String, label: String)] = [
+        ("deepseek-flash", "deepseek-flash · 默认"),
+        ("deepseek-chat", "deepseek-chat"),
+        ("deepseek-reasoner", "deepseek-reasoner"),
+    ]
+
     @State private var draftConfig: AIConfiguration = .default
     @State private var newDeepseekKey = ""
     @State private var newVisionKey = ""
@@ -931,6 +937,7 @@ struct AIConnectionSettingsView: View {
     @State private var maskedDeepseek: String?
     @State private var maskedVision: String?
     @State private var showDeepseekDetails = false
+    @State private var showVisionDetails = false
     @State private var showUnsavedConfirm = false
     @State private var showClearDeepseekConfirm = false
     @State private var showClearVisionConfirm = false
@@ -947,9 +954,33 @@ struct AIConnectionSettingsView: View {
         return trimmed.isEmpty ? LocalAIConfigStore.defaultChatModel : trimmed
     }
 
-    private var reasonerModelSummary: String {
-        let trimmed = draftConfig.reasonerModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? LocalAIConfigStore.defaultReasonerModel : trimmed
+    private var deepseekDetailsSummary: String {
+        if !Self.isOfficialDeepSeekBaseURL(draftConfig.baseURL) {
+            return "\(chatModelSummary) · 自定义地址"
+        }
+        return chatModelSummary
+    }
+
+    private var hasIndependentVisionOverride: Bool {
+        !draftConfig.visionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !draftConfig.visionModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || maskedVision != nil
+            || !newVisionKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var effectiveVisionModelLabel: String {
+        let trimmed = draftConfig.visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        let trimmedVisionURL = draftConfig.visionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveURL = trimmedVisionURL.isEmpty
+            ? (draftConfig.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? LocalAIConfigStore.defaultBaseURL : draftConfig.baseURL)
+            : trimmedVisionURL
+        if LocalAIConfigStore.isSameOriginURL(effectiveURL, LocalAIConfigStore.defaultBaseURL) {
+            return LocalAIConfigStore.defaultVisionModel
+        }
+        return chatModelSummary
     }
 
     var body: some View {
@@ -975,38 +1006,22 @@ struct AIConnectionSettingsView: View {
                         Text(preset.displayName).tag(preset)
                     }
                 } label: {
-                    Text("服务预设")
+                    Text("服务商")
                         .font(SettingsFont.rowTitle)
                         .foregroundStyle(SeeCueColor.fg)
                 }
                 .font(SettingsFont.value)
                 .tint(SeeCueColor.accent)
 
-                if draftConfig.providerPreset == .deepseek {
-                    DisclosureGroup(isExpanded: $showDeepseekDetails) {
-                        endpointAndModelFields
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("模型与地址详情")
-                                .font(SettingsFont.rowTitle)
-                                .foregroundStyle(SeeCueColor.fg)
-                            Text("\(chatModelSummary) · \(reasonerModelSummary)")
-                                .font(SettingsFont.captionMono)
-                                .foregroundStyle(SeeCueColor.fgMuted)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                    }
-                    .tint(SeeCueColor.fgMuted)
-                } else {
+                if draftConfig.providerPreset == .custom {
                     endpointAndModelFields
                 }
 
                 LabeledContent {
                     SecureField(
-                        "主钥匙",
+                        "API Key",
                         text: $newDeepseekKey,
-                        prompt: Text(maskedDeepseek.map { "已存：\($0)（留空不变）" } ?? "输入主 API Key")
+                        prompt: Text(maskedDeepseek.map { "已保存：\($0)（留空不变）" } ?? "粘贴 sk- 开头的 API Key")
                     )
                     .labelsHidden()
                     .font(SettingsFont.valueMono)
@@ -1017,11 +1032,31 @@ struct AIConnectionSettingsView: View {
                     #endif
                     .autocorrectionDisabled()
                 } label: {
-                    Text("主钥匙")
+                    Text("API Key")
                         .font(SettingsFont.rowTitle)
                         .foregroundStyle(SeeCueColor.fg)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
+                }
+
+                if draftConfig.providerPreset == .deepseek {
+                    DisclosureGroup(isExpanded: $showDeepseekDetails) {
+                        endpointAndModelFields
+                        deepseekQuickModelChips
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("模型与服务地址")
+                                .font(SettingsFont.rowTitle)
+                                .foregroundStyle(SeeCueColor.fg)
+                            Spacer(minLength: 6)
+                            Text(deepseekDetailsSummary)
+                                .font(SettingsFont.captionMono)
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    .tint(SeeCueColor.fgMuted)
                 }
 
                 HStack(spacing: 12) {
@@ -1030,17 +1065,17 @@ struct AIConnectionSettingsView: View {
                     } label: {
                         HStack(spacing: 6) {
                             if isTestingChat { ProgressView().controlSize(.small) }
-                            Text("测试文字连接")
+                            Text("测试连接")
                                 .font(SettingsFont.valueMedium)
                         }
                     }
                     .buttonStyle(.glass)
-                    .disabled(isTestingChat)
+                    .disabled(isTestingChat || (maskedDeepseek == nil && newDeepseekKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
 
                     Spacer(minLength: 8)
 
                     if maskedDeepseek != nil {
-                        Button("清除已存钥匙", role: .destructive) {
+                        Button("清除 API Key", role: .destructive) {
                             showClearDeepseekConfirm = true
                         }
                         .font(SettingsFont.value)
@@ -1048,9 +1083,27 @@ struct AIConnectionSettingsView: View {
                     }
                 }
             } header: {
-                SettingsSectionHeader(title: "主服务（文字读心）")
+                HStack(alignment: .firstTextBaseline) {
+                    SettingsSectionHeader(title: "主服务")
+                    Spacer()
+                    if draftConfig.providerPreset == .deepseek,
+                       let apiKeyURL = URL(string: "https://platform.deepseek.com/api_keys") {
+                        Link(destination: apiKeyURL) {
+                            HStack(spacing: 3) {
+                                Text("获取 API Key")
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 10, weight: .medium))
+                            }
+                            .font(SettingsFont.caption)
+                            .foregroundStyle(SeeCueColor.accentFg)
+                            .textCase(nil)
+                        }
+                    }
+                }
             } footer: {
-                Text("DeepSeek 官方钥匙可同时用于文字读心与看图识别，保存在本机系统钥匙串中。")
+                Text(draftConfig.providerPreset == .deepseek
+                     ? "默认使用 deepseek-flash，同时支持文字与看图，保存在本机系统钥匙串。"
+                     : "API Key 仅保存在本机系统钥匙串，不会上传到第三方服务器。")
                     .font(SettingsFont.caption)
                     .foregroundStyle(SeeCueColor.fgSubtle)
             }
@@ -1058,103 +1111,130 @@ struct AIConnectionSettingsView: View {
             .listRowSeparatorTint(SeeCueColor.line)
 
             Section {
-                Toggle(isOn: $draftConfig.visionEnabled) {
-                    Text("开启看图识别")
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(hasIndependentVisionOverride ? "已配置独立看图服务" : "默认复用主服务")
+                            .font(SettingsFont.rowTitle)
+                            .foregroundStyle(SeeCueColor.fg)
+                        Text(draftConfig.visionEnabled ? "当前模型：\(effectiveVisionModelLabel)" : "当前已关闭看图识别")
+                            .font(SettingsFont.captionMono)
+                            .foregroundStyle(SeeCueColor.fgMuted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    let ready = store.aiStatus.visionConfigured && draftConfig.visionEnabled
+                    SettingsStatusPill(
+                        text: ready ? "已就绪" : "未就绪",
+                        foreground: ready ? SeeCueColor.success : SeeCueColor.fgMuted,
+                        background: ready ? SeeCueColor.successSoft : SeeCueColor.surface2,
+                        dotColor: ready ? SeeCueColor.success : SeeCueColor.fgSubtle
+                    )
+                }
+
+                DisclosureGroup(isExpanded: $showVisionDetails) {
+                    Toggle(isOn: $draftConfig.visionEnabled) {
+                        Text("开启看图识别")
+                            .font(SettingsFont.rowTitle)
+                            .foregroundStyle(SeeCueColor.fg)
+                    }
+                    .tint(SeeCueColor.accent)
+
+                    if draftConfig.visionEnabled {
+                        LabeledContent {
+                            TextField("看图服务地址", text: $draftConfig.visionBaseURL, prompt: Text("留空则复用主服务"))
+                                .labelsHidden()
+                                .font(SettingsFont.valueMono)
+                                .multilineTextAlignment(.trailing)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                .keyboardType(.URL)
+                                #endif
+                                .autocorrectionDisabled()
+                        } label: {
+                            Text("看图服务地址")
+                                .font(SettingsFont.rowTitle)
+                                .foregroundStyle(SeeCueColor.fg)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+
+                        LabeledContent {
+                            TextField("看图模型", text: $draftConfig.visionModel, prompt: Text("留空自动选择"))
+                                .labelsHidden()
+                                .font(SettingsFont.valueMono)
+                                .multilineTextAlignment(.trailing)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                #endif
+                                .autocorrectionDisabled()
+                        } label: {
+                            Text("看图模型")
+                                .font(SettingsFont.rowTitle)
+                                .foregroundStyle(SeeCueColor.fg)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+
+                        LabeledContent {
+                            SecureField(
+                                "看图 API Key",
+                                text: $newVisionKey,
+                                prompt: Text(maskedVision.map { "已保存：\($0)（留空不变）" } ?? "留空则复用主服务")
+                            )
+                            .labelsHidden()
+                            .font(SettingsFont.valueMono)
+                            .multilineTextAlignment(.trailing)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .autocorrectionDisabled()
+                        } label: {
+                            Text("看图 API Key")
+                                .font(SettingsFont.rowTitle)
+                                .foregroundStyle(SeeCueColor.fg)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+
+                        Text("服务地址与主服务不同时，需单独填写 API Key。")
+                            .font(SettingsFont.caption)
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+
+                        HStack(spacing: 12) {
+                            Button {
+                                Task { await runTest(target: .vision) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if isTestingVision { ProgressView().controlSize(.small) }
+                                    Text("测试看图连接")
+                                        .font(SettingsFont.valueMedium)
+                                }
+                            }
+                            .buttonStyle(.glass)
+                            .disabled(isTestingVision)
+
+                            Spacer(minLength: 8)
+
+                            if maskedVision != nil {
+                                Button("清除看图 API Key", role: .destructive) {
+                                    showClearVisionConfirm = true
+                                }
+                                .font(SettingsFont.value)
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                } label: {
+                    Text("独立看图服务（可选）")
                         .font(SettingsFont.rowTitle)
                         .foregroundStyle(SeeCueColor.fg)
                 }
-                .tint(SeeCueColor.accent)
-
-                if draftConfig.visionEnabled {
-                    LabeledContent {
-                        TextField("看图地址", text: $draftConfig.visionBaseURL, prompt: Text("留空则跟随主服务"))
-                            .labelsHidden()
-                            .font(SettingsFont.valueMono)
-                            .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            .keyboardType(.URL)
-                            #endif
-                            .autocorrectionDisabled()
-                    } label: {
-                        Text("看图地址")
-                            .font(SettingsFont.rowTitle)
-                            .foregroundStyle(SeeCueColor.fg)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-
-                    LabeledContent {
-                        TextField("看图模型", text: $draftConfig.visionModel, prompt: Text("留空自动选择"))
-                            .labelsHidden()
-                            .font(SettingsFont.valueMono)
-                            .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                            .autocorrectionDisabled()
-                    } label: {
-                        Text("看图模型")
-                            .font(SettingsFont.rowTitle)
-                            .foregroundStyle(SeeCueColor.fg)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-
-                    LabeledContent {
-                        SecureField(
-                            "看图钥匙",
-                            text: $newVisionKey,
-                            prompt: Text(maskedVision.map { "已存：\($0)（留空不变）" } ?? "独立看图钥匙（选填）")
-                        )
-                        .labelsHidden()
-                        .font(SettingsFont.valueMono)
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
-                    } label: {
-                        Text("看图钥匙")
-                            .font(SettingsFont.rowTitle)
-                            .foregroundStyle(SeeCueColor.fg)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-
-                    HStack(spacing: 12) {
-                        Button {
-                            Task { await runTest(target: .vision) }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if isTestingVision { ProgressView().controlSize(.small) }
-                                Text("测试看图连接")
-                                    .font(SettingsFont.valueMedium)
-                            }
-                        }
-                        .buttonStyle(.glass)
-                        .disabled(isTestingVision)
-
-                        Spacer(minLength: 8)
-
-                        if maskedVision != nil {
-                            Button("清除已存钥匙", role: .destructive) {
-                                showClearVisionConfirm = true
-                            }
-                            .font(SettingsFont.value)
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                }
+                .tint(SeeCueColor.fgMuted)
             } header: {
-                SettingsSectionHeader(title: "看图能力（截图解析）")
-            } footer: {
-                Text("若看图服务地址与主服务不同，必须单独填写看图钥匙，避免混用主钥匙。")
-                    .font(SettingsFont.caption)
-                    .foregroundStyle(SeeCueColor.fgSubtle)
+                SettingsSectionHeader(title: "看图能力")
             }
             .listRowBackground(SeeCueColor.elevated)
             .listRowSeparatorTint(SeeCueColor.line)
@@ -1257,14 +1337,13 @@ struct AIConnectionSettingsView: View {
             }
             if newPreset == .deepseek {
                 draftConfig.baseURL = LocalAIConfigStore.defaultBaseURL
-                if draftConfig.chatModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    draftConfig.chatModel = LocalAIConfigStore.defaultChatModel
-                }
-                if draftConfig.reasonerModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    draftConfig.reasonerModel = LocalAIConfigStore.defaultReasonerModel
-                }
+                draftConfig.chatModel = LocalAIConfigStore.defaultChatModel
+                draftConfig.reasonerModel = LocalAIConfigStore.defaultChatModel
             }
             saveErrorMessage = nil
+        }
+        .onChange(of: draftConfig.chatModel) { _, newValue in
+            draftConfig.reasonerModel = newValue
         }
         .onChange(of: isDirty) { _, newValue in
             onDirtyChange?(newValue)
@@ -1279,8 +1358,8 @@ struct AIConnectionSettingsView: View {
         .onDisappear {
             onDirtyChange?(false)
         }
-        .confirmationDialog("清除已存的主 API Key？", isPresented: $showClearDeepseekConfirm, titleVisibility: .visible) {
-            Button("清除主钥匙", role: .destructive) {
+        .confirmationDialog("清除已存的 API Key？", isPresented: $showClearDeepseekConfirm, titleVisibility: .visible) {
+            Button("清除 API Key", role: .destructive) {
                 Task {
                     try? await store.deleteAISecret(for: .deepseekApiKey)
                     maskedDeepseek = try? await store.secretStore.maskedSecret(for: .deepseekApiKey)
@@ -1290,7 +1369,7 @@ struct AIConnectionSettingsView: View {
             Button("取消", role: .cancel) {}
         }
         .confirmationDialog("清除已存的看图 API Key？", isPresented: $showClearVisionConfirm, titleVisibility: .visible) {
-            Button("清除看图钥匙", role: .destructive) {
+            Button("清除看图 API Key", role: .destructive) {
                 Task {
                     try? await store.deleteAISecret(for: .visionApiKey)
                     maskedVision = try? await store.secretStore.maskedSecret(for: .visionApiKey)
@@ -1317,6 +1396,12 @@ struct AIConnectionSettingsView: View {
             syncFromStore(force: !hasHydrated)
             maskedDeepseek = try? await store.secretStore.maskedSecret(for: .deepseekApiKey)
             maskedVision = try? await store.secretStore.maskedSecret(for: .visionApiKey)
+            if !store.aiConfig.visionBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !store.aiConfig.visionModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || maskedVision != nil
+                || !store.aiConfig.visionEnabled {
+                showVisionDetails = true
+            }
             onDirtyChange?(isDirty)
         }
         #if os(macOS)
@@ -1330,7 +1415,25 @@ struct AIConnectionSettingsView: View {
     @ViewBuilder
     private var endpointAndModelFields: some View {
         LabeledContent {
-            TextField("服务地址", text: $draftConfig.baseURL, prompt: Text("https://api.deepseek.com"))
+            TextField("模型", text: $draftConfig.chatModel, prompt: Text(draftConfig.providerPreset == .deepseek ? LocalAIConfigStore.defaultChatModel : "如 gpt-4o-mini"))
+                .labelsHidden()
+                .font(SettingsFont.valueMono)
+                .multilineTextAlignment(.trailing)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+        } label: {
+            Text("模型")
+                .font(SettingsFont.rowTitle)
+                .foregroundStyle(SeeCueColor.fg)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+
+        LabeledContent {
+            TextField("服务地址", text: $draftConfig.baseURL, prompt: Text(draftConfig.providerPreset == .deepseek ? "https://api.deepseek.com" : "https://api.openai.com/v1"))
                 .labelsHidden()
                 .font(SettingsFont.valueMono)
                 .multilineTextAlignment(.trailing)
@@ -1347,41 +1450,32 @@ struct AIConnectionSettingsView: View {
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
         }
+    }
 
-        LabeledContent {
-            TextField("聊天模型", text: $draftConfig.chatModel, prompt: Text("deepseek-chat"))
-                .labelsHidden()
-                .font(SettingsFont.valueMono)
-                .multilineTextAlignment(.trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .autocorrectionDisabled()
-        } label: {
-            Text("聊天模型")
-                .font(SettingsFont.rowTitle)
-                .foregroundStyle(SeeCueColor.fg)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-
-        LabeledContent {
-            TextField("思考模型", text: $draftConfig.reasonerModel, prompt: Text("deepseek-reasoner"))
-                .labelsHidden()
-                .font(SettingsFont.valueMono)
-                .multilineTextAlignment(.trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .autocorrectionDisabled()
-        } label: {
-            Text("思考模型")
-                .font(SettingsFont.rowTitle)
-                .foregroundStyle(SeeCueColor.fg)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+    private var deepseekQuickModelChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Self.deepseekQuickModels, id: \.id) { preset in
+                    let isSelected = chatModelSummary == preset.id
+                    Button {
+                        draftConfig.chatModel = preset.id
+                        draftConfig.reasonerModel = preset.id
+                    } label: {
+                        Text(preset.label)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(isSelected ? SeeCueColor.accentFg : SeeCueColor.fgSecondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(isSelected ? SeeCueColor.accentSoft : SeeCueColor.surface2, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(isSelected ? SeeCueColor.accentBorder : SeeCueColor.line, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 2)
         }
     }
 
@@ -1449,6 +1543,7 @@ struct AIConnectionSettingsView: View {
         defer { isSaving = false }
         let dk = newDeepseekKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let vk = newVisionKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftConfig.reasonerModel = draftConfig.chatModel
         do {
             try await store.saveAISettings(
                 config: draftConfig,
@@ -1484,7 +1579,8 @@ struct AIConnectionSettingsView: View {
         do {
             let result = try await store.testAIConnection(target: target)
             testOK = result.ok
-            testMessage = result.ok ? "连接成功（\(result.latencyMs) ms · \(result.model)）" : result.message
+            let formattedSec = String(format: "%.1f", Double(result.latencyMs) / 1000.0)
+            testMessage = result.ok ? "连接成功（\(formattedSec) 秒 · \(result.model)）" : result.message
             if result.ok { PlatformHaptics.success() } else { PlatformHaptics.warning() }
         } catch {
             testOK = false
@@ -1500,9 +1596,48 @@ struct DeepDiveSettingsView: View {
     @Bindable var store: AppStore
     @State private var policy: SocialDeepDivePolicy = .default
     @State private var hasHydrated = false
+    @State private var loginStates: [SocialPlatform: Bool?] = [
+        .douyin: nil,
+        .xiaohongshu: nil,
+        .weibo: nil,
+    ]
+    @State private var loginPresentation: SocialPlatformLoginPresentation?
+    @State private var lastLoginPlatform: SocialPlatform?
+    @State private var showClearAllConfirm = false
+    @State private var isClearingPlatform = false
+
+    private static let supportedPlatforms: [SocialPlatform] = [.douyin, .xiaohongshu, .weibo]
+
+    private var isCollectorBusy: Bool {
+        store.socialCollectCoordinator.isBusy()
+    }
 
     var body: some View {
         Form {
+            Section {
+                ForEach(Self.supportedPlatforms, id: \.self) { platform in
+                    platformLoginRow(platform)
+                        #if os(iOS)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if loginStates[platform] == true {
+                                Button("清除", role: .destructive) {
+                                    Task { await clearPlatformSession(platform) }
+                                }
+                                .disabled(isCollectorBusy || isClearingPlatform)
+                            }
+                        }
+                        #endif
+                }
+            } header: {
+                SettingsSectionHeader(title: "平台登录")
+            } footer: {
+                Text("登录状态仅保存在本机，不会随备份导出，也不会上传到 iCloud。")
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+            }
+            .listRowBackground(SeeCueColor.elevated)
+            .listRowSeparatorTint(SeeCueColor.line)
+
             Section {
                 Toggle(isOn: $policy.enabled) {
                     Text("自动细读重点配图")
@@ -1567,16 +1702,16 @@ struct DeepDiveSettingsView: View {
 
             Section {
                 Button(role: .destructive) {
-                    Task {
-                        try? await store.socialCollector.clearSessionData(for: nil)
-                        store.showToast("已清除本机社交平台登录状态", tone: .success)
-                    }
+                    showClearAllConfirm = true
                 } label: {
-                    Text("清除社交平台登录状态")
+                    Text("清除全部登录状态")
                         .font(SettingsFont.rowTitle)
                 }
+                .disabled(isCollectorBusy || isClearingPlatform)
             } footer: {
-                Text("登录状态仅留在当前设备，绝不会随备份数据包导出。")
+                Text(isCollectorBusy
+                     ? "当前正在读取 TA 的主页，完成后可登录或清除登录状态。"
+                     : "下次读 TA 主页时需重新登录对应平台。")
                     .font(SettingsFont.caption)
                     .foregroundStyle(SeeCueColor.fgSubtle)
             }
@@ -1595,6 +1730,9 @@ struct DeepDiveSettingsView: View {
                 hasHydrated = true
             }
         }
+        .task {
+            await refreshAllLoginStates()
+        }
         .onChange(of: policy) { _, newValue in
             guard hasHydrated, newValue != store.deepDivePolicy else { return }
             Task { await store.saveDeepDivePolicy(newValue) }
@@ -1604,6 +1742,143 @@ struct DeepDiveSettingsView: View {
                 policy = newValue
             }
         }
+        .sheet(item: $loginPresentation, onDismiss: {
+            guard let platform = lastLoginPlatform else { return }
+            lastLoginPlatform = nil
+            Task {
+                await refreshLoginState(for: platform, toastOnLogin: true)
+            }
+        }) { presentation in
+            SocialLoginCollectorSheet(loginPlatform: presentation.platform) {
+                let platform = presentation.platform
+                lastLoginPlatform = nil
+                loginPresentation = nil
+                Task {
+                    await refreshLoginState(for: platform, toastOnLogin: true)
+                }
+            }
+        }
+        .confirmationDialog("清除全部社交平台登录状态？", isPresented: $showClearAllConfirm, titleVisibility: .visible) {
+            Button("清除", role: .destructive) {
+                Task { await clearPlatformSession(nil) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清除抖音、小红书和微博在本机的登录信息，下次读 TA 主页时需要重新登录。")
+        }
+    }
+
+    private func platformBrandColor(_ platform: SocialPlatform) -> Color {
+        switch platform {
+        case .douyin: return Color(red: 0.08, green: 0.65, blue: 0.67)
+        case .xiaohongshu: return Color(red: 1.0, green: 0.14, blue: 0.26)
+        case .weibo: return Color(red: 0.98, green: 0.45, blue: 0.09)
+        case .unknown: return SeeCueColor.fgSubtle
+        }
+    }
+
+    private func platformLoginRow(_ platform: SocialPlatform) -> some View {
+        let state = loginStates[platform] ?? nil
+        return HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(platformBrandColor(platform))
+                    .frame(width: 8, height: 8)
+                    .overlay(Circle().strokeBorder(SeeCueColor.lineStrong, lineWidth: 0.5))
+                Text(platform.displayName)
+                    .font(SettingsFont.rowTitleMedium)
+                    .foregroundStyle(SeeCueColor.fg)
+            }
+            .frame(minWidth: 72, alignment: .leading)
+
+            HStack(spacing: 5) {
+                if let isLoggedIn = state {
+                    if isLoggedIn {
+                        Circle()
+                            .fill(SeeCueColor.success)
+                            .frame(width: 6, height: 6)
+                        Text("已登录")
+                            .font(SettingsFont.caption)
+                            .foregroundStyle(SeeCueColor.fgSecondary)
+                    } else {
+                        Circle()
+                            .strokeBorder(SeeCueColor.fgSubtle.opacity(0.5), lineWidth: 1)
+                            .frame(width: 6, height: 6)
+                        Text("未登录")
+                            .font(SettingsFont.caption)
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+                    }
+                } else {
+                    Text("检查中…")
+                        .font(SettingsFont.caption)
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            Button(state == true ? "重新登录" : "去登录") {
+                lastLoginPlatform = platform
+                loginPresentation = SocialPlatformLoginPresentation(platform: platform)
+            }
+            .font(SettingsFont.captionMedium)
+            .buttonStyle(.glass)
+            .controlSize(.small)
+            .disabled(isCollectorBusy || isClearingPlatform)
+
+            if state == true {
+                Menu {
+                    Button("清除登录状态", role: .destructive) {
+                        Task { await clearPlatformSession(platform) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(SeeCueColor.fgMuted)
+                        .frame(minWidth: 36, minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .disabled(isCollectorBusy || isClearingPlatform)
+                .accessibilityLabel("更多操作")
+            }
+        }
+        .frame(minHeight: 36)
+    }
+
+    private func refreshAllLoginStates() async {
+        for platform in Self.supportedPlatforms {
+            let loggedIn = await store.socialCollector.hasSavedLogin(for: platform)
+            loginStates[platform] = loggedIn
+        }
+    }
+
+    private func refreshLoginState(for platform: SocialPlatform, toastOnLogin: Bool) async {
+        let loggedIn = await store.socialCollector.hasSavedLogin(for: platform)
+        loginStates[platform] = loggedIn
+        if toastOnLogin && loggedIn {
+            store.showToast("\(platform.displayName)已登录", tone: .success)
+        }
+    }
+
+    private func clearPlatformSession(_ platform: SocialPlatform?) async {
+        guard !isCollectorBusy, !isClearingPlatform else { return }
+        isClearingPlatform = true
+        defer { isClearingPlatform = false }
+        do {
+            try await store.socialCollector.clearSessionData(for: platform)
+            if let platform {
+                loginStates[platform] = false
+                store.showToast("已清除\(platform.displayName)登录状态", tone: .success)
+            } else {
+                for p in Self.supportedPlatforms {
+                    loginStates[p] = false
+                }
+                store.showToast("已清除全部平台登录状态", tone: .success)
+            }
+        } catch {
+            store.showToast("清除登录状态失败，请重试", tone: .error)
+        }
     }
 }
 
@@ -1612,6 +1887,7 @@ struct DeepDiveSettingsView: View {
 struct StorageMoreSettingsView: View {
     @Bindable var store: AppStore
     @State private var stats: DatabaseStats?
+    @State private var showResetSheet = false
 
     var body: some View {
         Form {
@@ -1641,9 +1917,9 @@ struct StorageMoreSettingsView: View {
                 if let stats {
                     statRow("联系人", value: "\(stats.contactsCount) 位")
                     statRow("印象条目", value: "\(stats.traitsCount) 条")
-                    statRow("聊天会话", value: "\(stats.sessionsCount) 段")
+                    statRow("聊天记录", value: "\(stats.sessionsCount) 段")
                     statRow("记住的小事", value: "\(stats.factsCount) 条")
-                    statRow("提词记录", value: "\(stats.simulationsCount) 次")
+                    statRow("军师记录", value: "\(stats.simulationsCount) 次")
                     statRow("本地数据库", value: BackupFormatters.bytes(stats.databaseBytes))
                     statRow("本地图片", value: BackupFormatters.bytes(stats.uploadsBytes))
                 } else {
@@ -1668,6 +1944,23 @@ struct StorageMoreSettingsView: View {
             }
             .listRowBackground(SeeCueColor.elevated)
             .listRowSeparatorTint(SeeCueColor.line)
+
+            Section {
+                Button(role: .destructive) {
+                    showResetSheet = true
+                } label: {
+                    Text("清除本地所有数据…")
+                        .font(SettingsFont.rowTitle)
+                }
+            } header: {
+                SettingsSectionHeader(title: "危险操作")
+            } footer: {
+                Text("将清空本机联系人、聊天记录与本地图片，操作不可撤销。")
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+            }
+            .listRowBackground(SeeCueColor.elevated)
+            .listRowSeparatorTint(SeeCueColor.line)
         }
         .formStyle(.grouped)
         .warmPaperCanvas()
@@ -1675,6 +1968,9 @@ struct StorageMoreSettingsView: View {
         .navigationTitle("存储与更多")
         .inlineNavigationTitle()
         #endif
+        .sheet(isPresented: $showResetSheet) {
+            LocalDataResetSheet(store: store)
+        }
         .task {
             await refreshStats()
         }
@@ -1702,6 +1998,206 @@ struct StorageMoreSettingsView: View {
             Text(title)
                 .font(SettingsFont.rowTitle)
                 .foregroundStyle(SeeCueColor.fg)
+        }
+    }
+}
+
+// MARK: - Local Data Reset Confirmation Sheet
+
+struct LocalDataResetSheet: View {
+    @Bindable var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var clearApiKeys = false
+    @State private var clearSocialSessions = false
+    @State private var confirmText = ""
+    @State private var isResetting = false
+    @State private var errorMessage: String?
+
+    private var isConfirmationValid: Bool {
+        confirmText.trimmingCharacters(in: .whitespacesAndNewlines) == "清除"
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("以下保存在本机的内容将被永久删除，无法恢复：")
+                            .font(SettingsFont.valueMedium)
+                            .foregroundStyle(SeeCueColor.fg)
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            bulletLine("联系人档案、印象与关系备注")
+                            bulletLine("「问问」对话、军师建议与导入的聊天记录")
+                            bulletLine("记住的小事、相处经验与你的说话风格")
+                            bulletLine("上传截图、主页图片与自动留底备份")
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    if store.syncCoordinator.isEnabled {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "icloud.slash")
+                                .font(.footnote)
+                                .foregroundStyle(SeeCueColor.warning)
+                                .padding(.top, 1)
+                            Text("仅清除本机数据，并暂停本机 iCloud 同步，不影响云端。")
+                                .font(SettingsFont.caption)
+                                .foregroundStyle(SeeCueColor.warning)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SeeCueColor.warningSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(SeeCueColor.warningBorder, lineWidth: 1)
+                        )
+                    }
+                }
+                .listRowBackground(SeeCueColor.elevated)
+                .listRowSeparatorTint(SeeCueColor.line)
+
+                Section {
+                    Toggle(isOn: $clearApiKeys) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("同时清除 API Key 与模型配置")
+                                .font(SettingsFont.rowTitle)
+                                .foregroundStyle(SeeCueColor.fg)
+                            Text("保留后无需重新填写即可继续使用")
+                                .font(SettingsFont.caption)
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                        }
+                    }
+                    .tint(SeeCueColor.accent)
+                    .disabled(isResetting)
+
+                    Toggle(isOn: $clearSocialSessions) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("同时清除社交平台登录状态")
+                                .font(SettingsFont.rowTitle)
+                                .foregroundStyle(SeeCueColor.fg)
+                            Text("保留后读 TA 主页无需重新登录")
+                                .font(SettingsFont.caption)
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                        }
+                    }
+                    .tint(SeeCueColor.accent)
+                    .disabled(isResetting)
+                } header: {
+                    SettingsSectionHeader(title: "可选同时清除")
+                }
+                .listRowBackground(SeeCueColor.elevated)
+                .listRowSeparatorTint(SeeCueColor.line)
+
+                Section {
+                    TextField("输入「清除」以确认", text: $confirmText, prompt: Text("请输入：清除"))
+                        .labelsHidden()
+                        .font(SettingsFont.rowTitle)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                        .disabled(isResetting)
+                } header: {
+                    SettingsSectionHeader(title: "输入「清除」以确认")
+                } footer: {
+                    if isResetting {
+                        Text("正在清除本机数据，请勿关闭应用…")
+                            .font(SettingsFont.caption)
+                            .foregroundStyle(SeeCueColor.fgMuted)
+                    }
+                }
+                .listRowBackground(SeeCueColor.elevated)
+                .listRowSeparatorTint(SeeCueColor.line)
+
+                if let errorMessage, !errorMessage.isEmpty {
+                    Section {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(SettingsFont.value)
+                                .foregroundStyle(SeeCueColor.danger)
+                            Text(errorMessage)
+                                .font(SettingsFont.caption)
+                                .foregroundStyle(SeeCueColor.danger)
+                        }
+                    }
+                    .listRowBackground(SeeCueColor.dangerSoft)
+                    .listRowSeparator(.hidden)
+                }
+            }
+            .formStyle(.grouped)
+            .warmPaperCanvas()
+            .navigationTitle("清除本地所有数据？")
+            .inlineNavigationTitle()
+            .toolbar {
+                if !isResetting {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .destructive) {
+                        Task { await performReset() }
+                    } label: {
+                        if isResetting {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("正在清除…")
+                            }
+                        } else {
+                            Text(errorMessage != nil ? "重试" : "永久清除")
+                        }
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(SeeCueColor.danger)
+                    .disabled(!isConfirmationValid || isResetting)
+                }
+            }
+        }
+        .interactiveDismissDisabled(isResetting)
+        #if os(iOS)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(SeeCueColor.canvas)
+        #else
+        .frame(width: 480, height: store.syncCoordinator.isEnabled ? 540 : 480)
+        #endif
+    }
+
+    private func bulletLine(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Text("·")
+                .font(SettingsFont.value)
+                .foregroundStyle(SeeCueColor.fgMuted)
+            Text(text)
+                .font(SettingsFont.value)
+                .foregroundStyle(SeeCueColor.fgSecondary)
+        }
+    }
+
+    private func performReset() async {
+        guard isConfirmationValid, !isResetting else { return }
+        isResetting = true
+        errorMessage = nil
+        do {
+            let result = try await store.resetAllLocalData(
+                clearApiKeys: clearApiKeys,
+                clearSocialSessions: clearSocialSessions
+            )
+            isResetting = false
+            dismiss()
+            if result.iCloudWasPaused {
+                store.showToast("已清除本机数据，iCloud 同步已暂停", tone: .success)
+            } else if result.apiKeysCleared {
+                store.showToast("已清除本地数据与 API Key", tone: .success)
+            } else {
+                store.showToast("已清除本地所有数据", tone: .success)
+            }
+        } catch {
+            isResetting = false
+            errorMessage = error.localizedDescription
+            PlatformHaptics.warning()
         }
     }
 }

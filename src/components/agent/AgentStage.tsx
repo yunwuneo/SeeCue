@@ -1164,7 +1164,7 @@ export function AgentStage({
       resolvedInputContext:
         artifact.inputSummary?.trim() ||
         artifact.output.situationAnalysis.surfaceMeaning ||
-        "问问提词记录",
+        "问问军师记录",
       parsedTranscript: null,
       outputJson: artifact.output,
       meta: {

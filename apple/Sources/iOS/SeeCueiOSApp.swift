@@ -235,7 +235,7 @@ struct iOSRootTabView: View {
                     }
                 }
 
-                Tab("提词", systemImage: "waveform", value: AppStore.MainTab.cue) {
+                Tab("军师", systemImage: "lightbulb", value: AppStore.MainTab.cue) {
                     NavigationStack {
                         QuickCueView(store: store)
                     }

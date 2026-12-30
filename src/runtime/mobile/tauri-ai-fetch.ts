@@ -1,5 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
+  DEFAULT_CHAT_MODEL,
+  DEFAULT_DEEPSEEK_BASE_URL,
+  DEFAULT_REASONER_MODEL,
+  DEFAULT_VISION_MODEL,
   RuntimeConfigError,
   type OpenAiClientConfig,
   type RuntimeConfigProvider,
@@ -45,12 +49,12 @@ interface RustAiProxyResponse {
 
 const DEFAULT_STATUS: AiRuntimeStatus = {
   deepseekConfigured: false,
-  deepseekBaseUrl: "https://api.deepseek.com",
-  chatModel: "deepseek-chat",
-  reasonerModel: "deepseek-chat",
+  deepseekBaseUrl: DEFAULT_DEEPSEEK_BASE_URL,
+  chatModel: DEFAULT_CHAT_MODEL,
+  reasonerModel: DEFAULT_REASONER_MODEL,
   visionConfigured: false,
-  visionBaseUrl: "https://api.deepseek.com",
-  visionModel: "deepseek-flash",
+  visionBaseUrl: DEFAULT_DEEPSEEK_BASE_URL,
+  visionModel: DEFAULT_VISION_MODEL,
 };
 
 let cachedAiStatus: AiRuntimeStatus = { ...DEFAULT_STATUS };
@@ -110,6 +114,12 @@ export async function updateMobileConfig(
         : undefined,
     },
   });
+  cachedAiStatus = res.aiStatus;
+  return res;
+}
+
+export async function clearMobileConfig(): Promise<RustPublicConfigResponse> {
+  const res = await invoke<RustPublicConfigResponse>("mobile_config_clear");
   cachedAiStatus = res.aiStatus;
   return res;
 }
@@ -235,7 +245,7 @@ export function createMobileRuntimeConfigProvider(): RuntimeConfigProvider {
       if (target === "deepseek") {
         if (!status.deepseekConfigured) {
           throw new RuntimeConfigError(
-            "还没连上 AI，请先前往「设置 → AI 连接」填入你的 AI 钥匙，保存后即可使用。",
+            "还没连上 AI，请先前往「设置 → AI 连接」填写 API Key，保存后即可使用。",
             400
           );
         }

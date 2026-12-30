@@ -55,8 +55,10 @@ import type {
 import { BackupMigrationSection } from "./BackupMigrationSection";
 import { ConnectionTestCard } from "./ConnectionTestCard";
 import { EnvTextField } from "./EnvTextField";
+import { ResetLocalDataModal } from "./ResetLocalDataModal";
 import { SecretField } from "./SecretField";
 import { SocialDeepDiveSection } from "./SocialDeepDiveSection";
+import { SocialPlatformLoginSection } from "./SocialPlatformLoginSection";
 import { Switch } from "./Switch";
 
 const DEEPSEEK_KEY_URL = "https://platform.deepseek.com/api_keys";
@@ -77,6 +79,11 @@ export interface EnvSettingsViewProps {
   lastBackupExportAt?: string | null;
   onAppSettingsChanged?: (next: AppSettingsSnapshot) => void;
   onBackupChanged?: (kind: "export" | "import") => Promise<void> | void;
+  onLocalDataReset?: (info: {
+    clearApiKeys: boolean;
+    clearSocialSessions: boolean;
+    warnings: string[];
+  }) => Promise<void> | void;
   onOpenGuide?: () => void;
   onOpenAbout?: () => void;
   onReplayTour?: () => void;
@@ -213,6 +220,7 @@ export function EnvSettingsView({
   lastBackupExportAt: propLastBackupExportAt,
   onAppSettingsChanged,
   onBackupChanged,
+  onLocalDataReset,
   onOpenGuide,
   onOpenAbout,
   onReplayTour,
@@ -255,6 +263,7 @@ export function EnvSettingsView({
   const [nonLoopbackDismissed, setNonLoopbackDismissed] = useState(false);
   const [advancedModelsOpen, setAdvancedModelsOpen] = useState(false);
   const [visionDetailsOpen, setVisionDetailsOpen] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
   const visionDetailsInitializedRef = useRef(false);
   const [envSaveVersion, setEnvSaveVersion] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -425,7 +434,31 @@ export function EnvSettingsView({
         if (!providerInitializedRef.current) {
           providerInitializedRef.current = true;
           const dsUrl = payload.values.DEEPSEEK_BASE_URL.effectiveValue;
-          setProviderPreset(isOfficialDeepSeekUrl(dsUrl) ? "deepseek" : "custom");
+          let presetHint: string | null = null;
+          try {
+            presetHint = sessionStorage.getItem("newmeet.settings.aiPresetHint");
+            if (presetHint) {
+              sessionStorage.removeItem("newmeet.settings.aiPresetHint");
+            }
+          } catch {
+            presetHint = null;
+          }
+          if (presetHint === "custom") {
+            setProviderPreset("custom");
+          } else {
+            const isOfficial = isOfficialDeepSeekUrl(dsUrl);
+            setProviderPreset(isOfficial ? "deepseek" : "custom");
+            const rawBase = payload.values.DEEPSEEK_BASE_URL.value
+              .trim()
+              .replace(/\/+$/, "");
+            if (
+              isOfficial &&
+              rawBase &&
+              rawBase.toLowerCase() !== DEEPSEEK_DEFAULT_URL
+            ) {
+              setAdvancedModelsOpen(true);
+            }
+          }
         }
         if (!visionDetailsInitializedRef.current) {
           visionDetailsInitializedRef.current = true;
@@ -733,6 +766,13 @@ export function EnvSettingsView({
         valuesPayload[key] = val;
       }
     }
+    if (
+      valuesPayload.DEEPSEEK_CHAT_MODEL !== undefined &&
+      valuesPayload.DEEPSEEK_REASONER_MODEL === undefined &&
+      data.values.DEEPSEEK_REASONER_MODEL.value !== ""
+    ) {
+      valuesPayload.DEEPSEEK_REASONER_MODEL = null;
+    }
     if (Object.keys(valuesPayload).length > 0) {
       payload.values = valuesPayload;
     }
@@ -758,7 +798,7 @@ export function EnvSettingsView({
             key: targetSecretKey,
             nonce: prev.nonce + 1,
           }));
-          setSaveError("修改服务地址后，请重新填写或清除对应的 AI 钥匙");
+          setSaveError("修改服务地址后，请重新填写或清除对应的 API Key");
         } else {
           setSaveError(body.error || "保存失败，稍后再试");
         }
@@ -870,6 +910,9 @@ export function EnvSettingsView({
         handleSetPlainDraft("DEEPSEEK_BASE_URL", undefined);
       } else {
         handleSetPlainDraft("DEEPSEEK_BASE_URL", null);
+      }
+      if (data.values.DEEPSEEK_REASONER_MODEL.value !== "") {
+        handleSetPlainDraft("DEEPSEEK_REASONER_MODEL", null);
       }
     }
   };
@@ -994,7 +1037,7 @@ export function EnvSettingsView({
             ? isOfficialDeepSeekUrl(data.values.DEEPSEEK_BASE_URL.effectiveValue)
               ? "已连接 · DeepSeek"
               : "已连接 · 自定义服务"
-            : "未填写钥匙",
+            : "未填写 API Key",
           compactStatus: data.secrets.DEEPSEEK_API_KEY.configured
             ? isOfficialDeepSeekUrl(data.values.DEEPSEEK_BASE_URL.effectiveValue)
               ? "DeepSeek"
@@ -1250,11 +1293,30 @@ export function EnvSettingsView({
     ? dsIsOfficial
       ? "DeepSeek 已连接 · 仅存本机"
       : "自定义服务 · 仅存本机"
-    : "尚未填写 AI 钥匙 · 仅存本机";
+    : "尚未填写 API Key · 仅存本机";
   const hasCustomVisionOverride =
     data.secrets.VISION_API_KEY.configured ||
     Boolean(data.values.VISION_BASE_URL.value) ||
     Boolean(data.values.VISION_MODEL.value);
+  const effectiveDraftVisionModel = (() => {
+    const visionModelDraft = plainDrafts.VISION_MODEL;
+    const nextVisionModel =
+      visionModelDraft === null
+        ? ""
+        : visionModelDraft !== undefined
+          ? visionModelDraft.trim()
+          : data.values.VISION_MODEL.value;
+    if (nextVisionModel) return nextVisionModel;
+    const dsVisionDraft = plainDrafts.DEEPSEEK_VISION_MODEL;
+    const nextDsVisionModel =
+      dsVisionDraft === null
+        ? ""
+        : dsVisionDraft !== undefined
+          ? dsVisionDraft.trim()
+          : data.values.DEEPSEEK_VISION_MODEL.value;
+    if (nextDsVisionModel) return nextDsVisionModel;
+    return getEffectiveDraftPlainValue("DEEPSEEK_CHAT_MODEL", data, plainDrafts);
+  })();
   const showSaveBar =
     data.editable &&
     (dirtyStats.dirty ||
@@ -1695,7 +1757,7 @@ export function EnvSettingsView({
                 <span>
                   {dsConfigured
                     ? `已连接 · ${dsIsOfficial ? "DeepSeek" : "自定义服务"}`
-                    : "尚未填写 AI 钥匙"}
+                    : "未填写 API Key"}
                 </span>
               </div>
 
@@ -1703,25 +1765,27 @@ export function EnvSettingsView({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 px-1">
                   <span className="text-[11px] font-medium text-fg-subtle">
-                    主服务（文字读心）
+                    主服务
                   </span>
-                  <a
-                    href={DEEPSEEK_KEY_URL}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      void openExternalUrl(DEEPSEEK_KEY_URL);
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1 text-[11px] text-accent-fg transition-opacity hover:opacity-80"
-                  >
-                    <span>获取钥匙</span>
-                    <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                  </a>
+                  {providerPreset === "deepseek" && (
+                    <a
+                      href={DEEPSEEK_KEY_URL}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void openExternalUrl(DEEPSEEK_KEY_URL);
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-accent-fg transition-opacity hover:opacity-80"
+                    >
+                      <span>获取 API Key</span>
+                      <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    </a>
+                  )}
                 </div>
 
                 <div className={cn(CARD_CLASS, "divide-y divide-line overflow-hidden")}>
                   {/* Preset row */}
                   <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
-                    <span className="text-[13px] font-medium text-fg">服务预设</span>
+                    <span className="text-[13px] font-medium text-fg">服务商</span>
                     <SegmentedControl<AiProviderPreset>
                       ariaLabel="选择 AI 服务"
                       size="sm"
@@ -1743,19 +1807,20 @@ export function EnvSettingsView({
                         onChange={(next) =>
                           handleSetPlainDraft("DEEPSEEK_BASE_URL", next)
                         }
-                        placeholder={DEEPSEEK_DEFAULT_URL}
+                        placeholder="https://api.openai.com/v1"
                         mono
                         disabled={readOnly}
                         hideEnvKey
                       />
                       <EnvTextField
-                        label="模型名称"
+                        label="模型"
                         envKey="DEEPSEEK_CHAT_MODEL"
                         state={data.values.DEEPSEEK_CHAT_MODEL}
                         draftValue={plainDrafts.DEEPSEEK_CHAT_MODEL}
                         onChange={(next) =>
                           handleSetPlainDraft("DEEPSEEK_CHAT_MODEL", next)
                         }
+                        placeholder="gpt-4o-mini"
                         mono
                         disabled={readOnly}
                         hideEnvKey
@@ -1766,7 +1831,7 @@ export function EnvSettingsView({
                   {/* Primary API key row */}
                   <div className="space-y-1.5 px-3.5 py-3">
                     <SecretField
-                      label="AI 钥匙"
+                      label="API Key"
                       envKey="DEEPSEEK_API_KEY"
                       state={data.secrets.DEEPSEEK_API_KEY}
                       draft={secretDrafts.DEEPSEEK_API_KEY}
@@ -1785,11 +1850,127 @@ export function EnvSettingsView({
                           : 0
                       }
                       placeholder="sk-..."
-                      helperText="一把钥匙即可完成文字分析和看懂截图"
+                      helperText={
+                        providerPreset === "deepseek"
+                          ? "默认使用 deepseek-flash，同时支持文字与看图，仅保存在本机。"
+                          : "API Key 仅保存在本机，不会上传到第三方服务器。"
+                      }
                       originChangedWarning={originWarnings.deepseek}
                       plainCopy
                     />
                   </div>
+
+                  {/* Collapsible Model & Endpoint inside Primary Service (DeepSeek preset only) */}
+                  {providerPreset === "deepseek" && (
+                    <details
+                      open={advancedModelsOpen}
+                      onToggle={(e) => setAdvancedModelsOpen(e.currentTarget.open)}
+                      className="group"
+                    >
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[12px] font-medium text-fg-secondary select-none transition-colors hover:bg-hover-subtle [&::-webkit-details-marker]:hidden">
+                        <span>模型与服务地址</span>
+                        <span className="flex items-center gap-2">
+                          <span className="hidden font-mono text-[10.5px] text-fg-subtle sm:inline">
+                            {getEffectiveDraftPlainValue(
+                              "DEEPSEEK_CHAT_MODEL",
+                              data,
+                              plainDrafts
+                            ) || "deepseek-flash"}
+                            {(() => {
+                              const draftBase = getEffectiveDraftPlainValue(
+                                "DEEPSEEK_BASE_URL",
+                                data,
+                                plainDrafts
+                              )
+                                .trim()
+                                .replace(/\/+$/, "");
+                              return draftBase &&
+                                draftBase.toLowerCase() !== DEEPSEEK_DEFAULT_URL
+                                ? " · 自定义地址"
+                                : "";
+                            })()}
+                          </span>
+                          <ChevronDown
+                            className="size-3.5 shrink-0 text-fg-subtle transition-transform group-open:rotate-180"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </summary>
+                      <div className="space-y-3.5 border-t border-line px-3.5 py-3">
+                        {isOfficialDeepSeekUrl(
+                          data.values.DEEPSEEK_BASE_URL.effectiveValue
+                        ) &&
+                          (data.values.DEEPSEEK_CHAT_MODEL.value === "deepseek-chat" ||
+                            data.values.DEEPSEEK_CHAT_MODEL.value ===
+                              "deepseek-reasoner") &&
+                          plainDrafts.DEEPSEEK_CHAT_MODEL === undefined && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-[11px] text-warning-fg">
+                              <span>
+                                当前配置仍指定旧模型{" "}
+                                <code className="font-mono">
+                                  {data.values.DEEPSEEK_CHAT_MODEL.value}
+                                </code>
+                                ，建议切换至默认{" "}
+                                <code className="font-mono">deepseek-flash</code>。
+                              </span>
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleSetPlainDraft("DEEPSEEK_CHAT_MODEL", null);
+                                    if (
+                                      data.values.DEEPSEEK_REASONER_MODEL.value !== ""
+                                    ) {
+                                      handleSetPlainDraft(
+                                        "DEEPSEEK_REASONER_MODEL",
+                                        null
+                                      );
+                                    }
+                                  }}
+                                  className="shrink-0 font-medium underline underline-offset-2 transition-opacity hover:opacity-80"
+                                >
+                                  切回默认
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        <div className="grid gap-3.5 md:grid-cols-2">
+                          <EnvTextField
+                            label="模型"
+                            envKey="DEEPSEEK_CHAT_MODEL"
+                            state={data.values.DEEPSEEK_CHAT_MODEL}
+                            draftValue={plainDrafts.DEEPSEEK_CHAT_MODEL}
+                            onChange={(next) =>
+                              handleSetPlainDraft("DEEPSEEK_CHAT_MODEL", next)
+                            }
+                            placeholder="deepseek-flash"
+                            mono
+                            disabled={readOnly}
+                            hideEnvKey
+                            presets={[
+                              { value: "deepseek-flash", note: "默认" },
+                              { value: "deepseek-chat" },
+                              { value: "deepseek-reasoner" },
+                            ]}
+                          />
+                          <EnvTextField
+                            label="服务地址"
+                            envKey="DEEPSEEK_BASE_URL"
+                            state={data.values.DEEPSEEK_BASE_URL}
+                            draftValue={plainDrafts.DEEPSEEK_BASE_URL}
+                            onChange={(next) =>
+                              handleSetPlainDraft("DEEPSEEK_BASE_URL", next)
+                            }
+                            placeholder={DEEPSEEK_DEFAULT_URL}
+                            mono
+                            disabled={readOnly}
+                            hideEnvKey
+                          />
+                        </div>
+                      </div>
+                    </details>
+                  )}
 
                   {/* Connection test footer strip */}
                   <div className="bg-hover-subtle/50 px-3.5 py-2.5">
@@ -1810,91 +1991,9 @@ export function EnvSettingsView({
                 </div>
               </div>
 
-              {/* Card 2: Collapsible Advanced Model Routing */}
-              <details
-                open={advancedModelsOpen}
-                onToggle={(e) => setAdvancedModelsOpen(e.currentTarget.open)}
-                className={cn(CARD_CLASS, "group overflow-hidden")}
-              >
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[13px] font-medium text-fg-secondary select-none transition-colors hover:bg-hover-subtle [&::-webkit-details-marker]:hidden">
-                  <span>高级模型配置</span>
-                  <span className="flex items-center gap-2">
-                    <span className="hidden font-mono text-[10.5px] text-fg-subtle sm:inline">
-                      {data.values.DEEPSEEK_CHAT_MODEL.effectiveValue} · {data.values.DEEPSEEK_REASONER_MODEL.effectiveValue}
-                    </span>
-                    <ChevronDown
-                      className="size-3.5 shrink-0 text-fg-subtle transition-transform group-open:rotate-180"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                  </span>
-                </summary>
-                <div className="grid gap-3.5 border-t border-line px-3.5 py-3 md:grid-cols-2">
-                  {providerPreset === "deepseek" && (
-                    <EnvTextField
-                      label="快速回复模型"
-                      envKey="DEEPSEEK_CHAT_MODEL"
-                      state={data.values.DEEPSEEK_CHAT_MODEL}
-                      draftValue={plainDrafts.DEEPSEEK_CHAT_MODEL}
-                      onChange={(next) =>
-                        handleSetPlainDraft("DEEPSEEK_CHAT_MODEL", next)
-                      }
-                      mono
-                      disabled={readOnly}
-                      hideEnvKey
-                      presets={[{ value: "deepseek-chat", note: "快速" }]}
-                    />
-                  )}
-                  <EnvTextField
-                    label="深度思考模型"
-                    envKey="DEEPSEEK_REASONER_MODEL"
-                    state={data.values.DEEPSEEK_REASONER_MODEL}
-                    draftValue={plainDrafts.DEEPSEEK_REASONER_MODEL}
-                    onChange={(next) =>
-                      handleSetPlainDraft("DEEPSEEK_REASONER_MODEL", next)
-                    }
-                    mono
-                    disabled={readOnly}
-                    hideEnvKey
-                    presets={[
-                      { value: "deepseek-chat", note: "快速" },
-                      { value: "deepseek-reasoner", note: "深度" },
-                    ]}
-                  />
-                  <EnvTextField
-                    label="看图模型"
-                    envKey="DEEPSEEK_VISION_MODEL"
-                    state={data.values.DEEPSEEK_VISION_MODEL}
-                    draftValue={plainDrafts.DEEPSEEK_VISION_MODEL}
-                    onChange={(next) =>
-                      handleSetPlainDraft("DEEPSEEK_VISION_MODEL", next)
-                    }
-                    mono
-                    disabled={readOnly}
-                    hideEnvKey
-                    presets={[{ value: "deepseek-flash", note: "看图" }]}
-                  />
-                  {providerPreset === "deepseek" && (
-                    <EnvTextField
-                      label="服务地址"
-                      envKey="DEEPSEEK_BASE_URL"
-                      state={data.values.DEEPSEEK_BASE_URL}
-                      draftValue={plainDrafts.DEEPSEEK_BASE_URL}
-                      onChange={(next) =>
-                        handleSetPlainDraft("DEEPSEEK_BASE_URL", next)
-                      }
-                      placeholder={DEEPSEEK_DEFAULT_URL}
-                      mono
-                      disabled={readOnly}
-                      hideEnvKey
-                    />
-                  )}
-                </div>
-              </details>
-
-              {/* Card 3: Vision Capability */}
+              {/* Card 2: Vision Capability */}
               <div className="space-y-1.5">
-                <div className={SECTION_LABEL_CLASS}>看图能力（截图解析）</div>
+                <div className={SECTION_LABEL_CLASS}>看图能力</div>
                 <div className={cn(CARD_CLASS, "divide-y divide-line overflow-hidden")}>
                   <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
                     <div className="min-w-0 space-y-0.5">
@@ -1914,7 +2013,7 @@ export function EnvSettingsView({
                         </span>
                       </div>
                       <p className="text-[11px] text-fg-muted">
-                        当前模型：<span className="font-mono text-fg-secondary">{data.values.VISION_MODEL.value || data.values.DEEPSEEK_VISION_MODEL.effectiveValue}</span>
+                        当前模型：<span className="font-mono text-fg-secondary">{effectiveDraftVisionModel}</span>
                       </p>
                     </div>
                   </div>
@@ -1925,7 +2024,7 @@ export function EnvSettingsView({
                     className="group"
                   >
                     <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[12px] font-medium text-fg-secondary select-none transition-colors hover:bg-hover-subtle [&::-webkit-details-marker]:hidden">
-                      <span>单独的看图服务（可选）</span>
+                      <span>独立看图服务（可选）</span>
                       <ChevronDown
                         className="size-3.5 shrink-0 text-fg-subtle transition-transform group-open:rotate-180"
                         strokeWidth={1.75}
@@ -1934,10 +2033,10 @@ export function EnvSettingsView({
                     </summary>
                     <div className="space-y-3.5 border-t border-line px-3.5 py-3">
                       <p className="text-[11px] text-fg-subtle">
-                        想换别家视觉模型服务时再填写；留空则共用上面的钥匙和地址。
+                        服务地址与主服务不同时，需单独填写 API Key。
                       </p>
                       <SecretField
-                        label="看图服务钥匙"
+                        label="看图 API Key"
                         envKey="VISION_API_KEY"
                         state={data.secrets.VISION_API_KEY}
                         draft={secretDrafts.VISION_API_KEY}
@@ -1954,7 +2053,7 @@ export function EnvSettingsView({
                             ? focusKeyRequest.nonce
                             : 0
                         }
-                        placeholder="留空则共用上面的钥匙"
+                        placeholder="留空则复用主服务"
                         originChangedWarning={originWarnings.vision}
                         plainCopy
                       />
@@ -1973,7 +2072,7 @@ export function EnvSettingsView({
                           hideEnvKey
                         />
                         <EnvTextField
-                          label="看图模型名称"
+                          label="看图模型"
                           envKey="VISION_MODEL"
                           state={data.values.VISION_MODEL}
                           draftValue={plainDrafts.VISION_MODEL}
@@ -1981,7 +2080,8 @@ export function EnvSettingsView({
                             handleSetPlainDraft("VISION_MODEL", next)
                           }
                           placeholder={
-                            data.values.DEEPSEEK_VISION_MODEL.effectiveValue
+                            data.values.DEEPSEEK_VISION_MODEL.value ||
+                            data.values.DEEPSEEK_CHAT_MODEL.effectiveValue
                           }
                           mono
                           disabled={readOnly}
@@ -1989,26 +2089,26 @@ export function EnvSettingsView({
                         />
                       </div>
                     </div>
-                  </details>
 
-                  <div className="bg-hover-subtle/50 px-3.5 py-2.5">
-                    <ConnectionTestCard
-                      target="vision"
-                      configured={data.aiStatus.visionConfigured}
-                      hasUnsavedChanges={
-                        dirtyStats.visionOwnDirty ||
-                        visionAffectedByDeepseekDirty
-                      }
-                      testing={testingTarget === "vision"}
-                      otherTesting={
-                        testingTarget !== null && testingTarget !== "vision"
-                      }
-                      result={testResults.vision}
-                      rateLimitError={testRateLimitErrors.vision}
-                      onTest={() => void runConnectionTest("vision")}
-                      plainCopy
-                    />
-                  </div>
+                    <div className="border-t border-line bg-hover-subtle/50 px-3.5 py-2.5">
+                      <ConnectionTestCard
+                        target="vision"
+                        configured={data.aiStatus.visionConfigured}
+                        hasUnsavedChanges={
+                          dirtyStats.visionOwnDirty ||
+                          visionAffectedByDeepseekDirty
+                        }
+                        testing={testingTarget === "vision"}
+                        otherTesting={
+                          testingTarget !== null && testingTarget !== "vision"
+                        }
+                        result={testResults.vision}
+                        rateLimitError={testRateLimitErrors.vision}
+                        onTest={() => void runConnectionTest("vision")}
+                        plainCopy
+                      />
+                    </div>
+                  </details>
                 </div>
               </div>
             </fieldset>
@@ -2017,77 +2117,16 @@ export function EnvSettingsView({
             <div className={activeSection === "collector" ? "min-w-0 space-y-4" : "hidden"}>
               {renderDesktopSectionHeader(collectorNav)}
 
-              <div className="space-y-1.5">
-                <div className={SECTION_LABEL_CLASS}>采集环境</div>
-                <div className={cn(CARD_CLASS, "px-3.5 py-3")}>
-                  {isMobile ? (
-                    <div className="flex items-center gap-2 text-[13px] text-fg">
-                      <span className="size-1.5 shrink-0 rounded-full bg-success-fg" aria-hidden="true" />
-                      <span>
-                        使用内置浏览组件
-                        {data.browserStatus.webviewVersion ? (
-                          <span className="ml-1.5 text-[11px] tabular-nums text-fg-subtle">
-                            · 版本 {data.browserStatus.webviewVersion}
-                          </span>
-                        ) : data.browserStatus.browserName ? (
-                          <span className="ml-1.5 text-[11px] tabular-nums text-fg-subtle">
-                            · {data.browserStatus.browserName}
-                          </span>
-                        ) : null}
-                      </span>
-                    </div>
-                  ) : data.browserStatus.available ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-[13px] text-fg">
-                        <span className="size-1.5 shrink-0 rounded-full bg-success-fg" aria-hidden="true" />
-                        <span>已找到 {data.browserStatus.browserName || "浏览器"}</span>
-                      </div>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={RefreshCw}
-                        loading={refreshingBrowser}
-                        onClick={() => void handleRefreshBrowser()}
-                      >
-                        重新检测
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      <div className="flex items-start gap-2">
-                        <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
-                        <div className="space-y-0.5">
-                          <div className="text-[13px] font-medium text-fg">
-                            没找到 Chrome 或 Edge
-                          </div>
-                          <p className="text-[11px] text-fg-muted">
-                            安装其中一个后点「重新检测」即可
-                          </p>
+              {!isMobile && (
+                <div className="space-y-1.5">
+                  <div className={SECTION_LABEL_CLASS}>采集环境</div>
+                  <div className={cn(CARD_CLASS, "px-3.5 py-3")}>
+                    {data.browserStatus.available ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-[13px] text-fg">
+                          <span className="size-1.5 shrink-0 rounded-full bg-success-fg" aria-hidden="true" />
+                          <span>已找到 {data.browserStatus.browserName || "浏览器"}</span>
                         </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 pl-3.5">
-                        <a
-                          href={CHROME_DOWNLOAD_URL}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            void openExternalUrl(CHROME_DOWNLOAD_URL);
-                          }}
-                          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-accent-fg transition-colors hover:bg-hover"
-                        >
-                          下载 Chrome
-                          <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                        </a>
-                        <a
-                          href={EDGE_DOWNLOAD_URL}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            void openExternalUrl(EDGE_DOWNLOAD_URL);
-                          }}
-                          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-accent-fg transition-colors hover:bg-hover"
-                        >
-                          下载 Edge
-                          <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                        </a>
                         <Button
                           variant="ghost"
                           size="sm"
@@ -2098,10 +2137,64 @@ export function EnvSettingsView({
                           重新检测
                         </Button>
                       </div>
-                    </div>
-                  )}
+                    ) : (
+                      <div className="space-y-2.5">
+                        <div className="flex items-start gap-2">
+                          <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
+                          <div className="space-y-0.5">
+                            <div className="text-[13px] font-medium text-fg">
+                              没找到 Chrome 或 Edge
+                            </div>
+                            <p className="text-[11px] text-fg-muted">
+                              安装其中一个后点「重新检测」即可
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 pl-3.5">
+                          <a
+                            href={CHROME_DOWNLOAD_URL}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              void openExternalUrl(CHROME_DOWNLOAD_URL);
+                            }}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-accent-fg transition-colors hover:bg-hover"
+                          >
+                            下载 Chrome
+                            <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                          </a>
+                          <a
+                            href={EDGE_DOWNLOAD_URL}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              void openExternalUrl(EDGE_DOWNLOAD_URL);
+                            }}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-accent-fg transition-colors hover:bg-hover"
+                          >
+                            下载 Edge
+                            <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                          </a>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            icon={RefreshCw}
+                            loading={refreshingBrowser}
+                            onClick={() => void handleRefreshBrowser()}
+                          >
+                            重新检测
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
+
+              <SocialPlatformLoginSection
+                runtimePlatform={effectivePlatform}
+                browserAvailable={data.browserStatus.available}
+                isVisible={activeSection === "collector"}
+                onToast={showInlineToast}
+              />
 
               <SocialDeepDiveSection
                 variant="panel"
@@ -2317,11 +2410,61 @@ export function EnvSettingsView({
                 </fieldset>
               )}
 
+              {/* Danger Zone: Reset local data */}
+              <div className="space-y-1.5">
+                <div className={SECTION_LABEL_CLASS}>危险操作</div>
+                <div className={cn(CARD_CLASS, "flex flex-wrap items-center justify-between gap-3 px-3.5 py-3")}>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="text-[13px] font-medium text-fg">
+                      清除本地所有数据
+                    </div>
+                    <p className="text-[11px] text-fg-muted">
+                      永久删除这台设备上的全部联系人、对话与本地记录
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setResetModalOpen(true)}
+                    className="shrink-0 border border-danger-border bg-transparent text-danger-fg hover:bg-danger-bg hover:text-danger-fg"
+                  >
+                    清除数据…
+                  </Button>
+                </div>
+              </div>
+
               <div className="px-1 pt-0.5">{renderVersionButton(false)}</div>
             </div>
           </div>
         </div>
       </div>
+
+      <ResetLocalDataModal
+        open={resetModalOpen}
+        envEditable={data.editable}
+        onClose={() => setResetModalOpen(false)}
+        onResetComplete={async (info) => {
+          setSecretDrafts(INITIAL_SECRET_DRAFTS);
+          setPlainDrafts({});
+          setResetNonce((n) => n + 1);
+          setSaveError(null);
+          setSaveToastText(null);
+          setTestResults({ deepseek: null, vision: null });
+          setTestRateLimitErrors({ deepseek: null, vision: null });
+          if (onLocalDataReset) {
+            await onLocalDataReset(info);
+          } else {
+            await fetchSettings({ silent: true });
+            await fetchAppSettings();
+            await onSaved();
+            showInlineToast(
+              info.clearApiKeys
+                ? "已清除本地数据与 API Key"
+                : "已清除本地所有数据"
+            );
+          }
+        }}
+      />
 
       {/* Fixed Bottom Save Bar */}
       {showSaveBar &&
@@ -2356,7 +2499,7 @@ export function EnvSettingsView({
               )}
               {hasOriginWarning && (
                 <span className="text-warning-fg">
-                  · 改服务地址需重填或清除 AI 钥匙
+                  · 改服务地址需重填或清除 API Key
                 </span>
               )}
             </div>

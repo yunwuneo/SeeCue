@@ -369,9 +369,9 @@ public struct ICloudSyncSectionView: View {
                 Button("暂不开启", role: .cancel) {}
             } message: {
                 if store.hasLocalUserData {
-                    Text("开启后会自动合并这台设备与你私人 iCloud 中的资料，不会覆盖丢失已有记录。合并前会在本地自动留存一份安全备份。AI 钥匙和社交平台登录状态绝不会上传。")
+                    Text("开启后会自动合并这台设备与你私人 iCloud 中的资料，不会覆盖丢失已有记录。合并前会在本地自动留存一份安全备份。API Key 和社交平台登录状态绝不会上传。")
                 } else {
-                    Text("开启后会把你私人 iCloud 里的联系人、印象与对话同步到这台设备。AI 钥匙和社交平台登录状态不会同步，需在本机单独填写。")
+                    Text("开启后会把你私人 iCloud 里的联系人、印象与对话同步到这台设备。API Key 和社交平台登录状态不会同步，需在本机单独填写。")
                 }
             }
             .confirmationDialog(
@@ -469,7 +469,7 @@ public struct ICloudSyncSectionView: View {
         } header: {
             SettingsSectionHeader(title: "iCloud 云同步")
         } footer: {
-            Text("仅存放在你自己的私人 iCloud 空间，AI 钥匙和社交平台登录状态绝不会上传。")
+            Text("仅存放在你自己的私人 iCloud 空间，API Key 和社交平台登录状态绝不会上传。")
                 .font(SettingsFont.caption)
                 .foregroundStyle(SeeCueColor.fgSubtle)
         }

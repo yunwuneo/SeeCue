@@ -9,6 +9,7 @@ import "@/db/node-bootstrap";
 import { getDataRootDir, getRuntimePlatform } from "@/db";
 import { getDefaultDbAdapter, getDefaultMediaStoreAdapter } from "@/db/adapter";
 import { updateUiPreferences } from "@/db/repositories";
+import { beginAgentMaintenance, endAgentMaintenance } from "@/lib/agent/engine";
 import { AppHttpError } from "@/lib/http";
 import type { BackupImportResult, BackupInspectResult } from "@/types/domain";
 import { buildBackupArchive, type BuildBackupArchiveResult } from "./exporter";
@@ -19,23 +20,33 @@ const MAX_PRE_RESTORE_BACKUPS = 3;
 const MAX_REQUEST_OVERHEAD_BYTES = 2 * 1024 * 1024; // 2 MB multipart boundary headroom
 
 declare global {
-  var __newMeetBackupLockActive: boolean | undefined;
+  var __newMeetMaintenanceLockActive: boolean | undefined;
 }
 
-export async function runWithBackupLock<T>(fn: () => Promise<T>): Promise<T> {
-  if (globalThis.__newMeetBackupLockActive) {
+export async function runWithMaintenanceLock<T>(
+  fn: () => Promise<T>,
+  options?: { busyMessage?: string; busyCode?: string }
+): Promise<T> {
+  if (globalThis.__newMeetMaintenanceLockActive) {
     throw new AppHttpError(
       409,
-      "正在执行备份导出或恢复任务，请稍候再试。",
-      "backup_busy"
+      options?.busyMessage || "正在执行数据维护任务（备份、恢复或清除），请稍候再试。",
+      options?.busyCode || "reset_busy"
     );
   }
-  globalThis.__newMeetBackupLockActive = true;
+  globalThis.__newMeetMaintenanceLockActive = true;
   try {
     return await fn();
   } finally {
-    globalThis.__newMeetBackupLockActive = false;
+    globalThis.__newMeetMaintenanceLockActive = false;
   }
+}
+
+export async function runWithBackupLock<T>(fn: () => Promise<T>): Promise<T> {
+  return runWithMaintenanceLock(fn, {
+    busyMessage: "正在执行备份导出或恢复任务，请稍候再试。",
+    busyCode: "backup_busy",
+  });
 }
 
 export function translateBackupError(err: unknown): never {
@@ -199,6 +210,7 @@ export async function importBackupFromNode(
   archiveBytes: Uint8Array
 ): Promise<BackupImportResult> {
   return runWithBackupLock(async () => {
+    beginAgentMaintenance();
     try {
       return await importBackupArchive(archiveBytes, {
         db: getDefaultDbAdapter(),
@@ -207,6 +219,8 @@ export async function importBackupFromNode(
       });
     } catch (err) {
       translateBackupError(err);
+    } finally {
+      endAgentMaintenance();
     }
   });
 }

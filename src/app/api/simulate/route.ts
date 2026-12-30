@@ -42,7 +42,7 @@ export async function POST(request: Request) {
 
     if (parsed.mode !== "sandbox" && hasDraft) {
       return NextResponse.json(
-        { error: "仅草稿排雷模式支持 draftMessage 字段" },
+        { error: "仅发前看看模式支持 draftMessage 字段" },
         { status: 400 }
       );
     }

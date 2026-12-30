@@ -966,11 +966,11 @@ public enum AgentTools {
         // ---- B. 核心 AI 专业工作流 (5) ----
         AgentToolSpec(
             name: "run_reply_coach",
-            description: "调用专业「帮我回」参谋引擎，分析潜台词与情绪温度并生成符合用户本人风格的稳妥/自然/推进三档回复卡片。传 contactId 会落库关联档案；省略则走闪回提词模式。",
+            description: "调用专业「帮我回」参谋引擎，分析潜台词与情绪温度并生成符合用户本人风格的稳妥/自然/推进三档回复卡片。传 contactId 会落库关联档案；省略则走召唤军师模式。",
             displayLabel: "正在想怎么回",
             doneLabel: "已生成回复建议",
             parameters: schema(properties: [
-                "contactId": propString("可选：已建档联系人 ID；不传则走闪回提词模式"),
+                "contactId": propString("可选：已建档联系人 ID；不传则走召唤军师模式"),
                 "inputContext": propString("对方说的话、聊天背景或情境描述"),
                 "userGoal": propString("可选：这轮回复想达成的目标"),
                 "stageOverride": propString("可选：临时指定关系阶段", enumValues: relationshipStageEnum),
@@ -1070,7 +1070,7 @@ public enum AgentTools {
                     )
                 )
                 guard case .coach(let output) = quickCue.output else {
-                    return makeOutput(["error": .string("生成闪回提词结果格式异常，请重试。")])
+                    return makeOutput(["error": .string("生成军师建议结果格式异常，请重试。")])
                 }
                 let link = AgentLinks.createActionLink(label: "打开「帮我回」", target: .cue(cueMode: .coach))
                 let summary = clip(quickCue.resolvedInputContext.isEmpty ? inputContext : quickCue.resolvedInputContext, 600)
@@ -1097,7 +1097,7 @@ public enum AgentTools {
                     ],
                     artifacts: [artifact],
                     links: [link],
-                    traceDetail: "闪回提词"
+                    traceDetail: "召唤军师"
                 )
             }
         ),

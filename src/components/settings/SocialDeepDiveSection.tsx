@@ -757,7 +757,7 @@ export function SocialDeepDiveSection({
               </div>
             </div>
             <div className="min-w-0 border-l border-line pl-2.5">
-              <div className="text-[10.5px] text-fg-subtle">看图调用上限</div>
+              <div className="text-[10.5px] text-fg-subtle">预计看图次数</div>
               <div className="mt-0.5 text-[13px] font-semibold tabular-nums text-fg">
                 ≤ {estimate.maxVisionCalls} 次
               </div>

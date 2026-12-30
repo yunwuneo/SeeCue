@@ -18,6 +18,7 @@ import type {
   SelfLifeProfile,
   SurfaceStyle,
 } from "@/types/domain";
+import { isAgentMaintenanceActive } from "./engine";
 import {
   hydrateAgentMessage,
   type AgentArtifact,
@@ -75,6 +76,13 @@ export async function executeAgentConfirmation(params: {
   confirmationId: string;
   decision: "confirm" | "cancel";
 }): Promise<AgentConfirmResult> {
+  if (isAgentMaintenanceActive()) {
+    throw new AgentConfirmError(
+      409,
+      "正在执行数据维护或清除操作，请稍后再试。",
+      "maintenance_active"
+    );
+  }
   const { conversationId, messageId, confirmationId, decision } = params;
   const db = getDefaultDbAdapter();
   const now = Date.now();

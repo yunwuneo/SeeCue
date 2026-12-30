@@ -198,7 +198,7 @@ public struct TargetMaterialImportSheet: View {
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(SeeCueColor.line, lineWidth: 1))
                 }
 
-                Text("冷启动整理出的条目都会先标为「待验证」，提醒你主页展示的一面不等于全部真实的 TA。")
+                Text("读主页整理出的条目都会先标为「待验证」，提醒你主页展示的一面不等于全部真实的 TA。")
                     .font(.caption)
                     .foregroundStyle(SeeCueColor.fgSubtle)
 

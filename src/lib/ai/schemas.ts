@@ -336,7 +336,7 @@ export const QuickCueRequestSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["draftMessage"],
-        message: "仅发前排雷模式支持 draftMessage 字段",
+        message: "仅发前看看模式支持 draftMessage 字段",
       });
     }
 

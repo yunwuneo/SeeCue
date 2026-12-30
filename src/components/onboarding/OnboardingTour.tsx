@@ -63,14 +63,14 @@ const TOUR_STEPS: TourStep[] = [
     target: "nav-cue",
     title: "贴进来，立刻拿到回法",
     description:
-      "急着回消息时，在「闪回提词」粘贴原话或截图，马上拿到 3 句顺口的回法。",
-    fallbackHint: "位于左侧栏「问问 SeeCue」下方，或手机底部的「提词」。",
+      "急着回消息时，在「召唤军师」粘贴原话或截图，马上拿到 3 句顺口的回法。",
+    fallbackHint: "位于左侧栏「问问 SeeCue」下方，或手机底部的「军师」。",
   },
   {
     target: "nav-new-contact",
     title: "常聊的人，顺手存下来",
     description:
-      "想长期跟进的对象点这里记下，之后每次提词都会自动带上 TA 的习惯、小事和相处经验。",
+      "想长期跟进的对象点这里记下，之后每次问军师都会自动带上 TA 的习惯、小事和相处经验。",
     fallbackHint: "位于左侧栏「常聊的人」旁边，或手机「联系人」页右上角。",
   },
   {
@@ -82,9 +82,9 @@ const TOUR_STEPS: TourStep[] = [
   },
   {
     target: "sidebar-settings",
-    title: "连上 AI 钥匙就能用",
+    title: "填好 API Key 就能用",
     description:
-      "点这里填入 AI 钥匙并测一下连接，备份导出也收在设置里。",
+      "点这里填入 API Key 并测一下连接，备份导出也收在设置里。",
     fallbackHint: "位于左侧栏左下角，或手机底部导航的「设置」。",
   },
 ];

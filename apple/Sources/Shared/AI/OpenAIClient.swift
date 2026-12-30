@@ -454,7 +454,7 @@ public final class OpenAICompatibleClient: Sendable {
         }
 
         let nativeMessages = messages.map {
-            Self.toOpenAIChatMessage($0, includeReasoningContent: isReasoner)
+            Self.toOpenAIChatMessage($0)
         }
         var extraBody: [String: Any] = [:]
         if hasTools {
@@ -546,7 +546,7 @@ public final class OpenAICompatibleClient: Sendable {
         try Task.checkCancellation()
         let reactMessages = Self.buildJSONReActMessages(messages: messages, tools: tools)
 
-        let rawResponse = try await sendRawChatCompletion(
+        let rawResponse = try await sendRawChatCompletionWithParamFallback(
             config: config,
             messages: reactMessages,
             temperature: isReasoner ? nil : temperature,
@@ -629,28 +629,34 @@ public final class OpenAICompatibleClient: Sendable {
     ) async -> ConnectionTestResult {
         let start = Date()
         do {
-            let isReasoner = Self.isReasonerModel(config.model)
             let userContent: Any = target == .vision
                 ? [["type": "text", "text": "请仅回复：OK"]]
                 : "请仅回复：OK"
             let messages: [[String: Any]] = [
                 ["role": "user", "content": userContent],
             ]
-            _ = try await sendChatCompletion(
+            let raw = try await sendRawChatCompletion(
                 config: config,
                 messages: messages,
-                temperature: isReasoner ? nil : 0.0,
+                temperature: nil,
                 forceJSONObject: false,
-                maxTokens: 16,
+                maxTokens: 64,
                 timeoutSeconds: 20
             )
+            guard (200...299).contains(raw.statusCode) else {
+                throw Self.mapHTTPError(statusCode: raw.statusCode, data: raw.rawData)
+            }
+            guard raw.message != nil else {
+                throw AppError.aiInvalidResponse("AI 返回的数据结构不完整，请重试。")
+            }
             let latencyMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
             let targetLabel = target == .vision ? "看图模型" : "对话模型"
+            let formattedSec = String(format: "%.1f", Double(latencyMs) / 1000.0)
             return ConnectionTestResult(
                 ok: true,
                 latencyMs: latencyMs,
                 model: config.model,
-                message: "\(targetLabel)连接正常，耗时 \(latencyMs) ms。"
+                message: "\(targetLabel)连接正常，耗时 \(formattedSec) 秒。"
             )
         } catch let appError as AppError {
             let latencyMs = max(0, Int(Date().timeIntervalSince(start) * 1000))
@@ -757,6 +763,54 @@ public final class OpenAICompatibleClient: Sendable {
         return (message: message, statusCode: httpResponse.statusCode, rawData: data)
     }
 
+    private func sendRawChatCompletionWithParamFallback(
+        config: ResolvedAIClientConfig,
+        messages: [[String: Any]],
+        temperature: Double?,
+        forceJSONObject: Bool,
+        maxTokens: Int? = nil,
+        timeoutSeconds: TimeInterval? = nil
+    ) async throws -> (message: [String: Any]?, statusCode: Int, rawData: Data) {
+        var effectiveTemperature = temperature
+        var effectiveForceJSON = forceJSONObject
+
+        var raw = try await sendRawChatCompletion(
+            config: config,
+            messages: messages,
+            temperature: effectiveTemperature,
+            forceJSONObject: effectiveForceJSON,
+            maxTokens: maxTokens,
+            timeoutSeconds: timeoutSeconds
+        )
+
+        if raw.statusCode == 400 || raw.statusCode == 422 {
+            let errText = Self.extractErrorMessage(from: raw.rawData).lowercased()
+            let mentionsFormat = errText.contains("response_format") || errText.contains("json_object")
+            let mentionsTemp = errText.contains("temperature")
+            var shouldRetry = false
+            if effectiveForceJSON && mentionsFormat {
+                effectiveForceJSON = false
+                shouldRetry = true
+            }
+            if effectiveTemperature != nil && mentionsTemp {
+                effectiveTemperature = nil
+                shouldRetry = true
+            }
+            if shouldRetry {
+                raw = try await sendRawChatCompletion(
+                    config: config,
+                    messages: messages,
+                    temperature: effectiveTemperature,
+                    forceJSONObject: effectiveForceJSON,
+                    maxTokens: maxTokens,
+                    timeoutSeconds: timeoutSeconds
+                )
+            }
+        }
+
+        return raw
+    }
+
     private func sendChatCompletion(
         config: ResolvedAIClientConfig,
         messages: [[String: Any]],
@@ -765,7 +819,7 @@ public final class OpenAICompatibleClient: Sendable {
         maxTokens: Int? = nil,
         timeoutSeconds: TimeInterval? = nil
     ) async throws -> String {
-        let raw = try await sendRawChatCompletion(
+        let raw = try await sendRawChatCompletionWithParamFallback(
             config: config,
             messages: messages,
             temperature: temperature,
@@ -911,8 +965,7 @@ public final class OpenAICompatibleClient: Sendable {
     }
 
     private static func toOpenAIChatMessage(
-        _ msg: AgentLLMMessage,
-        includeReasoningContent: Bool
+        _ msg: AgentLLMMessage
     ) -> [String: Any] {
         switch msg.role {
         case .system:
@@ -947,9 +1000,11 @@ public final class OpenAICompatibleClient: Sendable {
                         ],
                     ]
                 }
-            }
-            if includeReasoningContent, let reasoning = msg.reasoningContent {
-                dict["reasoning_content"] = reasoning
+                // 数据驱动：只要 assistant 含非空 reasoningContent 且处于 toolCalls 轮次，一律原样回传
+                if let reasoning = msg.reasoningContent,
+                   !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    dict["reasoning_content"] = reasoning
+                }
             }
             return dict
         }
@@ -1148,8 +1203,8 @@ public final class OpenAICompatibleClient: Sendable {
         case 401, 403:
             return .aiAuthFailed(
                 serverMessage.isEmpty
-                    ? "AI 钥匙验证失败，请检查 API Key 是否正确或已过期。"
-                    : "AI 钥匙验证失败：\(serverMessage)"
+                    ? "API Key 验证失败，请检查是否填写正确或已过期。"
+                    : "API Key 验证失败：\(serverMessage)"
             )
         case 404:
             return .aiModelNotFound(

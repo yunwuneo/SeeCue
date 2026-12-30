@@ -296,7 +296,7 @@ public struct AgentEmptyStateView: View {
                 onOpenQuickKey()
             } label: {
                 HStack(spacing: 3) {
-                    Text("去填钥匙")
+                    Text("去填 API Key")
                     Image(systemName: "arrow.right")
                         .font(.system(size: 10, weight: .semibold))
                 }

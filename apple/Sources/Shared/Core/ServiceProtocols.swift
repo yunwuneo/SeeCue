@@ -242,6 +242,8 @@ public protocol DatabaseRepositoryProtocol: Sendable {
         confirmationId: String,
         decision: AgentConfirmationDecision
     ) async throws -> AgentConfirmResult
+    // Backup, Restore & Local Data Reset
+    func resetAllLocalBusinessData(preserveAIConfiguration: Bool) async throws
 }
 
 // MARK: - Media Store Protocol
@@ -261,6 +263,8 @@ public protocol BackupServiceProtocol: Sendable {
     func exportBackup(includeMedia: Bool) async throws -> URL
     func inspectBackup(at url: URL) async throws -> BackupInspectSummary
     func importBackup(from url: URL) async throws -> BackupImportResult
+    func tryBeginMaintenance() async -> Bool
+    func endMaintenance() async
     @discardableResult
     func registerBeforeRestoreHook(_ hook: @escaping @Sendable () async -> Void) -> UUID
     func unregisterBeforeRestoreHook(id: UUID)

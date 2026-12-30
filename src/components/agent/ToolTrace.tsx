@@ -19,36 +19,50 @@ const TOOL_LABELS: Record<string, { running: string; done: string }> = {
   list_contacts: { running: "正在查找联系人", done: "已读取联系人列表" },
   get_contact_detail: { running: "正在翻阅联系人档案", done: "已读取联系人档案" },
   search_contact_memory: { running: "正在检索历史记忆", done: "已完成记忆检索" },
-  get_self_profile: { running: "正在查看你的个人档案", done: "已读取你的个人档案" },
+  get_self_profile: { running: "正在查看你的说话风格", done: "已读取你的说话风格" },
   get_system_status: { running: "正在检查运行状态", done: "已检查运行状态" },
   inspect_attached_images: { running: "正在识读截图内容", done: "已识读截图内容" },
-  run_reply_coach: { running: "正在生成回复参谋建议", done: "已生成回复参谋卡片" },
-  run_draft_sandbox: { running: "正在给草稿做发前体检", done: "已完成发前体检卡片" },
+  run_reply_coach: { running: "正在想怎么回", done: "已想好回复建议" },
+  run_draft_sandbox: { running: "正在帮你发前看看", done: "已看完这句的反应" },
   run_chat_postmortem: { running: "正在做聊后复盘", done: "已生成聊后复盘报告" },
-  archive_and_extract_chat: { running: "正在归档聊天并提炼记忆", done: "已归档并提炼记忆" },
-  cold_start_contact_from_input: { running: "正在冷启动构建画像", done: "已完成冷启动建档" },
+  archive_and_extract_chat: { running: "正在整理聊天记录", done: "已整理聊天记录" },
+  cold_start_contact_from_input: { running: "正在整理 TA 的初步印象", done: "已整理出初步印象" },
   inspect_social_url: { running: "正在识别社媒链接", done: "已完成链接识别" },
-  start_social_collect: { running: "正在启动主页采集", done: "已启动主页采集任务" },
-  get_social_collect_status: { running: "正在查询采集进度", done: "已获取采集进度" },
-  analyze_social_snapshot: { running: "正在分析社媒主页快照", done: "已完成主页分析卡片" },
+  start_social_collect: { running: "正在准备读主页", done: "已开始读主页" },
+  get_social_collect_status: { running: "正在查询读取进度", done: "已获取读取进度" },
+  analyze_social_snapshot: { running: "正在分析主页内容", done: "已完成主页分析" },
   create_contact: { running: "正在创建联系人", done: "已创建联系人" },
   update_contact: { running: "正在更新联系人信息", done: "已更新联系人信息" },
-  request_delete_contact: { running: "正在统计删除影响", done: "已生成删除确认卡片" },
+  request_delete_contact: { running: "正在统计删除影响", done: "已生成删除确认" },
   add_contact_trait: { running: "正在记录印象条目", done: "已添加印象条目" },
   update_contact_trait: { running: "正在更新印象条目", done: "已更新印象条目" },
   delete_contact_trait: { running: "正在删除印象条目", done: "已删除印象条目" },
-  resolve_profile_proposal: { running: "正在处理画像提案", done: "已处理画像提案" },
-  add_memory_fact: { running: "正在记住关键事实", done: "已写入事实记忆" },
-  delete_memory_fact: { running: "正在删除事实记忆", done: "已删除事实记忆" },
-  add_episodic_lesson: { running: "正在沉淀实战经验", done: "已保存经验法则" },
-  delete_episodic_lesson: { running: "正在删除经验法则", done: "已删除经验法则" },
-  record_simulation_feedback: { running: "正在记录推演反馈", done: "已保存推演反馈" },
-  update_self_profile: { running: "正在更新你的个人档案", done: "已更新你的个人档案" },
+  resolve_profile_proposal: { running: "正在处理印象变化", done: "已处理印象变化" },
+  add_memory_fact: { running: "正在记下这件事", done: "已记下这件事" },
+  delete_memory_fact: { running: "正在删除这条记忆", done: "已删除这条记忆" },
+  add_episodic_lesson: { running: "正在记下这条经验", done: "已记下这条经验" },
+  delete_episodic_lesson: { running: "正在删除这条经验", done: "已删除这条经验" },
+  record_simulation_feedback: { running: "正在记下这次反馈", done: "已记下这次反馈" },
+  update_self_profile: { running: "正在更新你的说话风格", done: "已更新你的说话风格" },
   add_style_sample: { running: "正在保存风格示例", done: "已添加风格示例" },
   delete_style_sample: { running: "正在删除风格示例", done: "已删除风格示例" },
-  distill_self_style_from_chats: { running: "正在从聊天中提炼你的风格", done: "已生成风格覆盖确认卡片" },
+  distill_self_style_from_chats: { running: "正在从聊天中提炼你的风格", done: "已生成风格覆盖确认" },
   update_app_preferences: { running: "正在更新应用偏好", done: "已更新应用偏好" },
 };
+
+function sanitizeTraceDetail(detail?: string | null): string | null {
+  if (!detail) return null;
+  const trimmed = detail.replace(/^\uFEFF+/, "").trim();
+  if (!trimmed) return null;
+  if (
+    trimmed.startsWith("{") ||
+    trimmed.startsWith("[") ||
+    /"(?:code|error|message|issues|path|zod)"\s*:/.test(trimmed)
+  ) {
+    return "处理未完成，请重试";
+  }
+  return trimmed;
+}
 
 function getRunningLabel(item: AgentToolTraceItem): string {
   return item.displayLabel || TOOL_LABELS[item.toolName]?.running || "正在处理…";
@@ -198,18 +212,22 @@ export function ToolTrace({
                         </span>
                       )}
                     </div>
-                    {s.detail && (
-                      <p
-                        className={cn(
-                          "mt-0.5 line-clamp-2 text-xs",
-                          s.status === "error"
-                            ? "text-danger-fg"
-                            : "text-fg-subtle"
-                        )}
-                      >
-                        {s.detail}
-                      </p>
-                    )}
+                    {(() => {
+                      const safeDetail = sanitizeTraceDetail(s.detail);
+                      if (!safeDetail) return null;
+                      return (
+                        <p
+                          className={cn(
+                            "mt-0.5 line-clamp-2 text-xs",
+                            s.status === "error"
+                              ? "text-danger-fg"
+                              : "text-fg-subtle"
+                          )}
+                        >
+                          {safeDetail}
+                        </p>
+                      );
+                    })()}
                   </li>
                 ))}
               </ol>

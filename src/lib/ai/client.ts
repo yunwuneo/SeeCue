@@ -218,6 +218,79 @@ function extractJsonText(raw: string): string {
   return trimmed;
 }
 
+function shouldStripStructuredParam(
+  err: unknown
+): { stripResponseFormat: boolean; stripTemperature: boolean } {
+  const none = { stripResponseFormat: false, stripTemperature: false };
+  if (!err || typeof err !== "object") return none;
+  const maybe = err as { status?: unknown; statusCode?: unknown; message?: unknown; error?: unknown };
+  const status =
+    typeof maybe.status === "number"
+      ? maybe.status
+      : typeof maybe.statusCode === "number"
+        ? maybe.statusCode
+        : 0;
+  if (status !== 400 && status !== 422) return none;
+  const parts: string[] = [];
+  if (typeof maybe.message === "string") parts.push(maybe.message);
+  if (maybe.error && typeof maybe.error === "object") {
+    const inner = maybe.error as { message?: unknown; code?: unknown; type?: unknown; param?: unknown };
+    if (typeof inner.message === "string") parts.push(inner.message);
+    if (typeof inner.code === "string") parts.push(inner.code);
+    if (typeof inner.type === "string") parts.push(inner.type);
+    if (typeof inner.param === "string") parts.push(inner.param);
+  }
+  const combined = parts.join(" ").toLowerCase();
+  const stripResponseFormat =
+    combined.includes("response_format") || combined.includes("json_object");
+  const stripTemperature = combined.includes("temperature");
+  return { stripResponseFormat, stripTemperature };
+}
+
+async function invokeCompletionWithParamFallback(params: {
+  client: OpenAI;
+  model: string;
+  messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
+  temperature?: number;
+  useJsonObject?: boolean;
+  omitByDefault?: boolean;
+  signal?: AbortSignal;
+}): Promise<OpenAI.Chat.Completions.ChatCompletion> {
+  let omitResponseFormat = !params.useJsonObject || Boolean(params.omitByDefault);
+  let omitTemperature = params.temperature === undefined || Boolean(params.omitByDefault);
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const request: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
+      model: params.model,
+      messages: params.messages,
+      ...(omitTemperature ? {} : { temperature: params.temperature }),
+      ...(omitResponseFormat
+        ? {}
+        : { response_format: { type: "json_object" as const } }),
+    };
+    try {
+      return await params.client.chat.completions.create(
+        request,
+        params.signal ? { signal: params.signal } : undefined
+      );
+    } catch (err) {
+      if (isAiAbortError(err) || params.signal?.aborted) {
+        throw err;
+      }
+      const { stripResponseFormat, stripTemperature } =
+        shouldStripStructuredParam(err);
+      const canStripFormat = stripResponseFormat && !omitResponseFormat;
+      const canStripTemp = stripTemperature && !omitTemperature;
+      if ((!canStripFormat && !canStripTemp) || attempt === 2) {
+        throw err;
+      }
+      if (canStripFormat) omitResponseFormat = true;
+      if (canStripTemp) omitTemperature = true;
+    }
+  }
+  throw new Error("Completion retry exhausted");
+}
+
 export async function generateStructuredJson<S extends z.ZodTypeAny>(params: {
   schema: S;
   systemPrompt: string;
@@ -229,7 +302,9 @@ export async function generateStructuredJson<S extends z.ZodTypeAny>(params: {
 }): Promise<z.output<S>> {
   const client = createDeepSeekClient();
   const status = getAiStatus();
-  const model = params.useReasoner ? status.reasonerModel : status.chatModel;
+  // Unified single-model routing: keep `useReasoner` param for signature compatibility,
+  // but always route to `status.chatModel`.
+  const model = status.chatModel;
   const isReasonerModel = model.includes("reasoner");
 
   const fullSystem = `${params.systemPrompt}
@@ -241,20 +316,15 @@ ${params.schemaHint}`;
   const runCompletion = async (
     messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[]
   ): Promise<string> => {
-    const request: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
+    const resp = await invokeCompletionWithParamFallback({
+      client,
       model,
       messages,
-      ...(isReasonerModel
-        ? {}
-        : {
-            temperature: params.temperature ?? 0.5,
-            response_format: { type: "json_object" as const },
-          }),
-    };
-    const resp = await client.chat.completions.create(
-      request,
-      params.signal ? { signal: params.signal } : undefined
-    );
+      temperature: params.temperature ?? 0.5,
+      useJsonObject: true,
+      omitByDefault: isReasonerModel,
+      signal: params.signal,
+    });
     return resp.choices[0]?.message?.content || "";
   };
 
@@ -316,38 +386,40 @@ ${params.schemaHint}`;
     { role: "user", content: contentParts },
   ];
 
-  const resp = await client.chat.completions.create(
-    {
-      model,
-      temperature: 0.2,
-      messages: baseMessages,
-    },
-    params.signal ? { signal: params.signal } : undefined
-  );
+  const resp = await invokeCompletionWithParamFallback({
+    client,
+    model,
+    messages: baseMessages,
+    temperature: 0.2,
+    useJsonObject: false,
+    omitByDefault: model.includes("reasoner"),
+    signal: params.signal,
+  });
 
   const raw = resp.choices[0]?.message?.content || "";
   try {
     const parsed = JSON.parse(extractJsonText(raw));
     return params.schema.parse(parsed);
   } catch (firstErr) {
-    const repairResp = await client.chat.completions.create(
-      {
-        model,
-        temperature: 0.1,
-        messages: [
-          ...baseMessages,
-          { role: "assistant", content: raw },
-          {
-            role: "user",
-            content: `上面的输出未能通过 JSON Schema 校验，错误如下：
+    const repairResp = await invokeCompletionWithParamFallback({
+      client,
+      model,
+      messages: [
+        ...baseMessages,
+        { role: "assistant", content: raw },
+        {
+          role: "user",
+          content: `上面的输出未能通过 JSON Schema 校验，错误如下：
 ${firstErr instanceof Error ? firstErr.message : String(firstErr)}
 
 请严格修复字段名和类型，仅输出合法的 JSON 对象，不要包含其他文字。`,
-          },
-        ],
-      },
-      params.signal ? { signal: params.signal } : undefined
-    );
+        },
+      ],
+      temperature: 0.1,
+      useJsonObject: false,
+      omitByDefault: model.includes("reasoner"),
+      signal: params.signal,
+    });
     const repairedRaw = repairResp.choices[0]?.message?.content || "";
     const repairedParsed = JSON.parse(extractJsonText(repairedRaw));
     return params.schema.parse(repairedParsed);
@@ -355,8 +427,7 @@ ${firstErr instanceof Error ? firstErr.message : String(firstErr)}
 }
 
 function toOpenAiChatMessage(
-  msg: AgentChatMessage,
-  includeReasoningContent: boolean
+  msg: AgentChatMessage
 ): OpenAI.Chat.Completions.ChatCompletionMessageParam {
   if (msg.role === "system") {
     return {
@@ -377,17 +448,20 @@ function toOpenAiChatMessage(
       content: msg.content ?? "",
     };
   }
+  const hasToolCalls = Boolean(msg.tool_calls && msg.tool_calls.length > 0);
   const assistantMsg: Record<string, unknown> = {
     role: "assistant",
     content: msg.content ?? "",
   };
-  if (msg.tool_calls && msg.tool_calls.length > 0) {
+  if (hasToolCalls) {
     assistantMsg.tool_calls = msg.tool_calls;
   }
+  // Data-driven: whenever an upstream assistant message with tool_calls actually returned
+  // non-empty reasoning_content, echo it back verbatim regardless of model name.
   if (
-    includeReasoningContent &&
-    msg.reasoning_content !== undefined &&
-    msg.reasoning_content !== null
+    hasToolCalls &&
+    typeof msg.reasoning_content === "string" &&
+    msg.reasoning_content.length > 0
   ) {
     assistantMsg.reasoning_content = msg.reasoning_content;
   }
@@ -559,17 +633,13 @@ export async function createAgentChatCompletion(params: {
 
   const runJsonReAct = async (): Promise<AgentChatCompletionResult> => {
     const reactMessages = buildJsonReActMessages(params.messages, tools);
-    const request: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
+    const resp = await invokeCompletionWithParamFallback({
+      client,
       model,
       messages: reactMessages,
-      ...(isReasonerModel
-        ? {}
-        : {
-            temperature: params.temperature ?? 0.4,
-            response_format: { type: "json_object" as const },
-          }),
-    };
-    const resp = await client.chat.completions.create(request, {
+      temperature: params.temperature ?? 0.4,
+      useJsonObject: true,
+      omitByDefault: isReasonerModel,
       signal: params.signal,
     });
     const choiceMsg = resp.choices[0]?.message as
@@ -613,9 +683,7 @@ export async function createAgentChatCompletion(params: {
   }
 
   try {
-    const openAiMessages = params.messages.map((m) =>
-      toOpenAiChatMessage(m, isReasonerModel)
-    );
+    const openAiMessages = params.messages.map((m) => toOpenAiChatMessage(m));
     const request: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
       model,
       messages: openAiMessages,

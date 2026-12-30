@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "SeeCue · 读懂 TA，顺口回",
-  description: "本地私密的聊天读心与耳返提词工具——看懂潜台词，按你自己的口吻自然回应。",
+  description: "读懂 TA，顺口回——本地私密的聊天参谋与关系备忘",
 };
 
 export const viewport: Viewport = {

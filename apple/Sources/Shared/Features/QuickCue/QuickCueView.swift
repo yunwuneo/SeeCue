@@ -46,7 +46,7 @@ public struct QuickCueView: View {
     public var body: some View {
         VStack(spacing: 0) {
             #if os(iOS)
-            Picker("提词模式", selection: quickModeBinding) {
+            Picker("选择方式", selection: quickModeBinding) {
                 Text("帮我回").tag(SimulationMode.coach)
                 Text("发前看看").tag(SimulationMode.sandbox)
             }
@@ -88,12 +88,12 @@ public struct QuickCueView: View {
             .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22), value: quickMode)
         }
         .background(SeeCueColor.canvas)
-        .navigationTitle("闪回提词")
+        .navigationTitle("召唤军师")
         .inlineNavigationTitle()
         .toolbar {
             #if os(macOS)
             ToolbarItem(placement: .principal) {
-                Picker("提词模式", selection: quickModeBinding) {
+                Picker("选择方式", selection: quickModeBinding) {
                     Text("帮我回").tag(SimulationMode.coach)
                     Text("发前看看").tag(SimulationMode.sandbox)
                 }
@@ -166,7 +166,7 @@ public struct QuickCueView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "key.fill")
                                 .font(.system(size: 11, weight: .semibold))
-                            Text("还没连上 AI · 填一下钥匙就能用")
+                            Text("还没连上 AI · 填写 API Key 就能用")
                                 .font(.caption.weight(.medium))
                             Image(systemName: "arrow.right")
                                 .font(.system(size: 10, weight: .semibold))
@@ -380,7 +380,7 @@ public struct QuickCueView: View {
     private var followUpSheet: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("提词模式", selection: quickModeBinding) {
+                Picker("切换模式", selection: quickModeBinding) {
                     Text("帮我回").tag(SimulationMode.coach)
                     Text("发前看看").tag(SimulationMode.sandbox)
                 }

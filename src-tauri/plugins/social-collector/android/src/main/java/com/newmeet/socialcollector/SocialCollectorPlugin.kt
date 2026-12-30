@@ -20,10 +20,12 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -78,6 +80,11 @@ class ClearSessionArgs {
 }
 
 @InvokeArg
+class OpenLoginArgs {
+    lateinit var platform: String
+}
+
+@InvokeArg
 class SaveBackupFileArgs {
     lateinit var filename: String
     lateinit var dataBase64: String
@@ -90,6 +97,7 @@ private data class ActiveSession(
     val nonce: String,
     val allowedHosts: List<String>,
     val windowVisible: Boolean = false,
+    val mode: String = "collect",
     val rewrittenTargets: MutableSet<String> = mutableSetOf(),
     var rewriteCount: Int = 0
 )
@@ -104,7 +112,14 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
     private var modalOverlay: LinearLayout? = null
     private var modalBody: FrameLayout? = null
     private var modalTitleView: TextView? = null
+    private var modalCloseBtn: TextView? = null
+    private var modalDoneBtn: TextView? = null
+    private var modalProgressBar: ProgressBar? = null
+    private var modalHintBar: LinearLayout? = null
+    private var modalHintDot: View? = null
+    private var modalHintText: TextView? = null
     private var documentStartHandler: ScriptHandler? = null
+    private var loginPollRunnable: Runnable? = null
 
     @Volatile
     private var activeSession: ActiveSession? = null
@@ -188,8 +203,12 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
             override fun handleOnBackPressed() {
                 val session = activeSession
                 if (session != null && session.windowVisible) {
-                    hideVisibleInternal()
-                    emitModalAction(session.jobId, "closed")
+                    if (session.mode == "login") {
+                        finishLoginSessionLocked(session.platform)
+                    } else {
+                        hideVisibleInternal()
+                        emitModalAction(session.jobId, "closed")
+                    }
                     return
                 }
                 val mainWv = tauriWebView
@@ -228,6 +247,7 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
                 res.put("webviewVersion", pkg?.versionName)
                 res.put("browserRunning", collectorWebView != null)
                 res.put("windowVisible", activeSession?.windowVisible == true)
+                res.put("activeLoginPlatform", if (activeSession?.mode == "login") activeSession?.platform else JSONObject.NULL)
                 invoke.resolve(res)
             } catch (ex: Exception) {
                 invoke.reject(ex.message ?: "getStatus failed")
@@ -519,6 +539,97 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun getLoginStatus(invoke: Invoke) {
+        mainHandler.post {
+            try {
+                val res = JSObject()
+                res.put("douyin", isPlatformLoggedIn("douyin"))
+                res.put("xiaohongshu", isPlatformLoggedIn("xiaohongshu"))
+                res.put("weibo", isPlatformLoggedIn("weibo"))
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                invoke.reject(ex.message ?: "getLoginStatus failed")
+            }
+        }
+    }
+
+    @Command
+    fun openLogin(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(OpenLoginArgs::class.java)
+        } catch (ex: Exception) {
+            invoke.reject("Invalid openLogin args: ${ex.message}")
+            return
+        }
+
+        mainHandler.post {
+            try {
+                val platform = args.platform.trim().lowercase(Locale.ROOT)
+                val allowed = CANONICAL_PLATFORM_HOSTS[platform]
+                if (allowed == null) {
+                    invoke.reject("Unsupported login platform: $platform")
+                    return@post
+                }
+                val current = activeSession
+                if (current != null && current.mode == "collect") {
+                    invoke.reject("BUSY:当前正在读取 TA 的主页，请等完成后再登录。")
+                    return@post
+                }
+                val entryUrl = loginEntryUrlForPlatform(platform)
+                    ?: run {
+                        invoke.reject("Unsupported login platform: $platform")
+                        return@post
+                    }
+
+                // Tear down any previous login session cleanly
+                destroyCollectorWebViewLocked()
+
+                val session = ActiveSession(
+                    jobId = "login_$platform",
+                    platform = platform,
+                    nonce = UUID.randomUUID().toString().replace("-", ""),
+                    allowedHosts = allowed,
+                    windowVisible = true,
+                    mode = "login"
+                )
+                activeSession = session
+
+                // Isolated login-only WebView: ZERO JSBridge, ZERO network hook, ZERO capture script
+                val wv = createLoginWebViewLocked(session)
+                collectorWebView = wv
+
+                val root = activity.findViewById<FrameLayout>(android.R.id.content)
+                    ?: throw IllegalStateException("Activity content root not found")
+                ensureModalOverlay(root)
+                configureModalForLogin(platform)
+
+                modalBody?.removeAllViews()
+                modalBody?.addView(
+                    wv,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                modalOverlay?.visibility = View.VISIBLE
+                modalOverlay?.bringToFront()
+
+                updateLoginHintUi(isPlatformLoggedIn(platform))
+                startLoginStatusPolling(platform)
+                wv.loadUrl(entryUrl)
+
+                val res = JSObject()
+                res.put("ok", true)
+                res.put("platform", platform)
+                invoke.resolve(res)
+            } catch (ex: Exception) {
+                destroyCollectorWebViewLocked()
+                invoke.reject(ex.message ?: "openLogin failed")
+            }
+        }
+    }
+
+    @Command
     fun clearSession(invoke: Invoke) {
         val args = try {
             invoke.parseArgs(ClearSessionArgs::class.java)
@@ -527,31 +638,52 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
         }
         mainHandler.post {
             try {
+                val current = activeSession
+                if (current != null && current.mode == "collect") {
+                    invoke.reject("BUSY:当前正在读取 TA 的主页，请等完成后再清除登录状态。")
+                    return@post
+                }
+                if (current != null && current.mode == "login") {
+                    destroyCollectorWebViewLocked()
+                }
+
                 val cm = CookieManager.getInstance()
-                val platform = args.platform?.lowercase(Locale.ROOT)
-                if (platform.isNullOrBlank()) {
-                    cm.removeAllCookies { cm.flush() }
+                val platform = args.platform?.trim()?.lowercase(Locale.ROOT)
+                val targetPlatforms = if (platform.isNullOrBlank() || platform == "all") {
+                    listOf("douyin", "xiaohongshu", "weibo")
                 } else {
-                    val domains = when (platform) {
-                        "douyin" -> listOf("https://www.douyin.com", "https://douyin.com", "https://iesdouyin.com")
-                        "xiaohongshu" -> listOf("https://www.xiaohongshu.com", "https://xiaohongshu.com")
-                        "weibo" -> listOf("https://weibo.com", "https://m.weibo.cn", "https://passport.weibo.com")
-                        else -> emptyList()
-                    }
-                    for (origin in domains) {
-                        val existing = cm.getCookie(origin) ?: continue
-                        existing.split(";").forEach { pair ->
-                            val name = pair.substringBefore("=").trim()
-                            if (name.isNotEmpty()) {
-                                cm.setCookie(origin, "$name=; Max-Age=0; Path=/")
+                    listOf(platform)
+                }
+
+                // Clear WebStorage ONLY for allowlisted social platform origins!
+                // NEVER call WebStorage.getInstance().deleteAllData() to protect main SPA tauri.localhost!
+                val allowHostsForClear = targetPlatforms
+                    .flatMap { CANONICAL_PLATFORM_HOSTS[it].orEmpty() }
+                    .distinct()
+                val resolveOk = {
+                    val res = JSObject()
+                    res.put("ok", true)
+                    invoke.resolve(res)
+                }
+
+                if (platform.isNullOrBlank() || platform == "all") {
+                    cm.removeAllCookies {
+                        mainHandler.post {
+                            try {
+                                cm.flush()
+                                clearSocialWebStorageOrigins(allowHostsForClear)
+                                resolveOk()
+                            } catch (ex: Exception) {
+                                invoke.reject(ex.message ?: "clearSession failed")
                             }
                         }
                     }
+                } else {
+                    clearCookiesForPlatform(cm, platform)
                     cm.flush()
+                    clearSocialWebStorageOrigins(allowHostsForClear)
+                    resolveOk()
                 }
-                val res = JSObject()
-                res.put("ok", true)
-                invoke.resolve(res)
             } catch (ex: Exception) {
                 invoke.reject(ex.message ?: "clearSession failed")
             }
@@ -710,6 +842,11 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
 
         ensureModalOverlay(root)
         modalTitleView?.text = title
+        modalCloseBtn?.visibility = View.VISIBLE
+        modalHintBar?.visibility = View.GONE
+        modalProgressBar?.visibility = View.GONE
+        (modalDoneBtn?.background as? GradientDrawable)?.setColor(Color.parseColor("#18181B"))
+        modalDoneBtn?.setTextColor(Color.WHITE)
 
         val parent = wv.parent as? ViewGroup
         if (parent !== modalBody) {
@@ -796,9 +933,13 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
             setTextColor(Color.parseColor("#52525B"))
             setPadding(dp(12), dp(6), dp(12), dp(6))
             setOnClickListener {
-                val jobId = activeSession?.jobId ?: return@setOnClickListener
-                hideVisibleInternal()
-                emitModalAction(jobId, "closed")
+                val session = activeSession ?: return@setOnClickListener
+                if (session.mode == "login") {
+                    finishLoginSessionLocked(session.platform)
+                } else {
+                    hideVisibleInternal()
+                    emitModalAction(session.jobId, "closed")
+                }
             }
         }
 
@@ -823,15 +964,33 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
             background = doneBg
             setPadding(dp(14), dp(6), dp(14), dp(6))
             setOnClickListener {
-                val jobId = activeSession?.jobId ?: return@setOnClickListener
-                hideVisibleInternal()
-                emitModalAction(jobId, "resume")
+                val session = activeSession ?: return@setOnClickListener
+                if (session.mode == "login") {
+                    finishLoginSessionLocked(session.platform)
+                } else {
+                    hideVisibleInternal()
+                    emitModalAction(session.jobId, "resume")
+                }
             }
         }
 
         header.addView(closeBtn)
         header.addView(titleView)
         header.addView(doneBtn)
+
+        val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(2)
+            )
+            max = 100
+            progress = 0
+            visibility = View.GONE
+            progressDrawable.setColorFilter(
+                Color.parseColor("#B85032"),
+                android.graphics.PorterDuff.Mode.SRC_IN
+            )
+        }
 
         val divider = View(activity).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -850,24 +1009,326 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
             setBackgroundColor(Color.WHITE)
         }
 
+        val hintDot = View(activity).apply {
+            val lp = LinearLayout.LayoutParams(dp(6), dp(6))
+            lp.marginEnd = dp(6)
+            layoutParams = lp
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#A1A1AA"))
+            }
+        }
+        val hintText = TextView(activity).apply {
+            text = "完成登录后，点右上角「完成」返回"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#52525B"))
+        }
+        val hintBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#FAFAFA"))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            visibility = View.GONE
+            addView(hintDot)
+            addView(hintText)
+        }
+
         overlay.addView(header)
+        overlay.addView(progressBar)
         overlay.addView(divider)
         overlay.addView(body)
+        overlay.addView(hintBar)
 
         ViewCompat.setOnApplyWindowInsetsListener(overlay) { _, insets ->
             val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             header.setPadding(dp(12), sysBars.top + dp(10), dp(12), dp(10))
-            body.setPadding(0, 0, 0, sysBars.bottom)
+            hintBar.setPadding(dp(12), dp(8), dp(12), sysBars.bottom + dp(8))
+            body.setPadding(0, 0, 0, if (hintBar.visibility == View.VISIBLE) 0 else sysBars.bottom)
             insets
         }
 
         root.addView(overlay)
         modalOverlay = overlay
         modalTitleView = titleView
+        modalCloseBtn = closeBtn
+        modalDoneBtn = doneBtn
+        modalProgressBar = progressBar
+        modalHintBar = hintBar
+        modalHintDot = hintDot
+        modalHintText = hintText
         modalBody = body
     }
 
+    private fun configureModalForLogin(platform: String) {
+        modalTitleView?.text = defaultTitleForPlatform(platform)
+        modalCloseBtn?.visibility = View.INVISIBLE
+        modalHintBar?.visibility = View.VISIBLE
+        modalProgressBar?.visibility = View.GONE
+        modalProgressBar?.progress = 0
+        modalProgressBar?.progressDrawable?.setColorFilter(
+            Color.parseColor("#B85032"),
+            android.graphics.PorterDuff.Mode.SRC_IN
+        )
+        (modalDoneBtn?.background as? GradientDrawable)?.setColor(Color.TRANSPARENT)
+        modalDoneBtn?.setTextColor(Color.parseColor("#18181B"))
+        modalBody?.setPadding(0, 0, 0, 0)
+    }
+
+    private fun updateLoginHintUi(loggedIn: Boolean) {
+        val dotBg = modalHintDot?.background as? GradientDrawable
+        val doneBg = modalDoneBtn?.background as? GradientDrawable
+        if (loggedIn) {
+            dotBg?.setColor(Color.parseColor("#16A34A"))
+            modalHintText?.text = "已检测到登录状态，点右上角「完成」即可返回"
+            modalHintText?.setTextColor(Color.parseColor("#166534"))
+            doneBg?.setColor(Color.parseColor("#B85032"))
+            modalDoneBtn?.setTextColor(Color.WHITE)
+        } else {
+            dotBg?.setColor(Color.parseColor("#A1A1AA"))
+            modalHintText?.text = "完成登录后，点右上角「完成」返回"
+            modalHintText?.setTextColor(Color.parseColor("#52525B"))
+            doneBg?.setColor(Color.TRANSPARENT)
+            modalDoneBtn?.setTextColor(Color.parseColor("#18181B"))
+        }
+    }
+
+    private fun startLoginStatusPolling(platform: String) {
+        stopLoginStatusPolling()
+        val runnable = object : Runnable {
+            override fun run() {
+                val session = activeSession ?: return
+                if (session.mode != "login" || session.platform != platform) return
+                updateLoginHintUi(isPlatformLoggedIn(platform))
+                mainHandler.postDelayed(this, 1500L)
+            }
+        }
+        loginPollRunnable = runnable
+        mainHandler.postDelayed(runnable, 1500L)
+    }
+
+    private fun stopLoginStatusPolling() {
+        loginPollRunnable?.let { mainHandler.removeCallbacks(it) }
+        loginPollRunnable = null
+    }
+
+    private fun finishLoginSessionLocked(platform: String) {
+        stopLoginStatusPolling()
+        try {
+            CookieManager.getInstance().flush()
+        } catch (_: Throwable) {
+            // ignore
+        }
+        val loggedIn = try {
+            isPlatformLoggedIn(platform)
+        } catch (_: Throwable) {
+            false
+        }
+        destroyCollectorWebViewLocked()
+        val payload = JSObject()
+        payload.put("platform", platform)
+        payload.put("loggedIn", loggedIn)
+        trigger("login-closed", payload)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createLoginWebViewLocked(session: ActiveSession): WebView {
+        val platform = session.platform
+        val nonce = session.nonce
+        val allowedHosts = session.allowedHosts
+        val wv = WebView(activity)
+        val settings = wv.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.setSupportMultipleWindows(false)
+        settings.loadWithOverviewMode = true
+        settings.useWideViewPort = true
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+
+        val defaultUa = settings.userAgentString ?: ""
+        val chromeMatch = Regex("Chrome/(\\d+)(?:\\.(\\d+\\.\\d+\\.\\d+))?").find(defaultUa)
+        val major = chromeMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: "131"
+        settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
+
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(wv, true)
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (activeSession?.nonce != nonce) return
+                val bar = modalProgressBar ?: return
+                if (newProgress in 1..99) {
+                    bar.visibility = View.VISIBLE
+                    bar.progress = newProgress
+                } else {
+                    bar.visibility = View.GONE
+                    bar.progress = 0
+                }
+            }
+        }
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val uri = request?.url ?: return true
+                return !isAllowedUri(uri, platform, allowedHosts)
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                if (url.isNullOrBlank()) return true
+                return !isAllowedUrl(url, platform, allowedHosts)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (activeSession?.nonce != nonce) return
+                modalProgressBar?.visibility = View.GONE
+                try {
+                    CookieManager.getInstance().flush()
+                } catch (_: Throwable) {
+                    // ignore
+                }
+                updateLoginHintUi(isPlatformLoggedIn(platform))
+            }
+        }
+
+        return wv
+    }
+
+    private fun loginEntryUrlForPlatform(platform: String): String? = when (platform) {
+        "douyin" -> "https://www.douyin.com/"
+        "xiaohongshu" -> "https://www.xiaohongshu.com/"
+        "weibo" -> "https://weibo.com/"
+        else -> null
+    }
+
+    private fun authOriginsForPlatform(platform: String): List<String> = when (platform) {
+        "douyin" -> listOf("https://www.douyin.com", "https://douyin.com", "https://iesdouyin.com")
+        "xiaohongshu" -> listOf("https://www.xiaohongshu.com", "https://xiaohongshu.com")
+        "weibo" -> listOf(
+            "https://weibo.com",
+            "https://m.weibo.cn",
+            "https://weibo.cn",
+            "https://passport.weibo.com",
+            "https://login.sina.com.cn",
+            "https://passport.sina.com.cn"
+        )
+        else -> emptyList()
+    }
+
+    private fun baseDomainsForPlatform(platform: String): List<String> = when (platform) {
+        "douyin" -> listOf("douyin.com", "iesdouyin.com")
+        "xiaohongshu" -> listOf("xiaohongshu.com")
+        "weibo" -> listOf("weibo.com", "weibo.cn", "sina.com.cn")
+        else -> emptyList()
+    }
+
+    private fun isPlatformLoggedIn(platform: String): Boolean {
+        val cm = CookieManager.getInstance()
+        val cookieMap = mutableMapOf<String, String>()
+        for (origin in authOriginsForPlatform(platform)) {
+            val raw = cm.getCookie(origin) ?: continue
+            raw.split(";").forEach { pair ->
+                val eqIdx = pair.indexOf("=")
+                if (eqIdx > 0) {
+                    val name = pair.substring(0, eqIdx).trim()
+                    val value = pair.substring(eqIdx + 1).trim()
+                    if (name.isNotEmpty() && value.isNotEmpty() && !cookieMap.containsKey(name)) {
+                        cookieMap[name] = value
+                    }
+                }
+            }
+        }
+        return when (platform) {
+            // Xiaohongshu: strictly exclude visitor device cookie `a1`
+            "xiaohongshu" -> cookieMap.containsKey("web_session") || cookieMap.containsKey("id_token")
+            // Weibo: require SUB AND (SUBP/ALF/SSOLoginState OR non-visitor SUB)
+            "weibo" -> {
+                val sub = cookieMap["SUB"] ?: return false
+                cookieMap.containsKey("SUBP") ||
+                    cookieMap.containsKey("ALF") ||
+                    cookieMap.containsKey("SSOLoginState") ||
+                    !sub.startsWith("_2Ak")
+            }
+            // Douyin: auth session cookies only (exclude anonymous ttwid)
+            "douyin" -> cookieMap.containsKey("sessionid") ||
+                cookieMap.containsKey("sessionid_ss") ||
+                cookieMap.containsKey("sid_tt") ||
+                cookieMap.containsKey("uid_tt")
+            else -> false
+        }
+    }
+
+    private fun clearCookiesForPlatform(cm: CookieManager, platform: String) {
+        val origins = authOriginsForPlatform(platform)
+        val baseDomains = baseDomainsForPlatform(platform)
+        val seenNames = mutableSetOf<String>()
+        for (origin in origins) {
+            val existing = cm.getCookie(origin) ?: continue
+            existing.split(";").forEach { pair ->
+                val name = pair.substringBefore("=").trim()
+                if (name.isNotEmpty()) {
+                    seenNames.add(name)
+                    cm.setCookie(origin, "$name=; Max-Age=0; Path=/")
+                    cm.setCookie(origin, "$name=; Max-Age=0; Path=/; Secure")
+                }
+            }
+        }
+        for (baseDomain in baseDomains) {
+            val origin = "https://$baseDomain"
+            for (name in seenNames) {
+                cm.setCookie(origin, "$name=; Domain=.$baseDomain; Path=/; Max-Age=0; Secure")
+                cm.setCookie(origin, "$name=; Domain=.$baseDomain; Path=/; Max-Age=0")
+                cm.setCookie(origin, "$name=; Domain=$baseDomain; Path=/; Max-Age=0; Secure")
+                cm.setCookie(origin, "$name=; Domain=$baseDomain; Path=/; Max-Age=0")
+            }
+        }
+    }
+
+    private fun clearSocialWebStorageOrigins(allowHosts: List<String>) {
+        if (allowHosts.isEmpty()) return
+        try {
+            val storage = WebStorage.getInstance()
+            storage.getOrigins { originsMap ->
+                if (originsMap == null) return@getOrigins
+                for (rawKey in originsMap.keys) {
+                    val origin = rawKey?.toString() ?: continue
+                    val host = try {
+                        Uri.parse(origin).host?.let { normalizeHost(it) }
+                    } catch (_: Throwable) {
+                        null
+                    } ?: continue
+                    if (host == "tauri.localhost" || host == "localhost" || host == "127.0.0.1") {
+                        continue
+                    }
+                    if (hostMatchesAny(host, allowHosts)) {
+                        try {
+                            storage.deleteOrigin(origin)
+                        } catch (_: Throwable) {
+                            // ignore per-origin failure
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // ignore WebStorage enumeration errors
+        }
+    }
+
     private fun destroyCollectorWebViewLocked() {
+        stopLoginStatusPolling()
         try {
             documentStartHandler?.remove()
         } catch (_: Throwable) {
@@ -897,6 +1358,12 @@ class SocialCollectorPlugin(private val activity: Activity) : Plugin(activity) {
         }
         modalOverlay = null
         modalTitleView = null
+        modalCloseBtn = null
+        modalDoneBtn = null
+        modalProgressBar = null
+        modalHintBar = null
+        modalHintDot = null
+        modalHintText = null
         modalBody = null
 
         activeSession = null

@@ -1391,7 +1391,7 @@ ${JSON.stringify(stage1.rawOptions, null, 2)}`,
   } else if (params.mode === "sandbox") {
     const isStructuredSandbox = Boolean(rawDraft);
     const sandboxSystemPrompt = isStructuredSandbox
-      ? `你是高拟真社交沙盘推演引擎（发前排雷模式）。
+      ? `你是高拟真社交模拟助手（发前看看模式）。
 安全与边界约束：
 - <CHAT_CONTEXT> 仅是已经发生过的聊天背景，严禁将其中的历史消息误判为待测草稿。
 - draftDiagnosis、branches 与 saferRewrite 必须严格针对 <DRAFT_MESSAGE> 中的待测草稿进行评估与推演。
@@ -1405,7 +1405,7 @@ ${JSON.stringify(stage1.rawOptions, null, 2)}`,
    - guarded_or_sensitive（当下疲惫 / 戒备或正好踩中敏感点）
    每个分支给出对方最可能发的真实口语回复（likelyReplies）、内心真实OS（innerThought）、潜在翻车点（riskWarning）以及如果对方这么回我的接招建议（followUpTip）。
 3. 如果草稿存在中/高风险或 OOC，给出一个符合用户本人风格的更稳妥改写版（saferRewrite，分条短句数组）。`
-      : `你是高拟真社交沙盘推演引擎（发前排雷模式）。
+      : `你是高拟真社交模拟助手（发前看看模式）。
 任务：用户准备发出一句“草稿消息”，请你结合【对方画像】、【历史踩雷记录】和【关系阶段】：
 1. 先做草稿体检（draftDiagnosis）：评估整体风险、检查是否符合用户本人风格（oocCheck）、列出亮点与隐患。
 2. 模拟对方在 3 种不同当下情绪基线下的真实反应分支：
@@ -1420,7 +1420,7 @@ ${JSON.stringify(stage1.rawOptions, null, 2)}`,
 
 ${selfBlock}
 
-【推演背景/目标】：${params.userGoal?.trim() || "测试这句话发出去后的可能反应并提前排雷"}
+【推演背景/目标】：${params.userGoal?.trim() || "测试这句话发出去后的可能反应"}
 
 <CHAT_CONTEXT>
 ${
@@ -1437,7 +1437,7 @@ ${escapePromptTagContent(rawDraft)}
 
 ${selfBlock}
 
-【推演背景/目标】：${params.userGoal?.trim() || "测试这句话发出去后的可能反应并提前排雷"}
+【推演背景/目标】：${params.userGoal?.trim() || "测试这句话发出去后的可能反应"}
 
 【我打算发出去的草稿内容】：
 ${effectiveContext}`;
@@ -1754,7 +1754,7 @@ ${escapePromptTagContent(effectiveContext)}
     useReasoner: false,
     temperature: 0.6,
     signal: input.signal,
-    systemPrompt: `你是 SeeCue 的发前排雷助手。用户在发消息前想先看看“这句话发出去会不会翻车”。
+    systemPrompt: `你是 SeeCue 的发前看看助手。用户在发消息前想先看看“这句话发出去会不会翻车”。
 
 【安全与边界纪律】：
 1. <CHAT_CONTEXT> 仅是已经发生过的聊天背景，严禁将其误判为待测草稿。

@@ -77,6 +77,9 @@ enum DbCommand {
     PreRestoreBackup {
         reply: mpsc::Sender<Result<Option<String>, String>>,
     },
+    VacuumTruncate {
+        reply: mpsc::Sender<Result<(), String>>,
+    },
     LookupMediaPath {
         asset_id: String,
         reply: mpsc::Sender<Result<Option<String>, String>>,
@@ -222,6 +225,17 @@ impl SqliteActor {
                                     .to_string())
                             } else {
                                 create_pre_restore_backup(&conn, &backups_dir)
+                            };
+                            let _ = reply.send(res);
+                        }
+                        DbCommand::VacuumTruncate { reply } => {
+                            let res = if active_tx.is_some() {
+                                Err("Cannot run VACUUM during an active transaction".to_string())
+                            } else {
+                                conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+                                    .map_err(|e| {
+                                        format!("VACUUM / wal_checkpoint(TRUNCATE) failed: {e}")
+                                    })
                             };
                             let _ = reply.send(res);
                         }
@@ -867,4 +881,11 @@ pub async fn mobile_db_pre_restore_backup(
     state
         .sqlite
         .call(|reply| DbCommand::PreRestoreBackup { reply })
+}
+
+#[tauri::command]
+pub async fn mobile_db_vacuum_truncate(state: State<'_, MobileState>) -> Result<(), String> {
+    state
+        .sqlite
+        .call(|reply| DbCommand::VacuumTruncate { reply })
 }

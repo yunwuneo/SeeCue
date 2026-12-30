@@ -330,7 +330,7 @@ public struct ContactOverviewView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("TA 的印象、记忆和提词记录会一并清除，无法撤销。")
+            Text("TA 的印象、记忆和军师记录会一并清除，无法撤销。")
         }
     }
 
@@ -372,7 +372,7 @@ public struct ContactOverviewView: View {
             Button {
                 openArchive(tab: 2)
             } label: {
-                Label("查看提词记录", systemImage: "clock.arrow.circlepath")
+                Label("查看军师记录", systemImage: "clock.arrow.circlepath")
             }
 
             Divider()
@@ -543,7 +543,7 @@ public struct ContactOverviewView: View {
                     action: { openArchive(tab: 0) }
                 )
                 countItem(
-                    title: "提词记录",
+                    title: "军师记录",
                     value: bundle == nil ? nil : simulations.count,
                     action: { openArchive(tab: 2) }
                 )
@@ -642,7 +642,7 @@ public struct ContactOverviewView: View {
                     secondaryModeButton(
                         mode: .sandbox,
                         icon: "eye",
-                        subtitle: "预演 TA 反应排雷"
+                        subtitle: "发前先看看反应"
                     )
                     .frame(maxWidth: .infinity)
                     secondaryModeButton(
@@ -661,7 +661,7 @@ public struct ContactOverviewView: View {
                         secondaryModeButton(
                             mode: .sandbox,
                             icon: "eye",
-                            subtitle: "预演 TA 反应排雷"
+                            subtitle: "发前先看看反应"
                         )
                         .frame(maxWidth: .infinity)
 
@@ -891,7 +891,7 @@ public struct ContactOverviewView: View {
     private var profileGlanceColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("TA 的画像速览")
+                Text("TA 的印象速览")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SeeCueColor.fg)
                 Spacer()
@@ -1032,7 +1032,7 @@ public struct ContactOverviewView: View {
         let isShowingSessionFallback = simulations.isEmpty && !sessions.isEmpty
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(isShowingSessionFallback ? "最近聊天归档" : "最近提词")
+                Text(isShowingSessionFallback ? "最近聊天归档" : "最近军师记录")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SeeCueColor.fg)
                 Spacer()
@@ -1123,7 +1123,7 @@ public struct ContactOverviewView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("还没和 \(nickname) 跑过提词")
+                    Text("还没有军师记录")
                         .font(.footnote)
                         .foregroundStyle(SeeCueColor.fgMuted)
                         .lineLimit(1)

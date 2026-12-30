@@ -111,7 +111,7 @@ export function QuickKeyModal({
       onClose={onClose}
       onBeforeClose={() => !submitting}
       initialFocusRef={inputRef}
-      title="填写 AI 钥匙"
+      title="填写 API Key"
       size="sm"
       footer={
         <>
@@ -124,7 +124,7 @@ export function QuickKeyModal({
             disabled={!canSubmit}
             onClick={() => void handleSubmit()}
           >
-            {submitting ? "正在连接…" : "测试并保存"}
+            {submitting ? "连接中…" : "保存并连接"}
           </Button>
         </>
       }
@@ -133,7 +133,7 @@ export function QuickKeyModal({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-xs">
             <label htmlFor="quick-ai-key" className="font-medium text-fg-secondary">
-              AI 钥匙 · DeepSeek（推荐）
+              DeepSeek API Key
             </label>
             <a
               href={DEEPSEEK_KEY_URL}
@@ -143,7 +143,7 @@ export function QuickKeyModal({
               }}
               className="inline-flex items-center gap-1 text-[11px] text-accent-fg transition-opacity hover:opacity-80"
             >
-              <span>去哪里获取？</span>
+              <span>去获取</span>
               <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
             </a>
           </div>
@@ -161,7 +161,7 @@ export function QuickKeyModal({
               disabled={submitting}
               autoComplete="off"
               spellCheck={false}
-              placeholder="粘贴 sk- 开头的 AI 钥匙（API Key）"
+              placeholder="粘贴 sk- 开头的 API Key"
               className="h-10 w-full rounded-md border border-line bg-surface-2 px-3 pr-10 font-mono text-sm max-md:text-base text-fg placeholder:font-sans placeholder:text-fg-subtle transition-colors focus:border-accent/60 focus:outline-none disabled:opacity-55"
             />
             <button
@@ -179,7 +179,7 @@ export function QuickKeyModal({
             </button>
           </div>
           <p className="text-[11px] text-fg-subtle">
-            钥匙只保存在这台设备上，SeeCue 不会经手或上传到其他服务器。
+            默认使用 deepseek-flash，API Key 仅保存在本机。
           </p>
         </div>
 
@@ -198,6 +198,11 @@ export function QuickKeyModal({
             type="button"
             disabled={submitting}
             onClick={() => {
+              try {
+                sessionStorage.setItem("newmeet.settings.aiPresetHint", "custom");
+              } catch {
+                // ignore storage errors
+              }
               onClose();
               openSettings("ai");
             }}

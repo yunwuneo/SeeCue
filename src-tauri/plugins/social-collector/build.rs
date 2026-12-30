@@ -9,6 +9,8 @@ const COMMANDS: &[&str] = &[
     "get_cookies",
     "stop_session",
     "clear_session",
+    "open_login",
+    "get_login_status",
     "save_backup_file",
     "register_listener",
     "remove_listener",
