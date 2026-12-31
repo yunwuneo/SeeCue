@@ -11,7 +11,10 @@ import { initBackup } from './backup.js';
 import { initPlatforms } from './platforms.js';
 import { subscribePointer, finePointer, reducedMotion } from './motion.js';
 import { copyText, flashButtonCopied, announce, iconMarkup } from './clipboard.js';
-import { bindTablistKeys } from './device.js';
+import { bindTablistKeys, initSegmentedGroup } from './device.js';
+
+const GITHUB_RELEASE_TAG = 'v0.1.1';
+const GITHUB_MIRROR_PREFIX = 'https://gh-proxy.com/';
 
 /**
  * 各平台下载与体验链接统一配置
@@ -19,13 +22,20 @@ import { bindTablistKeys } from './device.js';
  * - 填入完整 URL（如 https://...）后，自动变为可点击跳转链接
  */
 const DOWNLOAD_LINKS = {
-  ios: '', // TestFlight 链接
-  macos: '', // .dmg 下载链接
-  windows: '', // .exe 下载链接
-  android: '', // .apk 下载链接
+  ios: 'https://testflight.apple.com/join/TUzatQXS', // TestFlight 链接
+  macos: 'https://github.com/yunwuneo/SeeCue/releases/download/v0.1.1/SeeCue-0.1.1-macos-arm64.dmg', // Apple Silicon .dmg
+  macosUniversal: 'https://github.com/yunwuneo/SeeCue/releases/download/v0.1.1/SeeCue-0.1.1-macos-universal.dmg', // 通用版 .dmg
+  windows: 'https://github.com/yunwuneo/SeeCue/releases/download/v0.1.1/SeeCue_0.1.1_x64-setup.exe', // .exe 安装包
+  android: 'https://github.com/yunwuneo/SeeCue/releases/download/v0.1.1/SeeCue-0.1.1-android-arm64.apk', // .apk 安装包
   web: '', // 在线体验链接
   github: 'https://github.com/yunwuneo/SeeCue', // GitHub 自部署仓库链接
+  releases: 'https://github.com/yunwuneo/SeeCue/releases/tag/v0.1.1', // Release 发布页
 };
+
+function toMirrorUrl(url) {
+  if (!url) return '';
+  return url.startsWith('https://github.com/') ? `${GITHUB_MIRROR_PREFIX}${url}` : url;
+}
 
 const HERO_CARD_META = {
   coach: {
@@ -93,37 +103,80 @@ function initHeroDeck() {
 }
 
 const DOWNLOAD_META = {
-  ios: { label: 'TestFlight', icon: 'external-link' },
-  macos: { label: '下载 .dmg', icon: 'download' },
-  windows: { label: '下载 .exe', icon: 'download' },
-  android: { label: '下载 .apk', icon: 'download' },
-  web: { label: '在线体验', icon: 'external-link' },
+  ios: { label: 'TestFlight', icon: 'external-link', mirrorable: false },
+  macos: { label: '下载 .dmg', icon: 'download', mirrorable: true },
+  windows: { label: '下载 .exe', icon: 'download', mirrorable: true },
+  android: { label: '下载 .apk', icon: 'download', mirrorable: true },
+  web: { label: '在线体验', icon: 'external-link', mirrorable: false },
 };
 
 function initDownloadLinks() {
   const grid = document.querySelector('[data-download-grid]');
-  if (grid) {
+  const sourceGroup = document.querySelector('[data-download-source-group]');
+  const sourceHint = document.querySelector('[data-download-source-hint]');
+
+  const renderDownloads = (sourceMode = 'direct') => {
+    const isMirror = sourceMode === 'mirror';
+
+    if (sourceHint) {
+      const releasesLink = DOWNLOAD_LINKS.releases
+        ? ` <a href="${DOWNLOAD_LINKS.releases}" target="_blank" rel="noopener noreferrer">查看 ${GITHUB_RELEASE_TAG} 发布页</a>`
+        : '';
+      sourceHint.innerHTML = isMirror
+        ? `<span>当前通过 gh-proxy.com 国内镜像加速 GitHub Release · iOS 直连 TestFlight</span>${releasesLink}`
+        : `<span>当前为 GitHub Release ${GITHUB_RELEASE_TAG} 直连 · 国内可切换镜像加速</span>${releasesLink}`;
+    }
+
+    if (!grid) return;
+
     Object.entries(DOWNLOAD_META).forEach(([key, meta]) => {
       const item = grid.querySelector(`[data-download-item="${key}"]`);
       const actionEl = item && item.querySelector('[data-download-action]');
+      const subEl = item && item.querySelector('[data-download-sub]');
       if (!item || !actionEl) return;
 
-      const url = (DOWNLOAD_LINKS[key] || '').trim();
-      if (url) {
+      const rawUrl = (DOWNLOAD_LINKS[key] || '').trim();
+      if (rawUrl) {
+        const primaryUrl = meta.mirrorable && isMirror ? toMirrorUrl(rawUrl) : rawUrl;
+
         item.classList.remove('is-soon');
         item.classList.add('is-ready');
+
         const link = document.createElement('a');
         link.className = 'download-item__action';
         link.dataset.downloadAction = '';
-        link.href = url;
+        link.href = primaryUrl;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         link.innerHTML = `${iconMarkup(meta.icon)}<span>${meta.label}</span>`;
         actionEl.replaceWith(link);
+
+        if (subEl) {
+          if (key === 'ios') {
+            subEl.innerHTML = '<span class="download-item__sub-note">Apple 官方通道</span>';
+          } else if (key === 'macos' && DOWNLOAD_LINKS.macosUniversal) {
+            const univUrl = isMirror
+              ? toMirrorUrl(DOWNLOAD_LINKS.macosUniversal)
+              : DOWNLOAD_LINKS.macosUniversal;
+            subEl.innerHTML = `<a class="download-item__sub-link" href="${univUrl}" target="_blank" rel="noopener noreferrer">通用版</a>`;
+          } else {
+            subEl.innerHTML = '';
+          }
+        }
       } else {
         item.classList.add('is-soon');
         item.classList.remove('is-ready');
+        if (subEl) subEl.innerHTML = '';
       }
+    });
+  };
+
+  renderDownloads('direct');
+
+  if (sourceGroup) {
+    initSegmentedGroup(sourceGroup, (mode) => {
+      renderDownloads(mode);
+      announce(mode === 'mirror' ? '已切换至国内镜像加速下载' : '已切换至 GitHub 直连下载');
     });
   }
 

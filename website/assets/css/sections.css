@@ -519,6 +519,88 @@
   opacity: 1;
 }
 
+.hero__friend {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--nm-line);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.hero__friend-label {
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  color: var(--nm-fg-subtle);
+  letter-spacing: 0.02em;
+}
+
+.hero__friend-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 4px 11px 4px 7px;
+  border-radius: var(--r-pill);
+  background: var(--nm-surface);
+  border: 1px solid var(--nm-line);
+  color: var(--nm-fg-secondary);
+  font-size: var(--fs-micro);
+  line-height: 1;
+  transition: background-color var(--t-quick) var(--ease-soft),
+    border-color var(--t-quick) var(--ease-soft),
+    color var(--t-quick) var(--ease-soft),
+    transform var(--t-quick) var(--ease-soft);
+}
+
+.hero__friend-link:hover {
+  background: var(--nm-elevated);
+  border-color: var(--nm-line-strong);
+  color: var(--nm-fg);
+  transform: translateY(-1px);
+}
+
+.hero__friend-logo {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(42 35 28 / 0.12);
+}
+
+.dark .hero__friend-logo {
+  box-shadow: 0 0 0 1px rgb(250 245 238 / 0.18);
+}
+
+.hero__friend-name {
+  font-weight: 600;
+  color: var(--nm-fg);
+  letter-spacing: 0.01em;
+}
+
+.hero__friend-sep {
+  color: var(--nm-fg-subtle);
+  opacity: 0.7;
+}
+
+.hero__friend-tagline {
+  color: var(--nm-fg-muted);
+}
+
+.hero__friend-ext {
+  width: 12px;
+  height: 12px;
+  opacity: 0.55;
+  transition: transform var(--t-instant) var(--ease-soft),
+    opacity var(--t-instant) var(--ease-soft);
+}
+
+.hero__friend-link:hover .hero__friend-ext {
+  opacity: 0.9;
+  transform: translate(1px, -1px);
+}
+
 /* Hero right visual stage */
 .hero__stage {
   grid-column: 6 / span 7;
@@ -2409,6 +2491,27 @@
   margin-bottom: clamp(20px, 2.8vh, 30px);
 }
 
+.download-source {
+  max-width: 980px;
+  margin: 0 auto 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.download-source__hint {
+  font-size: var(--fs-micro);
+  color: var(--nm-fg-subtle);
+  text-align: center;
+}
+
+.download-source__hint a {
+  color: var(--nm-accent-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .download-grid {
   max-width: 980px;
   margin: 0 auto 28px;
@@ -2422,7 +2525,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  padding: 16px 16px 14px;
+  padding: 16px 16px 12px;
   border-radius: var(--r-md);
   background: var(--nm-elevated);
   border: 1px solid var(--nm-line);
@@ -2430,6 +2533,39 @@
   transition: border-color var(--t-quick) var(--ease-soft),
     box-shadow var(--t-quick) var(--ease-soft),
     transform var(--t-quick) var(--ease-soft);
+}
+
+.download-item__sub {
+  margin-top: 2px;
+  min-height: 18px;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 6px;
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--nm-fg-subtle);
+}
+
+.download-item__sub-link {
+  color: var(--nm-fg-muted);
+  transition: color var(--t-instant) var(--ease-soft);
+}
+
+.download-item__sub-link:hover {
+  color: var(--nm-accent-fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.download-item__sub-sep {
+  opacity: 0.45;
+}
+
+.download-item__sub-note {
+  color: var(--nm-fg-subtle);
 }
 
 .download-item.is-ready:hover {
@@ -2722,6 +2858,10 @@
     justify-content: center;
   }
 
+  .hero__friend {
+    justify-content: center;
+  }
+
   .hero__stage {
     grid-column: 1;
     min-height: 460px;
@@ -2871,6 +3011,24 @@
   .hero__plat .ico {
     width: 13.5px;
     height: 13.5px;
+  }
+
+  .hero__friend {
+    margin-top: 16px;
+    padding-top: 14px;
+    gap: 6px 8px;
+  }
+
+  .hero__friend-link {
+    min-height: 30px;
+    padding: 3px 10px 3px 6px;
+    gap: 6px;
+  }
+
+  .hero__friend-logo {
+    width: 16px;
+    height: 16px;
+    flex-basis: 16px;
   }
 
   .hero__device-wrap {
