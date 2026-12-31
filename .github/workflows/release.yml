@@ -72,7 +72,39 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
           $env:PATH = "$env:GITHUB_WORKSPACE\node_modules\.bin;$env:PATH"
-          pnpm desktop:build
+          $guardFile = Join-Path $env:RUNNER_TEMP "nft-skip-appdata.cjs"
+          @'
+          const fs = require('node:fs');
+          const origReaddir = fs.readdir;
+          const origReaddirSync = fs.readdirSync;
+          function shouldSkipAppData(p) {
+            return (
+              typeof p === 'string' &&
+              /[\\/]AppData[\\/]Local([\\/]|$)/i.test(p) &&
+              !/[\\/]Temp([\\/]|$)/i.test(p) &&
+              !/[\\/]pnpm/i.test(p)
+            );
+          }
+          fs.readdir = function (p, ...args) {
+            if (shouldSkipAppData(p)) {
+              const cb = args[args.length - 1];
+              if (typeof cb === 'function') {
+                process.nextTick(() => cb(null, []));
+                return;
+              }
+            }
+            return origReaddir.call(this, p, ...args);
+          };
+          fs.readdirSync = function (p, ...args) {
+            if (shouldSkipAppData(p)) return [];
+            return origReaddirSync.call(this, p, ...args);
+          };
+          '@ | Set-Content -Path $guardFile -Encoding UTF8
+          $env:NODE_OPTIONS = "--require=$($guardFile -replace '\\', '/')"
+          node scripts/desktop/prepare-standalone.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:NODE_OPTIONS = ""
+          pnpm exec tauri build --config src-tauri/tauri.desktop.conf.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage Windows installer
