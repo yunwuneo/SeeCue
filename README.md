@@ -234,3 +234,8 @@ pnpm apple:ios:install              # 安装并启动到已连接的 iOS 真机
 - **设置与离线备份**：`GET/PUT /api/settings/app`、`GET/PUT /api/settings/env`、`POST /api/settings/env/test`、`POST /api/settings/reset-local-data`、`POST /api/backup/{export,inspect,import}`
 
 </details>
+
+## 友情链接
+
+- [Linux DO - 新的理想型社区](https://linux.do/)
+
