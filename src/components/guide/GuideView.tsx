@@ -1,5 +1,7 @@
 "use client";
 
+import { isPublicWebRuntime } from "@/lib/api-client";
+import { PublicWebMigrationLinks } from "@/components/PublicWebMigrationLinks";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ChevronLeft, RotateCcw } from "lucide-react";
 import { GuideDiagram } from "@/components/guide/GuideDiagrams";
@@ -28,6 +30,7 @@ export function GuideView({
   onReplayTour,
   onNavigateAction,
 }: GuideViewProps) {
+  const publicWeb = isPublicWebRuntime();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
   const [activeId, setActiveId] = useState<string>(
@@ -226,14 +229,18 @@ export function GuideView({
                 className="scroll-mt-6 border-b border-line pb-10 last:border-b-0 last:pb-0"
               >
                 <div className="space-y-2">
-                  <div className="text-[11px] font-medium tabular-nums text-accent-fg">
-                    {String(idx + 1).padStart(2, "0")}
-                  </div>
+                  {!publicWeb && (
+                    <div className="text-[11px] font-medium tabular-nums text-accent-fg">
+                      {String(idx + 1).padStart(2, "0")}
+                    </div>
+                  )}
                   <h2 className="text-lg font-medium text-fg">{section.title}</h2>
                   <p className="text-[13px] leading-relaxed text-fg-muted">
                     {section.summary}
                   </p>
                 </div>
+
+                {publicWeb && section.id === "public-web" && <div className="mt-3"><PublicWebMigrationLinks /></div>}
 
                 {section.diagramId && (
                   <figure className="mt-5 rounded-lg border border-line bg-surface/50 p-4 md:p-5">

@@ -111,6 +111,10 @@ function getActiveRuns(): Map<string, ActiveAgentRun> {
   return globalThis.__newMeetAgentRuns;
 }
 
+export function hasActiveAgentRuns(): boolean {
+  return getActiveRuns().size > 0;
+}
+
 function sanitizeErrorSecrets(raw: string): string {
   return raw
     .replace(/Bearer\s+\S+/gi, "Bearer ***")
@@ -423,7 +427,7 @@ function canonicalizeArgsJson(raw: string): string {
     const sortKeys = (val: unknown): unknown => {
       if (Array.isArray(val)) return val.map(sortKeys);
       if (val && typeof val === "object") {
-        const sorted: Record<string, unknown> = {};
+        const sorted: Record<string, unknown> = Object.create(null);
         for (const k of Object.keys(val as Record<string, unknown>).sort()) {
           sorted[k] = sortKeys((val as Record<string, unknown>)[k]);
         }
@@ -926,7 +930,9 @@ export async function createAgentTurnNdjsonResponse(
             const systemPrompt = buildAgentSystemPrompt({
               runtimePlatform: host.getRuntimePlatform(),
               aiStatus: getAiStatus(),
-              browserStatus: host.getBrowserStatus(),
+              deploymentMode: host.deploymentMode,
+              supportsSocialCollect: host.supportsSocialCollect,
+              browserStatus: host.supportsSocialCollect === false ? undefined : host.getBrowserStatus(),
               selfProfile,
               contacts,
               activeContactId:
@@ -958,7 +964,7 @@ export async function createAgentTurnNdjsonResponse(
               { role: "user", content: currentUserPrompt },
             ];
 
-            const tools = getAgentToolDefinitions();
+            const tools = getAgentToolDefinitions(host);
             const toolCtx: AgentToolContext = {
               conversationId,
               host,
@@ -1106,7 +1112,7 @@ export async function createAgentTurnNdjsonResponse(
                     trace.status = "error";
                     trace.durationMs = Math.max(0, Date.now() - startedAt);
                     const rawErrMsg =
-                      toolErr instanceof Error ? toolErr.message : String(toolErr);
+                      host.sanitizeErrorMessage?.(toolErr) ?? (toolErr instanceof Error ? toolErr.message : String(toolErr));
                     const safeErrMsg = sanitizeErrorSecrets(rawErrMsg);
                     trace.detail = "这一步没成功，换种方式继续处理";
                     toolPayloadStr = JSON.stringify({ error: safeErrMsg });
@@ -1179,6 +1185,7 @@ export async function createAgentTurnNdjsonResponse(
 
             const { sanitizedMarkdown, extractedLinks } =
               sanitizeMarkdownAndResolveLinks(finalRawReply, {
+                deploymentMode: host.deploymentMode,
                 validContactIds,
                 validSimulationIds,
                 deletedContactIds,
@@ -1272,7 +1279,7 @@ export async function createAgentTurnNdjsonResponse(
             }
 
             const rawErrMessage =
-              err instanceof Error ? err.message : "处理请求时出错，请稍后重试。";
+              host.sanitizeErrorMessage?.(err) ?? (err instanceof Error ? err.message : "处理请求时出错，请稍后重试。");
             const errMessage = sanitizeErrorSecrets(rawErrMessage);
             const isComplianceErr =
               err instanceof PrivacyPolicyRequiredError ||
@@ -1417,7 +1424,7 @@ export async function createAgentTurnNdjsonResponse(
   } catch (setupErr) {
     releaseLock();
     const message = sanitizeErrorSecrets(
-      setupErr instanceof Error ? setupErr.message : "启动对话失败"
+      host.sanitizeErrorMessage?.(setupErr) ?? (setupErr instanceof Error ? setupErr.message : "启动对话失败")
     );
     return jsonErrorResponse(500, message, "agent_setup_failed");
   }

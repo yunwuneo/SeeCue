@@ -28,14 +28,15 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { apiFetch, getClientRuntimePlatform, isMobilePlatform } from "@/lib/api-client";
+import { apiFetch, getClientRuntimePlatform, isMobilePlatform, IS_PUBLIC_WEB_BUILD, isPublicWebRuntime } from "@/lib/api-client";
 import {
   fetchComplianceStatus,
   postComplianceAction,
   requestPrivacyPolicySingleFlight,
 } from "@/lib/compliance-client";
 import { SocialCollectNoticeModal } from "./compliance/SocialCollectNoticeModal";
-import { openExternalUrl } from "@/lib/external-url";
+import { openExternalUrl, parseExternalHttpUrl } from "@/lib/external-url";
+import { PublicWebMigrationLinks } from "./PublicWebMigrationLinks";
 import {
   parseSocialInput,
   SOCIAL_PLATFORM_META,
@@ -73,7 +74,6 @@ import {
   formatDuration,
   formatRelativeTime,
   getScrollBehavior,
-  isSafeHttpUrl,
   PlatformBadge,
   SectionStatusBadge,
 } from "./social-ui";
@@ -246,7 +246,7 @@ interface SocialCollectorPanelProps {
   }) => void;
   onRefreshBrowser: () => void;
   onCloseBrowser: () => Promise<{ ok: boolean; error?: string }>;
-  onSwitchToManual: () => void;
+  onSwitchToManual?: () => void;
   onSelectContact?: (contactId: string) => void;
   onSelectSelf?: () => void;
   onRefreshBundle: () => Promise<void>;
@@ -732,6 +732,7 @@ export function SocialCollectorPanel({
   onRebuildingChange,
 }: SocialCollectorPanelProps) {
   const isSelf = owner.type === "self";
+  const publicWeb = isPublicWebRuntime();
   const runtimePlatform = propRuntimePlatform ?? getClientRuntimePlatform();
   const isMobile = isMobilePlatform(runtimePlatform);
   const ownerKey = isSelf ? "self" : owner.contact.id;
@@ -1188,7 +1189,7 @@ export function SocialCollectorPanel({
         const isConfigError =
           msg.includes("DEEPSEEK_API_KEY") ||
           msg.includes("AiConfigError") ||
-          msg.includes(".env.local") ||
+          (!IS_PUBLIC_WEB_BUILD && !publicWeb && msg.includes(".env.local")) ||
           /API Key|钥匙|未配置/i.test(msg);
         setBuildErrorIsConfig(isConfigError);
         setBuildError(
@@ -1369,6 +1370,8 @@ export function SocialCollectorPanel({
     deepDiveStartedAtRef.current = null;
     fetchedSnapshotIdRef.current = null;
 
+    if (IS_PUBLIC_WEB_BUILD || publicWeb) return;
+
     let savedJobId = "";
     try {
       savedJobId = window.sessionStorage.getItem(jobStorageKey(targetOwnerKey)) || "";
@@ -1465,7 +1468,7 @@ export function SocialCollectorPanel({
     : null;
 
   useEffect(() => {
-    if (!isJobRunning && !busyOtherKey) return;
+    if (IS_PUBLIC_WEB_BUILD || publicWeb || (!isJobRunning && !busyOtherKey)) return;
     const targetOwnerKey = ownerKey;
     const intervalMs = isJobRunning ? 1200 : 2500;
     const controller = new AbortController();
@@ -1523,6 +1526,7 @@ export function SocialCollectorPanel({
       window.clearInterval(timer);
     };
   }, [
+    publicWeb,
     isJobRunning,
     busyOtherKey,
     activeJobId,
@@ -1596,7 +1600,7 @@ export function SocialCollectorPanel({
   }, [isWaitingForUser]);
 
   useEffect(() => {
-    if (!isWaitingVisible || !activeJobId) return;
+    if (IS_PUBLIC_WEB_BUILD || publicWeb || !isWaitingVisible || !activeJobId) return;
     const targetOwnerKey = ownerKey;
     const refreshNow = async () => {
       try {
@@ -1648,6 +1652,7 @@ export function SocialCollectorPanel({
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [
+    publicWeb,
     isWaitingVisible,
     activeJobId,
     ownerKey,
@@ -1694,7 +1699,7 @@ export function SocialCollectorPanel({
   }, [externalRebuildRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!externalFillUrlRequest) return;
+    if (publicWeb || !externalFillUrlRequest) return;
     snapshotFetchAbortRef.current?.abort();
     snapshotFetchAbortRef.current = null;
     fetchedSnapshotIdRef.current = null;
@@ -1715,6 +1720,7 @@ export function SocialCollectorPanel({
   }, [externalFillUrlRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const executeStartCollect = async (overrideText?: string) => {
+    if (IS_PUBLIC_WEB_BUILD || publicWeb) return;
     const raw = (overrideText ?? inputText).trim();
     if (!raw || starting || isJobRunning || busyOtherContact) return;
 
@@ -2285,7 +2291,7 @@ export function SocialCollectorPanel({
   return (
     <div ref={panelTopRef} className="space-y-4">
       {/* 1. Running / Waiting State */}
-      {job && RUNNING_STATUSES.has(job.status) ? (
+      {!IS_PUBLIC_WEB_BUILD && !publicWeb && job && RUNNING_STATUSES.has(job.status) ? (
         <div className="space-y-3 motion-safe:animate-fade-up">
           {isTransitioningToHeadless ? (
             (() => {
@@ -2642,7 +2648,7 @@ export function SocialCollectorPanel({
 
           {renderDebugPanel(job)}
         </div>
-      ) : snapshotFetchState.status === "loading" ? (
+      ) : !IS_PUBLIC_WEB_BUILD && !publicWeb && snapshotFetchState.status === "loading" ? (
         /* 1.5 Loading saved snapshot after job completed */
         <div
           role="status"
@@ -2661,7 +2667,7 @@ export function SocialCollectorPanel({
             <div className="h-full w-1/3 rounded-full bg-accent/80 motion-safe:animate-progress-flow motion-reduce:w-full motion-reduce:opacity-45" />
           </div>
         </div>
-      ) : snapshotFetchState.status === "error" ? (
+      ) : !IS_PUBLIC_WEB_BUILD && !publicWeb && snapshotFetchState.status === "error" ? (
         /* 1.6 Error fetching saved snapshot after job completed */
         <div
           role="alert"
@@ -2723,7 +2729,7 @@ export function SocialCollectorPanel({
             const menuItems: ActionMenuItem[] = [
               {
                 key: "new",
-                label: "再读一个主页",
+                label: publicWeb ? "返回说明" : "再读一个主页",
                 icon: Link2,
                 onSelect: resetToIdle,
               },
@@ -2742,13 +2748,14 @@ export function SocialCollectorPanel({
                 },
               },
             ];
-            if (isSafeHttpUrl(originalUrl)) {
+            const safeOriginalUrl = parseExternalHttpUrl(originalUrl);
+            if (safeOriginalUrl) {
               menuItems.push({
                 key: "open",
                 label: "打开原主页",
                 icon: ExternalLink,
                 onSelect: () => {
-                  void openExternalUrl(originalUrl);
+                  void openExternalUrl(safeOriginalUrl.href);
                 },
               });
             }
@@ -3092,25 +3099,27 @@ export function SocialCollectorPanel({
                 </div>
 
                 <div className="flex shrink-0 flex-col items-end gap-1.5 text-[11px] text-fg-subtle">
-                  {isSafeHttpUrl(
-                    previewSnapshot.resolvedUrl || previewSnapshot.sourceUrl
-                  ) && (
-                    <a
-                      href={
-                        previewSnapshot.resolvedUrl || previewSnapshot.sourceUrl
-                      }
-                      onClick={(e) => {
-                        e.preventDefault();
-                        void openExternalUrl(
-                          previewSnapshot.resolvedUrl || previewSnapshot.sourceUrl
-                        );
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2.5 py-1 text-[11px] text-fg-secondary transition-colors hover:border-accent/45 hover:text-fg"
-                    >
-                      打开原主页
-                      <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
-                    </a>
-                  )}
+                  {(() => {
+                    const safeUrl = parseExternalHttpUrl(
+                      previewSnapshot.resolvedUrl || previewSnapshot.sourceUrl
+                    );
+                    if (!safeUrl) return null;
+                    return (
+                      <a
+                        href={safeUrl.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void openExternalUrl(safeUrl.href);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2.5 py-1 text-[11px] text-fg-secondary transition-colors hover:border-accent/45 hover:text-fg"
+                      >
+                        打开原主页
+                        <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+                      </a>
+                    );
+                  })()}
                   <span className="tabular-nums">
                     整理于 {formatRelativeTime(previewSnapshot.createdAt)}
                   </span>
@@ -3713,25 +3722,31 @@ export function SocialCollectorPanel({
                                             {item.likesText}
                                           </span>
                                         )}
-                                        {isSafeHttpUrl(item.url) && (
-                                          <a
-                                            href={item.url}
-                                            onClick={(e) => {
-                                              e.preventDefault();
-                                              if (item.url) {
-                                                void openExternalUrl(item.url);
-                                              }
-                                            }}
-                                            className="inline-flex items-center gap-0.5 text-fg-subtle hover:text-accent-fg"
-                                            title="查看原内容"
-                                            aria-label="查看原内容"
-                                          >
-                                            <ExternalLink
-                                              className="h-3 w-3"
-                                              strokeWidth={1.75}
-                                            />
-                                          </a>
-                                        )}
+                                        {(() => {
+                                          const safeItemUrl = item.url
+                                            ? parseExternalHttpUrl(item.url)
+                                            : null;
+                                          if (!safeItemUrl) return null;
+                                          return (
+                                            <a
+                                              href={safeItemUrl.href}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              onClick={(e) => {
+                                                e.preventDefault();
+                                                void openExternalUrl(safeItemUrl.href);
+                                              }}
+                                              className="inline-flex items-center gap-0.5 text-fg-subtle hover:text-accent-fg"
+                                              title="查看原内容"
+                                              aria-label="查看原内容"
+                                            >
+                                              <ExternalLink
+                                                className="h-3 w-3"
+                                                strokeWidth={1.75}
+                                              />
+                                            </a>
+                                          );
+                                        })()}
                                       </div>
                                     </div>
 
@@ -3934,7 +3949,17 @@ export function SocialCollectorPanel({
             </div>
           </Drawer>
         </div>
-      ) : (
+      ) : publicWeb ? (
+        <div className="space-y-3 border-b border-line pb-4 text-xs leading-relaxed text-fg-muted">
+          <p>受浏览器安全限制，公开网页体验版无法自动读取其他网站的主页。可以{isSelf ? "用聊天原文整理说话风格" : "粘贴主页截图或文字建档"}。</p>
+          {onSwitchToManual && (
+            <Button variant="ghost" size="sm" onClick={onSwitchToManual}>
+              {isSelf ? "用聊天原文整理" : "粘贴截图或文字建档"}
+            </Button>
+          )}
+          <PublicWebMigrationLinks />
+        </div>
+      ) : !IS_PUBLIC_WEB_BUILD && (
         /* 3. Idle / Error State */
         <div className="space-y-3">
           {/* Compact recap bar when snapshots exist */}
@@ -4603,7 +4628,7 @@ export function SocialCollectorPanel({
         </div>
       )}
 
-      <SocialCollectNoticeModal
+      {!IS_PUBLIC_WEB_BUILD && !publicWeb && <SocialCollectNoticeModal
         open={collectNoticeOpen}
         isSelf={isSelf}
         submitting={collectNoticeSubmitting}
@@ -4635,7 +4660,7 @@ export function SocialCollectorPanel({
             }
           })();
         }}
-      />
+      />}
 
       {/* Local fallback Undo Toast (when rendered standalone without ContactProfileView host) */}
       {!onShowNicknameToast && localToast && (

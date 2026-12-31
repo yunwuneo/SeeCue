@@ -8,7 +8,7 @@ import {
   getContactAvatarTone,
   getContactInitial,
 } from "@/components/workbench/types";
-import { getActionLinkIcon, isSeeCueTargetValid } from "./shared";
+import { getActionLinkIcon, resolveAgentLinkTarget } from "./shared";
 
 export interface SmartActionLinksProps {
   links: AgentActionLink[];
@@ -22,14 +22,17 @@ export function SmartActionLinks({
   onNavigate,
 }: SmartActionLinksProps) {
   const validLinks = links
-    .filter((link) => isSeeCueTargetValid(link.target, contacts))
+    .flatMap((link) => {
+      const target = resolveAgentLinkTarget(link?.target, contacts, link?.href);
+      return target ? [{ link, target }] : [];
+    })
     .slice(0, 3);
 
   if (validLinks.length === 0) return null;
 
   return (
     <div className="mt-1 flex flex-wrap gap-1.5">
-      {validLinks.map((link) => {
+      {validLinks.map(({ link, target }) => {
         const isContactTarget =
           link.iconKind === "contact" &&
           Boolean(link.contactId && link.contactNickname);
@@ -39,7 +42,7 @@ export function SmartActionLinks({
           <button
             key={link.id}
             type="button"
-            onClick={() => onNavigate(link.target)}
+            onClick={() => onNavigate(target)}
             className="group inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-line pl-2.5 pr-2 text-xs text-fg-secondary transition-colors hover:border-accent-border hover:bg-accent-soft hover:text-accent-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 max-md:h-9"
           >
             {isContactTarget && link.contactId && link.contactNickname ? (

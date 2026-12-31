@@ -13,6 +13,8 @@
     "desktop:prepare": "node scripts/desktop/prepare-standalone.mjs",
     "desktop:dev": "tauri dev --config src-tauri/tauri.desktop.conf.json",
     "desktop:build": "node scripts/desktop/prepare-standalone.mjs && tauri build --config src-tauri/tauri.desktop.conf.json",
+    "web:public:dev": "vite -c vite.web-public.config.ts --port 1421",
+    "web:public:build": "vite build -c vite.web-public.config.ts",
     "mobile:dev": "vite -c vite.mobile.config.ts --port 1420",
     "mobile:build": "vite build -c vite.mobile.config.ts",
     "mobile:android:init": "tauri android init --config src-tauri/tauri.mobile.conf.json",
@@ -29,6 +31,7 @@
     "version:check": "node scripts/version-sync.mjs --check"
   },
   "dependencies": {
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "clsx": "^2.1.1",

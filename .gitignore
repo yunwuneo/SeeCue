@@ -20,6 +20,7 @@ src-tauri/gen/
 src-tauri/plugins/*/.tauri/
 src-tauri/plugins/*/target/
 dist-mobile/
+dist-web-public/
 
 # Apple native build outputs
 apple/DerivedData/

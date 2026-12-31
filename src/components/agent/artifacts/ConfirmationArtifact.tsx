@@ -96,11 +96,10 @@ export function ConfirmationArtifact({
           />
         )}
         <span className="min-w-0 flex-1 truncate">
-          {artifact.resolutionNote ||
-            (isConfirmed
-              ? `已完成：${artifact.title}`
-              : isExpired
-                ? `确认已过期：${artifact.title}`
+          {isExpired
+            ? "已过期 · 需重新发起"
+            : artifact.resolutionNote || (isConfirmed
+                ? `已完成：${artifact.title}`
                 : `已取消：${artifact.title}`)}
         </span>
         {artifact.resolvedAt && (

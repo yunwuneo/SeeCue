@@ -1,5 +1,6 @@
 "use client";
 
+import { isPublicWebRuntime } from "@/lib/api-client";
 import { useMemo, useState } from "react";
 import {
   BookOpen,
@@ -258,6 +259,16 @@ export function DesktopSidebar({
           <UserCircle2 className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           <span className="truncate">我的说话风格</span>
         </button>
+
+        {isPublicWebRuntime() && (
+          <button
+            type="button"
+            onClick={() => onNavigate({ view: "settings", settingsSection: "data" })}
+            className="w-full truncate rounded-lg px-2.5 py-1 text-left text-[11px] text-fg-muted hover:bg-hover-subtle hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+          >
+            网页体验版 · 数据存于本浏览器
+          </button>
+        )}
 
         <div className="flex h-8 items-center justify-between gap-1 px-0.5">
           <button

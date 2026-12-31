@@ -1,5 +1,6 @@
 "use client";
 
+import { isPublicWebRuntime } from "@/lib/api-client";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -31,6 +32,7 @@ export function PrivacyPolicyModal({
   onAccept,
   onDecline,
 }: PrivacyPolicyModalProps) {
+  const publicWeb = isPublicWebRuntime();
   const [mode, setMode] = useState<ReadingMode>("summary");
   const declineBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -103,10 +105,10 @@ export function PrivacyPolicyModal({
             <BrandMark variant="badge" size={38} className="mt-0.5 shrink-0" />
             <div className="min-w-0 space-y-1">
               <div className="text-[15px] font-semibold leading-snug text-fg">
-                欢迎使用 SeeCue
+                {publicWeb ? "SeeCue 公开网页体验版" : "欢迎使用 SeeCue"}
               </div>
               <p className="text-xs leading-relaxed text-fg-muted">
-                开始前，花 10 秒确认你的数据如何保存与使用
+                {publicWeb ? "查看记录和 API Key 如何保存。" : "开始前，花 10 秒确认你的数据如何保存与使用"}
               </p>
             </div>
           </div>
@@ -120,10 +122,10 @@ export function PrivacyPolicyModal({
               />
               <div className="min-w-0 space-y-0.5">
                 <div className="text-[13px] font-medium text-fg">
-                  数据默认只存这台设备
+                  {publicWeb ? "记录和 API Key 只存当前浏览器" : "数据默认只存这台设备"}
                 </div>
                 <p className="text-xs leading-relaxed text-fg-muted">
-                  没有开发者服务器，也没有统计、广告或崩溃上报。
+                  {publicWeb ? "SeeCue 网站仅提供页面。清除本站数据前，可导出 .seecue 文件留底。" : "没有开发者服务器，也没有统计、广告或崩溃上报。"}
                 </p>
               </div>
             </li>
@@ -138,7 +140,7 @@ export function PrivacyPolicyModal({
                   调用 AI 前会再次请你确认
                 </div>
                 <p className="text-xs leading-relaxed text-fg-muted">
-                  只有你主动使用 AI 并单独同意后，才会直连你配置的服务商。
+                  {publicWeb ? "同意后，分析请求从浏览器直接发给你设置的 AI 服务。" : "只有你主动使用 AI 并单独同意后，才会直连你配置的服务商。"}
                 </p>
               </div>
             </li>

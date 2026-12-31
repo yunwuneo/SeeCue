@@ -12,6 +12,7 @@ pub struct MediaSaveResult {
     pub file_path: String,
     pub sha256: String,
     pub byte_size: usize,
+    pub created: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,6 +116,7 @@ impl MediaStore {
         let rel_path = format!("uploads/{file_name}");
         let target_path = self.uploads_dir.join(&file_name);
 
+        let mut created = false;
         if !target_path.exists() {
             use rand::rngs::OsRng;
             use rand::RngCore;
@@ -127,9 +129,36 @@ impl MediaStore {
                 let _ = std::fs::remove_file(&tmp_path);
                 return Err(format!("Failed to write media temp file: {e}"));
             }
-            if let Err(e) = std::fs::rename(&tmp_path, &target_path) {
-                let _ = std::fs::remove_file(&tmp_path);
-                if !target_path.exists() {
+            let link_result = std::fs::hard_link(&tmp_path, &target_path);
+            match link_result {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    created = true;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let _ = std::fs::remove_file(&tmp_path);
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported
+                    ) =>
+                {
+                    if !target_path.exists() {
+                        if let Err(rename_err) = std::fs::rename(&tmp_path, &target_path) {
+                            let _ = std::fs::remove_file(&tmp_path);
+                            if !target_path.exists() {
+                                return Err(format!("Failed to commit media file: {rename_err}"));
+                            }
+                        } else {
+                            created = true;
+                        }
+                    } else {
+                        let _ = std::fs::remove_file(&tmp_path);
+                    }
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp_path);
                     return Err(format!("Failed to commit media file: {e}"));
                 }
             }
@@ -139,6 +168,7 @@ impl MediaStore {
             file_path: rel_path,
             sha256: digest,
             byte_size: bytes.len(),
+            created,
         })
     }
 

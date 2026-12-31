@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, ExternalLink, Eye, EyeOff } from "lucide-react";
-import { apiFetch } from "@/lib/api-client";
-import { openExternalUrl } from "@/lib/external-url";
+import { apiFetch, isPublicWebRuntime } from "@/lib/api-client";
+import { openExternalUrl, parseExternalHttpUrl } from "@/lib/external-url";
 import { openSettings } from "@/lib/settings-nav";
 import { Button, Modal } from "@/components/ui";
-import type { EnvConnectionTestResponse } from "@/types/domain";
+import type { EnvConnectionTestResponse, EnvSettingsResponse } from "@/types/domain";
 import { getPlainConnectionError } from "./ai-error-copy";
 
 export interface QuickKeyModalProps {
@@ -22,6 +22,8 @@ export function QuickKeyModal({
   onClose,
   onConnected,
 }: QuickKeyModalProps) {
+  const publicWeb = isPublicWebRuntime();
+  const [endpoint, setEndpoint] = useState<URL | null>(null);
   const [value, setValue] = useState("");
   const [revealed, setRevealed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -37,8 +39,30 @@ export function QuickKeyModal({
     }
   }, [open]);
 
-  const trimmed = value.trim();
-  const canSubmit = Boolean(trimmed) && !submitting;
+  useEffect(() => {
+    if (!publicWeb || !open) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await apiFetch("/api/settings/env", { signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const settings: EnvSettingsResponse = await response.json();
+        const url = parseExternalHttpUrl(settings.aiStatus.deepseekBaseUrl);
+        if (!url) throw new Error();
+        if (!controller.signal.aborted) setEndpoint(url);
+      } catch {
+        if (!controller.signal.aborted) setError("无法读取 AI 服务地址，请到「AI 连接」检查。");
+      }
+    })();
+    return () => {
+      controller.abort();
+      setEndpoint(null);
+    };
+  }, [open, publicWeb]);
+
+  const isOfficial = endpoint?.hostname === "api.deepseek.com";
+  const submittedKey = publicWeb ? value : value.trim();
+  const canSubmit = Boolean(submittedKey) && !submitting && (!publicWeb || endpoint !== null);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -53,7 +77,7 @@ export function QuickKeyModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           secrets: {
-            DEEPSEEK_API_KEY: { mode: "set", value: trimmed },
+            DEEPSEEK_API_KEY: { mode: "set", value: submittedKey },
           },
         }),
       });
@@ -72,6 +96,10 @@ export function QuickKeyModal({
         | { error?: string };
 
       if (!testRes.ok) {
+        if (publicWeb) {
+          setError(testBody && "error" in testBody ? testBody.error ?? "测试未完成，请到「AI 连接」重试。" : "测试未完成，请到「AI 连接」重试。");
+          return;
+        }
         await onConnected("已保存，稍后可在设置里测试连接");
         onClose();
         return;
@@ -133,9 +161,9 @@ export function QuickKeyModal({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-xs">
             <label htmlFor="quick-ai-key" className="font-medium text-fg-secondary">
-              DeepSeek API Key
+              {publicWeb && !isOfficial ? "API Key" : "DeepSeek API Key"}
             </label>
-            <a
+            {(!publicWeb || isOfficial) && <a
               href={DEEPSEEK_KEY_URL}
               onClick={(e) => {
                 e.preventDefault();
@@ -145,7 +173,7 @@ export function QuickKeyModal({
             >
               <span>去获取</span>
               <ExternalLink className="size-3" strokeWidth={1.75} aria-hidden="true" />
-            </a>
+            </a>}
           </div>
 
           <div className="relative">
@@ -161,7 +189,7 @@ export function QuickKeyModal({
               disabled={submitting}
               autoComplete="off"
               spellCheck={false}
-              placeholder="粘贴 sk- 开头的 API Key"
+              placeholder={publicWeb && !isOfficial ? "粘贴 API Key" : "粘贴 sk- 开头的 API Key"}
               className="h-10 w-full rounded-md border border-line bg-surface-2 px-3 pr-10 font-mono text-sm max-md:text-base text-fg placeholder:font-sans placeholder:text-fg-subtle transition-colors focus:border-accent/60 focus:outline-none disabled:opacity-55"
             />
             <button
@@ -179,7 +207,13 @@ export function QuickKeyModal({
             </button>
           </div>
           <p className="text-[11px] leading-relaxed text-fg-subtle">
-            默认使用 deepseek-flash，API Key 仅存本机；首次使用 AI 前会请你单独确认发送内容至所选服务商。保存后自动做一次最小连通性探测，不含联系人、聊天或截图。
+            {publicWeb ? (
+              <>
+                API Key 只保存在此浏览器。测试和使用 AI 时，浏览器会直连
+                {endpoint ? <> <bdi className="break-all font-medium text-fg-secondary">{endpoint.host}</bdi>。</> : "你配置的 AI 服务。"}
+                测试不会发送联系人、聊天或截图。
+              </>
+            ) : "默认使用 deepseek-flash，API Key 仅存本机；首次使用 AI 前会请你单独确认发送内容至所选服务商。保存后自动做一次最小连通性探测，不含联系人、聊天或截图。"}
           </p>
         </div>
 

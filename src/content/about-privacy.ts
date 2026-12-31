@@ -1,3 +1,4 @@
+import { IS_PUBLIC_WEB_BUILD, isPublicWebRuntime } from "@/lib/api-client";
 import {
   APP_BUILD,
   APP_VERSION,
@@ -63,7 +64,23 @@ export interface ExternalServiceChecklistItem {
   note: string;
 }
 
-export const ABOUT_INFO: AboutInfo = {
+const publicWeb = IS_PUBLIC_WEB_BUILD || isPublicWebRuntime();
+
+export const ABOUT_INFO: AboutInfo = publicWeb ? {
+  name: "SeeCue",
+  subtitle: "公开网页体验版",
+  version: APP_VERSION,
+  build: APP_BUILD,
+  description: "此网站只提供应用页面。你可以在同一浏览器里长期保留对话、联系人和图片，AI 请求由浏览器直接发送给你设置的服务。",
+  features: [
+    { title: "聊天建议与档案", description: "粘贴聊天文字或截图来起草回复。可以把主页截图或文字整理为待验证的印象。" },
+    { title: "备份与迁移", description: "清除本站数据前请先导出 .seecue 文件。想更稳妥地保存档案或自动读取主页链接，可以在 App 或自部署网页版里导入该文件。" },
+  ],
+  storageLocations: [
+    { label: "联系人、对话、印象与记忆", path: "当前浏览器 · 网站存储", description: "记录和图片保存在浏览器的 IndexedDB 中，不会上传到 SeeCue。" },
+    { label: "API Key 与设置", path: "当前浏览器 · 本地设置", description: "Key 保存在浏览器的 localStorage 中。你可以随时清除，导出数据包时也不会带走。" },
+  ],
+} : {
   name: "SeeCue",
   subtitle: "读懂 TA，顺口回——本地私密的聊天参谋与关系备忘",
   version: APP_VERSION,
@@ -136,7 +153,62 @@ export const ABOUT_INFO: AboutInfo = {
   ],
 };
 
-export const PRIVACY_POLICY: PrivacyPolicy = {
+export const PRIVACY_POLICY: PrivacyPolicy = publicWeb ? {
+  updatedAt: "2026-12-31",
+  tldr: [
+    "联系人、对话、聊天、记忆、截图和 API Key 仅保存在当前浏览器。SeeCue 网站只提供页面，不接收这些资料。",
+    "浏览器直接连接你设置的 AI 服务。首次发送分析内容前会请你确认接收方与发送范围。",
+    "你可以长期使用此浏览器。清除本站数据会删除记录，建议定期导出 .seecue 备份。",
+  ],
+  sections: [
+    {
+      id: "storage",
+      title: "1. 资料保存在你的浏览器",
+      paragraphs: [
+        "公开网页体验版由静态网站提供页面。SeeCue 不收集你的档案、对话、图片或 API Key，也未内置账号、广告跟踪、使用统计或崩溃上报。",
+        "联系人、聊天、记忆与图片保存在浏览器的网站存储（IndexedDB）中。API Key 与 AI 设置保存在浏览器的本地设置（localStorage）中。",
+      ],
+    },
+    {
+      id: "network",
+      title: "2. 由浏览器直接连接 AI",
+      paragraphs: [
+        "浏览档案时，资料保存在当前浏览器。使用 AI 时，浏览器直接连接你配置的服务，请求不经过 SeeCue 的网站服务器。首次发送分析内容或更换接收方时，我们会列出接收方域名和发送范围，请你确认。",
+        "测试连接时只发送服务认证和用于测试的请求，不包含联系人、聊天记录或截图。使用自定义服务时，请查看对应服务的隐私政策。若服务位于境外，资料会直接发送至该服务。",
+      ],
+    },
+    {
+      id: "ai-boundary",
+      title: "3. AI 建议与敏感信息",
+      paragraphs: [
+        "回复、分析与主页印象由 AI 生成，仅供参考，不构成心理、医疗或法律建议。整理的印象默认为待验证，请结合真实相处核对。",
+        "发送前请遮住身份证号、密码、银行卡号和其他敏感信息。粘贴他人的截图或文字时，请尊重对方隐私。",
+      ],
+    },
+    {
+      id: "backup",
+      title: "4. 备份与换设备",
+      paragraphs: [
+        "可以在同一浏览器长期使用。清除本站数据、更换浏览器或使用无痕窗口都可能让你找不到原来的记录。",
+        "通过「数据与备份」导出 .seecue 文件以定期留底，或导入 App、自部署网页版。数据包可以包含图片，始终不含 API Key。导入前会在此浏览器保留一份当前记录备份。",
+      ],
+    },
+    {
+      id: "rights",
+      title: "5. 撤回授权与清除数据",
+      paragraphs: [
+        "可在「设置 → 存储与更多 → 隐私与授权」撤回 AI 授权或隐私政策同意。撤回后，已有记录仍留在当前浏览器。",
+        "可在「AI 连接」清除 API Key，或在「存储与更多」永久清除此浏览器中的档案和对话，并选择是否同时清除密钥。",
+        "SeeCue 主要面向成年人。未满 18 周岁的用户请在监护人同意和指导下使用。",
+      ],
+    },
+    {
+      id: "updates",
+      title: "6. 政策更新",
+      paragraphs: ["资料保存方式或发送范围有重要变化时，会更新本说明并请你再次确认。"],
+    },
+  ],
+} : {
   updatedAt: "2026-12-30",
   tldr: [
     "所有档案、聊天记录、图片与偏好默认只存在你自己的设备上；没有开发者账号或服务器，不内置统计、广告或崩溃上报。",
@@ -149,10 +221,10 @@ export const PRIVACY_POLICY: PrivacyPolicy = {
       title: "1. 纯本地保存与零开发者收集",
       paragraphs: [
         "SeeCue 是面向个人自用的本地私密工具，没有注册登录体系，没有开发者托管的云端数据库或同步服务器，也没有任何使用统计、广告跟踪或崩溃上报。",
-        "网页、Windows 与 Android 版的所有资料都严格保存在当前设备本地；Apple 端（iPhone / iPad / Mac）默认同样只存本机，仅在你手动开启后才会通过你自己的私人 iCloud 空间在多台 Apple 设备间同步：",
+        "自托管网页、Windows 与 Android 版的资料保存在当前设备。公开网页体验版的资料、图片和 AI 密钥存在当前浏览器的此网站中，可在设置中清除密钥或导出资料。Apple 端（iPhone / iPad / Mac）默认同样只存本机，仅在你手动开启后才会通过你自己的私人 iCloud 空间在多台 Apple 设备间同步：",
       ],
       bullets: [
-        "「问问」对话、联系人、印象、聊天记录与记忆：保存在本机应用数据目录（桌面版与网页版）或应用私有存储（手机版）中。",
+        "「问问」对话、联系人、印象、聊天记录与记忆：保存在本机应用数据目录（桌面版与自托管网页）、应用私有存储（手机版）或浏览器的此网站存储（公开网页体验版）中。",
         "截图与精选图片：你在「问问」里发送或在其他页面上传的截图，以及读 TA 主页时截取的公开内容画面，仅保存在本机。",
         "平台登录状态：你在抖音、小红书或微博的登录状态仅留在本机，与日常浏览器隔离，可随时清除。",
         "本机 API Key 与授权记录：API Key、服务地址、浅色/深色主题、新手引导记录以及你的隐私同意与 AI 授权记录，均只保存在当前设备本地。",
@@ -233,7 +305,9 @@ export const USER_TERMS: UserTermItem[] = [
     id: "social-platforms",
     title: "2. 尊重他人隐私与平台规范",
     paragraphs: [
-      "使用「读 TA 主页」时，仅可读取你本人主页或平台允许访问的公开内容，并须遵守对应社交平台的服务条款与频率规范。登录、扫码及安全验证均需由你本人手动完成，不得将其用于批量采集、转售数据或绕过平台限制。",
+      publicWeb
+        ? "请只使用有权查看的主页截图或文字，遵守社交平台规则，并在分享前删去不必要的个人信息。"
+        : "使用「读 TA 主页」时，仅可读取你本人主页或平台允许访问的公开内容，并须遵守对应社交平台的服务条款与频率规范。登录、扫码及安全验证均需由你本人手动完成，不得将其用于批量采集、转售数据或绕过平台限制。",
     ],
   },
   {
@@ -252,7 +326,29 @@ export const USER_TERMS: UserTermItem[] = [
   },
 ];
 
-export const PERSONAL_INFO_CHECKLIST: PersonalInfoChecklistItem[] = [
+export const PERSONAL_INFO_CHECKLIST: PersonalInfoChecklistItem[] = publicWeb ? [
+  {
+    category: "联系人、聊天与记忆",
+    content: "联系人档案、聊天原文、印象、记忆和回复建议",
+    purpose: "保存档案与回看建议",
+    storage: "当前浏览器的网站存储",
+    cloudCollected: "SeeCue 不收集",
+  },
+  {
+    category: "截图与图片",
+    content: "粘贴、上传或随备份导入的图片",
+    purpose: "查看原图与按需分析",
+    storage: "当前浏览器的网站存储",
+    cloudCollected: "SeeCue 不收集",
+  },
+  {
+    category: "API Key 与设置",
+    content: "AI 服务地址、模型、API Key 和浏览器偏好",
+    purpose: "连接所选服务、记住使用偏好",
+    storage: "当前浏览器的本地设置。数据包不含 API Key",
+    cloudCollected: "SeeCue 不收集。API Key 仅发送给所配置的 AI 服务",
+  },
+] : [
   {
     category: "关系与档案资料",
     content: "联系人昵称、关系阶段、印象条目、记住的小事、经验总结、自我说话风格",
@@ -305,7 +401,7 @@ export const EXTERNAL_SERVICE_CHECKLIST: ExternalServiceChecklistItem[] = [
     destination: "你填写的对应接口域名（直连）",
     note: "更换新域名会重新确认；如在境外，数据将直接出境",
   },
-  {
+  ...(!publicWeb ? [{
     service: "抖音 / 小红书 / 微博网页",
     trigger: "你主动点击「读 TA 主页」或手动打开登录窗口时",
     dataSent: "访问公开主页及登录会话所需的基础网页请求",
@@ -318,5 +414,5 @@ export const EXTERNAL_SERVICE_CHECKLIST: ExternalServiceChecklistItem[] = [
     dataSent: "你的档案、对话与相关图片（绝不含 API Key 与平台登录态）",
     destination: "你本人 Apple 账号的私人 iCloud 空间",
     note: "默认关闭；不经过开发者服务器",
-  },
+  }] : []),
 ];

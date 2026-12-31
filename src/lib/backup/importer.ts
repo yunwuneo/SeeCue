@@ -22,6 +22,7 @@ import {
   BackupManifestSchema,
   TABLE_COLUMNS,
   computeBackupCounts,
+  assertSafeBackupJson,
   detectSafeRasterMagic,
   extractSafeMediaBasename,
   isExtensionCompatibleWithDetected,
@@ -29,6 +30,7 @@ import {
   sha256Hex,
   type BackupDatabaseDump,
   type BackupTableName,
+  type BackupSizeLimits,
   type DetectedRasterInfo,
 } from "./schema";
 import { extractAndValidateBackupZip } from "./zip";
@@ -71,10 +73,11 @@ export interface VerifiedBackupPackage {
 }
 
 export async function verifyBackupPackage(
-  archiveBytes: Uint8Array
+  archiveBytes: Uint8Array,
+  limits?: BackupSizeLimits
 ): Promise<VerifiedBackupPackage> {
   const { manifestBytes, databaseBytes, mediaFiles } =
-    extractAndValidateBackupZip(archiveBytes);
+    extractAndValidateBackupZip(archiveBytes, limits);
 
   // 1. Parse & validate manifest.json
   let rawManifest: unknown;
@@ -87,6 +90,8 @@ export async function verifyBackupPackage(
       "invalid_manifest"
     );
   }
+
+  assertSafeBackupJson(rawManifest, "invalid_manifest");
 
   // Check schemaVersion early for a clearer upgrade error even if fields evolve
   if (
@@ -228,6 +233,8 @@ export async function verifyBackupPackage(
     );
   }
 
+  assertSafeBackupJson(rawDatabase, "invalid_database");
+
   const dumpParsed = BackupDatabaseDumpSchema.safeParse(rawDatabase);
   if (!dumpParsed.success) {
     throw new BackupError(
@@ -240,6 +247,18 @@ export async function verifyBackupPackage(
     );
   }
   const dump = dumpParsed.data;
+  for (const table of BACKUP_TABLES_IN_ORDER) {
+    for (const row of dump.tables[table]) {
+      for (const [key, value] of Object.entries(row)) {
+        if (typeof value === "string" && (
+          key.endsWith("_json") ||
+          (table === "self_profiles" && SELF_PROFILE_JSON_COLUMNS.has(key))
+        )) {
+          parseBackupJsonField(value);
+        }
+      }
+    }
+  }
 
   if (dump.schemaVersion > BACKUP_CURRENT_SCHEMA_VERSION) {
     throw new BackupError(
@@ -312,11 +331,27 @@ export async function readExistingTableCounts(
   return counts;
 }
 
+const SELF_PROFILE_JSON_COLUMNS = new Set([
+  "surface_style", "core_persona", "anti_patterns", "life_profile",
+]);
+
+function parseBackupJsonField(value: string): unknown {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    // Older backups can contain legacy text in optional JSON columns.
+    return undefined;
+  }
+  assertSafeBackupJson(parsed, "invalid_database");
+  return parsed;
+}
+
 export async function inspectBackupArchive(
   archiveBytes: Uint8Array,
-  options?: { db?: DbAdapter }
+  options?: { db?: DbAdapter; limits?: BackupSizeLimits }
 ): Promise<BackupInspectResult> {
-  const verified = await verifyBackupPackage(archiveBytes);
+  const verified = await verifyBackupPackage(archiveBytes, options?.limits);
   const existingCounts = options?.db
     ? await readExistingTableCounts(options.db)
     : undefined;
@@ -332,6 +367,7 @@ export async function inspectBackupArchive(
 export interface ImportBackupArchiveOptions {
   db: DbAdapter;
   mediaStore: MediaStoreAdapter;
+  limits?: BackupSizeLimits;
   createPreRestoreBackup?: () => Promise<string | null>;
   now?: Date;
 }
@@ -373,7 +409,7 @@ export async function importBackupArchive(
   const importedAt = (options.now ?? new Date()).toISOString();
 
   // 1. Full pre-restore verification before touching disk or DB
-  const verified = await verifyBackupPackage(archiveBytes);
+  const verified = await verifyBackupPackage(archiveBytes, options.limits);
 
   // 2. Optional safety snapshot (e.g. SQLite VACUUM INTO on Node)
   let safetyBackupPath: string | undefined;
@@ -389,115 +425,144 @@ export async function importBackupArchive(
   const restoredPathByEntry = new Map<string, string>();
   const restoredPathByBasename = new Map<string, string>();
   let restoredMediaCount = 0;
-
-  for (const [entryPath, media] of verified.mediaFiles.entries()) {
-    const saved = await mediaStore.saveBuffer({
-      buffer: media.bytes,
-      mimeType: media.detected.mime,
-      ext: media.detected.ext,
-    });
-    restoredPathByEntry.set(entryPath, saved.filePath);
-    const basename = entryPath.slice("media/".length).toLowerCase();
-    restoredPathByBasename.set(basename, saved.filePath);
-    restoredMediaCount += 1;
-  }
-
-  // Prepare rewritten media_assets rows (preserve metadata cleanly if file omitted)
+  const createdPaths = new Set<string>();
   let missingMediaCount = 0;
-  const mediaAssetsToInsert = verified.dump.tables.media_assets.map((row) => {
-    const normalizedEntry = normalizeMediaEntryPath(row.file_path);
-    const basename = extractSafeMediaBasename(row.file_path);
-    const mappedPath =
-      (normalizedEntry && restoredPathByEntry.get(normalizedEntry)) ||
-      (basename && restoredPathByBasename.get(basename)) ||
-      null;
-    if (mappedPath) {
-      return { ...row, file_path: mappedPath };
+
+  try {
+
+    for (const [entryPath, media] of verified.mediaFiles.entries()) {
+      const saved = await mediaStore.saveBuffer({
+        buffer: media.bytes,
+        mimeType: media.detected.mime,
+        ext: media.detected.ext,
+      });
+      if (saved.created) createdPaths.add(saved.filePath);
+      restoredPathByEntry.set(entryPath, saved.filePath);
+      const basename = entryPath.slice("media/".length).toLowerCase();
+      restoredPathByBasename.set(basename, saved.filePath);
+      restoredMediaCount += 1;
     }
-    missingMediaCount += 1;
-    const sanitizedFallback = basename ? `uploads/${basename}` : "";
-    return { ...row, file_path: sanitizedFallback };
-  });
 
-  // Normalize any stale in-flight agent messages to `aborted` so restored chats never spin indefinitely
-  const agentMessagesToInsert = verified.dump.tables.agent_messages.map((row) =>
-    row.status === "streaming" ? { ...row, status: "aborted" as const } : row
-  );
+    // Prepare rewritten media_assets rows (preserve metadata cleanly if file omitted)
+    const mediaAssetsToInsert = verified.dump.tables.media_assets.map((row) => {
+      const normalizedEntry = normalizeMediaEntryPath(row.file_path);
+      const basename = extractSafeMediaBasename(row.file_path);
+      const mappedPath =
+        (normalizedEntry && restoredPathByEntry.get(normalizedEntry)) ||
+        (basename && restoredPathByBasename.get(basename)) ||
+        null;
+      if (mappedPath) {
+        return { ...row, file_path: mappedPath };
+      }
+      missingMediaCount += 1;
+      const sanitizedFallback = basename ? `uploads/${basename}` : "";
+      return { ...row, file_path: sanitizedFallback };
+    });
 
-  // Run registered pre-restore hooks (e.g. abort active Agent runs) before clearing the database
-  for (const hook of Array.from(getBeforeBackupRestoreHooks())) {
-    await hook();
-  }
-
-  // 4. Atomic transactional restore with deferred FK checks (for self-referencing contact_traits)
-  await db.transaction(async (tx) => {
-    await tx.exec("PRAGMA defer_foreign_keys = ON;");
-
-    // Clear all 15 tables in reverse FK dependency order
-    const settingsPlaceholders = APP_SETTINGS_ALLOWLIST.map(() => "?").join(
-      ", "
-    );
-    for (const table of BACKUP_TABLES_REVERSE_ORDER) {
-      if (table === "app_settings") {
-        await tx.run(
-          `DELETE FROM app_settings WHERE key IN (${settingsPlaceholders})`,
-          [...APP_SETTINGS_ALLOWLIST]
-        );
-      } else {
-        await tx.run(`DELETE FROM ${table}`);
-        if (table === "memory_facts") {
-          await tx.exec("DELETE FROM memory_facts_fts;");
+    // Historical confirmation cards must never carry permission into a restored workspace.
+    const agentMessagesToInsert = verified.dump.tables.agent_messages.map((row) => {
+      const artifacts = row.artifacts_json ? parseBackupJsonField(row.artifacts_json) : undefined;
+      let artifactsChanged = false;
+      if (Array.isArray(artifacts)) {
+        for (const artifact of artifacts) {
+          if (artifact?.kind === "confirmation" && artifact.status === "pending") {
+            artifact.status = "expired";
+            artifactsChanged = true;
+          }
         }
       }
+      return {
+        ...row,
+        status: row.status === "streaming" ? "aborted" : row.status,
+        artifacts_json: artifactsChanged ? JSON.stringify(artifacts) : row.artifacts_json,
+      };
+    });
+
+    // Run registered pre-restore hooks (e.g. abort active Agent runs) before clearing the database
+    for (const hook of Array.from(getBeforeBackupRestoreHooks())) {
+      await hook();
     }
 
-    // Insert validated rows in FK topological order
-    for (const table of BACKUP_TABLES_IN_ORDER) {
-      const rows =
-        table === "media_assets"
-          ? mediaAssetsToInsert
-          : table === "agent_messages"
-            ? agentMessagesToInsert
-            : (verified.dump.tables[table] as Record<string, unknown>[]);
-      await insertTableRows(tx, table, rows);
-    }
+    // 4. Atomic transactional restore with deferred FK checks (for self-referencing contact_traits)
+    await db.transaction(async (tx) => {
+      await tx.exec("PRAGMA defer_foreign_keys = ON;");
 
-    // Ensure default self_profile row always exists
-    const existingSelf = await tx.get<{ id: string }>(
-      "SELECT id FROM self_profiles LIMIT 1"
-    );
-    if (!existingSelf) {
-      await tx.run(
-        `INSERT INTO self_profiles (id, name, surface_style, core_persona, anti_patterns, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [
-          DEFAULT_SELF_PROFILE_SEED.id,
-          DEFAULT_SELF_PROFILE_SEED.name,
-          JSON.stringify(DEFAULT_SELF_PROFILE_SEED.surfaceStyle),
-          JSON.stringify(DEFAULT_SELF_PROFILE_SEED.corePersona),
-          JSON.stringify(DEFAULT_SELF_PROFILE_SEED.antiPatterns),
-          Date.now(),
-        ]
+      // Clear all 15 tables in reverse FK dependency order
+      const settingsPlaceholders = APP_SETTINGS_ALLOWLIST.map(() => "?").join(
+        ", "
       );
-    }
+      for (const table of BACKUP_TABLES_REVERSE_ORDER) {
+        if (table === "app_settings") {
+          await tx.run(
+            `DELETE FROM app_settings WHERE key IN (${settingsPlaceholders})`,
+            [...APP_SETTINGS_ALLOWLIST]
+          );
+        } else {
+          await tx.run(`DELETE FROM ${table}`);
+          if (table === "memory_facts") {
+            await tx.exec("DELETE FROM memory_facts_fts;");
+          }
+        }
+      }
 
-    // Rebuild trigram FTS5 index for memory_facts
-    await tx.exec(
-      "INSERT INTO memory_facts_fts(memory_facts_fts) VALUES('rebuild');"
-    );
+      // Insert validated rows in FK topological order
+      for (const table of BACKUP_TABLES_IN_ORDER) {
+        const rows =
+          table === "media_assets"
+            ? mediaAssetsToInsert
+            : table === "agent_messages"
+              ? agentMessagesToInsert
+              : (verified.dump.tables[table] as Record<string, unknown>[]);
+        await insertTableRows(tx, table, rows);
+      }
 
-    // Explicitly enforce full FK integrity before COMMIT
-    const fkViolations = await tx.all<Record<string, unknown>>(
-      "PRAGMA foreign_key_check;"
-    );
-    if (fkViolations.length > 0) {
-      throw new BackupError(
-        400,
-        "数据包存在无效的外键引用关系，已自动回滚",
-        "fk_violation"
+      // Ensure default self_profile row always exists
+      const existingSelf = await tx.get<{ id: string }>(
+        "SELECT id FROM self_profiles LIMIT 1"
       );
+      if (!existingSelf) {
+        await tx.run(
+          `INSERT INTO self_profiles (id, name, surface_style, core_persona, anti_patterns, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [
+            DEFAULT_SELF_PROFILE_SEED.id,
+            DEFAULT_SELF_PROFILE_SEED.name,
+            JSON.stringify(DEFAULT_SELF_PROFILE_SEED.surfaceStyle),
+            JSON.stringify(DEFAULT_SELF_PROFILE_SEED.corePersona),
+            JSON.stringify(DEFAULT_SELF_PROFILE_SEED.antiPatterns),
+            Date.now(),
+          ]
+        );
+      }
+
+      // Rebuild trigram FTS5 index for memory_facts
+      await tx.exec(
+        "INSERT INTO memory_facts_fts(memory_facts_fts) VALUES('rebuild');"
+      );
+
+      // Explicitly enforce full FK integrity before COMMIT
+      const fkViolations = await tx.all<Record<string, unknown>>(
+        "PRAGMA foreign_key_check;"
+      );
+      if (fkViolations.length > 0) {
+        throw new BackupError(
+          400,
+          "数据包存在无效的外键引用关系，已自动回滚",
+          "fk_violation"
+        );
+      }
+    });
+  } catch (err) {
+    for (const path of createdPaths) {
+      try {
+        const referenced = await db.get("SELECT 1 FROM media_assets WHERE file_path = ? LIMIT 1", [path]);
+        if (!referenced) await mediaStore.deleteFile(path);
+      } catch {
+        // Preserve the original restore error and leave files with uncertain references intact.
+      }
     }
-  });
+    throw err;
+  }
 
   const counts = computeBackupCounts(verified.dump.tables);
 

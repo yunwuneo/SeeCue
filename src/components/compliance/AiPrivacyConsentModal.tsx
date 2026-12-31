@@ -1,5 +1,6 @@
 "use client";
 
+import { isPublicWebRuntime } from "@/lib/api-client";
 import { useRef } from "react";
 import {
   AlertCircle,
@@ -45,6 +46,7 @@ export function AiPrivacyConsentModal({
   onApprove,
   onCancel,
 }: AiPrivacyConsentModalProps) {
+  const publicWeb = isPublicWebRuntime();
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
 
   if (!request) return null;
@@ -96,9 +98,13 @@ export function AiPrivacyConsentModal({
     >
       <div className="space-y-4">
         <p className="text-[13px] leading-relaxed text-fg-secondary">
-          {isNewOrigin
-            ? "你配置了新的 AI 接口地址。继续操作将把本次内容直接发送至以下提供商，不经过 SeeCue 服务器。"
-            : "即将把本次内容直接发送至你设置的 AI 提供商，不经过 SeeCue 服务器。"}
+          {publicWeb
+            ? isNewOrigin
+              ? "你更换了 AI 服务。本次内容将由浏览器直接发送至以下服务商。"
+              : "本次内容将由浏览器直接发送至你设置的 AI 服务，SeeCue 网站不会收到内容。"
+            : isNewOrigin
+              ? "你配置了新的 AI 接口地址。继续操作将把本次内容直接发送至以下提供商，不经过 SeeCue 服务器。"
+              : "即将把本次内容直接发送至你设置的 AI 提供商，不经过 SeeCue 服务器。"}
         </p>
 
         {/* Recipient Endpoints Box */}
@@ -225,7 +231,7 @@ export function AiPrivacyConsentModal({
                   你主动附带的截图或图片
                 </div>
                 <p className="text-[11px] leading-relaxed text-fg-muted">
-                  仅在你上传截图或开启主页看图时发送，仅用于当次生成
+                  {publicWeb ? "本次分析需要时，浏览器将附带你选择的图片。" : "仅在你上传截图或开启主页看图时发送，仅用于当次生成"}
                 </p>
               </div>
             </li>

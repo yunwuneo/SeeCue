@@ -261,8 +261,8 @@ export function SimulationWorkbench({
           images: [...prev.images, ...pasted].slice(0, 4),
         }));
       }
-    } catch {
-      // ignore clipboard image read/compression errors
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "无法读取图片");
     }
   };
 

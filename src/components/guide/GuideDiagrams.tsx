@@ -1,14 +1,16 @@
 "use client";
 
+import { isPublicWebRuntime } from "@/lib/api-client";
 import type { GuideDiagramId } from "@/content/user-guide";
 
 function AskLoopDiagram() {
+  const inputLabel = isPublicWebRuntime() ? "自然说 / 贴图 / 贴文字" : "自然说 / 贴图 / 发链接";
   return (
     <svg
       viewBox="0 0 640 190"
       className="block h-auto w-full"
       role="img"
-      aria-label="问问 SeeCue 流程图：自然说、贴图或发链接，结合档案与风格给出卡片，一键直达对应板块，重要改动前先请你点确认"
+      aria-label={`问问 SeeCue 流程图：${inputLabel}，结合档案与风格给出卡片，一键直达对应板块，重要改动前先请你点确认`}
     >
       <defs>
         <marker
@@ -71,7 +73,7 @@ function AskLoopDiagram() {
         01
       </text>
       <text x="40" y="73" fontSize="13" fontWeight="600" fill="var(--nm-fg)">
-        自然说 / 贴图 / 发链接
+        {inputLabel}
       </text>
       <text x="40" y="92" fontSize="10.5" fill="var(--nm-fg-muted)">
         像发消息一样提需求
@@ -560,12 +562,13 @@ function WorkbenchModesDiagram() {
 }
 
 function ProfileEvolutionDiagram() {
+  const publicWeb = isPublicWebRuntime();
   return (
     <svg
       viewBox="0 0 640 196"
       className="block h-auto w-full"
       role="img"
-      aria-label="印象核对流程图：读 TA 主页得到待验证印象，经过真实聊天核对，由你确认变成已确认或标为已停用"
+      aria-label={publicWeb ? "把截图或文字整理成待验证的印象，再结合真实聊天确认或停用。" : "印象核对流程图：读 TA 主页得到待验证印象，经过真实聊天核对，由你确认变成已确认或标为已停用"}
     >
       <defs>
         <marker
@@ -600,7 +603,7 @@ function ProfileEvolutionDiagram() {
         strokeWidth="1"
       />
       <text x="98" y="92" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="var(--nm-warning-fg)">
-        读 TA 主页
+        {publicWeb ? "截图或文字" : "读 TA 主页"}
       </text>
       <text x="98" y="112" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">
         先算「待验证猜想」
@@ -694,6 +697,7 @@ function ProfileEvolutionDiagram() {
 }
 
 function MemoryLoopDiagram() {
+  const publicWeb = isPublicWebRuntime();
   return (
     <svg
       viewBox="0 0 640 202"
@@ -784,7 +788,7 @@ function MemoryLoopDiagram() {
         自动整理归纳
       </text>
       <text x="276" y="102" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">
-        存在本机小本本
+        {publicWeb ? "存在此浏览器" : "存在本机小本本"}
       </text>
 
       {/* Branches mid -> right */}
@@ -896,12 +900,13 @@ function MemoryLoopDiagram() {
 }
 
 function PrivacyBoundaryDiagram() {
+  const publicWeb = isPublicWebRuntime();
   return (
     <svg
       viewBox="0 0 640 250"
       className="block h-auto w-full"
       role="img"
-      aria-label="隐私边界图：问问对话、聊天、截图与笔记只留在你自己的设备里；仅在主动操作时直连你自己的 AI 服务；导出 .seecue 数据包兼容旧版 .newmeet 跨设备搬家，绝不含 API Key"
+      aria-label={publicWeb ? "对话、截图和笔记保存在当前浏览器。使用 AI 时直连所选服务。导出 .seecue 可跨设备迁移，文件不含 API Key。" : "隐私边界图：问问对话、聊天、截图与笔记只留在你自己的设备里；仅在主动操作时直连你自己的 AI 服务；导出 .seecue 数据包兼容旧版 .newmeet 跨设备搬家，绝不含 API Key"}
     >
       <defs>
         <marker
@@ -972,7 +977,7 @@ function PrivacyBoundaryDiagram() {
         strokeWidth="1"
       />
       <text x="36" y="45" fontSize="12.5" fontWeight="600" fill="var(--nm-fg)">
-        你自己的设备里
+        {publicWeb ? "当前浏览器" : "你自己的设备里"}
       </text>
       <text x="36" y="61" fontSize="10" fill="var(--nm-success-fg)">
         所有记录默认离线保存
@@ -989,7 +994,7 @@ function PrivacyBoundaryDiagram() {
         strokeWidth="1"
       />
       <text x="138" y="96" textAnchor="middle" fontSize="11" fill="var(--nm-fg-secondary)">
-        本机 API Key 配置
+        {publicWeb ? "浏览器 API Key 配置" : "本机 API Key 配置"}
       </text>
 
       <rect
@@ -1017,7 +1022,7 @@ function PrivacyBoundaryDiagram() {
         strokeWidth="1"
       />
       <text x="138" y="180" textAnchor="middle" fontSize="11" fill="var(--nm-fg-secondary)">
-        截图与本地图片
+        {publicWeb ? "截图与图片" : "截图与本地图片"}
       </text>
 
       {/* Center boundary */}

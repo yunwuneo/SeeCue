@@ -1,3 +1,4 @@
+import { isPublicWebRuntime } from "@/lib/api-client";
 import type { EnvConnectionTestTargetResult } from "@/types/domain";
 
 export function formatLatencySec(latencyMs?: number): string | null {
@@ -10,6 +11,9 @@ export function getPlainConnectionError(
   result: Pick<EnvConnectionTestTargetResult, "errorCode" | "message">
 ): string {
   const msg = result.message || "";
+  if (isPublicWebRuntime() && result.errorCode === "network_error") {
+    return "浏览器无法连接 AI 服务。请核对服务地址，或联系服务商允许本站连入（CORS）。也可以试用 DeepSeek 官方 API，或放到 App 或自部署网页版中使用。";
+  }
   if (/insufficient|balance|quota|402|余额|欠费/i.test(msg)) {
     return "账户余额不足，请到服务商处充值";
   }
@@ -79,6 +83,6 @@ export function getPlainBackupError(
       if (fallbackMessage && /manifest|zip|格式/i.test(fallbackMessage)) {
         return "这个文件不是 SeeCue 数据包（支持 .seecue / .newmeet / .zip）";
       }
-      return defaultMessage;
+      return fallbackMessage?.includes("浏览器存储空间不足") ? fallbackMessage : defaultMessage;
   }
 }

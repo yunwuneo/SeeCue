@@ -13,6 +13,7 @@ import type {
   CoachSimulationOutput,
   PostmortemSimulationOutput,
   RelationshipStage,
+  RuntimeDeploymentMode,
   RuntimePlatform,
   SandboxSimulationOutput,
   SimulationMode,
@@ -355,7 +356,13 @@ export interface AgentHostSocialCollectStatusResult {
   } | null;
 }
 
+export const PUBLIC_SOCIAL_UNAVAILABLE_MESSAGE =
+  "公开网页体验版暂不支持采集社交主页。请粘贴截图或文字，或下载 App、使用自托管版采集。";
+
 export interface AgentHostAdapter {
+  deploymentMode?: RuntimeDeploymentMode;
+  supportsSocialCollect?: boolean;
+  sanitizeErrorMessage?(err: unknown): string;
   getRuntimePlatform(): RuntimePlatform;
   getBrowserStatus(): SocialBrowserRuntimeStatus;
   getSocialCollectStatus(params: {

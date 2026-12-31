@@ -31,7 +31,7 @@ export interface MediaStoreAdapter {
     buffer: Uint8Array;
     mimeType: string;
     ext: string;
-  }): Promise<{ filePath: string; sha256: string; byteSize: number }>;
+  }): Promise<{ filePath: string; sha256: string; byteSize: number; created?: boolean }>;
   readAsDataUrl(filePath: string, mimeType: string): Promise<string>;
   readBuffer(filePath: string): Promise<Uint8Array>;
   deleteFile(filePath: string): Promise<void>;

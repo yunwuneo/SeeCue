@@ -33,7 +33,7 @@ export function CoachArtifact({
   const { situationAnalysis, antiPitfallAlerts, options } = output;
 
   const hasValidLink =
-    link && isSeeCueTargetValid(link.target, contacts);
+    link && isSeeCueTargetValid(link.target, contacts, link.href);
 
   const footerLink = hasValidLink
     ? {

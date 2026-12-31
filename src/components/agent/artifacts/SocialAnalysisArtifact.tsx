@@ -46,7 +46,7 @@ export function SocialAnalysisArtifact({
   const subtitle = [platformLabel, profileNickname || contactNickname]
     .filter(Boolean)
     .join(" · ");
-  const hasValidLink = link && isSeeCueTargetValid(link.target, contacts);
+  const hasValidLink = link && isSeeCueTargetValid(link.target, contacts, link.href);
 
   return (
     <ArtifactShell

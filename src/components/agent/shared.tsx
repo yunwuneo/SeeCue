@@ -20,7 +20,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { openQuickKeyModal } from "@/lib/settings-nav";
-import { parseSeeCueHref } from "@/lib/agent/links";
+import { getRuntimeDeploymentMode } from "@/lib/api-client";
+import { buildSeeCueHref, parseSeecueLink } from "@/lib/agent/links";
 import type {
   AgentActionLinkIconKind,
   AgentActionLinkTarget,
@@ -56,12 +57,30 @@ export function resolveContact(
 
 export function isSeeCueTargetValid(
   target: AgentActionLinkTarget,
-  contacts: ContactRecord[]
+  contacts: ContactRecord[],
+  href?: string
 ): boolean {
-  if (target.view === "contact") {
-    return contacts.some((c) => c.id === target.contactId);
+  return Boolean(resolveAgentLinkTarget(target, contacts, href));
+}
+
+export function resolveAgentLinkTarget(
+  target: AgentActionLinkTarget | undefined,
+  contacts?: ContactRecord[],
+  href?: string
+): AgentActionLinkTarget | null {
+  try {
+    const deploymentMode = getRuntimeDeploymentMode();
+    const normalized = target && parseSeecueLink(buildSeeCueHref(target), deploymentMode);
+    if (target && !normalized) return null;
+    const parsed = href === undefined ? normalized : parseSeecueLink(href, deploymentMode);
+    if (!parsed || (normalized && buildSeeCueHref(normalized) !== buildSeeCueHref(parsed))) return null;
+    if (parsed.view === "contact" && contacts && !contacts.some(({ id }) => id === parsed.contactId)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
   }
-  return true;
 }
 
 export function ContactTag({
@@ -327,22 +346,22 @@ export function InlineArrowLink({
   disabled?: boolean;
   className?: string;
 }) {
+  const resolved = resolveAgentLinkTarget(target, undefined, href);
+  const canPress = !disabled && Boolean(onClick || (resolved && onNavigate));
+
   const handlePress = () => {
-    if (disabled) return;
+    if (!canPress) return;
     if (onClick) {
       onClick();
       return;
     }
-    const resolved = target ?? (href ? parseSeeCueHref(href) : null);
-    if (resolved && onNavigate) {
-      onNavigate(resolved);
-    }
+    if (resolved && onNavigate) onNavigate(resolved);
   };
 
   return (
     <button
       type="button"
-      disabled={disabled}
+      disabled={!canPress}
       onClick={handlePress}
       className={cn(
         "inline-flex shrink-0 items-center gap-1 rounded-sm text-xs text-fg-muted transition-colors hover:text-accent-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:text-fg-subtle disabled:line-through",
@@ -465,17 +484,3 @@ export function groupConversationsByDate<T extends { updatedAt: number }>(
   return buckets.filter((b) => b.items.length > 0);
 }
 
-export function openExternalUrlSafely(url: string): void {
-  if (!/^https?:\/\//i.test(url)) return;
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    void import("@tauri-apps/plugin-opener")
-      .then(({ openUrl }) => openUrl(url))
-      .catch(() => {
-        window.open(url, "_blank", "noopener,noreferrer");
-      });
-    return;
-  }
-  if (typeof window !== "undefined") {
-    window.open(url, "_blank", "noopener,noreferrer");
-  }
-}

@@ -1,3 +1,5 @@
+import { detectSafeRasterMagic } from "@/lib/backup/schema";
+
 const MAX_IMAGE_DIMENSION = 1600;
 const LONG_IMAGE_ASPECT_RATIO = 2.2;
 const LONG_IMAGE_MAX_WIDTH = 1280;
@@ -5,17 +7,11 @@ const LONG_IMAGE_MAX_HEIGHT = 4096;
 const COMPRESS_THRESHOLD_BYTES = 400 * 1024;
 const JPEG_QUALITY = 0.84;
 
-const SERVER_ALLOWED_MIME_RE = /^data:image\/(?:jpeg|png|webp|gif);base64,/i;
-
-function estimateDataUrlBytes(dataUrl: string): number {
-  const commaIdx = dataUrl.indexOf(",");
-  if (commaIdx === -1) return dataUrl.length;
-  const payload = dataUrl.slice(commaIdx + 1);
-  let padding = 0;
-  if (payload.endsWith("==")) padding = 2;
-  else if (payload.endsWith("=")) padding = 1;
-  return Math.max(0, Math.floor((payload.length * 3) / 4) - padding);
-}
+export const RASTER_IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
+const RASTER_MIME_TYPES = new Set(RASTER_IMAGE_ACCEPT.split(","));
+const DATA_URL_PREFIX = /^data:(image\/(?:jpeg|png|webp|gif));base64,/i;
+const UNSUPPORTED_IMAGE = "请选择 JPEG、PNG、WebP 或 GIF 图片。";
+const UNREADABLE_IMAGE = "无法读取这张图片，请重新截图或另存为 PNG 后再试。";
 
 function computeTargetDimensions(
   width: number,
@@ -54,15 +50,11 @@ function processCanvasSource(
   width: number,
   height: number,
   originalDataUrl: string,
-  originalBytes: number,
-  hasAllowedMime: boolean
+  originalBytes: number
 ): string {
-  if (!width || !height) {
-    return originalDataUrl;
-  }
+  if (!width || !height) throw new Error(UNREADABLE_IMAGE);
   const target = computeTargetDimensions(width, height);
   if (
-    hasAllowedMime &&
     !target.needsResize &&
     originalBytes <= COMPRESS_THRESHOLD_BYTES
   ) {
@@ -71,11 +63,10 @@ function processCanvasSource(
 
   const compressed = drawToJpegDataUrl(source, target.width, target.height);
   if (!compressed.startsWith("data:image/jpeg;base64,")) {
-    return originalDataUrl;
+    throw new Error(UNREADABLE_IMAGE);
   }
 
   if (
-    hasAllowedMime &&
     !target.needsResize &&
     compressed.length >= originalDataUrl.length
   ) {
@@ -114,70 +105,49 @@ function loadImageElement(dataUrl: string): Promise<HTMLImageElement> {
 }
 
 export async function compressImageDataUrl(dataUrl: string): Promise<string> {
-  if (typeof window === "undefined" || typeof document === "undefined") {
-    return dataUrl;
-  }
-  if (!dataUrl.startsWith("data:image/")) {
-    return dataUrl;
-  }
-
-  const originalBytes = estimateDataUrlBytes(dataUrl);
-  const hasAllowedMime = SERVER_ALLOWED_MIME_RE.test(dataUrl);
+  const prefix = DATA_URL_PREFIX.exec(dataUrl);
+  if (!prefix) throw new Error(UNSUPPORTED_IMAGE);
 
   try {
-    if (typeof createImageBitmap === "function") {
-      let bitmap: ImageBitmap | null = null;
-      try {
-        const response = await fetch(dataUrl);
-        const blob = await response.blob();
-        bitmap = await createImageBitmap(blob);
-      } catch {
-        bitmap = null;
-      }
+    const mime = prefix[1].toLowerCase();
+    const binary = atob(dataUrl.slice(prefix[0].length));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    if (detectSafeRasterMagic(bytes)?.mime !== mime) {
+      throw new Error(UNREADABLE_IMAGE);
+    }
 
-      if (bitmap) {
-        try {
-          return processCanvasSource(
-            bitmap,
-            bitmap.width,
-            bitmap.height,
-            dataUrl,
-            originalBytes,
-            hasAllowedMime
-          );
-        } finally {
-          bitmap.close();
-        }
+    const validatedDataUrl = `data:${mime};base64,${btoa(binary)}`;
+    const blob = new Blob([bytes], { type: mime });
+    const bitmap = typeof createImageBitmap === "function"
+      ? await createImageBitmap(blob).catch(() => null)
+      : null;
+    if (bitmap) {
+      try {
+        return processCanvasSource(bitmap, bitmap.width, bitmap.height, validatedDataUrl, bytes.length);
+      } finally {
+        bitmap.close();
       }
     }
 
-    const img = await loadImageElement(dataUrl);
-    const width = img.naturalWidth || img.width;
-    const height = img.naturalHeight || img.height;
-    return processCanvasSource(
-      img,
-      width,
-      height,
-      dataUrl,
-      originalBytes,
-      hasAllowedMime
-    );
+    const img = await loadImageElement(validatedDataUrl);
+    return processCanvasSource(img, img.naturalWidth, img.naturalHeight, validatedDataUrl, bytes.length);
   } catch {
-    return dataUrl;
+    throw new Error(UNREADABLE_IMAGE);
   }
 }
 
 export async function fileToDataUrl(file: File): Promise<string> {
+  if (!RASTER_MIME_TYPES.has(file.type.toLowerCase())) throw new Error(UNSUPPORTED_IMAGE);
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.onerror = reader.onabort = () => reject(new Error(UNREADABLE_IMAGE));
     reader.readAsDataURL(file);
   });
-  if (file.type.startsWith("image/")) {
-    return compressImageDataUrl(rawDataUrl);
-  }
-  return rawDataUrl;
+  return compressImageDataUrl(rawDataUrl);
 }
 
 export async function extractImagesFromClipboard(
@@ -192,5 +162,6 @@ export async function extractImagesFromClipboard(
     }
   }
   if (imageFiles.length === 0) return [];
+  e.preventDefault();
   return Promise.all(imageFiles.map(fileToDataUrl));
 }

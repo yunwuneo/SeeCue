@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN" class="h-full">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; worker-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="no-referrer">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>SeeCue 公开网页体验版</title>
+    <link rel="icon" type="image/svg+xml" href="../src/app/icon.svg" />
+    <script vite-ignore src="./theme-init.js"></script>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body class="h-screen supports-[height:100dvh]:h-dvh w-screen overflow-hidden bg-canvas text-fg antialiased selection:bg-accent/25 selection:text-fg">
+    <div id="root" class="h-full w-full overflow-hidden">
+      <main class="grid h-full place-items-center p-6 text-sm text-fg-muted" role="status">
+        正在打开浏览器工作区…
+      </main>
+    </div>
+    <script type="module" src="../src/web-public-entry.tsx"></script>
+  </body>
+</html>

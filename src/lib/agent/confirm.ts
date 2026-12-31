@@ -122,6 +122,9 @@ export async function executeAgentConfirmation(params: {
     }
 
     const target = artifacts[targetIdx] as ConfirmationArtifact;
+    if (target.status === "expired") {
+      return { kind: "expired" };
+    }
     if (target.status !== "pending") {
       return {
         kind: "already_resolved",
@@ -130,7 +133,7 @@ export async function executeAgentConfirmation(params: {
     }
 
     // Expiration check: persist expired state and return tagged result so tx commits!
-    if (now > target.expiresAt) {
+    if (!Number.isSafeInteger(target.expiresAt) || now >= target.expiresAt) {
       const expiredArtifact: ConfirmationArtifact = {
         ...target,
         status: "expired",

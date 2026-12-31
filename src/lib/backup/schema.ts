@@ -65,6 +65,28 @@ export const BACKUP_LIMITS = {
   MAX_MEDIA_FILE_BYTES: 50 * 1024 * 1024, // 50 MB
 } as const;
 
+export interface BackupSizeLimits {
+  maxArchiveBytes?: number;
+  maxExtractedBytes?: number;
+}
+
+export function assertSafeBackupJson(
+  root: unknown,
+  code: "invalid_manifest" | "invalid_database"
+): void {
+  const pending: unknown[] = [root];
+  while (pending.length) {
+    const value = pending.pop();
+    if (!value || typeof value !== "object") continue;
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") {
+        throw new BackupError(400, "备份含有不安全的 JSON 属性", code);
+      }
+      if (child && typeof child === "object") pending.push(child);
+    }
+  }
+}
+
 export const ALLOWED_MEDIA_ENTRY_RE =
   /^media\/([a-f0-9]{16,64})\.(jpg|jpeg|png|webp|gif)$/i;
 

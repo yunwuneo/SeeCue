@@ -19,6 +19,12 @@
 4. **长期记忆与反馈闭环（Memory & Feedback Loop）**：
    - 聊天归档后自动执行三联抽取：`memory_facts`（客观事实记忆，配合 FTS5 检索）、`episodic_lessons`（有效策略与踩雷记录 Playbook）、`profile_change_proposals`（画像修正 Diff 提案，人工确认合入防止漂移）。
 
+### 公开网页体验版
+
+Vite 将公开版输出到 `dist-web-public/`。浏览器注册与 Android 共用的本地 API 路由，运行模式为 `public-web`，备份平台仍为 `web`。SQLite 在模块 Worker 内用内存数据库运行，已提交的数据通过 IndexedDB 快照持久化，图片另存 IndexedDB。浏览器持有站点独占锁，避免两个标签页覆盖彼此的快照。恢复保留最近三份数据库快照，并禁用导入的待确认操作。
+
+公开版由浏览器直连用户配置的 OpenAI 兼容服务，要求 HTTPS 或规范回环 HTTP 地址，并按服务来源约束密钥。Agent 不提供社媒链接采集工具，可以继续处理截图、文字和历史快照。部署方式和浏览器要求见 [公开网页体验版部署](./public-web-deployment.md)。
+
 ## 2. 技术栈
 
 - **全栈与跨端框架**：
