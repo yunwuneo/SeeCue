@@ -571,8 +571,19 @@ export interface SocialCollectSectionProgress {
 
 export type RuntimePlatform = "web" | "desktop" | "android" | "ios";
 
+export type RuntimeDeploymentMode = "self-hosted" | "public-web" | "desktop" | "mobile";
+
+export interface RuntimeStorageSummary {
+  kind: "browser" | "local";
+  usageBytes?: number;
+  quotaBytes?: number;
+  label?: string;
+}
+
 export interface RuntimeInfo {
   platform: RuntimePlatform;
+  deploymentMode?: RuntimeDeploymentMode;
+  storage?: RuntimeStorageSummary;
 }
 
 export interface SocialCollectJobState {
@@ -800,9 +811,11 @@ export type EnvPlainKey =
   | "SOCIAL_BROWSER_EXECUTABLE_PATH"
   | "SOCIAL_BROWSER_DATA_DIR";
 
+type EnvPathKey = "DATABASE_PATH" | "UPLOAD_DIR" | "SOCIAL_BROWSER_EXECUTABLE_PATH" | "SOCIAL_BROWSER_DATA_DIR";
+
 export type EnvSettingKey = EnvSecretKey | EnvPlainKey;
 
-export type EnvValueSource = "env.local" | "env" | "process" | "default";
+export type EnvValueSource = "browser" | "env.local" | "env" | "process" | "default";
 
 export interface EnvSecretFieldState {
   configured: boolean;
@@ -819,19 +832,23 @@ export interface EnvPlainFieldState {
 }
 
 export interface EnvSettingsResponse {
-  targetFile: string;
+  targetFile?: string;
   targetFileExists: boolean;
   editable: boolean;
   accessContext: {
     isLoopbackHost: boolean;
+    isBrowserLocal?: boolean;
   };
+  deploymentMode?: RuntimeDeploymentMode;
+  storage?: RuntimeStorageSummary;
   runtime?: RuntimeInfo;
   dataRootDir?: string;
   secrets: Record<EnvSecretKey, EnvSecretFieldState>;
-  values: Record<EnvPlainKey, EnvPlainFieldState>;
+  values: Record<Exclude<EnvPlainKey, EnvPathKey>, EnvPlainFieldState> &
+    Partial<Record<EnvPathKey, EnvPlainFieldState>>;
   aiStatus: AiRuntimeStatus;
   browserStatus: SocialBrowserRuntimeStatus;
-  resolvedPaths: {
+  resolvedPaths?: {
     databasePath: string;
     activeDatabasePath: string | null;
     uploadDir: string;

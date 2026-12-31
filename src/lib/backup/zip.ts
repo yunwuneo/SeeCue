@@ -8,6 +8,7 @@ import { concatBytes } from "@/lib/bytes";
 import {
   ALLOWED_MEDIA_ENTRY_RE,
   BACKUP_LIMITS,
+  type BackupSizeLimits,
   BackupError,
 } from "./schema";
 
@@ -133,15 +134,18 @@ export function createBackupZip(input: {
 }
 
 export function extractAndValidateBackupZip(
-  archiveBytes: Uint8Array
+  archiveBytes: Uint8Array,
+  limits?: BackupSizeLimits
 ): ExtractedBackupZip {
+  const maxArchiveBytes = Math.min(limits?.maxArchiveBytes ?? Infinity, BACKUP_LIMITS.MAX_ARCHIVE_BYTES);
+  const maxExtractedBytes = Math.min(limits?.maxExtractedBytes ?? Infinity, BACKUP_LIMITS.MAX_UNCOMPRESSED_BYTES);
   if (!archiveBytes || archiveBytes.byteLength === 0) {
     throw new BackupError(400, "备份文件为空", "invalid_archive");
   }
-  if (archiveBytes.byteLength > BACKUP_LIMITS.MAX_ARCHIVE_BYTES) {
+  if (archiveBytes.byteLength > maxArchiveBytes) {
     throw new BackupError(
       413,
-      `备份文件过大（最大支持 ${Math.floor(BACKUP_LIMITS.MAX_ARCHIVE_BYTES / 1024 / 1024)} MB）`,
+      `备份文件过大（最大支持 ${Math.floor(maxArchiveBytes / 1024 / 1024)} MB）`,
       "too_large"
     );
   }
@@ -211,12 +215,11 @@ export function extractAndValidateBackupZip(
           );
         }
         if (
-          totalUncompressedBytes + declaredOriginalSize >
-          BACKUP_LIMITS.MAX_UNCOMPRESSED_BYTES
+          totalUncompressedBytes + declaredOriginalSize > maxExtractedBytes
         ) {
           throw new BackupError(
             400,
-            "备份包解压后总大小超过 1 GB 上限",
+            "备份包解压后总大小超过上限",
             "zip_bomb"
           );
         }
@@ -260,11 +263,11 @@ export function extractAndValidateBackupZip(
               )
             );
           }
-          if (totalUncompressedBytes > BACKUP_LIMITS.MAX_UNCOMPRESSED_BYTES) {
+          if (totalUncompressedBytes > maxExtractedBytes) {
             failZip(
               new BackupError(
                 400,
-                "备份包解压后总大小超过 1 GB 上限",
+                "备份包解压后总大小超过上限",
                 "zip_bomb"
               )
             );

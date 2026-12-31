@@ -3,10 +3,10 @@
 import { Fragment, useMemo } from "react";
 import { ExternalLink } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { parseSeeCueHref } from "@/lib/agent/links";
+import { openExternalUrl, parseExternalHttpUrl } from "@/lib/external-url";
 import type { AgentActionLinkTarget } from "@/lib/agent/types";
 import type { ContactRecord } from "@/types/domain";
-import { isSeeCueTargetValid, openExternalUrlSafely } from "./shared";
+import { resolveAgentLinkTarget } from "./shared";
 
 export interface AgentMarkdownProps {
   content: string;
@@ -26,7 +26,6 @@ type BlockNode =
   | { type: "hr" }
   | { type: "table"; headers: string[]; rows: string[][] };
 
-const DANGEROUS_SCHEME_RE = /^(?:javascript|data|vbscript|file):/i;
 const INLINE_TOKEN_RE_SOURCE =
   "(\\[[^\\]\\[\\n]+\\]\\([^)\\s]+\\)|`[^`\\n]+`|\\*\\*[^*\\n]+?\\*\\*|__[^_\\n]+?__|~~[^~\\n]+?~~|\\*(?!\\s)[^*\\n]+?(?<!\\s)\\*)";
 
@@ -197,15 +196,14 @@ function renderInline(
         const label = linkMatch[1];
         const href = linkMatch[2].trim();
 
-        if (DANGEROUS_SCHEME_RE.test(href)) {
-          nodes.push(<span key={key}>{label}</span>);
-        } else if (href.toLowerCase().startsWith("seecue://")) {
-          const target = parseSeeCueHref(href);
-          if (!target || !isSeeCueTargetValid(target, contacts)) {
+        const external = parseExternalHttpUrl(href);
+        if (href.toLowerCase().startsWith("seecue://")) {
+          const target = resolveAgentLinkTarget(undefined, contacts, href);
+          if (!target) {
             nodes.push(
               <span
                 key={key}
-                title="这个内容已不存在"
+                title="此入口当前不可用"
                 className="text-fg-muted line-through decoration-line-strong"
               >
                 {label}
@@ -223,20 +221,20 @@ function renderInline(
               </button>
             );
           }
-        } else if (/^https?:\/\//i.test(href)) {
+        } else if (external) {
           nodes.push(
             <a
               key={key}
-              href={href}
+              href={external.href}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => {
                 e.preventDefault();
-                openExternalUrlSafely(href);
+                void openExternalUrl(external.href);
               }}
               className="inline items-center rounded-sm text-accent-fg underline decoration-accent-border decoration-1 underline-offset-[3px] transition-colors hover:decoration-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
             >
-              <span>{label}</span>
+              <span>{label}</span>{" "}<bdi className="break-all text-fg-muted">({external.host})</bdi>
               <ExternalLink
                 className="ml-0.5 inline size-3 -translate-y-px"
                 strokeWidth={1.75}

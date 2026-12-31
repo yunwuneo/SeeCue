@@ -1193,8 +1193,9 @@ export async function saveMediaAsset(input: {
   const db = getDbAdapter();
   const mediaStore = getDefaultMediaStoreAdapter();
   const match = input.dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  const mimeType = match ? match[1].toLowerCase() : "image/png";
-  const ext = match ? match[1].split("/")[1].replace("jpeg", "jpg") : "png";
+  const rawMime = match ? match[1].toLowerCase() : "image/png";
+  const mimeType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+  const ext = mimeType.split("/")[1].replace("jpeg", "jpg");
   const base64Body = match ? match[2] : input.dataUrl;
   const bytes = base64ToBytes(base64Body);
   const saved = await mediaStore.saveBuffer({

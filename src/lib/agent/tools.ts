@@ -1,3 +1,4 @@
+import { PUBLIC_SOCIAL_UNAVAILABLE_MESSAGE } from "./types";
 /**
  * Complete 33-tool registry and executor for the SeeCue General Agent.
  * 100% pure TypeScript — ZERO `node:*`, `playwright-core`, `@tauri-apps/*`, or `browser-manager.ts` imports.
@@ -692,12 +693,13 @@ const TOOL_SPECS: AgentToolSpec[] = [
     schema: z.object({}),
     execute: async (_args, ctx) => {
       const ai = getAiStatus();
-      const browser = ctx.host.getBrowserStatus();
-      const appSettings = await getAppSettingsSnapshot({
-        platform: ctx.host.getRuntimePlatform(),
-      });
+      const platform = ctx.host.getRuntimePlatform();
+      const appSettings = await getAppSettingsSnapshot({ platform });
+      const browser = ctx.host.supportsSocialCollect === false ? null : ctx.host.getBrowserStatus();
       return emptyResult({
-        platform: ctx.host.getRuntimePlatform(),
+        platform,
+        ...(ctx.host.deploymentMode ? { deploymentMode: ctx.host.deploymentMode } : {}),
+        ...(!browser ? { storage: "browser", supportsSocialCollect: false } : {}),
         ai: {
           deepseekConfigured: ai.deepseekConfigured,
           chatModel: ai.chatModel,
@@ -705,15 +707,15 @@ const TOOL_SPECS: AgentToolSpec[] = [
           visionConfigured: ai.visionConfigured,
           visionModel: ai.visionModel,
         },
-        collectorBrowser: {
+        ...(browser ? { collectorBrowser: {
           available: browser.available,
           browserName: browser.browserName || null,
           browserRunning: browser.browserRunning,
           windowVisible: browser.windowVisible,
-        },
+        } } : {}),
         preferences: {
           socialMediaAnalysis: appSettings.socialMediaAnalysis,
-          debugMode: appSettings.debugMode,
+          ...(browser ? { debugMode: appSettings.debugMode } : {}),
         },
       });
     },
@@ -3271,14 +3273,18 @@ const TOOL_SPECS: AgentToolSpec[] = [
   },
 ];
 
+const SOCIAL_COLLECTION_TOOLS = new Set(["start_social_collect", "get_social_collect_status"]);
+
 const TOOL_MAP = new Map<string, AgentToolSpec>(
   TOOL_SPECS.map((spec) => [spec.name, spec])
 );
 
 export const AGENT_TOOL_COUNT = TOOL_SPECS.length;
 
-export function getAgentToolDefinitions(): AgentToolDefinition[] {
-  return TOOL_SPECS.map((spec) => ({
+export function getAgentToolDefinitions(host?: AgentHostAdapter): AgentToolDefinition[] {
+  return TOOL_SPECS.filter((spec) =>
+    host?.supportsSocialCollect !== false || !SOCIAL_COLLECTION_TOOLS.has(spec.name)
+  ).map((spec) => ({
     type: "function" as const,
     function: {
       name: spec.name,
@@ -3297,6 +3303,9 @@ export async function executeAgentTool(
   argumentsJson: string,
   ctx: AgentToolContext
 ): Promise<AgentToolExecutionResult> {
+  if (ctx.host.supportsSocialCollect === false && SOCIAL_COLLECTION_TOOLS.has(name)) {
+    return emptyResult({ code: "social_collect_unsupported", error: PUBLIC_SOCIAL_UNAVAILABLE_MESSAGE });
+  }
   const spec = TOOL_MAP.get(name);
   if (!spec) {
     return emptyResult({ error: `未知工具：${name}` });

@@ -739,8 +739,8 @@ export function ContactMemoryView({
                   if (pasted.length > 0) {
                     setImages((prev) => [...prev, ...pasted].slice(0, 6));
                   }
-                } catch {
-                  // ignore clipboard image read/compression errors
+                } catch (error) {
+                  setError(error instanceof Error ? error.message : "无法读取图片");
                 }
               }}
               placeholder={

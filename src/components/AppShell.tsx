@@ -12,7 +12,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { apiFetch, getClientRuntimePlatform } from "@/lib/api-client";
+import { isPublicWebRuntime, apiFetch, getClientRuntimePlatform } from "@/lib/api-client";
 import {
   COMPLIANCE_UPDATED_EVENT,
   postComplianceAction,
@@ -28,7 +28,10 @@ import {
   type ContactBundle,
   type ContactRecord,
   type RelationshipStage,
+  type RuntimeDeploymentMode,
+  type RuntimeInfo,
   type RuntimePlatform,
+  type RuntimeStorageSummary,
   type SaveQuickCueResponse,
   type SimulationRecord,
   type SocialMediaAnalysisSettings,
@@ -87,9 +90,9 @@ declare global {
 
 interface HealthInfo {
   ok: boolean;
-  runtime?: {
-    platform: RuntimePlatform;
-  };
+  runtime?: RuntimeInfo;
+  deploymentMode?: RuntimeDeploymentMode;
+  storage?: RuntimeStorageSummary;
   ai: {
     deepseekConfigured: boolean;
     chatModel: string;
@@ -750,34 +753,50 @@ export function AppShell() {
       clearSocialSessions: boolean;
       warnings: string[];
     }) => {
-      // Clear business local/session storage while preserving theme preference
-      try {
-        const preservedKeys = new Set(["newmeet.theme"]);
-        const localToRemove: string[] = [];
-        for (let i = 0; i < window.localStorage.length; i += 1) {
-          const key = window.localStorage.key(i);
-          if (!key || preservedKeys.has(key)) continue;
-          if (key.startsWith("newmeet.") || key.startsWith("seecue.")) {
-            // Keep onboarding dismissed/completed flags so tour never pops again
-            if (key.includes("onboarding")) continue;
-            localToRemove.push(key);
+      if (isPublicWebRuntime()) {
+        // The reset route handles the optional removal of saved AI keys.
+        for (const key of ["newmeet.coldstart.mode", "newmeet.self.intakeMode"]) {
+          try {
+            window.localStorage.removeItem(key);
+          } catch {
+            // Ignore unavailable browser storage.
           }
         }
-        for (const key of localToRemove) {
-          window.localStorage.removeItem(key);
+        try {
+          window.sessionStorage.removeItem("newmeet.settings.aiPresetHint");
+        } catch {
+          // Ignore unavailable browser storage.
         }
-        const sessionToRemove: string[] = [];
-        for (let i = 0; i < window.sessionStorage.length; i += 1) {
-          const key = window.sessionStorage.key(i);
-          if (key && (key.startsWith("newmeet.") || key.startsWith("seecue."))) {
-            sessionToRemove.push(key);
+      } else {
+        // Clear business local/session storage while preserving theme preference
+        try {
+          const preservedKeys = new Set(["newmeet.theme"]);
+          const localToRemove: string[] = [];
+          for (let i = 0; i < window.localStorage.length; i += 1) {
+            const key = window.localStorage.key(i);
+            if (!key || preservedKeys.has(key)) continue;
+            if (key.startsWith("newmeet.") || key.startsWith("seecue.")) {
+              // Keep onboarding dismissed/completed flags so tour never pops again
+              if (key.includes("onboarding")) continue;
+              localToRemove.push(key);
+            }
           }
+          for (const key of localToRemove) {
+            window.localStorage.removeItem(key);
+          }
+          const sessionToRemove: string[] = [];
+          for (let i = 0; i < window.sessionStorage.length; i += 1) {
+            const key = window.sessionStorage.key(i);
+            if (key && (key.startsWith("newmeet.") || key.startsWith("seecue."))) {
+              sessionToRemove.push(key);
+            }
+          }
+          for (const key of sessionToRemove) {
+            window.sessionStorage.removeItem(key);
+          }
+        } catch {
+          // ignore storage errors
         }
-        for (const key of sessionToRemove) {
-          window.sessionStorage.removeItem(key);
-        }
-      } catch {
-        // ignore storage errors
       }
 
       // Never re-trigger onboarding tour after local reset; re-open first-launch privacy gate
@@ -808,12 +827,19 @@ export function AppShell() {
 
       await Promise.all([refreshHealth(), fetchContacts()]);
 
-      const baseToast = info.clearApiKeys
-        ? "已清除本地数据与 API Key"
-        : "已清除本地所有数据";
+      const publicWeb = isPublicWebRuntime();
+      const baseToast = publicWeb
+        ? info.clearApiKeys
+          ? "已清除本浏览器数据与 API Key"
+          : "已清除本浏览器所有数据"
+        : info.clearApiKeys
+          ? "已清除本地数据与 API Key"
+          : "已清除本地所有数据";
       showGlobalToast(
         info.warnings?.length > 0
-          ? `${baseToast}（部分缓存文件暂被占用，重启后可再试）`
+          ? publicWeb
+            ? `${baseToast}（部分浏览器缓存暂未释放，刷新页面后可再试）`
+            : `${baseToast}（部分缓存文件暂被占用，重启后可再试）`
           : baseToast
       );
     },
@@ -1578,6 +1604,18 @@ export function AppShell() {
             "max-md:pb-safe"
         )}
       >
+        {isPublicWebRuntime() && !keyboardOpen && (
+          <div className="flex h-8 shrink-0 items-center border-b border-line px-4 md:hidden">
+            <button
+              type="button"
+              onClick={() => navigateTo({ view: "settings", settingsSection: "data" })}
+              className="truncate rounded-sm py-1 text-[11px] text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+            >
+              网页体验版 · 数据存于本浏览器
+            </button>
+          </div>
+        )}
+
         {/* Offline Browse Mode Persistent Banner */}
         {compliance && !compliance.privacyPolicyAccepted && !privacyPrompt && (
             <div

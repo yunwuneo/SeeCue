@@ -15,7 +15,7 @@ import {
   ScanFace,
   X,
 } from "lucide-react";
-import { resolveMediaAssetUrl } from "@/lib/api-client";
+import { MediaAssetImage } from "@/components/MediaAssetImage";
 import { openSettings } from "@/lib/settings-nav";
 import { isTopOverlay, popOverlay, pushOverlay } from "./ui/overlay-stack";
 import type {
@@ -333,9 +333,8 @@ export function MediaLightbox({
               <span>图片加载失败</span>
             </div>
           ) : (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
-              src={resolveMediaAssetUrl(current.assetId)}
+            <MediaAssetImage
+              assetId={current.assetId}
               alt={current.itemTitle || `画面 ${index + 1}`}
               onError={() => setImgFailed(true)}
               className="max-h-[62vh] w-auto max-w-full rounded-lg object-contain"
@@ -444,9 +443,8 @@ export function MediaThumbStrip({
                   <ImageOff className="h-4 w-4" strokeWidth={1.75} />
                 </span>
               ) : (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={resolveMediaAssetUrl(m.assetId)}
+                <MediaAssetImage
+                  assetId={m.assetId}
                   alt={m.itemTitle || `缩略图 ${idx + 1}`}
                   loading="lazy"
                   onError={() =>

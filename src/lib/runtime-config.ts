@@ -166,10 +166,12 @@ export function createNodeEnvConfigProvider(): RuntimeConfigProvider {
 
 export class RuntimeConfigError extends Error {
   statusCode: number;
-  constructor(message: string, statusCode = 400) {
+  code?: string;
+  constructor(message: string, statusCode = 400, code?: string) {
     super(message);
     this.name = "RuntimeConfigError";
     this.statusCode = statusCode;
+    this.code = code;
   }
 }
 
@@ -183,8 +185,13 @@ export function setRuntimeConfigProvider(
   globalThis.__newMeetRuntimeConfigProvider = provider;
 }
 
+declare const __NEWMEET_RUNTIME__: string | undefined;
+
 export function getRuntimeConfigProvider(): RuntimeConfigProvider {
   if (!globalThis.__newMeetRuntimeConfigProvider) {
+    if (typeof __NEWMEET_RUNTIME__ !== "undefined" && __NEWMEET_RUNTIME__ === "web-public") {
+      throw new RuntimeConfigError("浏览器工作区正在启动，请稍后重试。", 503);
+    }
     globalThis.__newMeetRuntimeConfigProvider = createNodeEnvConfigProvider();
   }
   return globalThis.__newMeetRuntimeConfigProvider;

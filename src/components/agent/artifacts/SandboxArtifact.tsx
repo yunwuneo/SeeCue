@@ -54,7 +54,7 @@ export function SandboxArtifact({
   const riskMeta = RISK_BADGE_MAP[draftDiagnosis.overallRisk];
   const conclusion = draftDiagnosis.risks[0] || draftDiagnosis.oocCheck;
 
-  const hasValidLink = link && isSeeCueTargetValid(link.target, contacts);
+  const hasValidLink = link && isSeeCueTargetValid(link.target, contacts, link.href);
 
   return (
     <ArtifactShell

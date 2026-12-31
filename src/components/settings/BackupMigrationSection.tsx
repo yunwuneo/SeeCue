@@ -1,5 +1,6 @@
 "use client";
 
+import { PublicWebMigrationLinks } from "@/components/PublicWebMigrationLinks";
 import { useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Download, Loader2, Upload } from "lucide-react";
 import {
@@ -7,7 +8,10 @@ import {
   getClientRuntimePlatform,
   isMobileLocalRuntime,
   isMobilePlatform,
+  isPublicWebRuntime,
+  IS_PUBLIC_WEB_BUILD,
 } from "@/lib/api-client";
+import { PUBLIC_WEB_BACKUP_LIMITS } from "@/lib/public-web-config";
 import { bytesToBase64 } from "@/lib/bytes";
 import { Button, ConfirmModal, Modal } from "@/components/ui";
 import type { BackupInspectResult, RuntimePlatform } from "@/types/domain";
@@ -67,8 +71,9 @@ export function BackupMigrationSection({
 }: BackupMigrationSectionProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const effectivePlatform = runtimePlatform ?? getClientRuntimePlatform();
+  const publicWeb = isPublicWebRuntime();
   const isMobileRuntime =
-    isMobilePlatform(effectivePlatform) || isMobileLocalRuntime();
+    !IS_PUBLIC_WEB_BUILD && !publicWeb && (isMobilePlatform(effectivePlatform) || isMobileLocalRuntime());
 
   // Export state
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -103,7 +108,7 @@ export function BackupMigrationSection({
       }
       const blob = await res.blob();
       const filename = formatExportFilename();
-      if (isMobileRuntime) {
+      if (!IS_PUBLIC_WEB_BUILD && isMobileRuntime) {
         const buffer = await blob.arrayBuffer();
         const dataBase64 = bytesToBase64(new Uint8Array(buffer));
         const tauriInvoke = (
@@ -166,6 +171,11 @@ export function BackupMigrationSection({
     setPendingFile(null);
     setPendingInspect(null);
 
+    if (isPublicWebRuntime() && file.size > PUBLIC_WEB_BACKUP_LIMITS.maxArchiveBytes) {
+      setInspectError("公开网页体验版支持导入最大 100 MB 的备份，请使用 App 或自托管版导入较大的文件。");
+      setInspecting(false);
+      return;
+    }
     try {
       const bytes = await file.arrayBuffer();
       const res = await apiFetch("/api/backup/inspect", {
@@ -231,6 +241,14 @@ export function BackupMigrationSection({
 
   return (
     <div className="space-y-1.5">
+      {publicWeb && (
+        <section aria-label="在浏览器继续使用" className="mb-5 space-y-2 border-b border-line px-1 pb-4 text-xs leading-relaxed text-fg-muted">
+          <h3 className="text-[13px] font-medium text-fg">在浏览器继续使用</h3>
+          <p>公开网页体验版可以长期使用。记录、图片和 API Key 都保存在当前浏览器。清除缓存时若一并清除本站的数据，记录也会丢失。建议定期导出备份。</p>
+          <p>想要更稳妥地保存记录、自动读取社媒主页或在离线时查看档案，可以下载 App 或自部署网页版。把下方导出的 .seecue 文件导入新版本即可迁移记录。API Key 需要重新填写。</p>
+          <PublicWebMigrationLinks />
+        </section>
+      )}
       <div className="px-1 text-[11px] font-medium text-fg-subtle">
         离线数据包
       </div>
@@ -377,7 +395,7 @@ export function BackupMigrationSection({
         }}
         onConfirm={() => void handleConfirmImport()}
         title="用这个数据包替换现在的数据？"
-        description={`数据包来自 ${manifestDate} · ${contactsCount} 位联系人 · ${recordsCount} 条记录。导入后，这台设备上现有的联系人、印象和聊天记录都会被替换。导入前我们会自动备份一份当前数据。`}
+        description={`数据包来自 ${manifestDate} · ${contactsCount} 位联系人 · ${recordsCount} 条记录。${publicWeb ? "导入会替换此浏览器里的现有记录。导入前会在当前浏览器保存一份记录备份。" : "导入后，这台设备上现有的联系人、印象和聊天记录都会被替换。导入前我们会自动备份一份当前数据。"}`}
         confirmLabel="替换并导入"
         cancelLabel="先不导入"
         tone="danger"

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, ImagePlus, X } from "lucide-react";
 import { isMobileLocalRuntime } from "@/lib/api-client";
-import { fileToDataUrl } from "@/lib/image-paste";
+import { fileToDataUrl, RASTER_IMAGE_ACCEPT } from "@/lib/image-paste";
 import { openSettings } from "@/lib/settings-nav";
 import { cn } from "@/lib/cn";
 import { Button } from "./ui";
@@ -28,6 +28,7 @@ export function ImageDropStrip({
   variant = "default",
   hideTrigger = false,
 }: ImageDropStripProps) {
+  const [imageError, setImageError] = useState("");
   const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
@@ -46,11 +47,12 @@ export function ImageDropStrip({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []).slice(0, maxImages - images.length);
     if (files.length === 0) return;
+    setImageError("");
     try {
       const urls = await Promise.all(files.map(fileToDataUrl));
       onChange([...images, ...urls].slice(0, maxImages));
-    } catch {
-      // ignore image read/compression errors
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : "无法读取图片");
     } finally {
       e.target.value = "";
     }
@@ -64,6 +66,7 @@ export function ImageDropStrip({
 
   return (
     <div className="space-y-2">
+      {imageError && <p role="alert" className="text-xs text-danger-fg">{imageError}</p>}
       {!hideTrigger && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label
@@ -94,7 +97,7 @@ export function ImageDropStrip({
             </span>
             <input
               type="file"
-              accept="image/*"
+              accept={RASTER_IMAGE_ACCEPT}
               multiple
               className="sr-only"
               onChange={handleFileChange}

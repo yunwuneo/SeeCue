@@ -1,5 +1,6 @@
 "use client";
 
+import { IS_PUBLIC_WEB_BUILD, isPublicWebRuntime } from "@/lib/api-client";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -186,7 +187,7 @@ export function SecretField({
         {!state.configured && (
           <span
             className="inline-flex items-center gap-1 rounded-md border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-fg"
-            title={state.source === "process" ? PROCESS_TITLE : undefined}
+            title={!IS_PUBLIC_WEB_BUILD && !isPublicWebRuntime() && state.source === "process" ? PROCESS_TITLE : undefined}
           >
             {state.isPlaceholder ? "示例占位值" : "未填写"}
           </span>
@@ -226,16 +227,18 @@ export function SecretField({
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <CheckCircle2 className="size-3.5 shrink-0 text-success-fg" strokeWidth={1.75} />
             <span className="truncate tabular-nums">{state.maskedValue || "••••••••"}</span>
-            <span
-              className={`rounded-full border px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none ${
-                state.source === "process"
-                  ? "border-warning-border bg-warning-bg text-warning-fg"
-                  : "border-success-border bg-success-bg text-success-fg"
-              }`}
-              title={state.source === "process" ? PROCESS_TITLE : undefined}
-            >
-              {getSourceBadgeText(state.source, plainCopy)}
-            </span>
+            {!IS_PUBLIC_WEB_BUILD && !isPublicWebRuntime() && (
+              <span
+                className={`rounded-full border px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none ${
+                  state.source === "process"
+                    ? "border-warning-border bg-warning-bg text-warning-fg"
+                    : "border-success-border bg-success-bg text-success-fg"
+                }`}
+                title={state.source === "process" ? PROCESS_TITLE : undefined}
+              >
+                {getSourceBadgeText(state.source, plainCopy)}
+              </span>
+            )}
           </div>
 
           {!disabled && (

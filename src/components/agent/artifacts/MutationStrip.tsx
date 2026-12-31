@@ -48,7 +48,7 @@ export function MutationStripList({
         const Icon = getMutationIcon(item.mutationType);
         const link = item.link;
         const linkValid = link
-          ? isSeeCueTargetValid(link.target, contacts)
+          ? isSeeCueTargetValid(link.target, contacts, link.href)
           : false;
 
         return (

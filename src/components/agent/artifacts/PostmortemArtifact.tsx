@@ -48,7 +48,7 @@ export function PostmortemArtifact({
     [output]
   );
 
-  const hasValidLink = link && isSeeCueTargetValid(link.target, contacts);
+  const hasValidLink = link && isSeeCueTargetValid(link.target, contacts, link.href);
 
   const handleSaveLesson = async (
     fp: string,

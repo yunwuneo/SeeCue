@@ -1,5 +1,6 @@
 "use client";
 
+import { isPublicWebRuntime } from "@/lib/api-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Link2,
@@ -230,6 +231,7 @@ export function SelfProfileView({
   const [fieldOrigin, setFieldOrigin] = useState<Record<string, FieldOrigin>>({});
 
   // Intake mode
+  const publicWeb = isPublicWebRuntime();
   const [intakeMode, setIntakeMode] = useState<IntakeMode>("chat");
 
   // Distill helper state
@@ -260,7 +262,7 @@ export function SelfProfileView({
   const [browser, setBrowser] = useState<SocialBrowserRuntimeStatus | null>(
     null
   );
-  const [browserChecking, setBrowserChecking] = useState(true);
+  const [browserChecking, setBrowserChecking] = useState(() => !isPublicWebRuntime());
   const [browserStatusError, setBrowserStatusError] = useState<string | null>(
     null
   );
@@ -341,6 +343,7 @@ export function SelfProfileView({
 
   // Restore saved intake mode
   useEffect(() => {
+    if (publicWeb) return;
     try {
       const saved = window.localStorage.getItem(INTAKE_MODE_STORAGE_KEY);
       if (saved === "chat" || saved === "social") {
@@ -349,10 +352,11 @@ export function SelfProfileView({
     } catch {
       // ignore storage errors
     }
-  }, []);
+  }, [publicWeb]);
 
   const handleIntakeModeChange = (mode: IntakeMode) => {
     setIntakeMode(mode);
+    if (publicWeb) return;
     try {
       window.localStorage.setItem(INTAKE_MODE_STORAGE_KEY, mode);
     } catch {
@@ -578,6 +582,7 @@ export function SelfProfileView({
   );
 
   const handleRefreshBrowser = useCallback(async () => {
+    if (publicWeb) return;
     setBrowserChecking(true);
     setBrowserStatusError(null);
     try {
@@ -599,12 +604,13 @@ export function SelfProfileView({
     } finally {
       if (mountedRef.current) setBrowserChecking(false);
     }
-  }, []);
+  }, [publicWeb]);
 
   const handleCloseBrowser = useCallback(async (): Promise<{
     ok: boolean;
     error?: string;
   }> => {
+    if (publicWeb) return { ok: false, error: "公开网页体验版不支持控制外部浏览器" };
     setClosingBrowser(true);
     try {
       const res = await apiFetch("/api/social-collect/browser/close", {
@@ -635,7 +641,7 @@ export function SelfProfileView({
     } finally {
       setClosingBrowser(false);
     }
-  }, []);
+  }, [publicWeb]);
 
   const hasAnyActiveJob = Boolean(
     (activeGlobalJob && RUNNING_JOB_STATUSES.has(activeGlobalJob.status)) ||
@@ -1860,7 +1866,7 @@ export function SelfProfileView({
         mobile="fullscreen"
         keepMounted
         headerActions={
-          intakeMode === "social" && showBrowserPill ? (
+          !publicWeb && intakeMode === "social" && showBrowserPill ? (
             <BrowserStatusPill
               browser={browser}
               checking={browserChecking}
@@ -2022,7 +2028,7 @@ export function SelfProfileView({
               isPreviewOpen={isPreviewOpen && intakeMode === "social"}
               onViewSnapshot={handleViewSnapshot}
               onRebuildSnapshot={handleRebuildSnapshot}
-              onRecollectUrl={handleRecollectUrl}
+              onRecollectUrl={publicWeb ? undefined : handleRecollectUrl}
               onOpenSelfFusion={handleOpenSelfFusionFromHistory}
               rebuildingSnapshotId={rebuildingSnapshotId}
             />

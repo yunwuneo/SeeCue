@@ -1,5 +1,6 @@
 "use client";
 
+import { IS_PUBLIC_WEB_BUILD, isPublicWebRuntime } from "@/lib/api-client";
 import { RotateCcw } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type {
@@ -35,6 +36,8 @@ const PROCESS_TITLE =
 
 function getSourceLabel(source: EnvValueSource): string {
   switch (source) {
+    case "browser":
+      return "浏览器设置";
     case "env.local":
       return "本机设置";
     case "env":
@@ -167,7 +170,7 @@ export function EnvTextField({
               )}
             </>
           )}
-          {state.source !== "default" && (
+          {!IS_PUBLIC_WEB_BUILD && !isPublicWebRuntime() && state.source !== "default" && (
             <span
               className={`rounded border px-1.5 py-0.5 text-[10px] ${
                 state.source === "process"

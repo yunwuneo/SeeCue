@@ -31,7 +31,7 @@ interface SocialSnapshotHistoryProps {
     snapshot: SocialSnapshotRecord,
     replaceExisting: boolean
   ) => void;
-  onRecollectUrl: (url: string) => void;
+  onRecollectUrl?: (url: string) => void;
   onOpenSelfFusion?: (snapshot: SocialSnapshotRecord) => void;
   rebuildingSnapshotId?: string | null;
 }
@@ -265,16 +265,18 @@ export function SocialSnapshotHistory({
                           ? "重新生成风格合并建议"
                           : "重新生成"}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onRecollectUrl(snap.resolvedUrl || snap.sourceUrl)
-                      }
-                      className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2 py-1 text-[11px] text-fg-muted transition-colors hover:border-line-strong hover:text-fg max-md:min-h-9"
-                    >
-                      <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
-                      填入此链接
-                    </button>
+                    {onRecollectUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRecollectUrl(snap.resolvedUrl || snap.sourceUrl)
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-hover-subtle px-2 py-1 text-[11px] text-fg-muted transition-colors hover:border-line-strong hover:text-fg max-md:min-h-9"
+                      >
+                        <RefreshCw className="h-3 w-3" strokeWidth={1.75} />
+                        填入此链接
+                      </button>
+                    )}
                   </div>
                 </div>
 

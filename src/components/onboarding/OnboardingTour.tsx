@@ -1,5 +1,6 @@
 "use client";
 
+import { IS_PUBLIC_WEB_BUILD, isPublicWebRuntime } from "@/lib/api-client";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -51,12 +52,15 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
+const publicWeb = IS_PUBLIC_WEB_BUILD || isPublicWebRuntime();
+
 const TOUR_STEPS: TourStep[] = [
   {
     target: "agent-composer",
     title: "想做什么，直接问",
-    description:
-      "回消息、读 TA 的主页、整理印象，都可以直接跟 SeeCue 说，它会带你去对应的地方。",
+    description: publicWeb
+      ? "在这里贴聊天原文、截图或主页文字，请 SeeCue 帮你回消息或整理印象。"
+      : "回消息、读 TA 的主页、整理印象，都可以直接跟 SeeCue 说，它会带你去对应的地方。",
     fallbackHint: "点左侧栏或底部的「问问」就能看到输入框。",
   },
   {
@@ -83,8 +87,9 @@ const TOUR_STEPS: TourStep[] = [
   {
     target: "sidebar-settings",
     title: "填好 API Key 就能用",
-    description:
-      "点这里填入 API Key 并测一下连接，备份导出也收在设置里。",
+    description: publicWeb
+      ? "在「AI 连接」填写和测试 API Key。Key 保存在当前浏览器，换设备前可在「数据与备份」导出记录。"
+      : "点这里填入 API Key 并测一下连接，备份导出也收在设置里。",
     fallbackHint: "位于左侧栏左下角，或手机底部导航的「设置」。",
   },
 ];

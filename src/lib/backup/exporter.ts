@@ -69,46 +69,47 @@ export async function buildBackupArchive(
   let totalMediaBytes = 0;
   let skippedMediaCount = 0;
 
-  if (includeMediaAssets) {
-    const mediaRows = rawTables.media_assets ?? [];
-    for (const row of mediaRows) {
-      const originalPath =
-        typeof row.file_path === "string" ? row.file_path : "";
-      if (!originalPath) {
-        skippedMediaCount += 1;
-        continue;
-      }
-
-      let bytes: Uint8Array;
-      try {
-        bytes = await mediaStore.readBuffer(originalPath);
-      } catch {
-        skippedMediaCount += 1;
-        continue;
-      }
-
-      const detected = detectSafeRasterMagic(bytes);
-      if (!detected) {
-        skippedMediaCount += 1;
-        continue;
-      }
-
-      const digest = await sha256Hex(bytes);
-      const entryPath = `media/${digest.slice(0, 16)}.${detected.ext}`;
-
-      if (!packedEntryPaths.has(entryPath)) {
-        packedEntryPaths.add(entryPath);
-        mediaFilesToPack.push({ entryPath, bytes });
-        mediaChecksums[entryPath] = digest;
-        totalMediaBytes += bytes.byteLength;
-      }
-
-      // Normalize file_path inside logical dump to portable archive path
-      row.file_path = entryPath;
+  const mediaRows = rawTables.media_assets ?? [];
+  for (const [index, row] of mediaRows.entries()) {
+    const originalPath =
+      typeof row.file_path === "string" ? row.file_path : "";
+    const originalExt = originalPath.split(".").at(-1)?.toLowerCase() ?? "";
+    const ext = /^(?:jpg|jpeg|png|webp|gif)$/.test(originalExt) ? originalExt : "png";
+    row.file_path = `media/omitted-${index + 1}.${ext}`;
+    if (!includeMediaAssets) continue;
+    if (!originalPath) {
+      skippedMediaCount += 1;
+      continue;
     }
+
+    let bytes: Uint8Array;
+    try {
+      bytes = await mediaStore.readBuffer(originalPath);
+    } catch {
+      skippedMediaCount += 1;
+      continue;
+    }
+
+    const detected = detectSafeRasterMagic(bytes);
+    if (!detected) {
+      skippedMediaCount += 1;
+      continue;
+    }
+
+    const digest = await sha256Hex(bytes);
+    const entryPath = `media/${digest.slice(0, 16)}.${detected.ext}`;
+
+    if (!packedEntryPaths.has(entryPath)) {
+      packedEntryPaths.add(entryPath);
+      mediaFilesToPack.push({ entryPath, bytes });
+      mediaChecksums[entryPath] = digest;
+      totalMediaBytes += bytes.byteLength;
+    }
+
+    // Normalize file_path inside logical dump to portable archive path
+    row.file_path = entryPath;
   }
 
-  // Validate outgoing logical dump against the same schema used on import
   const validatedDump = BackupDatabaseDumpSchema.parse({
     formatVersion: BACKUP_FORMAT_VERSION,
     schemaVersion: BACKUP_CURRENT_SCHEMA_VERSION,

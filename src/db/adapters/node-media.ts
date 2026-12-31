@@ -94,7 +94,7 @@ export class NodeMediaAdapter implements MediaStoreAdapter {
     buffer: Uint8Array;
     mimeType: string;
     ext: string;
-  }): Promise<{ filePath: string; sha256: string; byteSize: number }> {
+  }): Promise<{ filePath: string; sha256: string; byteSize: number; created: boolean }> {
     const cleanExt = input.ext.trim().toLowerCase().replace(/^\./, "");
     const safeExt = ALLOWED_EXTENSIONS.has(cleanExt)
       ? cleanExt === "jpeg"
@@ -108,13 +108,18 @@ export class NodeMediaAdapter implements MediaStoreAdapter {
     const uploadDir = getUploadDir();
     const fileName = `${sha256.slice(0, 16)}.${safeExt}`;
     const fullPath = path.join(uploadDir, fileName);
-    if (!fs.existsSync(fullPath)) {
-      fs.writeFileSync(fullPath, input.buffer);
+    let created = false;
+    try {
+      fs.writeFileSync(fullPath, input.buffer, { flag: "wx" });
+      created = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
     return {
       filePath: toCanonicalStoredPath(fullPath),
       sha256,
       byteSize: input.buffer.byteLength,
+      created,
     };
   }
 

@@ -12,7 +12,9 @@ import {
   Pencil,
   RotateCcw,
 } from "lucide-react";
-import { resolveMediaAssetUrl } from "@/lib/api-client";
+import { useMediaAssetUrls } from "@/components/MediaAssetImage";
+import { IS_PUBLIC_WEB_BUILD, isPublicWebRuntime } from "@/lib/api-client";
+import { resolveAgentLinkTarget } from "./shared";
 import { cn } from "@/lib/cn";
 import { dedupeActionLinks } from "@/lib/agent/links";
 import type {
@@ -148,25 +150,21 @@ function ImageStrip({
 
 function UserMessageRow({
   message,
+  contacts,
   onEditResend,
   onNavigate,
   onOpenLightbox,
 }: {
   message: UiAgentMessageView;
+  contacts: ContactRecord[];
   onEditResend: (msg: UiAgentMessageView) => void;
   onNavigate: (target: AgentActionLinkTarget) => void;
   onOpenLightbox: (imageUrls: string[], index: number) => void;
 }) {
   const [handoffOpen, setHandoffOpen] = useState(false);
 
-  const imageUrls = useMemo(() => {
-    const persisted = (message.attachments || [])
-      .map((a) => a.assetId)
-      .filter(Boolean)
-      .map((id) => resolveMediaAssetUrl(id));
-    if (persisted.length > 0) return persisted;
-    return (message.localPreviewUrls || []).filter(Boolean);
-  }, [message.attachments, message.localPreviewUrls]);
+  const persistedUrls = useMediaAssetUrls((message.attachments || []).map((a) => a.assetId).filter(Boolean));
+  const imageUrls = persistedUrls.length ? persistedUrls : (message.localPreviewUrls || []).filter(Boolean);
 
   const handoffArtifact = useMemo(() => {
     return (message.artifacts || []).find(
@@ -174,6 +172,10 @@ function UserMessageRow({
         a.kind === "coach_handoff"
     );
   }, [message.artifacts]);
+  const handoffLink = handoffArtifact?.link;
+  const handoffTarget = handoffLink
+    ? resolveAgentLinkTarget(handoffLink.target, contacts, handoffLink.href)
+    : null;
 
   return (
     <div className="group/user flex flex-col items-end gap-1.5 motion-safe:animate-fade-up">
@@ -236,14 +238,14 @@ function UserMessageRow({
                       ))}
                     </div>
                   )}
-                {handoffArtifact.link?.target && (
+                {handoffLink && handoffTarget && (
                   <div className="pt-0.5">
                     <button
                       type="button"
-                      onClick={() => onNavigate(handoffArtifact.link!.target)}
+                      onClick={() => onNavigate(handoffTarget)}
                       className="text-xs text-accent-fg underline-offset-2 hover:underline"
                     >
-                      {handoffArtifact.link.label}
+                      {handoffLink.label}
                     </button>
                   </div>
                 )}
@@ -397,6 +399,13 @@ function AssistantMessageRow({
                   />
                 );
               case "social_collect_job":
+                if (IS_PUBLIC_WEB_BUILD || isPublicWebRuntime()) {
+                  return (
+                    <div key={artifact.id} className="border-y border-line px-2 py-2 text-xs text-fg-muted">
+                      历史主页读取任务 · 可在档案中查看已保存的主页记录
+                    </div>
+                  );
+                }
                 return (
                   <SocialCollectArtifact
                     key={artifact.id}
@@ -573,6 +582,7 @@ export function AgentMessageList({
               <UserMessageRow
                 key={msg.id}
                 message={msg}
+                contacts={contacts}
                 onEditResend={onEditResend}
                 onNavigate={onNavigate}
                 onOpenLightbox={(imageUrls, index) =>

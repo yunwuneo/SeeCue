@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type { AgentCoachHandoffDraft } from "@/lib/agent/types";
 import { cn } from "@/lib/cn";
-import { extractImagesFromClipboard, fileToDataUrl } from "@/lib/image-paste";
+import { extractImagesFromClipboard, fileToDataUrl, RASTER_IMAGE_ACCEPT } from "@/lib/image-paste";
 import { openSettings } from "@/lib/settings-nav";
 import { AiDisclaimer, IconButton } from "@/components/ui";
 
@@ -155,10 +155,18 @@ export function AgentComposer({
   );
 
   const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pasted = await extractImagesFromClipboard(e);
-    if (pasted.length > 0) {
-      e.preventDefault();
-      appendImages(pasted);
+    try {
+      appendImages(await extractImagesFromClipboard(e));
+    } catch (error) {
+      showLimitNotice(error instanceof Error ? error.message : "无法读取图片");
+    }
+  };
+
+  const appendFiles = async (files: File[]) => {
+    try {
+      appendImages(await Promise.all(files.map(fileToDataUrl)));
+    } catch (error) {
+      showLimitNotice(error instanceof Error ? error.message : "无法读取图片");
     }
   };
 
@@ -168,8 +176,7 @@ export function AgentComposer({
     );
     e.target.value = "";
     if (files.length === 0) return;
-    const dataUrls = await Promise.all(files.map(fileToDataUrl));
-    appendImages(dataUrls);
+    await appendFiles(files);
   };
 
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
@@ -179,8 +186,7 @@ export function AgentComposer({
       f.type.startsWith("image/")
     );
     if (files.length === 0) return;
-    const dataUrls = await Promise.all(files.map(fileToDataUrl));
-    appendImages(dataUrls);
+    await appendFiles(files);
   };
 
   const blockedByVision = !visionConfigured && images.length > 0;
@@ -390,7 +396,7 @@ export function AgentComposer({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept={RASTER_IMAGE_ACCEPT}
                 multiple
                 className="hidden"
                 onChange={(e) => void handlePickFiles(e)}

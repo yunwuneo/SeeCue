@@ -1,5 +1,7 @@
 "use client";
 
+import { isPublicWebRuntime } from "@/lib/api-client";
+import { PublicWebMigrationLinks } from "@/components/PublicWebMigrationLinks";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -83,6 +85,7 @@ export function AboutView({
   onReplayTour,
   onOpenSettings,
 }: AboutViewProps) {
+  const publicWeb = isPublicWebRuntime();
   const [tab, setTab] = useState<AboutTabKey>(initialTab);
   const [versionCopied, setVersionCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -254,6 +257,7 @@ export function AboutView({
                 <p className="text-[13px] leading-relaxed text-fg-muted">
                   {ABOUT_INFO.description}
                 </p>
+                {publicWeb && <PublicWebMigrationLinks />}
               </section>
 
               <section aria-label="产品特点" className="divide-y divide-line border-y border-line">
@@ -279,9 +283,9 @@ export function AboutView({
                 })}
               </section>
 
-              <section aria-label="本地数据存储位置" className="space-y-3">
+              <section aria-label={publicWeb ? "数据存储位置" : "本地数据存储位置"} className="space-y-3">
                 <h2 className="text-xs font-medium text-fg-secondary">
-                  本地数据存储位置
+                  {publicWeb ? "数据存储位置" : "本地数据存储位置"}
                 </h2>
                 <dl className="divide-y divide-line border-y border-line">
                   {ABOUT_INFO.storageLocations.map((loc) => (

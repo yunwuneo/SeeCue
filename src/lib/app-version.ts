@@ -47,6 +47,7 @@ export const APP_VERSION: string = resolveInjectedVersion();
 export const APP_BUILD: string = resolveInjectedBuild();
 
 function inferPlatformLabel(): string {
+  if (typeof __NEWMEET_RUNTIME__ !== "undefined" && __NEWMEET_RUNTIME__ === "web-public") return "Web";
   const g = globalThis as {
     __newMeetMobileApiBridge?: { platform?: string };
   };

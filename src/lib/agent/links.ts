@@ -5,7 +5,8 @@
 
 import { newEntityId } from "@/lib/bytes";
 import { normalizeSettingsSectionId, type SettingsSectionId } from "@/lib/settings-nav";
-import type { SimulationMode } from "@/types/domain";
+import { parseExternalHttpUrl } from "@/lib/external-url";
+import type { RuntimeDeploymentMode, SimulationMode } from "@/types/domain";
 import type {
   AgentActionLink,
   AgentActionLinkIconKind,
@@ -16,6 +17,7 @@ import type {
 const DANGEROUS_SCHEME_RE = /^(?:javascript|data|vbscript|file):/i;
 const MARKDOWN_LINK_RE = /\[([^\]\n]+)\]\(([^)\s]+)\)/g;
 
+const SAFE_LINK_TOKEN = /^[a-zA-Z0-9_-]{1,128}$/;
 const VALID_RELATION_TABS = new Set(["profile", "memory", "history"]);
 const VALID_SIMULATION_MODES = new Set(["coach", "sandbox", "postmortem"]);
 const VALID_ABOUT_TABS = new Set(["about", "privacy", "terms"]);
@@ -107,32 +109,33 @@ export function buildSeeCueHref(target: AgentActionLinkTarget): string {
 }
 
 export function parseSeeCueHref(href: string): AgentActionLinkTarget | null {
-  if (!href || typeof href !== "string") return null;
-  const trimmed = href.trim();
-  if (!trimmed.toLowerCase().startsWith("seecue://")) return null;
+  if (typeof href !== "string" || href.length > 1024 || !/^seecue:\/\/[a-z]+(?:[/?]|$)/i.test(href) ||
+      /[\s\u0000-\u001f\u007f-\u009f\\#]/u.test(href)) return null;
 
   let url: URL;
+  let segments: string[];
   try {
-    url = new URL(trimmed);
+    url = new URL(href);
+    if (url.protocol !== "seecue:" || url.username || url.password || url.port) return null;
+    const path = href.match(/^seecue:\/\/[a-z]+([^?]*)/i)?.[1] ?? "";
+    segments = path && path !== "/" ? path.slice(1).replace(/\/$/, "").split("/").map(decodeURIComponent) : [];
+    if (segments.some((segment) => !SAFE_LINK_TOKEN.test(segment))) return null;
   } catch {
     return null;
   }
 
-  if (url.protocol !== "seecue:") return null;
-
   const host = url.hostname.toLowerCase();
-  const segments = url.pathname
-    .split("/")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((s) => {
-      try {
-        return decodeURIComponent(s);
-      } catch {
-        return "";
-      }
-    })
-    .filter(Boolean);
+  const allowedParams = new Map<string, string[]>([
+    ["agent", ["id"]], ["ask", ["id"]], ["cue", ["mode"]],
+    ["contact", ["id", "drawer", "tab", "sim", "proposals", "mode", "collector"]],
+    ["settings", ["section"]], ["guide", ["section"]], ["about", ["tab"]], ["self", []],
+  ]).get(host);
+  if (!allowedParams || segments.length > (host === "contact" ? 3 : host === "self" ? 0 : 1)) return null;
+  const seenParams = new Set<string>();
+  for (const [key, value] of url.searchParams) {
+    if (!allowedParams.includes(key) || seenParams.has(key) || !SAFE_LINK_TOKEN.test(value)) return null;
+    seenParams.add(key);
+  }
 
   if (host === "agent" || host === "ask") {
     const conversationId = segments[0] || url.searchParams.get("id") || undefined;
@@ -146,6 +149,7 @@ export function parseSeeCueHref(href: string): AgentActionLinkTarget | null {
     const modeRaw = (url.searchParams.get("mode") || segments[0] || "").toLowerCase();
     const cueMode =
       modeRaw === "coach" || modeRaw === "sandbox" ? modeRaw : undefined;
+    if (modeRaw && !cueMode) return null;
     return {
       view: "cue",
       ...(cueMode ? { cueMode } : {}),
@@ -160,6 +164,14 @@ export function parseSeeCueHref(href: string): AgentActionLinkTarget | null {
     const contactId = segments[0] || url.searchParams.get("id") || "";
     if (!contactId) return null;
 
+    if ((segments[1] === "sim" && !segments[2]) ||
+        (segments[1] && segments[1] !== "sim" &&
+          (!VALID_RELATION_TABS.has(segments[1]) || segments.length > 2))) return null;
+    if (url.searchParams.has("tab") && !VALID_RELATION_TABS.has(url.searchParams.get("tab")!)) return null;
+    if (url.searchParams.has("mode") && !VALID_SIMULATION_MODES.has(url.searchParams.get("mode")!)) return null;
+    for (const flag of ["drawer", "proposals", "collector"]) {
+      if (url.searchParams.has(flag) && !/^(?:0|1|true|false)$/.test(url.searchParams.get(flag)!)) return null;
+    }
     let relationTab: "profile" | "memory" | "history" | undefined;
     let simulationId: string | undefined;
     let openRelationDrawer = url.searchParams.get("drawer") === "1";
@@ -213,6 +225,7 @@ export function parseSeeCueHref(href: string): AgentActionLinkTarget | null {
 
   if (host === "settings") {
     const rawSection = segments[0] || url.searchParams.get("section") || "ai";
+    if (!/^(?:ai|deepseek|vision|collector|social|browser|data|backup|migration|advanced|app|storage)$/i.test(rawSection)) return null;
     const settingsSection = normalizeSettingsAlias(rawSection);
     return {
       view: "settings",
@@ -234,6 +247,7 @@ export function parseSeeCueHref(href: string): AgentActionLinkTarget | null {
     const aboutTab = VALID_ABOUT_TABS.has(tabRaw)
       ? (tabRaw as "about" | "privacy" | "terms")
       : undefined;
+    if (tabRaw && !aboutTab) return null;
     return {
       view: "about",
       ...(aboutTab ? { aboutTab } : {}),
@@ -241,6 +255,20 @@ export function parseSeeCueHref(href: string): AgentActionLinkTarget | null {
   }
 
   return null;
+}
+
+export function isPublicWebActionTargetSupported(target: AgentActionLinkTarget): boolean {
+  return !(target.view === "settings" && target.settingsSection === "collector") &&
+    !(target.view === "contact" && target.openSocialCollector);
+}
+
+export function parseSeecueLink(
+  href: string,
+  deploymentMode?: RuntimeDeploymentMode
+): AgentActionLinkTarget | null {
+  const target = parseSeeCueHref(href);
+  if (target && deploymentMode === "public-web" && !isPublicWebActionTargetSupported(target)) return null;
+  return target;
 }
 
 function defaultIconKindForTarget(
@@ -297,6 +325,7 @@ export function createActionLink(params: {
 }
 
 export interface LinkValidationWhitelist {
+  deploymentMode?: RuntimeDeploymentMode;
   validContactIds: Set<string>;
   validSimulationIds: Set<string>;
   deletedContactIds: Set<string>;
@@ -306,6 +335,7 @@ export function isActionLinkValid(
   link: AgentActionLink,
   whitelist: LinkValidationWhitelist
 ): boolean {
+  if (whitelist.deploymentMode === "public-web" && !isPublicWebActionTargetSupported(link.target)) return false;
   if (link.contactId && whitelist.deletedContactIds.has(link.contactId)) {
     return false;
   }
@@ -344,7 +374,7 @@ export function sanitizeMarkdownAndResolveLinks(
       }
 
       if (href.toLowerCase().startsWith("seecue://")) {
-        const target = parseSeeCueHref(href);
+        const target = parseSeecueLink(href, whitelist.deploymentMode);
         if (!target) {
           return label;
         }
@@ -378,9 +408,9 @@ export function sanitizeMarkdownAndResolveLinks(
 
       // Allow standard http/https links and relative anchors; strip unknown schemes
       if (
-        /^https?:\/\//i.test(href) ||
+        parseExternalHttpUrl(href) ||
         href.startsWith("#") ||
-        href.startsWith("/")
+        (href.startsWith("/") && !href.startsWith("//") && !href.includes("\\"))
       ) {
         return fullMatch;
       }

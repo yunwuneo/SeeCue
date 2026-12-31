@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle } from "lucide-react";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, IS_PUBLIC_WEB_BUILD, isPublicWebRuntime } from "@/lib/api-client";
 import { Button, Modal } from "@/components/ui";
 
 export interface ResetLocalDataResult {
@@ -54,6 +54,7 @@ export function ResetLocalDataModal({
     }
   }, [open]);
 
+  const publicWeb = isPublicWebRuntime();
   const matched = confirmInput.trim() === CONFIRM_TEXT;
   const effectiveClearApiKeys = envEditable && clearApiKeys;
 
@@ -71,7 +72,7 @@ export function ResetLocalDataModal({
         body: JSON.stringify({
           confirmPhrase: "RESET_LOCAL_DATA",
           clearApiKeys: effectiveClearApiKeys,
-          clearSocialSessions,
+          clearSocialSessions: !publicWeb && clearSocialSessions,
         }),
       });
       const body = (await res.json().catch(() => ({}))) as ResetLocalDataResult & {
@@ -83,7 +84,7 @@ export function ResetLocalDataModal({
         if (res.status === 409) {
           throw new Error("有任务正在处理中，请稍后再试。");
         }
-        if (body.code === "env_edit_disabled") {
+        if (!IS_PUBLIC_WEB_BUILD && !publicWeb && body.code === "env_edit_disabled") {
           throw new Error("当前部署由环境变量锁定，不支持在网页中清除 API Key。");
         }
         throw new Error(
@@ -98,7 +99,7 @@ export function ResetLocalDataModal({
       onClose();
       await onResetComplete({
         clearApiKeys: effectiveClearApiKeys,
-        clearSocialSessions,
+        clearSocialSessions: !publicWeb && clearSocialSessions,
         warnings,
       });
     } catch (err) {
@@ -116,7 +117,7 @@ export function ResetLocalDataModal({
       onBeforeClose={() => !resetting}
       hideCloseButton={resetting}
       size="md"
-      title="清除本地所有数据？"
+      title={publicWeb ? "清除本浏览器所有数据？" : "清除本地所有数据？"}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={resetting}>
@@ -141,7 +142,7 @@ export function ResetLocalDataModal({
               strokeWidth={1.75}
               aria-hidden="true"
             />
-            <span>以下保存在本机的内容将被永久删除，无法恢复：</span>
+            <span>以下保存在{publicWeb ? "此浏览器" : "本机"}的内容将被永久删除，无法恢复：</span>
           </p>
           <ul className="space-y-1 pl-4 text-fg-muted list-disc">
             <li>联系人档案、印象与关系备注</li>
@@ -172,39 +173,41 @@ export function ResetLocalDataModal({
               />
               <div className="min-w-0 space-y-0.5">
                 <div className="font-medium text-fg">
-                  同时清除 API Key 与模型配置
+                  {publicWeb ? "同时清除本浏览器保存的 API Key" : "同时清除 API Key 与模型配置"}
                 </div>
                 <div className="text-[11px] text-fg-subtle">
-                  {envEditable
+                  {publicWeb || envEditable
                     ? "保留后无需重新填写即可继续使用"
                     : "当前部署由环境变量锁定，不支持网页清除"}
                 </div>
               </div>
             </label>
 
-            <label
-              className={`flex items-start gap-2.5 px-3 py-2.5 text-xs ${
-                resetting
-                  ? "cursor-not-allowed opacity-60"
-                  : "cursor-pointer hover:bg-hover-subtle"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={clearSocialSessions}
-                disabled={resetting}
-                onChange={(e) => setClearSocialSessions(e.target.checked)}
-                className="mt-0.5 size-4 shrink-0 cursor-pointer rounded border-line-strong bg-canvas accent-accent disabled:cursor-not-allowed"
-              />
-              <div className="min-w-0 space-y-0.5">
-                <div className="font-medium text-fg">
-                  同时清除社交平台登录状态
+            {!IS_PUBLIC_WEB_BUILD && !publicWeb && (
+              <label
+                className={`flex items-start gap-2.5 px-3 py-2.5 text-xs ${
+                  resetting
+                    ? "cursor-not-allowed opacity-60"
+                    : "cursor-pointer hover:bg-hover-subtle"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={clearSocialSessions}
+                  disabled={resetting}
+                  onChange={(e) => setClearSocialSessions(e.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 cursor-pointer rounded border-line-strong bg-canvas accent-accent disabled:cursor-not-allowed"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-medium text-fg">
+                    同时清除社交平台登录状态
+                  </div>
+                  <div className="text-[11px] text-fg-subtle">
+                    保留后读 TA 主页无需重新登录
+                  </div>
                 </div>
-                <div className="text-[11px] text-fg-subtle">
-                  保留后读 TA 主页无需重新登录
-                </div>
-              </div>
-            </label>
+              </label>
+            )}
           </div>
         </div>
 
@@ -233,7 +236,7 @@ export function ResetLocalDataModal({
 
         {resetting && (
           <p role="status" className="text-[11px] text-fg-muted">
-            正在清除本机数据，请勿关闭应用…
+            {publicWeb ? "正在清除此浏览器的数据，请保持页面打开…" : "正在清除本机数据，请勿关闭应用…"}
           </p>
         )}
 

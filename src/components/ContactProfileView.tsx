@@ -1,12 +1,13 @@
 "use client";
 
+import { isPublicWebRuntime } from "@/lib/api-client";
+import { MediaAssetImage } from "@/components/MediaAssetImage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Plus, Trash2, Undo2, X } from "lucide-react";
 import {
   apiFetch,
   isMobileLocalRuntime,
   isMobilePlatform,
-  resolveMediaAssetUrl,
 } from "@/lib/api-client";
 import { NAVIGATE_EVENT } from "@/lib/app-nav";
 import { extractImagesFromClipboard } from "@/lib/image-paste";
@@ -215,7 +216,8 @@ export function ContactProfileView({
     onSelectSelf?.();
   }, [closeAllOverlays, onSelectSelf]);
 
-  const [coldStartMode, setColdStartMode] = useState<ColdStartMode>("link");
+  const publicWeb = isPublicWebRuntime();
+  const [coldStartMode, setColdStartMode] = useState<ColdStartMode>(() => publicWeb ? "manual" : "link");
 
   // Manual cold-start state (preserved across mode toggles)
   const [coldText, setColdText] = useState("");
@@ -231,7 +233,7 @@ export function ContactProfileView({
   const [browser, setBrowser] = useState<SocialBrowserRuntimeStatus | null>(
     null
   );
-  const [browserChecking, setBrowserChecking] = useState(true);
+  const [browserChecking, setBrowserChecking] = useState(() => !isPublicWebRuntime());
   const [browserStatusError, setBrowserStatusError] = useState<string | null>(
     null
   );
@@ -295,6 +297,7 @@ export function ContactProfileView({
 
   // Restore saved cold-start input mode
   useEffect(() => {
+    if (publicWeb) return;
     try {
       const saved = window.localStorage.getItem(MODE_STORAGE_KEY);
       if (saved === "manual" || saved === "link") {
@@ -303,7 +306,7 @@ export function ContactProfileView({
     } catch {
       // ignore storage errors
     }
-  }, []);
+  }, [publicWeb]);
 
   // Open proposals drawer when signal increments
   useEffect(() => {
@@ -318,14 +321,15 @@ export function ContactProfileView({
   useEffect(() => {
     const next = openSocialCollectorSignal ?? 0;
     if (next > 0 && next !== prevSocialCollectorSignalRef.current) {
-      setColdStartMode("link");
+      setColdStartMode(publicWeb ? "manual" : "link");
       setIntakeDrawerOpen(true);
     }
     prevSocialCollectorSignalRef.current = next;
-  }, [openSocialCollectorSignal]);
+  }, [openSocialCollectorSignal, publicWeb]);
 
   const handleModeChange = (mode: ColdStartMode) => {
     setColdStartMode(mode);
+    if (publicWeb) return;
     try {
       window.localStorage.setItem(MODE_STORAGE_KEY, mode);
     } catch {
@@ -450,6 +454,7 @@ export function ContactProfileView({
   );
 
   const handleRefreshBrowser = useCallback(async () => {
+    if (publicWeb) return;
     setBrowserChecking(true);
     setBrowserStatusError(null);
     try {
@@ -477,12 +482,13 @@ export function ContactProfileView({
         setBrowserChecking(false);
       }
     }
-  }, [contact.id]);
+  }, [contact.id, publicWeb]);
 
   const handleCloseBrowser = useCallback(async (): Promise<{
     ok: boolean;
     error?: string;
   }> => {
+    if (publicWeb) return { ok: false, error: "公开网页体验版不支持控制外部浏览器" };
     setClosingBrowser(true);
     try {
       const res = await apiFetch("/api/social-collect/browser/close", {
@@ -515,7 +521,7 @@ export function ContactProfileView({
     } finally {
       setClosingBrowser(false);
     }
-  }, []);
+  }, [publicWeb]);
 
   const triggerHighlight = useCallback((ids: string[]) => {
     if (highlightTimerRef.current) {
@@ -598,6 +604,7 @@ export function ContactProfileView({
       (busyOtherContact && RUNNING_JOB_STATUSES.has(busyOtherContact.status))
   );
   const showBrowserPill =
+    !publicWeb &&
     !isMobilePlatform(runtimePlatform) &&
     (debugMode || Boolean(browser && !browser.available) || Boolean(busyOtherContact));
 
@@ -837,7 +844,7 @@ export function ContactProfileView({
             variant={collectorJobStatus === "waiting_for_user" ? "ghost" : "primary"}
             onClick={() => setIntakeDrawerOpen(true)}
           >
-            <span>读 TA 主页</span>
+            <span>{publicWeb ? "整理 TA 的印象" : "读 TA 主页"}</span>
             {collectorJobStatus && (
               <span
                 className="relative flex size-1.5 shrink-0"
@@ -1239,9 +1246,8 @@ export function ContactProfileView({
                           className="relative size-14 shrink-0 overflow-hidden rounded-lg border border-line bg-canvas transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
                           aria-label="查看关联图片"
                         >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={resolveMediaAssetUrl(assetId)}
+                          <MediaAssetImage
+                            assetId={assetId}
                             alt="关联图片"
                             onError={() =>
                               setBrokenEvidenceAssets((prev) => {
@@ -1279,9 +1285,9 @@ export function ContactProfileView({
         width="xl"
         mobile="fullscreen"
         keepMounted
-        title="读 TA 主页或记几条"
+        title={publicWeb ? "整理 TA 的印象或记几条" : "读 TA 主页或记几条"}
         headerActions={
-          showBrowserPill ? (
+          !publicWeb && showBrowserPill ? (
             <BrowserStatusPill
               browser={browser}
               checking={browserChecking}
@@ -1319,7 +1325,7 @@ export function ContactProfileView({
               items={[
                 {
                   value: "link",
-                  label: "主页链接",
+                  label: publicWeb ? "主页记录" : "主页链接",
                   dot: collectorJobStatus
                     ? collectorJobStatus === "waiting_for_user"
                       ? "amber"
@@ -1387,7 +1393,7 @@ export function ContactProfileView({
               }
               onViewSnapshot={handleViewSnapshot}
               onRebuildSnapshot={handleRebuildSnapshot}
-              onRecollectUrl={handleRecollectUrl}
+              onRecollectUrl={publicWeb ? undefined : handleRecollectUrl}
               rebuildingSnapshotId={rebuildingSnapshotId}
             />
           </div>
@@ -1411,8 +1417,8 @@ export function ContactProfileView({
                     if (pasted.length > 0) {
                       setColdImages((prev) => [...prev, ...pasted].slice(0, 6));
                     }
-                  } catch {
-                    // ignore clipboard image read/compression errors
+                  } catch (error) {
+                    setError(error instanceof Error ? error.message : "无法读取图片");
                   }
                 }}
                 placeholder={
@@ -1619,9 +1625,8 @@ export function ContactProfileView({
       >
         {previewEvidenceAssetId && (
           <div className="flex max-h-[75vh] items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas p-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={resolveMediaAssetUrl(previewEvidenceAssetId)}
+            <MediaAssetImage
+              assetId={previewEvidenceAssetId}
               alt="来源图片大图"
               className="max-h-[70vh] w-auto max-w-full rounded object-contain"
             />

@@ -30,8 +30,9 @@ import {
   formatVersionClipboard,
   formatVersionCompact,
 } from "@/lib/app-version";
-import { apiFetch, getClientRuntimePlatform, isMobilePlatform } from "@/lib/api-client";
+import { apiFetch, getClientRuntimePlatform, isMobilePlatform, isPublicWebRuntime, IS_PUBLIC_WEB_BUILD } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
+import { PublicWebMigrationLinks } from "@/components/PublicWebMigrationLinks";
 import { openExternalUrl } from "@/lib/external-url";
 import type { ThemeMode } from "@/lib/theme";
 import { useTheme } from "@/lib/use-theme";
@@ -108,9 +109,9 @@ const SECTION_PLAIN_KEYS: Record<SettingsSectionId, EnvPlainKey[]> = {
     "VISION_BASE_URL",
     "VISION_MODEL",
   ],
-  collector: ["SOCIAL_BROWSER_EXECUTABLE_PATH", "SOCIAL_BROWSER_DATA_DIR"],
+  collector: IS_PUBLIC_WEB_BUILD ? [] : ["SOCIAL_BROWSER_EXECUTABLE_PATH", "SOCIAL_BROWSER_DATA_DIR"],
   data: [],
-  advanced: ["DATABASE_PATH", "UPLOAD_DIR"],
+  advanced: IS_PUBLIC_WEB_BUILD ? [] : ["DATABASE_PATH", "UPLOAD_DIR"],
 };
 
 const INITIAL_SECRET_DRAFTS: Record<EnvSecretKey, EnvSecretFieldUpdate> = {
@@ -212,9 +213,10 @@ function getEffectiveDraftPlainValue(
   drafts: Partial<Record<EnvPlainKey, string | null>>
 ): string {
   const draft = drafts[key];
-  if (draft === null) return data.values[key].defaultValue;
-  if (draft !== undefined) return draft.trim() || data.values[key].defaultValue;
-  return data.values[key].effectiveValue;
+  const field = data.values[key];
+  if (draft === null) return field?.defaultValue ?? "";
+  if (draft !== undefined) return draft.trim() || field?.defaultValue || "";
+  return field?.effectiveValue ?? "";
 }
 
 export function EnvSettingsView({
@@ -327,14 +329,16 @@ export function EnvSettingsView({
   const effectivePlatform: RuntimePlatform =
     propRuntimePlatform ?? data?.runtime?.platform ?? getClientRuntimePlatform();
   const isMobile = isMobilePlatform(effectivePlatform);
-  const isWeb = effectivePlatform === "web";
+  const publicWeb = isPublicWebRuntime();
   const isDesktopTauri =
+    !IS_PUBLIC_WEB_BUILD &&
+    !publicWeb &&
     effectivePlatform === "desktop" &&
     typeof window !== "undefined" &&
     "__TAURI_INTERNALS__" in window;
 
   const effectiveDebugMode =
-    propDebugMode !== undefined ? propDebugMode : localDebugMode;
+    !IS_PUBLIC_WEB_BUILD && !publicWeb && (propDebugMode ?? localDebugMode);
   const effectiveLastBackupExportAt =
     propLastBackupExportAt !== undefined
       ? propLastBackupExportAt
@@ -656,7 +660,7 @@ export function EnvSettingsView({
       secretDrafts.VISION_API_KEY.mode !== "keep" ||
       visionKeys.some((k) => dirtyPlainKeys.has(k));
 
-    const dbPathDirty = dirtyPlainKeys.has("DATABASE_PATH");
+    const dbPathDirty = !IS_PUBLIC_WEB_BUILD && dirtyPlainKeys.has("DATABASE_PATH");
 
     const sectionDirtyCounts: Record<SettingsSectionId, number> = {
       ai:
@@ -843,6 +847,35 @@ export function EnvSettingsView({
     return () => window.clearTimeout(t);
   }, [autoFocusDeepseekKey]);
 
+  const clearPublicApiKeys = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const response = await apiFetch("/api/settings/env", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          secrets: { DEEPSEEK_API_KEY: { mode: "clear" }, VISION_API_KEY: { mode: "clear" } },
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "清除 API Key 失败");
+      setData(body);
+      setSecretDrafts(INITIAL_SECRET_DRAFTS);
+      setResetNonce((value) => value + 1);
+      setTestResults({ deepseek: null, vision: null });
+      setTestRateLimitErrors({ deepseek: null, vision: null });
+      setEnvSaveVersion((value) => value + 1);
+      showInlineToast("已清除浏览器保存的 API Key");
+      await onSaved();
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "清除 API Key 失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSave = useCallback(async () => {
     if (!data || !data.editable || !dirtyStats.dirty || saving) return;
 
@@ -896,7 +929,7 @@ export function EnvSettingsView({
         const code = typeof body.code === "string" ? body.code : "";
         if (code === "api_key_required_on_base_url_change") {
           const msg = String(body.error || "");
-          const isVision = msg.includes("VISION_BASE_URL");
+          const isVision = msg.includes("VISION_BASE_URL") || msg.includes("看图");
           const targetSecretKey: EnvSecretKey = isVision
             ? "VISION_API_KEY"
             : "DEEPSEEK_API_KEY";
@@ -1093,7 +1126,7 @@ export function EnvSettingsView({
   };
 
   const invokeDesktop = async (cmd: string) => {
-    if (!isDesktopTauri) return false;
+    if (IS_PUBLIC_WEB_BUILD || !isDesktopTauri) return false;
     const tauriInternals = (
       window as Window & {
         __TAURI_INTERNALS__?: {
@@ -1109,7 +1142,7 @@ export function EnvSettingsView({
   };
 
   const handleOpenDataFolder = async () => {
-    if (!isDesktopTauri || !data?.dataRootDir) return;
+    if (IS_PUBLIC_WEB_BUILD || !isDesktopTauri || !data?.dataRootDir) return;
     try {
       await invokeDesktop("desktop_open_data_dir");
     } catch {
@@ -1118,6 +1151,7 @@ export function EnvSettingsView({
   };
 
   const handleRestartDesktopApp = async () => {
+    if (IS_PUBLIC_WEB_BUILD) return;
     try {
       await invokeDesktop("desktop_restart_app");
     } catch {
@@ -1161,19 +1195,19 @@ export function EnvSettingsView({
           label: "读 TA 主页",
           Icon: Globe,
           tone: "success",
-          statusText: isMobile
+          statusText: publicWeb ? "支持截图和文字" : isMobile
             ? "内置浏览组件"
             : data.browserStatus.available
               ? `已找到 ${data.browserStatus.browserName || "浏览器"}`
               : "没找到 Chrome 或 Edge",
-          compactStatus: isMobile
+          compactStatus: publicWeb ? "截图和文字" : isMobile
             ? "内置组件"
             : data.browserStatus.available
               ? data.browserStatus.browserName || "已就绪"
               : "未检测到",
           pillTone:
-            isMobile || data.browserStatus.available ? "success" : "warning",
-          warning: !isMobile && !data.browserStatus.available,
+            publicWeb ? "neutral" : isMobile || data.browserStatus.available ? "success" : "warning",
+          warning: !publicWeb && !isMobile && !data.browserStatus.available,
         },
         {
           id: "data",
@@ -1335,7 +1369,7 @@ export function EnvSettingsView({
         <h1 className="truncate text-sm font-semibold text-fg">设置</h1>
       )}
       {!mobileDetailOpen && (
-        <span className="text-[11px] text-fg-subtle">仅存本机</span>
+        <span className="text-[11px] text-fg-subtle">{publicWeb ? "仅存此浏览器" : "仅存本机"}</span>
       )}
     </header>
   );
@@ -1397,11 +1431,15 @@ export function EnvSettingsView({
   const dsIsOfficial = isOfficialDeepSeekUrl(
     data.values.DEEPSEEK_BASE_URL.effectiveValue
   );
-  const identitySummary = dsConfigured
-    ? dsIsOfficial
-      ? "DeepSeek 已连接 · 仅存本机"
-      : "自定义服务 · 仅存本机"
-    : "尚未填写 API Key · 仅存本机";
+  const identitySummary = `${dsConfigured
+    ? dsIsOfficial ? "DeepSeek 已连接" : "自定义服务"
+    : "尚未填写 API Key"} · ${publicWeb ? "仅存此浏览器" : "仅存本机"}`;
+  const storageUsage = data.storage?.usageBytes;
+  const storageQuota = data.storage?.quotaBytes;
+  const formatStorage = (bytes: number | undefined) =>
+    bytes === undefined ? "暂不可用" : `${(bytes / (1024 * 1024)).toLocaleString("zh-CN", {
+      maximumFractionDigits: 1,
+    })} MB`;
   const hasCustomVisionOverride =
     data.secrets.VISION_API_KEY.configured ||
     Boolean(data.values.VISION_BASE_URL.value) ||
@@ -1482,7 +1520,7 @@ export function EnvSettingsView({
                     </span>
                   </span>
                   <span className="mt-0.5 block truncate text-[10.5px] text-fg-subtle">
-                    仅保存在本机
+                    {publicWeb ? "仅保存在此浏览器" : "仅保存在本机"}
                   </span>
                 </span>
               </div>
@@ -1791,7 +1829,7 @@ export function EnvSettingsView({
               </div>
             )}
 
-            {data.requiresRestart && (
+            {!IS_PUBLIC_WEB_BUILD && !publicWeb && data.requiresRestart && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning-border bg-warning-bg px-3.5 py-2.5 text-[11px] text-warning-fg">
                 <span className="flex items-center gap-2">
                   <span className="size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
@@ -1809,7 +1847,7 @@ export function EnvSettingsView({
               </div>
             )}
 
-            {data.requiresBrowserRestart && !isMobile && (
+            {!IS_PUBLIC_WEB_BUILD && !publicWeb && data.requiresBrowserRestart && !isMobile && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning-border bg-warning-bg px-3.5 py-2.5 text-[11px] text-warning-fg">
                 <span className="flex items-center gap-2">
                   <span className="size-1.5 shrink-0 rounded-full bg-warning-fg" aria-hidden="true" />
@@ -1852,6 +1890,16 @@ export function EnvSettingsView({
             {/* Section 1: AI 服务配置 */}
             <fieldset disabled={saving} className={activeSection === "ai" ? "min-w-0 space-y-4" : "hidden"}>
               {renderDesktopSectionHeader(aiNav)}
+              {publicWeb && (
+                <div className="space-y-2 border-b border-line px-1 pb-3 text-xs leading-relaxed text-fg-muted">
+                  <p>API Key 只保存在此浏览器。测试和使用 AI 时，浏览器会直接连接你设置的 AI 服务，请求不经过 SeeCue 的网站服务器。</p>
+                  {(data.secrets.DEEPSEEK_API_KEY.configured || data.secrets.VISION_API_KEY.configured) && (
+                    <Button type="button" variant="ghost" size="sm" disabled={saving || Boolean(testingTarget)} onClick={() => void clearPublicApiKeys()}>
+                      清除已保存的 API Key
+                    </Button>
+                  )}
+                </div>
+              )}
 
               {/* Mobile status pill */}
               <div className="flex items-center gap-2 px-1 text-[11px] text-fg-subtle md:hidden">
@@ -1959,8 +2007,10 @@ export function EnvSettingsView({
                       }
                       placeholder="sk-..."
                       helperText={
-                        providerPreset === "deepseek"
-                          ? "默认使用 deepseek-flash，API Key 仅存本机；首次使用 AI 前会请你单独确认发送内容。"
+                        publicWeb
+                          ? "首次分析前会请你确认向 AI 服务发送哪些内容。"
+                          : providerPreset === "deepseek"
+                            ? "默认使用 deepseek-flash，API Key 仅存本机；首次使用 AI 前会请你单独确认发送内容。"
                           : "API Key 仅存本机；自定义第三方接口会单独提示你确认隐私与合规要求。"
                       }
                       originChangedWarning={originWarnings.deepseek}
@@ -2245,7 +2295,16 @@ export function EnvSettingsView({
             </fieldset>
 
             {/* Section 2: 社媒采集与浏览器 */}
-            <div className={activeSection === "collector" ? "min-w-0 space-y-4" : "hidden"}>
+            {publicWeb && activeSection === "collector" && (
+              <section className="min-w-0 space-y-3">
+                {renderDesktopSectionHeader(collectorNav)}
+                <p className="max-w-lg text-xs leading-relaxed text-fg-muted">
+                  受浏览器安全限制，公开网页体验版无法自动读取其他网站的主页。可以粘贴主页截图或文字来整理档案。想通过链接自动读取，可以使用 App 或自部署网页版。
+                </p>
+                <PublicWebMigrationLinks />
+              </section>
+            )}
+            {!IS_PUBLIC_WEB_BUILD && !publicWeb && <div className={activeSection === "collector" ? "min-w-0 space-y-4" : "hidden"}>
               {renderDesktopSectionHeader(collectorNav)}
 
               {!isMobile && (
@@ -2332,7 +2391,7 @@ export function EnvSettingsView({
                 onJumpToVision={() => jumpToSection("ai")}
                 envSaveVersion={envSaveVersion}
               />
-            </div>
+            </div>}
 
             {/* Section 3: 数据备份与迁移 */}
             <div className={activeSection === "data" ? "min-w-0 space-y-4" : "hidden"}>
@@ -2352,42 +2411,58 @@ export function EnvSettingsView({
             <div className={activeSection === "advanced" ? "min-w-0 space-y-4" : "hidden"}>
               {renderDesktopSectionHeader(advancedNav)}
 
-              {/* Card 1: Local storage */}
-              <div className="space-y-1.5">
-                <div className={SECTION_LABEL_CLASS}>本机存储</div>
-                <div className={cn(CARD_CLASS, "flex flex-wrap items-center justify-between gap-3 px-3.5 py-3")}>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-[13px] font-medium text-fg">
-                      本地数据文件夹
+              {publicWeb ? (
+                <section className="space-y-2 border-b border-line px-1 pb-4">
+                  <h3 className="text-[13px] font-medium text-fg">浏览器本地存储</h3>
+                  <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs tabular-nums text-fg-secondary">
+                    <div className="flex gap-2"><dt>已用</dt><dd>{formatStorage(storageUsage)}</dd></div>
+                    <div className="flex gap-2">
+                      <dt>剩余</dt>
+                      <dd>{formatStorage(storageUsage === undefined || storageQuota === undefined
+                        ? undefined : Math.max(0, storageQuota - storageUsage))}</dd>
                     </div>
-                    {isMobile ? (
-                      <p className="text-[11px] text-fg-muted">应用私有存储</p>
-                    ) : (
-                      <>
-                        <p className="inline-block max-w-full break-all rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-secondary">
-                          {shortenPathForDisplay(
-                            data.dataRootDir || data.resolvedPaths.uploadDir
-                          )}
-                        </p>
-                        <p className="text-[11px] text-fg-subtle">
-                          导入前自动备份 · 保留最近 3 份
-                        </p>
-                      </>
+                  </dl>
+                  <p className="text-xs leading-relaxed text-fg-muted">
+                    用量和剩余空间为浏览器估算。清除本站数据会删除记录和 API Key，建议先导出备份。
+                  </p>
+                </section>
+              ) : !IS_PUBLIC_WEB_BUILD && (
+                <div className="space-y-1.5">
+                  <div className={SECTION_LABEL_CLASS}>本机存储</div>
+                  <div className={cn(CARD_CLASS, "flex flex-wrap items-center justify-between gap-3 px-3.5 py-3")}>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-[13px] font-medium text-fg">
+                        本地数据文件夹
+                      </div>
+                      {isMobile ? (
+                        <p className="text-[11px] text-fg-muted">应用私有存储</p>
+                      ) : (
+                        <>
+                          <p className="inline-block max-w-full break-all rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-secondary">
+                            {shortenPathForDisplay(
+                              data.dataRootDir || data.resolvedPaths?.uploadDir || ""
+                            )}
+                          </p>
+                          <p className="text-[11px] text-fg-subtle">
+                            导入前自动备份 · 保留最近 3 份
+                          </p>
+                        </>
+                      )}
+                    </div>
+                    {isDesktopTauri && data.dataRootDir && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={FolderOpen}
+                        onClick={() => void handleOpenDataFolder()}
+                        className="border border-line-strong bg-surface text-fg hover:bg-surface-2"
+                      >
+                        打开文件夹
+                      </Button>
                     )}
                   </div>
-                  {isDesktopTauri && data.dataRootDir && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={FolderOpen}
-                      onClick={() => void handleOpenDataFolder()}
-                      className="border border-line-strong bg-surface text-fg hover:bg-surface-2"
-                    >
-                      打开文件夹
-                    </Button>
-                  )}
                 </div>
-              </div>
+              )}
 
               {/* Card 2: Privacy & Authorization */}
               <div className="space-y-1.5">
@@ -2513,9 +2588,9 @@ export function EnvSettingsView({
               </div>
 
               {/* Card 3: Appearance & Debug */}
-              <div className="space-y-1.5">
+              <div className={cn("space-y-1.5", publicWeb && "max-md:hidden")}>
                 <div className={SECTION_LABEL_CLASS}>
-                  <span className="hidden md:inline">外观与调试</span>
+                  <span className="hidden md:inline">{publicWeb ? "外观" : "外观与调试"}</span>
                   <span className="md:hidden">调试</span>
                 </div>
                 <div className={cn(CARD_CLASS, "divide-y divide-line overflow-hidden")}>
@@ -2532,7 +2607,7 @@ export function EnvSettingsView({
                       items={THEME_ITEMS}
                     />
                   </div>
-                  <div className="px-3.5 py-3">
+                  {!IS_PUBLIC_WEB_BUILD && !publicWeb && <div className="px-3.5 py-3">
                     <Switch
                       id="settings-debug-mode"
                       checked={effectiveDebugMode}
@@ -2541,12 +2616,12 @@ export function EnvSettingsView({
                       label="调试模式"
                       description="显示读主页运行记录，并可打开可见窗口排查问题"
                     />
-                  </div>
+                  </div>}
                 </div>
               </div>
 
               {/* Card 3: Manual browser executable path (Desktop/Web only) */}
-              {!isMobile && (
+              {!IS_PUBLIC_WEB_BUILD && !isMobile && !publicWeb && data.values.SOCIAL_BROWSER_EXECUTABLE_PATH && data.values.SOCIAL_BROWSER_DATA_DIR && (
                 <fieldset disabled={saving} className="min-w-0">
                   <details className={cn(CARD_CLASS, "group overflow-hidden")}>
                     <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[13px] font-medium text-fg-secondary select-none transition-colors hover:bg-hover-subtle [&::-webkit-details-marker]:hidden">
@@ -2593,7 +2668,7 @@ export function EnvSettingsView({
               )}
 
               {/* Card 4: Developer Options (Web-only) */}
-              {isWeb && (
+              {!IS_PUBLIC_WEB_BUILD && !publicWeb && effectivePlatform === "web" && data.values.DATABASE_PATH && data.values.UPLOAD_DIR && (
                 <fieldset disabled={saving} className="min-w-0">
                   <details className={cn(CARD_CLASS, "group overflow-hidden")}>
                     <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2.5 text-[13px] font-medium text-fg-secondary select-none transition-colors hover:bg-hover-subtle [&::-webkit-details-marker]:hidden">
@@ -2641,7 +2716,7 @@ export function EnvSettingsView({
                         disabled={readOnly}
                         badge={{ text: "需重启生效", tone: "amber" }}
                         helperText={
-                          data.resolvedPaths.activeDatabasePath
+                          data.resolvedPaths?.activeDatabasePath
                             ? `当前路径：${data.resolvedPaths.activeDatabasePath}`
                             : undefined
                         }
@@ -2670,10 +2745,10 @@ export function EnvSettingsView({
                 <div className={cn(CARD_CLASS, "flex flex-wrap items-center justify-between gap-3 px-3.5 py-3")}>
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="text-[13px] font-medium text-fg">
-                      清除本地所有数据
+                      {publicWeb ? "清除本浏览器所有数据" : "清除本地所有数据"}
                     </div>
                     <p className="text-[11px] text-fg-muted">
-                      永久删除这台设备上的全部联系人、对话与本地记录
+                      {publicWeb ? "永久删除此浏览器里的联系人、对话和图片" : "永久删除这台设备上的全部联系人、对话与本地记录"}
                     </p>
                   </div>
                   <Button

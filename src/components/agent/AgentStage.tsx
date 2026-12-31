@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Loader2, X } from "lucide-react";
-import { apiFetch, resolveMediaAssetUrl } from "@/lib/api-client";
+import { apiFetch, isPublicWebRuntime, rawApiFetch, resolveMediaAssetUrl } from "@/lib/api-client";
 import {
   requestAiConsentSingleFlight,
   requestPrivacyPolicySingleFlight,
@@ -99,7 +99,9 @@ async function fetchAttachmentDataUrls(
   for (const att of attachments || []) {
     if (!att.assetId) continue;
     try {
-      const res = await fetch(resolveMediaAssetUrl(att.assetId));
+      const res = isPublicWebRuntime()
+        ? await rawApiFetch(`/api/media-assets/${encodeURIComponent(att.assetId)}`)
+        : await fetch(resolveMediaAssetUrl(att.assetId));
       if (!res.ok) {
         failedCount += 1;
         continue;

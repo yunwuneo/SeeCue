@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, ChevronDown, ImagePlus, Send, Sparkles } from "lucide-react";
 import { isMobileLocalRuntime } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
-import { extractImagesFromClipboard, fileToDataUrl } from "@/lib/image-paste";
+import { extractImagesFromClipboard, fileToDataUrl, RASTER_IMAGE_ACCEPT } from "@/lib/image-paste";
 import { SIMULATE_LIMITS } from "@/lib/simulation-utils";
 import { RELATIONSHIP_STAGES, type RelationshipStage, type SimulationMode } from "@/types/domain";
 import { Button } from "@/components/ui";
@@ -132,6 +132,8 @@ export function CueInputPane({
     }
   };
 
+  const [imageError, setImageError] = useState("");
+
   const handlePaste = async (e: React.ClipboardEvent) => {
     const hasImage = Array.from(e.clipboardData?.items ?? []).some((item) =>
       item.type.startsWith("image/")
@@ -143,8 +145,9 @@ export function CueInputPane({
       const pasted = await extractImagesFromClipboard(e);
       if (pasted.length === 0) return;
       appendImages(pasted);
-    } catch {
-      // ignore clipboard image read/compression errors
+      setImageError("");
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : "无法读取图片");
     }
   };
 
@@ -155,11 +158,15 @@ export function CueInputPane({
       f.type.startsWith("image/")
     );
     if (files.length === 0) return;
+    await appendFiles(files.slice(0, 4));
+  };
+
+  const appendFiles = async (files: File[]) => {
     try {
-      const urls = await Promise.all(files.slice(0, 4).map(fileToDataUrl));
-      appendImages(urls);
-    } catch {
-      // ignore dropped image read errors
+      appendImages(await Promise.all(files.map(fileToDataUrl)));
+      setImageError("");
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : "无法读取图片");
     }
   };
 
@@ -497,7 +504,7 @@ export function CueInputPane({
               </span>
               <input
                 type="file"
-                accept="image/*"
+                accept={RASTER_IMAGE_ACCEPT}
                 multiple
                 className="sr-only"
                 disabled={currentImages.length >= 4}
@@ -507,12 +514,13 @@ export function CueInputPane({
                     Math.max(0, 4 - currentImages.length)
                   );
                   if (files.length === 0) return;
-                  const urls = await Promise.all(files.map(fileToDataUrl));
-                  appendImages(urls);
                   e.target.value = "";
+                  await appendFiles(files);
                 }}
               />
             </label>
+
+            {imageError && <p role="alert" className="text-xs text-danger-fg">{imageError}</p>}
 
             {isQuickCue && onStageChange && (
               <div className="relative inline-flex items-center">

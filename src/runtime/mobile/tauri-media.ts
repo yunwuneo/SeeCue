@@ -6,6 +6,7 @@ interface RustMediaSaveResult {
   filePath: string;
   sha256: string;
   byteSize: number;
+  created?: boolean;
 }
 
 export class TauriMediaStoreAdapter implements MediaStoreAdapter {
@@ -13,7 +14,7 @@ export class TauriMediaStoreAdapter implements MediaStoreAdapter {
     buffer: Uint8Array;
     mimeType: string;
     ext: string;
-  }): Promise<{ filePath: string; sha256: string; byteSize: number }> {
+  }): Promise<{ filePath: string; sha256: string; byteSize: number; created?: boolean }> {
     const dataBase64 = bytesToBase64(input.buffer);
     const saved = await invoke<RustMediaSaveResult>("mobile_media_save", {
       dataBase64,
@@ -24,6 +25,7 @@ export class TauriMediaStoreAdapter implements MediaStoreAdapter {
       filePath: saved.filePath,
       sha256: saved.sha256,
       byteSize: Number(saved.byteSize),
+      created: saved.created,
     };
   }
 
