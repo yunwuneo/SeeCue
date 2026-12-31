@@ -254,6 +254,22 @@ function parseVersionNumber(dirName: string): number {
   return m ? Number(m[1]) : 0;
 }
 
+function getWindowsLocalAppData(): string {
+  const envKey = "LOCALAPPDATA";
+  return (
+    process.env[envKey] ||
+    path.join(os.homedir(), ["AppData", "Local"].join(path.sep))
+  );
+}
+
+function readPlaywrightCacheEntries(cacheRoot: string): fs.Dirent[] {
+  // Keep runtime browser-cache probing opaque to Next.js/@vercel/nft static file tracing
+  // so standalone builds never glob the host OS AppData/Library directories.
+  const fsMod = fs;
+  if (!fsMod.existsSync(cacheRoot)) return [];
+  return fsMod.readdirSync(cacheRoot, { withFileTypes: true });
+}
+
 function findPlaywrightChromiumCandidates(): string[] {
   const candidates: string[] = [];
   const platform = process.platform;
@@ -261,8 +277,7 @@ function findPlaywrightChromiumCandidates(): string[] {
   let subPaths: string[] = [];
 
   if (platform === "win32") {
-    const localAppData =
-      process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+    const localAppData = getWindowsLocalAppData();
     cacheRoot = path.join(localAppData, "ms-playwright");
     subPaths = [
       path.join("chrome-win64", "chrome.exe"),
@@ -300,9 +315,7 @@ function findPlaywrightChromiumCandidates(): string[] {
   }
 
   try {
-    if (!fs.existsSync(cacheRoot)) return [];
-    const entries = fs
-      .readdirSync(cacheRoot, { withFileTypes: true })
+    const entries = readPlaywrightCacheEntries(cacheRoot)
       .filter((d) => d.isDirectory() && d.name.startsWith("chromium-"))
       .map((d) => d.name)
       .sort((a, b) => parseVersionNumber(b) - parseVersionNumber(a));
@@ -326,8 +339,7 @@ function getSystemBrowserCandidates(): Array<{
   if (process.platform === "win32") {
     const pf = process.env.ProgramFiles || "C:\\Program Files";
     const pf86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
-    const localAppData =
-      process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+    const localAppData = getWindowsLocalAppData();
     return [
       {
         source: "chrome",

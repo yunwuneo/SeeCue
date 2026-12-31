@@ -72,27 +72,7 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
           $env:PATH = "$env:GITHUB_WORKSPACE\node_modules\.bin;$env:PATH"
-          $diagFile = Join-Path $env:RUNNER_TEMP "diag-glob.cjs"
-          @'
-          const fs = require('node:fs');
-          const origReaddir = fs.readdir;
-          const origReaddirSync = fs.readdirSync;
-          function report(kind, p) {
-            if (typeof p === 'string' && /Application Data|AppData/i.test(p)) {
-              console.error(`[diag-glob] ${kind}: ${p}\n${new Error('trace').stack}`);
-            }
-          }
-          fs.readdir = function (p, ...args) { report('readdir', p); return origReaddir.call(this, p, ...args); };
-          fs.readdirSync = function (p, ...args) { report('readdirSync', p); return origReaddirSync.call(this, p, ...args); };
-          process.on('unhandledRejection', (err) => {
-            console.error('[diag-glob] unhandledRejection:', err && err.stack ? err.stack : err);
-          });
-          '@ | Set-Content -Path $diagFile -Encoding UTF8
-          $env:NODE_OPTIONS = "--require=$($diagFile -replace '\\', '/')"
-          node scripts/desktop/prepare-standalone.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:NODE_OPTIONS = ""
-          pnpm exec tauri build --config src-tauri/tauri.desktop.conf.json
+          pnpm desktop:build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage Windows installer
