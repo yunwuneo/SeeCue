@@ -103,6 +103,7 @@ public struct AgentStageView: View {
                             AgentEmptyStateView(
                                 contacts: contacts,
                                 focusContact: focusContact,
+                                pendingCoachHandoff: controller.pendingCoachHandoff,
                                 needsAIKey: needsAIKey,
                                 isComposerFocused: controller.isComposerFocused,
                                 onPrefillPrompt: { text in
@@ -113,7 +114,15 @@ public struct AgentStageView: View {
                                         controller.prefillPrompt(text, focus: false)
                                         onOpenQuickKey()
                                     } else {
-                                        Task { await controller.sendMessage(content: text) }
+                                        let handoff = controller.pendingCoachHandoff
+                                        controller.clearPendingCoachHandoff()
+                                        Task {
+                                            await controller.sendMessage(
+                                                content: text,
+                                                handoffContext: handoff,
+                                                restoreDraftOnFailure: true
+                                            )
+                                        }
                                     }
                                 },
                                 onOpenQuickKey: onOpenQuickKey
@@ -172,6 +181,7 @@ public struct AgentStageView: View {
                 AgentComposerView(
                     text: $controller.draftText,
                     images: $controller.draftImages,
+                    pendingCoachHandoff: controller.pendingCoachHandoff,
                     focusContactId: controller.focusContactId,
                     contacts: contacts,
                     aiStatus: aiStatus,
@@ -186,6 +196,9 @@ public struct AgentStageView: View {
                     },
                     onRemoveImage: { id in
                         controller.removeDraftImage(id: id)
+                    },
+                    onClearCoachHandoff: {
+                        controller.clearPendingCoachHandoff()
                     },
                     onSelectFocusContact: { id in
                         controller.setFocusContact(id: id)
@@ -437,7 +450,8 @@ public struct AgentStageView: View {
                             },
                             onOpenImages: { images, idx in
                                 imageViewerState = AgentImageViewerState(images: images, initialIndex: idx)
-                            }
+                            },
+                            onOpenSeeCueLink: onOpenSeeCueLink
                         )
                     } else if message.role == .assistant {
                         let isThisStreaming = controller.isStreamingCurrentConversation

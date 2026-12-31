@@ -6,6 +6,7 @@ import SwiftUI
 public struct AgentEmptyStateView: View {
     public let contacts: [ContactSummary]
     public let focusContact: ContactSummary?
+    public let pendingCoachHandoff: AgentCoachHandoffDraft?
     public let needsAIKey: Bool
     public let isComposerFocused: Bool
     public let onPrefillPrompt: (String) -> Void
@@ -18,6 +19,7 @@ public struct AgentEmptyStateView: View {
     public init(
         contacts: [ContactSummary],
         focusContact: ContactSummary? = nil,
+        pendingCoachHandoff: AgentCoachHandoffDraft? = nil,
         needsAIKey: Bool,
         isComposerFocused: Bool,
         onPrefillPrompt: @escaping (String) -> Void,
@@ -26,6 +28,7 @@ public struct AgentEmptyStateView: View {
     ) {
         self.contacts = contacts
         self.focusContact = focusContact
+        self.pendingCoachHandoff = pendingCoachHandoff
         self.needsAIKey = needsAIKey
         self.isComposerFocused = isComposerFocused
         self.onPrefillPrompt = onPrefillPrompt
@@ -48,6 +51,46 @@ public struct AgentEmptyStateView: View {
     }
 
     private var suggestions: [PromptSuggestion] {
+        if let handoff = pendingCoachHandoff {
+            let rawWho = handoff.contactNickname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let who = rawWho.isEmpty ? "TA" : rawWho
+            let versionTag = handoff.version > 1 ? "第 \(handoff.version) 版" : "这组"
+            return [
+                PromptSuggestion(
+                    id: "handoff-compare",
+                    symbol: "arrow.left.arrow.right",
+                    prefix: "这 3 档里，哪一档发给 ",
+                    highlight: who,
+                    suffix: " 最合适？",
+                    action: .send("这 3 档回复里，哪一档发给\(who)最合适？直接帮我比比优缺点。")
+                ),
+                PromptSuggestion(
+                    id: "handoff-whatif",
+                    symbol: "bubble.left.and.bubble.right",
+                    prefix: "如果我发第二档，",
+                    highlight: who,
+                    suffix: " 回冷淡了怎么接？",
+                    action: .send("如果我发\(versionTag)的第二档，\(who)回得比较冷淡或敷衍，我下一句该怎么接？")
+                ),
+                PromptSuggestion(
+                    id: "handoff-tone",
+                    symbol: "slider.horizontal.3",
+                    prefix: "帮我聊聊怎么把语气拿捏得更松弛自然",
+                    highlight: nil,
+                    suffix: "",
+                    action: .prefill("结合这组建议，我想聊聊怎么把语气拿捏得更松弛自然，")
+                ),
+                PromptSuggestion(
+                    id: "handoff-subtext",
+                    symbol: "ear",
+                    prefix: "再帮我拆细一点 ",
+                    highlight: who,
+                    suffix: " 这句话的潜台词",
+                    action: .send("再帮我拆细一点\(who)这句话背后的潜台词和情绪温度。")
+                ),
+            ]
+        }
+
         if let focusContact {
             let nick = focusContact.nickname
             return [
@@ -182,13 +225,13 @@ public struct AgentEmptyStateView: View {
             SeeCueCatHeadView(mood: catMood, size: 44)
                 .padding(.bottom, 18)
 
-            Text("想到谁、遇到什么，直接说")
+            Text(pendingCoachHandoff != nil ? "接着「帮我回」往下聊" : "想到谁、遇到什么，直接说")
                 .font(.title3.weight(.medium))
                 .foregroundStyle(SeeCueColor.fg)
                 .multilineTextAlignment(.center)
                 .padding(.bottom, 6)
 
-            Text("也可以把聊天截图粘贴进来")
+            Text(pendingCoachHandoff != nil ? "比较哪档好、推演下一句，或细聊语气" : "也可以把聊天截图粘贴进来")
                 .font(.footnote)
                 .foregroundStyle(SeeCueColor.fgSubtle)
                 .multilineTextAlignment(.center)

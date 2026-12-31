@@ -111,7 +111,35 @@ export type AgentMutationType =
   | "feedback_saved"
   | "settings_updated";
 
+export interface AgentCoachHandoffDraft {
+  source: "contact_coach" | "quick_cue_coach";
+  contactId?: string;
+  contactNickname?: string;
+  simulationId?: string;
+  stageSnapshot: RelationshipStage;
+  inputContext: string;
+  userGoal?: string | null;
+  versionNumber?: number;
+  refinementInstruction?: string | null;
+  output: CoachOutput;
+}
+
 export type AgentArtifact =
+  | {
+      kind: "coach_handoff";
+      id: string;
+      source: "contact_coach" | "quick_cue_coach";
+      contactId?: string;
+      contactNickname?: string;
+      simulationId?: string;
+      stageSnapshot: RelationshipStage;
+      inputContext: string;
+      userGoal?: string | null;
+      versionNumber?: number;
+      refinementInstruction?: string | null;
+      output: CoachOutput;
+      link?: AgentActionLink;
+    }
   | {
       kind: "coach_result";
       id: string;

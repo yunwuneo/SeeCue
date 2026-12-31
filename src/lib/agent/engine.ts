@@ -7,7 +7,9 @@ import {
   createAgentMessage,
   deleteAgentMessage,
   getAgentConversationById,
+  getContactById,
   getSelfProfile,
+  getSimulationById,
   listAgentMessages,
   listContacts,
   saveMediaAssetBuffer,
@@ -21,17 +23,25 @@ import {
   isAiAbortError,
   type AgentChatMessage,
 } from "@/lib/ai/client";
-import { ImageDataUrlSchema } from "@/lib/ai/schemas";
+import { CoachHandoffDraftSchema, ImageDataUrlSchema } from "@/lib/ai/schemas";
+import { escapePromptTagContent } from "@/lib/ai/social-digest";
 import { registerBeforeBackupRestoreHook } from "@/lib/backup/importer";
 import { detectSafeRasterMagic } from "@/lib/backup/schema";
-import { base64ToBytes, utf8ToBytes } from "@/lib/bytes";
+import { base64ToBytes, newEntityId, utf8ToBytes } from "@/lib/bytes";
 import {
   AiConsentRequiredError,
   PrivacyPolicyRequiredError,
   assertAiConsentForTargets,
   isComplianceError,
 } from "@/lib/compliance";
-import type { AgentMessageAttachment, AgentMessageStoredRecord } from "@/types/domain";
+import { getSimulationVersion } from "@/lib/simulation-utils";
+import {
+  RELATIONSHIP_STAGES,
+  type AgentMessageAttachment,
+  type AgentMessageStoredRecord,
+  type CoachSimulationOutput,
+  type RelationshipStage,
+} from "@/types/domain";
 import { buildAgentSystemPrompt } from "./knowledge";
 import {
   createActionLink,
@@ -48,6 +58,7 @@ import {
   hydrateAgentMessage,
   type AgentActionLink,
   type AgentArtifact,
+  type AgentCoachHandoffDraft,
   type AgentHostAdapter,
   type AgentInvalidatedScope,
   type AgentStreamEvent,
@@ -247,6 +258,8 @@ function capArtifactsForStorage(artifacts: AgentArtifact[]): string {
 
 function summarizeArtifactLine(artifact: AgentArtifact): string {
   switch (artifact.kind) {
+    case "coach_handoff":
+      return `[带入的帮我回卡片${artifact.contactNickname ? `·${artifact.contactNickname}` : ""}${artifact.versionNumber && artifact.versionNumber > 1 ? `·第${artifact.versionNumber}版` : ""}]`;
     case "coach_result":
       return `[回复参谋卡片${artifact.contactNickname ? `·${artifact.contactNickname}` : ""}]`;
     case "sandbox_result":
@@ -264,6 +277,69 @@ function summarizeArtifactLine(artifact: AgentArtifact): string {
   }
 }
 
+function serializeCoachHandoffForPrompt(
+  artifact: Extract<AgentArtifact, { kind: "coach_handoff" }>,
+  compact: boolean
+): string {
+  const stageLabel =
+    RELATIONSHIP_STAGES.find((s) => s.value === artifact.stageSnapshot)?.label ||
+    artifact.stageSnapshot;
+  const maxContext = compact ? 400 : 2000;
+  const rawCtx = (artifact.inputContext || "").trim();
+  const clippedCtx =
+    rawCtx.length > maxContext ? `${rawCtx.slice(0, maxContext - 1)}…` : rawCtx;
+
+  const out = artifact.output;
+  const analysis = out?.situationAnalysis;
+  const alerts = Array.isArray(out?.antiPitfallAlerts)
+    ? out.antiPitfallAlerts
+    : [];
+  const options = Array.isArray(out?.options) ? out.options : [];
+
+  const payload: Record<string, unknown> = {
+    source:
+      artifact.source === "contact_coach" ? "联系人帮我回" : "召唤军师",
+    ...(artifact.contactNickname ? { target: artifact.contactNickname } : {}),
+    stage: stageLabel,
+    ...(artifact.versionNumber ? { version: artifact.versionNumber } : {}),
+    ...(artifact.refinementInstruction
+      ? { lastRefinementInstruction: artifact.refinementInstruction }
+      : {}),
+    ...(artifact.userGoal ? { userGoal: artifact.userGoal } : {}),
+    originalContext: clippedCtx,
+    ...(analysis
+      ? {
+          situationAnalysis: compact
+            ? {
+                subtext: analysis.subtext ?? "",
+                emotionalTemperature: analysis.emotionalTemperature ?? "",
+              }
+            : analysis,
+        }
+      : {}),
+    antiPitfallAlerts: compact ? alerts.slice(0, 2) : alerts,
+    options: options.map((opt, idx) => ({
+      index: idx + 1,
+      riskLevel: opt?.riskLevel,
+      riskLabel: opt?.riskLabel,
+      strategyName: opt?.strategyName,
+      messages: Array.isArray(opt?.messages) ? opt.messages : [],
+      ...(compact
+        ? {}
+        : {
+            strategicIntent: opt?.strategicIntent,
+            toneNotes: opt?.toneNotes,
+          }),
+    })),
+  };
+
+  let serialized = JSON.stringify(payload, null, compact ? 0 : 2);
+  if (compact && serialized.length > 1550) {
+    serialized = `${serialized.slice(0, 1540)}…(已压缩)`;
+  }
+  return `<COACH_HANDOFF_CONTEXT>\n${escapePromptTagContent(serialized)}\n</COACH_HANDOFF_CONTEXT>`;
+}
+
 function formatHistoryToChatMessages(
   rows: AgentMessageStoredRecord[],
   conversationAssetIds: Set<string>
@@ -279,6 +355,7 @@ function formatHistoryToChatMessages(
   for (let i = relevant.length - 1; i >= 0; i--) {
     const row = relevant[i]!;
     let text = row.content || "";
+    let handoffBlock = "";
 
     if (row.role === "user" && row.attachments.length > 0) {
       const ids = row.attachments.map((a) => {
@@ -287,6 +364,23 @@ function formatHistoryToChatMessages(
       });
       const tag = `[附带图片 mediaAssetIds: ${JSON.stringify(ids)}]`;
       text = text.trim() ? `${text}\n${tag}` : tag;
+    }
+
+    if (row.role === "user" && row.artifactsJson) {
+      try {
+        const parsed = JSON.parse(row.artifactsJson) as AgentArtifact[];
+        if (Array.isArray(parsed)) {
+          const handoff = parsed.find(
+            (a): a is Extract<AgentArtifact, { kind: "coach_handoff" }> =>
+              Boolean(a && typeof a === "object" && a.kind === "coach_handoff")
+          );
+          if (handoff) {
+            handoffBlock = serializeCoachHandoffForPrompt(handoff, true);
+          }
+        }
+      } catch {
+        // Ignore malformed historical handoff artifacts
+      }
     }
 
     if (row.role === "assistant" && row.artifactsJson) {
@@ -301,16 +395,22 @@ function formatHistoryToChatMessages(
       }
     }
 
-    if (!text.trim()) continue;
-    const clipped =
+    const baseText =
       text.length > 2400 ? `${text.slice(0, 2390)}…（已截断）` : text;
-    if (totalChars + clipped.length > MAX_HISTORY_TOTAL_CHARS && built.length > 0) {
+    const combined = handoffBlock
+      ? baseText.trim()
+        ? `${handoffBlock}\n${baseText}`
+        : handoffBlock
+      : baseText;
+
+    if (!combined.trim()) continue;
+    if (totalChars + combined.length > MAX_HISTORY_TOTAL_CHARS && built.length > 0) {
       break;
     }
-    totalChars += clipped.length;
+    totalChars += combined.length;
     built.unshift({
       role: row.role,
-      content: clipped,
+      content: combined,
     });
   }
 
@@ -371,6 +471,7 @@ export interface CreateAgentTurnParams {
   content: string;
   imageDataUrls?: string[];
   activeContactId?: string;
+  handoffContext?: AgentCoachHandoffDraft;
   host: AgentHostAdapter;
   signal?: AbortSignal;
 }
@@ -410,6 +511,93 @@ export async function createAgentTurnNdjsonResponse(
   const conversation = await getAgentConversationById(conversationId);
   if (!conversation) {
     return jsonErrorResponse(404, "对话不存在", "conversation_not_found");
+  }
+
+  // Validate and build trusted coach handoff artifact BEFORE acquiring run lock or persisting DB rows
+  let verifiedHandoffArtifact:
+    | Extract<AgentArtifact, { kind: "coach_handoff" }>
+    | null = null;
+  if (params.handoffContext) {
+    const parsedHandoff = CoachHandoffDraftSchema.safeParse(params.handoffContext);
+    if (!parsedHandoff.success) {
+      return jsonErrorResponse(
+        400,
+        parsedHandoff.error.issues[0]?.message || "带入的回复上下文不合法",
+        "invalid_handoff_context"
+      );
+    }
+    const hc = parsedHandoff.data;
+    if (hc.source === "contact_coach") {
+      if (!hc.simulationId) {
+        return jsonErrorResponse(
+          400,
+          "联系人「帮我回」带入必须包含 simulationId",
+          "invalid_handoff_context"
+        );
+      }
+      const sim = await getSimulationById(hc.simulationId);
+      if (!sim || sim.mode !== "coach" || sim.outputJson.mode !== "coach") {
+        return jsonErrorResponse(
+          404,
+          "要带入的「帮我回」记录不存在",
+          "handoff_simulation_not_found"
+        );
+      }
+      if (hc.contactId && sim.contactId !== hc.contactId) {
+        return jsonErrorResponse(
+          403,
+          "带入记录与联系人不匹配",
+          "handoff_contact_mismatch"
+        );
+      }
+      const contact = await getContactById(sim.contactId);
+      if (!contact) {
+        return jsonErrorResponse(
+          404,
+          "关联联系人不存在",
+          "handoff_contact_not_found"
+        );
+      }
+      const simOut = sim.outputJson as CoachSimulationOutput;
+      const versionNumber = getSimulationVersion(sim);
+      verifiedHandoffArtifact = {
+        kind: "coach_handoff",
+        id: newEntityId("hoff"),
+        source: "contact_coach",
+        contactId: contact.id,
+        contactNickname: contact.nickname,
+        simulationId: sim.id,
+        stageSnapshot: sim.stageSnapshot as RelationshipStage,
+        inputContext: sim.inputContext,
+        userGoal: sim.userGoal,
+        versionNumber,
+        refinementInstruction: simOut.refinement?.instruction ?? null,
+        output: simOut,
+        link: createActionLink({
+          label: "查看原记录",
+          iconKind: "history",
+          contactId: contact.id,
+          contactNickname: contact.nickname,
+          target: {
+            view: "contact",
+            contactId: contact.id,
+            simulationId: sim.id,
+          },
+        }),
+      };
+    } else {
+      verifiedHandoffArtifact = {
+        kind: "coach_handoff",
+        id: newEntityId("hoff"),
+        source: "quick_cue_coach",
+        stageSnapshot: hc.stageSnapshot,
+        inputContext: hc.inputContext,
+        userGoal: hc.userGoal ?? null,
+        versionNumber: hc.versionNumber ?? 1,
+        refinementInstruction: hc.refinementInstruction ?? null,
+        output: hc.output,
+      };
+    }
   }
 
   // Check single-conversation concurrency lock synchronously before awaiting heavy I/O
@@ -592,6 +780,9 @@ export async function createAgentTurnNdjsonResponse(
       content,
       status: "completed",
       attachments,
+      artifactsJson: verifiedHandoffArtifact
+        ? JSON.stringify([verifiedHandoffArtifact])
+        : null,
       createdAt: now,
     });
 
@@ -603,12 +794,22 @@ export async function createAgentTurnNdjsonResponse(
       createdAt: now + 1,
     });
 
+    const convPatch: { title?: string; lastContactId?: string | null } = {};
     if (conversation.title === "新对话") {
       const candidate = deriveConversationTitle(content, attachments.length > 0);
       if (candidate !== "新对话") {
-        await updateAgentConversation(conversationId, { title: candidate });
+        convPatch.title = candidate;
         updatedConversationTitle = candidate;
       }
+    }
+    if (
+      verifiedHandoffArtifact?.contactId &&
+      conversation.lastContactId !== verifiedHandoffArtifact.contactId
+    ) {
+      convPatch.lastContactId = verifiedHandoffArtifact.contactId;
+    }
+    if (convPatch.title !== undefined || convPatch.lastContactId !== undefined) {
+      await updateAgentConversation(conversationId, convPatch);
     }
 
     // Store priorHistoryRows on closure via local variable
@@ -685,11 +886,14 @@ export async function createAgentTurnNdjsonResponse(
               assistantMessageId: assistantMessageStored.id,
             });
 
-            if (updatedConversationTitle) {
+            if (updatedConversationTitle || verifiedHandoffArtifact?.contactId) {
               emit({
                 type: "conversation_updated",
                 conversationId,
-                title: updatedConversationTitle,
+                ...(updatedConversationTitle ? { title: updatedConversationTitle } : {}),
+                ...(verifiedHandoffArtifact?.contactId
+                  ? { lastContactId: verifiedHandoffArtifact.contactId }
+                  : {}),
                 updatedAt: Date.now(),
               });
             }
@@ -711,6 +915,13 @@ export async function createAgentTurnNdjsonResponse(
               listContacts(),
             ]);
             for (const c of contacts) validContactIds.add(c.id);
+            if (verifiedHandoffArtifact?.contactId) {
+              validContactIds.add(verifiedHandoffArtifact.contactId);
+              lastTouchedContactId = verifiedHandoffArtifact.contactId;
+            }
+            if (verifiedHandoffArtifact?.simulationId) {
+              validSimulationIds.add(verifiedHandoffArtifact.simulationId);
+            }
 
             const systemPrompt = buildAgentSystemPrompt({
               runtimePlatform: host.getRuntimePlatform(),
@@ -718,7 +929,11 @@ export async function createAgentTurnNdjsonResponse(
               browserStatus: host.getBrowserStatus(),
               selfProfile,
               contacts,
-              activeContactId: activeContactId || conversation.lastContactId || undefined,
+              activeContactId:
+                verifiedHandoffArtifact?.contactId ||
+                activeContactId ||
+                conversation.lastContactId ||
+                undefined,
             });
 
             const historyMessages = formatHistoryToChatMessages(
@@ -727,6 +942,12 @@ export async function createAgentTurnNdjsonResponse(
             );
 
             let currentUserPrompt = content || "请先帮我看看这些图片。";
+            if (verifiedHandoffArtifact) {
+              currentUserPrompt = `${serializeCoachHandoffForPrompt(
+                verifiedHandoffArtifact,
+                false
+              )}\n${currentUserPrompt}`;
+            }
             if (currentTurnAssetIds.length > 0) {
               currentUserPrompt += `\n[本轮附带图片 mediaAssetIds: ${JSON.stringify(currentTurnAssetIds)}]`;
             }

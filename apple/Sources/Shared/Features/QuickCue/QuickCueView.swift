@@ -14,6 +14,10 @@ public struct QuickCueView: View {
     @State private var errorMessage: String?
     @State private var isComposerFocused = false
     @State private var showFollowUpSheet = false
+    @State private var refineDraft: String = ""
+    @State private var refineFocusTrigger: Int = 0
+    @State private var isRefineFocused: Bool = false
+    @State private var scrollToCueHeaderToken: Int = 0
 
     public init(store: AppStore) {
         self.store = store
@@ -33,12 +37,28 @@ public struct QuickCueView: View {
             || !sandboxDraft.worry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var followUpCapsuleConfig: (title: String, systemImage: String) {
+        switch quickMode {
+        case .coach: return ("TA 又回了", "plus.bubble")
+        case .sandbox: return ("换个草稿", "square.and.pencil")
+        case .postmortem: return ("再贴一段", "doc.on.clipboard")
+        }
+    }
+
     private var quickModeBinding: Binding<SimulationMode> {
         Binding(
             get: { quickMode == .sandbox ? .sandbox : .coach },
             set: { next in
-                quickMode = (next == .sandbox) ? .sandbox : .coach
-                errorMessage = nil
+                let target: SimulationMode = (next == .sandbox) ? .sandbox : .coach
+                if target != quickMode {
+                    quickMode = target
+                    errorMessage = nil
+                    refineDraft = ""
+                    isRefineFocused = false
+                    if store.quickCueResult != nil && store.quickCueResult?.mode != target {
+                        store.resetQuickCue()
+                    }
+                }
             }
         )
     }
@@ -73,8 +93,11 @@ public struct QuickCueView: View {
                         .transition(.opacity)
                 }
 
-                if !store.isRunningQuickCue && store.quickCueResult != nil {
-                    FollowUpGlassCapsule(title: "接着聊") {
+                if !store.isRunningQuickCue && store.quickCueResult != nil && !isRefineFocused && !store.isRefiningQuickCue {
+                    FollowUpGlassCapsule(
+                        title: followUpCapsuleConfig.title,
+                        systemImage: followUpCapsuleConfig.systemImage
+                    ) {
                         showFollowUpSheet = true
                     }
                     .padding(.trailing, 20)
@@ -84,8 +107,10 @@ public struct QuickCueView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: store.isRunningQuickCue)
-            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: store.quickCueResult?.generatedAt)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: store.quickCueResult != nil)
             .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22), value: quickMode)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.2), value: isRefineFocused)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.2), value: store.isRefiningQuickCue)
         }
         .background(SeeCueColor.canvas)
         .navigationTitle("召唤军师")
@@ -134,6 +159,10 @@ public struct QuickCueView: View {
         }
         .onChange(of: store.pendingQuickCueMode) { _, _ in
             consumePendingQuickCueMode()
+        }
+        .onChange(of: store.quickCueRefineSuccessSeq) { _, _ in
+            refineDraft = ""
+            scrollToCueHeaderToken += 1
         }
     }
 
@@ -296,99 +325,183 @@ public struct QuickCueView: View {
     // MARK: - Result View
 
     private func resultView(_ result: QuickCueResult) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                HStack(spacing: 6) {
-                    Text(result.mode.displayName)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(SeeCueColor.fgSecondary)
-                    Text("·")
-                        .font(.caption)
-                        .foregroundStyle(SeeCueColor.fgSubtle)
-                    AIDisclosureNote(.inline)
-                    Spacer()
-                }
-
-                switch result.output {
-                case .coach(let output):
-                    CoachResultView(
-                        output: output,
-                        onTestDraft: { option in
-                            sandboxDraft = CueSandboxDraft(
-                                draft: option.messages.joined(separator: "\n"),
-                                background: result.resolvedInputContext,
-                                worry: result.userGoal ?? "",
-                                images: [],
-                                originLabel: option.riskLabel
-                            )
-                            quickMode = .sandbox
-                            errorMessage = nil
-                            showFollowUpSheet = true
-                        },
-                        onCopied: { _ in
-                            store.showToast("已复制这句回复", tone: .success)
-                        }
-                    )
-                case .sandbox(let output):
-                    SandboxResultView(
-                        output: output,
-                        onRetestRewrite: { lines in
-                            let parsed = CueCopy.parseSandboxInputContext(result.resolvedInputContext)
-                            sandboxDraft.draft = lines.joined(separator: "\n")
-                            if !parsed.chatContext.isEmpty {
-                                sandboxDraft.background = parsed.chatContext
-                            }
-                            sandboxDraft.worry = result.userGoal ?? ""
-                            quickMode = .sandbox
-                            errorMessage = nil
-                            showFollowUpSheet = true
-                        },
-                        onCopied: { _ in
-                            store.showToast("已复制改写内容", tone: .success)
-                        }
-                    )
-                case .postmortem(let output):
-                    PostmortemResultView(
-                        contactId: "",
-                        output: output,
-                        lessons: [],
-                        onSaveLesson: { _ in
-                            store.showSaveQuickCueSheet = true
-                        },
-                        onCopied: { _ in
-                            store.showToast("已复制备选说法", tone: .success)
-                        }
-                    )
-                }
-
-                if !result.selfStyleApplied {
-                    Button {
-                        store.activeTab = .selfProfile
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "person.wave.2")
-                                .font(.caption)
-                            Text("未设置个人风格 · 去「我的」校准专属口吻")
-                                .font(.caption)
-                        }
-                        .foregroundStyle(SeeCueColor.fgSubtle)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack(spacing: 6) {
+                        Text(result.mode.displayName)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(SeeCueColor.fgSecondary)
+                        Text("·")
+                            .font(.caption)
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+                        AIDisclosureNote(.inline)
+                        Spacer()
                     }
-                    .buttonStyle(.plain)
-                    .padding(.top, 4)
-                }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HairlineDivider()
-                    AIDisclosureNote(.standard)
+                    switch result.output {
+                    case .coach(let output):
+                        let versions = store.quickCueVersions
+                        let currentIdx = store.activeQuickCueVersionIndex ?? max(0, versions.count - 1)
+                        let currentEntry = store.activeQuickCueVersionEntry
+                        let maxVer = versions.map(\.version).max() ?? 1
+                        let isAtLimit = maxVer >= CoachRefinementConstants.maxRefinementVersion
+                        let versionSummary: String = {
+                            if (currentEntry?.version ?? 1) <= 1 {
+                                return "最初的建议"
+                            }
+                            if let s = output.refinementSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+                                return s
+                            }
+                            return "已按你的要求微调"
+                        }()
+                        let versionState: CueVersionState? = versions.isEmpty ? nil : CueVersionState(
+                            index: currentIdx + 1,
+                            total: versions.count,
+                            summary: versionSummary,
+                            onPrev: {
+                                guard currentIdx > 0 else { return }
+                                store.selectQuickCueVersion(localId: versions[currentIdx - 1].localId)
+                            },
+                            onNext: {
+                                guard currentIdx < versions.count - 1 else { return }
+                                store.selectQuickCueVersion(localId: versions[currentIdx + 1].localId)
+                            }
+                        )
+                        CoachResultView(
+                            output: output,
+                            version: versionState,
+                            isRefining: store.isRefiningQuickCue,
+                            onTestDraft: { option in
+                                sandboxDraft = CueSandboxDraft(
+                                    draft: option.messages.joined(separator: "\n"),
+                                    background: result.resolvedInputContext,
+                                    worry: result.userGoal ?? "",
+                                    images: [],
+                                    originLabel: option.riskLabel
+                                )
+                                quickMode = .sandbox
+                                errorMessage = nil
+                                showFollowUpSheet = true
+                            },
+                            onRefineFromOption: { option in
+                                refineDraft = "按「\(option.riskLabel)」那档，"
+                                refineFocusTrigger += 1
+                            },
+                            onCopied: { _ in
+                                store.showToast("已复制这句回复", tone: .success)
+                            },
+                            refineBar: AnyView(
+                                CueRefineBar(
+                                    text: $refineDraft,
+                                    isRefining: store.isRefiningQuickCue,
+                                    refiningSummary: store.refiningQuickCueSummary,
+                                    errorMessage: store.quickCueRefineError,
+                                    isAtLimit: isAtLimit,
+                                    focusTrigger: refineFocusTrigger,
+                                    onFocusChange: { focused in
+                                        withAnimation(SeeCueMotion.snappy(reduceMotion, duration: 0.2)) {
+                                            isRefineFocused = focused
+                                        }
+                                        if focused {
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                                withAnimation(.easeOut(duration: 0.22)) {
+                                                    proxy.scrollTo("__cue_refine_bar__", anchor: .bottom)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onSubmit: { instruction in
+                                        store.refineQuickCue(instruction: instruction)
+                                    },
+                                    onCancel: {
+                                        store.cancelQuickCueCoachRefinement()
+                                    },
+                                    onHandoff: {
+                                        let handoff = AgentCoachHandoffDraft(
+                                            contactId: nil,
+                                            contactNickname: nil,
+                                            simulationId: nil,
+                                            stageSnapshot: result.stageSnapshot,
+                                            version: currentEntry?.version ?? 1,
+                                            userGoal: result.userGoal,
+                                            inputContext: result.resolvedInputContext,
+                                            output: output
+                                        )
+                                        store.openAgentWithCoachHandoff(handoff)
+                                    }
+                                )
+                            )
+                        )
+                    case .sandbox(let output):
+                        SandboxResultView(
+                            output: output,
+                            onRetestRewrite: { lines in
+                                let parsed = CueCopy.parseSandboxInputContext(result.resolvedInputContext)
+                                sandboxDraft.draft = lines.joined(separator: "\n")
+                                if !parsed.chatContext.isEmpty {
+                                    sandboxDraft.background = parsed.chatContext
+                                }
+                                sandboxDraft.worry = result.userGoal ?? ""
+                                quickMode = .sandbox
+                                errorMessage = nil
+                                showFollowUpSheet = true
+                            },
+                            onCopied: { _ in
+                                store.showToast("已复制改写内容", tone: .success)
+                            }
+                        )
+                    case .postmortem(let output):
+                        PostmortemResultView(
+                            contactId: "",
+                            output: output,
+                            lessons: [],
+                            onSaveLesson: { _ in
+                                store.showSaveQuickCueSheet = true
+                            },
+                            onCopied: { _ in
+                                store.showToast("已复制备选说法", tone: .success)
+                            }
+                        )
+                    }
+
+                    if !result.selfStyleApplied {
+                        Button {
+                            store.activeTab = .selfProfile
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "person.wave.2")
+                                    .font(.caption)
+                                Text("未设置个人风格 · 去「我的」校准专属口吻")
+                                    .font(.caption)
+                            }
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HairlineDivider()
+                        AIDisclosureNote(.standard)
+                    }
+                }
+                .frame(maxWidth: 700, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.top, 22)
+                .padding(.bottom, 86)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(SeeCueColor.canvas)
+            .onChange(of: scrollToCueHeaderToken) { _, _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    withAnimation(.easeOut(duration: 0.26)) {
+                        proxy.scrollTo("__cue_section_header__", anchor: .top)
+                    }
                 }
             }
-            .frame(maxWidth: 700, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 22)
-            .padding(.bottom, 86)
-            .frame(maxWidth: .infinity)
         }
-        .background(SeeCueColor.canvas)
     }
 
     // MARK: - Follow-up Composer Sheet
@@ -423,7 +536,7 @@ public struct QuickCueView: View {
                 )
             }
             .background(SeeCueColor.canvas)
-            .navigationTitle("接着聊")
+            .navigationTitle(followUpCapsuleConfig.title)
             .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -489,6 +602,8 @@ public struct QuickCueView: View {
         store.resetQuickCue()
         errorMessage = nil
         isComposerFocused = false
+        isRefineFocused = false
+        refineDraft = ""
         coachDraft = CueCoachDraft()
         sandboxDraft = CueSandboxDraft()
     }

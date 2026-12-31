@@ -18,16 +18,20 @@ import {
   Users,
 } from "lucide-react";
 import { apiFetch, isMobileLocalRuntime } from "@/lib/api-client";
-import type { RelationDrawerTab } from "@/lib/app-nav";
+import { navigateApp, type RelationDrawerTab } from "@/lib/app-nav";
+import type { AgentCoachHandoffDraft } from "@/lib/agent/types";
 import { cn } from "@/lib/cn";
 import { openQuickKeyModal } from "@/lib/settings-nav";
 import {
   clampString,
+  getSimulationRootId,
+  getSimulationVersion,
   parseSandboxInputContext,
   SIMULATE_LIMITS,
 } from "@/lib/simulation-utils";
 import {
   RELATIONSHIP_STAGES,
+  type CoachSimulationOutput,
   type CoachStrategyOption,
   type ContactRecord,
   type EpisodicLessonRecord,
@@ -48,7 +52,8 @@ import {
   SegmentedControl,
   type TabItem,
 } from "@/components/ui";
-import { CoachResult } from "@/components/workbench/CoachResult";
+import { CoachResult, type CoachVersionProps } from "@/components/workbench/CoachResult";
+import { CoachRefineBar } from "@/components/workbench/CoachRefineBar";
 import { SandboxResult } from "@/components/workbench/SandboxResult";
 import { PostmortemResult } from "@/components/workbench/PostmortemResult";
 import {
@@ -69,7 +74,40 @@ import {
   type SandboxDraft,
 } from "@/components/workbench/types";
 import { CueInputPane } from "./CueInputPane";
-import { SaveQuickCueModal } from "./SaveQuickCueModal";
+import {
+  SaveQuickCueModal,
+  type SaveQuickCueChainItemPayload,
+} from "./SaveQuickCueModal";
+
+interface QuickCueVersionEntry {
+  localId: string;
+  parentLocalId: string | null;
+  version: number;
+  instruction: string | null;
+  outputJson: CoachSimulationOutput;
+  createdAt: number;
+}
+
+function makeQuickCueLocalId(): string {
+  return `qcv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function formatVersionSummary(params: {
+  version: number;
+  summary?: string | null;
+  instruction?: string | null;
+}): string {
+  if (params.version <= 1) return "最初的建议";
+  const cleanedSummary = params.summary?.trim();
+  if (cleanedSummary) return cleanedSummary;
+  const cleanedInst = params.instruction?.replace(/\s+/g, " ").trim();
+  if (cleanedInst) {
+    const chars = Array.from(cleanedInst);
+    const short = chars.length > 20 ? `${chars.slice(0, 20).join("")}…` : cleanedInst;
+    return `按「${short}」改的`;
+  }
+  return "微调后的建议";
+}
 
 export interface CueStageProps {
   /** null = Quick Cue flash mode; non-null = Contact mode */
@@ -209,8 +247,21 @@ export function CueStage({
   const [savingFeedback, setSavingFeedback] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [quickResult, setQuickResult] = useState<QuickCueResultData | null>(null);
+  const [quickCueVersions, setQuickCueVersions] = useState<QuickCueVersionEntry[]>([]);
+  const [activeQuickCueLocalId, setActiveQuickCueLocalId] = useState<string | null>(null);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [saveModalTab, setSaveModalTab] = useState<"existing" | "new">("existing");
+
+  // Coach in-place refinement state
+  const [refining, setRefining] = useState(false);
+  const [refiningInstruction, setRefiningInstruction] = useState<string | null>(null);
+  const [refineError, setRefineError] = useState<string | null>(null);
+  const [refineSuccessSeq, setRefineSuccessSeq] = useState(0);
+  const [refineInputFocused, setRefineInputFocused] = useState(false);
+  const wasComposerFocusedRef = useRef(false);
+  const refineAbortRef = useRef<AbortController | null>(null);
+  const refineSeqRef = useRef(0);
+  const resultScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Contact simulation selection
   const [activeSimId, setActiveSimId] = useState<string | null>(
@@ -238,13 +289,39 @@ export function CueStage({
 
   const activeMode: SimulationMode = isQuickCue ? quickMode : contactMode;
 
+  const cancelRefine = () => {
+    refineSeqRef.current += 1;
+    if (refineAbortRef.current) {
+      refineAbortRef.current.abort();
+      refineAbortRef.current = null;
+    }
+    setRefining(false);
+    setRefiningInstruction(null);
+  };
+
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (refineAbortRef.current) {
+        refineAbortRef.current.abort();
+        refineAbortRef.current = null;
+      }
     };
   }, []);
+
+  const scrollToCueHeader = () => {
+    window.requestAnimationFrame(() => {
+      const container = resultScrollRef.current;
+      const target = container?.querySelector<HTMLElement>(
+        '[data-coach-cue-header="true"]'
+      );
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  };
 
   // Reconcile pendingSim once contact bundle refreshes
   useEffect(() => {
@@ -272,10 +349,14 @@ export function CueStage({
     prevRequestedModeSignalRef.current = requestedModeSignal;
     if (isQuickCue) {
       if (requestedMode === "coach" || requestedMode === "sandbox") {
+        cancelRefine();
+        setRefineError(null);
         setQuickMode(requestedMode);
         setError("");
       }
     } else {
+      cancelRefine();
+      setRefineError(null);
       setContactMode(requestedMode);
       setActiveSimId(null);
       setCompactInputOpen(true);
@@ -299,6 +380,8 @@ export function CueStage({
       ...simulations,
     ].find((s) => s.id === selectedSimIdFromDrawer);
     if (matched) {
+      cancelRefine();
+      setRefineError(null);
       setActiveSimId(matched.id);
       setContactMode(matched.mode);
       setFeedbackError("");
@@ -319,6 +402,36 @@ export function CueStage({
     if (!matched || matched.mode !== contactMode) return null;
     return matched;
   }, [isQuickCue, activeSimId, allSims, contactMode]);
+
+  const activeCoachThread = useMemo(() => {
+    if (isQuickCue || !activeSim || activeSim.mode !== "coach") return [];
+    const rootId = getSimulationRootId(activeSim);
+    return allSims
+      .filter((s) => s.mode === "coach" && getSimulationRootId(s) === rootId)
+      .sort((a, b) => {
+        const va = getSimulationVersion(a);
+        const vb = getSimulationVersion(b);
+        if (va !== vb) return va - vb;
+        if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+        return a.id.localeCompare(b.id);
+      });
+  }, [isQuickCue, activeSim, allSims]);
+
+  const activeQuickCueEntry = useMemo(() => {
+    if (!isQuickCue || quickCueVersions.length === 0) return null;
+    if (activeQuickCueLocalId) {
+      const found = quickCueVersions.find((v) => v.localId === activeQuickCueLocalId);
+      if (found) return found;
+    }
+    return quickCueVersions[quickCueVersions.length - 1] ?? null;
+  }, [isQuickCue, quickCueVersions, activeQuickCueLocalId]);
+
+  const displayedQuickCoachOutput: CoachSimulationOutput | null = useMemo(() => {
+    if (!isQuickCue || !quickResult || quickResult.outputJson.mode !== "coach") {
+      return null;
+    }
+    return activeQuickCueEntry?.outputJson ?? quickResult.outputJson;
+  }, [isQuickCue, quickResult, activeQuickCueEntry]);
 
   const latestModeSim = useMemo(() => {
     if (isQuickCue) return null;
@@ -420,6 +533,8 @@ export function CueStage({
 
     setRunning(true);
     setError("");
+    setRefineError(null);
+    cancelRefine();
     setCompactInputOpen(false);
     setHeroInputFocused(false);
     const modeAtSubmit = quickMode;
@@ -458,7 +573,25 @@ export function CueStage({
       if (!res.ok || !data?.quickCue) {
         throw new Error(data?.error || "这次没连上，再试一次吧");
       }
-      setQuickResult(data.quickCue as QuickCueResultData);
+      const nextResult = data.quickCue as QuickCueResultData;
+      setQuickResult(nextResult);
+      if (nextResult.outputJson.mode === "coach") {
+        const localId = makeQuickCueLocalId();
+        setQuickCueVersions([
+          {
+            localId,
+            parentLocalId: null,
+            version: 1,
+            instruction: null,
+            outputJson: nextResult.outputJson,
+            createdAt: nextResult.meta.generatedAt || Date.now(),
+          },
+        ]);
+        setActiveQuickCueLocalId(localId);
+      } else {
+        setQuickCueVersions([]);
+        setActiveQuickCueLocalId(null);
+      }
       if (modeAtSubmit === "coach") {
         setCoachDraft((prev) => ({ ...prev, images: [] }));
       } else {
@@ -482,6 +615,8 @@ export function CueStage({
     setRunning(true);
     setError("");
     setFeedbackError("");
+    setRefineError(null);
+    cancelRefine();
     setCompactInputOpen(false);
 
     const modeAtSubmit = contactMode;
@@ -573,8 +708,246 @@ export function CueStage({
     }
   };
 
+  const handleRefineContactCoach = async (instruction: string) => {
+    if (!contact || !activeSim || activeSim.mode !== "coach" || refining || running) {
+      return;
+    }
+    if (!deepseekConfigured) {
+      openQuickKeyModal();
+      return;
+    }
+    const maxVersion = activeCoachThread.reduce(
+      (max, item) => Math.max(max, getSimulationVersion(item)),
+      1
+    );
+    if (maxVersion >= SIMULATE_LIMITS.maxRefinementVersion) {
+      setRefineError("本轮微调已达 10 版上限，可点击右上角「带去问问 SeeCue」继续深聊");
+      return;
+    }
+
+    const seq = ++refineSeqRef.current;
+    const controller = new AbortController();
+    refineAbortRef.current = controller;
+    setRefining(true);
+    setRefiningInstruction(instruction);
+    setRefineError(null);
+
+    try {
+      const res = await apiFetch("/api/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contactId: contact.id,
+          mode: "coach",
+          refinement: {
+            parentSimulationId: activeSim.id,
+            instruction,
+          },
+        }),
+        signal: controller.signal,
+      });
+      if (refineSeqRef.current !== seq) return;
+      if (res.status === 428) {
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.simulation) {
+        throw new Error(data?.error || "这次没改成功，再试一次吧");
+      }
+      const created: SimulationRecord = data.simulation;
+      setPendingSim(created);
+      setActiveSimId(created.id);
+      setRefineSuccessSeq((n) => n + 1);
+      scrollToCueHeader();
+      await onRefresh?.();
+    } catch (e) {
+      if (refineSeqRef.current !== seq) return;
+      if (e instanceof Error && e.name === "AbortError") {
+        return;
+      }
+      setRefineError(e instanceof Error ? e.message : "这次没改成功，再试一次吧");
+    } finally {
+      if (refineSeqRef.current === seq) {
+        refineAbortRef.current = null;
+        setRefining(false);
+        setRefiningInstruction(null);
+      }
+    }
+  };
+
+  const handleRefineQuickCueCoach = async (instruction: string) => {
+    if (
+      !isQuickCue ||
+      !quickResult ||
+      quickResult.outputJson.mode !== "coach" ||
+      !displayedQuickCoachOutput ||
+      refining ||
+      running
+    ) {
+      return;
+    }
+    if (!deepseekConfigured) {
+      openQuickKeyModal();
+      return;
+    }
+    const maxVersion = quickCueVersions.reduce(
+      (max, item) => Math.max(max, item.version),
+      1
+    );
+    if (maxVersion >= SIMULATE_LIMITS.maxRefinementVersion) {
+      setRefineError("本轮微调已达 10 版上限，可点击右上角「带去问问 SeeCue」继续深聊");
+      return;
+    }
+
+    const currentEntry = activeQuickCueEntry;
+    const byId = new Map(quickCueVersions.map((v) => [v.localId, v]));
+    const ancestorChain: QuickCueVersionEntry[] = [];
+    let cursor = currentEntry;
+    const visited = new Set<string>();
+    while (cursor && !visited.has(cursor.localId)) {
+      visited.add(cursor.localId);
+      ancestorChain.push(cursor);
+      cursor = cursor.parentLocalId ? byId.get(cursor.parentLocalId) ?? null : null;
+    }
+    ancestorChain.reverse();
+
+    const priorTurns = ancestorChain
+      .filter((v) => v.version >= 2 && Boolean(v.instruction))
+      .slice(-SIMULATE_LIMITS.maxQuickCueHistoryTurns)
+      .map((v) => ({
+        version: v.version,
+        instruction: v.instruction!,
+        summary: v.outputJson.refinementSummary,
+      }));
+
+    const seq = ++refineSeqRef.current;
+    const controller = new AbortController();
+    refineAbortRef.current = controller;
+    setRefining(true);
+    setRefiningInstruction(instruction);
+    setRefineError(null);
+
+    try {
+      const res = await apiFetch("/api/quick-cue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "coach",
+          inputContext: quickResult.resolvedInputContext,
+          userGoal: quickResult.userGoal || undefined,
+          relationshipStage: quickResult.stageSnapshot,
+          refinement: {
+            instruction,
+            previousOutput: displayedQuickCoachOutput,
+            priorTurns,
+          },
+        }),
+        signal: controller.signal,
+      });
+      if (refineSeqRef.current !== seq) return;
+      if (res.status === 428) {
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.quickCue?.outputJson) {
+        throw new Error(data?.error || "这次没改成功，再试一次吧");
+      }
+      const nextQuick = data.quickCue as QuickCueResultData;
+      if (nextQuick.outputJson.mode !== "coach") {
+        throw new Error("返回结果格式异常");
+      }
+      const rootLocalId = quickCueVersions[0]?.localId ?? "root";
+      const parentLocalId = currentEntry?.localId ?? rootLocalId;
+      const nextVersion = maxVersion + 1;
+      const localId = makeQuickCueLocalId();
+      const entryOutput: CoachSimulationOutput = {
+        ...nextQuick.outputJson,
+        mode: "coach",
+        refinement: {
+          rootSimulationId: rootLocalId,
+          parentSimulationId: parentLocalId,
+          instruction,
+          version: nextVersion,
+        },
+      };
+      const entry: QuickCueVersionEntry = {
+        localId,
+        parentLocalId,
+        version: nextVersion,
+        instruction,
+        outputJson: entryOutput,
+        createdAt: nextQuick.meta.generatedAt || Date.now(),
+      };
+      setQuickCueVersions((prev) => [...prev, entry]);
+      setActiveQuickCueLocalId(localId);
+      setQuickResult({
+        ...quickResult,
+        outputJson: entryOutput,
+        meta: nextQuick.meta,
+      });
+      setRefineSuccessSeq((n) => n + 1);
+      scrollToCueHeader();
+    } catch (e) {
+      if (refineSeqRef.current !== seq) return;
+      if (e instanceof Error && e.name === "AbortError") {
+        return;
+      }
+      setRefineError(e instanceof Error ? e.message : "这次没改成功，再试一次吧");
+    } finally {
+      if (refineSeqRef.current === seq) {
+        refineAbortRef.current = null;
+        setRefining(false);
+        setRefiningInstruction(null);
+      }
+    }
+  };
+
+  const handleHandoffToAgent = () => {
+    if (isQuickCue) {
+      if (!quickResult || !displayedQuickCoachOutput) return;
+      const clampedContext =
+        quickResult.resolvedInputContext.length > 4000
+          ? quickResult.resolvedInputContext.slice(0, 4000)
+          : quickResult.resolvedInputContext;
+      const draft: AgentCoachHandoffDraft = {
+        source: "quick_cue_coach",
+        stageSnapshot: quickResult.stageSnapshot,
+        inputContext: clampedContext,
+        userGoal: quickResult.userGoal ?? null,
+        versionNumber: activeQuickCueEntry?.version ?? 1,
+        refinementInstruction: activeQuickCueEntry?.instruction ?? null,
+        output: displayedQuickCoachOutput,
+      };
+      navigateApp({ view: "agent", agentCoachHandoff: draft });
+      return;
+    }
+
+    if (!contact || !activeSim || activeSim.outputJson.mode !== "coach") return;
+    const clampedContext =
+      activeSim.inputContext.length > 4000
+        ? activeSim.inputContext.slice(0, 4000)
+        : activeSim.inputContext;
+    const draft: AgentCoachHandoffDraft = {
+      source: "contact_coach",
+      contactId: contact.id,
+      contactNickname: contact.nickname,
+      simulationId: activeSim.id,
+      stageSnapshot: activeSim.stageSnapshot as RelationshipStage,
+      inputContext: clampedContext,
+      userGoal: activeSim.userGoal ?? null,
+      versionNumber: getSimulationVersion(activeSim),
+      refinementInstruction: activeSim.outputJson.refinement?.instruction ?? null,
+      output: activeSim.outputJson,
+    };
+    navigateApp({ view: "agent", agentCoachHandoff: draft });
+  };
+
   const handleResetQuickCue = () => {
+    cancelRefine();
+    setRefineError(null);
     setQuickResult(null);
+    setQuickCueVersions([]);
+    setActiveQuickCueLocalId(null);
     setError("");
     setCompactInputOpen(false);
     setHeroInputFocused(false);
@@ -715,12 +1088,15 @@ export function CueStage({
   const recentShortcuts = contacts.slice(0, 3);
   const shouldCollapseCompact = hasResult && !running && !compactInputOpen;
 
-  // Notify AppShell when Quick Cue composer is focused/expanded so iOS 26 native glass bar can hide
+  // Notify AppShell when Quick Cue composer OR coach refine input is focused/expanded so mobile/iOS bars hide cleanly
   const quickComposerActive =
-    isQuickCue &&
-    (quickResult ? compactInputOpen || running : heroInputFocused || running);
+    refineInputFocused ||
+    (isQuickCue &&
+      (quickResult ? compactInputOpen || running : heroInputFocused || running));
   useEffect(() => {
-    if (typeof window === "undefined" || !isQuickCue) return;
+    if (typeof window === "undefined") return;
+    if (quickComposerActive === wasComposerFocusedRef.current) return;
+    wasComposerFocusedRef.current = quickComposerActive;
     window.dispatchEvent(
       new CustomEvent<{ focused: boolean; source: "agent" | "cue" }>(
         "seecue:composer-focus",
@@ -729,10 +1105,11 @@ export function CueStage({
         }
       )
     );
-  }, [isQuickCue, quickComposerActive]);
+  }, [quickComposerActive]);
   useEffect(() => {
-    if (typeof window === "undefined" || !isQuickCue) return;
+    if (typeof window === "undefined") return;
     return () => {
+      wasComposerFocusedRef.current = false;
       window.dispatchEvent(
         new CustomEvent<{ focused: boolean; source: "agent" | "cue" }>(
           "seecue:composer-focus",
@@ -742,7 +1119,7 @@ export function CueStage({
         )
       );
     };
-  }, [isQuickCue]);
+  }, []);
 
   const contextPill = !isQuickCue && (
     <button
@@ -793,7 +1170,11 @@ export function CueStage({
             size="sm"
             value={quickMode}
             onChange={(next) => {
+              cancelRefine();
+              setRefineError(null);
               setQuickMode(next);
+              setQuickCueVersions([]);
+              setActiveQuickCueLocalId(null);
               setError("");
             }}
             items={QUICK_MODE_ITEMS}
@@ -956,7 +1337,15 @@ export function CueStage({
               size="sm"
               value={quickMode}
               onChange={(next) => {
+                if (next === quickMode) return;
+                cancelRefine();
+                setRefineError(null);
                 setQuickMode(next);
+                if (quickResult && quickResult.mode !== next) {
+                  setQuickResult(null);
+                }
+                setQuickCueVersions([]);
+                setActiveQuickCueLocalId(null);
                 setError("");
               }}
               items={QUICK_MODE_ITEMS}
@@ -1038,6 +1427,8 @@ export function CueStage({
               size="sm"
               value={contactMode}
               onChange={(next) => {
+                cancelRefine();
+                setRefineError(null);
                 setContactMode(next);
                 setActiveSimId(null);
                 setCompactInputOpen(true);
@@ -1114,6 +1505,8 @@ export function CueStage({
               size="sm"
               value={contactMode}
               onChange={(next) => {
+                cancelRefine();
+                setRefineError(null);
                 setContactMode(next);
                 setActiveSimId(null);
                 setCompactInputOpen(true);
@@ -1137,7 +1530,9 @@ export function CueStage({
             className="flex h-10 w-full items-center justify-between px-4 text-xs text-fg-muted transition-colors hover:bg-hover-subtle hover:text-fg"
           >
             <span className="truncate">
-              点此修改刚才的话或再贴一段截图
+              {activeMode === "coach"
+                ? "TA 又回了 · 贴新消息或改原话"
+                : "点此修改刚才的话或再贴一段截图"}
             </span>
             <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -1179,23 +1574,79 @@ export function CueStage({
             <CueWaveLoader stages={loadingStages} />
           ) : isQuickCue && quickResult ? (
             <>
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 md:px-8">
+              <div
+                ref={resultScrollRef}
+                className="min-h-0 flex-1 overflow-y-auto px-5 py-6 md:px-8"
+              >
                 <div className="mx-auto max-w-[700px] space-y-7">
-                  {quickResult.outputJson.mode === "coach" ? (
-                    <CoachResult
-                      output={quickResult.outputJson}
-                      copiedKey={copiedKey}
-                      onCopy={handleCopy}
-                      onTestDraft={handleTestCoachOption}
-                    />
-                  ) : (
+                  {quickResult.outputJson.mode === "coach" && displayedQuickCoachOutput ? (() => {
+                    const currentIdx = activeQuickCueEntry
+                      ? quickCueVersions.findIndex((v) => v.localId === activeQuickCueEntry.localId)
+                      : -1;
+                    const versionTotal = quickCueVersions.length;
+                    const versionProps: CoachVersionProps | undefined =
+                      versionTotal > 1 && currentIdx >= 0 && activeQuickCueEntry
+                        ? {
+                            index: currentIdx + 1,
+                            total: versionTotal,
+                            summary: formatVersionSummary({
+                              version: activeQuickCueEntry.version,
+                              summary: activeQuickCueEntry.outputJson.refinementSummary,
+                              instruction: activeQuickCueEntry.instruction,
+                            }),
+                            fullInstruction: activeQuickCueEntry.instruction ?? undefined,
+                            onPrev: () => {
+                              const prevEntry = quickCueVersions[currentIdx - 1];
+                              if (prevEntry) {
+                                setActiveQuickCueLocalId(prevEntry.localId);
+                                setRefineError(null);
+                              }
+                            },
+                            onNext: () => {
+                              const nextEntry = quickCueVersions[currentIdx + 1];
+                              if (nextEntry) {
+                                setActiveQuickCueLocalId(nextEntry.localId);
+                                setRefineError(null);
+                              }
+                            },
+                          }
+                        : undefined;
+                    const maxVer = quickCueVersions.reduce(
+                      (m, v) => Math.max(m, v.version),
+                      1
+                    );
+                    return (
+                      <CoachResult
+                        output={displayedQuickCoachOutput}
+                        copiedKey={copiedKey}
+                        onCopy={handleCopy}
+                        onTestDraft={handleTestCoachOption}
+                        version={versionProps}
+                        refining={refining}
+                        footer={
+                          <CoachRefineBar
+                            refining={refining}
+                            refiningInstruction={refiningInstruction}
+                            refineSuccessSeq={refineSuccessSeq}
+                            error={refineError}
+                            reachedLimit={maxVer >= SIMULATE_LIMITS.maxRefinementVersion}
+                            disabled={running}
+                            onRefine={(inst) => void handleRefineQuickCueCoach(inst)}
+                            onCancelRefine={cancelRefine}
+                            onHandoffToAgent={handleHandoffToAgent}
+                            onFocusChange={setRefineInputFocused}
+                          />
+                        }
+                      />
+                    );
+                  })() : quickResult.outputJson.mode === "sandbox" ? (
                     <SandboxResult
                       output={quickResult.outputJson}
                       copiedKey={copiedKey}
                       onCopy={handleCopy}
                       onRetestRewrite={handleRetestRewrite}
                     />
-                  )}
+                  ) : null}
 
                   {/* Quick Cue Attribution Bar */}
                   <div className="space-y-2.5 border-t border-line pt-5">
@@ -1291,6 +1742,8 @@ export function CueStage({
                     icon={Plus}
                     disabled={running}
                     onClick={() => {
+                      cancelRefine();
+                      setRefineError(null);
                       setActiveSimId(null);
                       setCompactInputOpen(true);
                       setError("");
@@ -1321,16 +1774,75 @@ export function CueStage({
               </div>
 
               {/* Result Scroll Area */}
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 md:px-8">
+              <div
+                ref={resultScrollRef}
+                className="min-h-0 flex-1 overflow-y-auto px-5 py-6 md:px-8"
+              >
                 <div className="mx-auto max-w-[700px]">
-                  {activeSim.outputJson.mode === "coach" && (
-                    <CoachResult
-                      output={activeSim.outputJson}
-                      copiedKey={copiedKey}
-                      onCopy={handleCopy}
-                      onTestDraft={handleTestCoachOption}
-                    />
-                  )}
+                  {activeSim.outputJson.mode === "coach" && (() => {
+                    const currentIdx = activeCoachThread.findIndex(
+                      (s) => s.id === activeSim.id
+                    );
+                    const total = activeCoachThread.length;
+                    const currentVersion = getSimulationVersion(activeSim);
+                    const versionProps: CoachVersionProps | undefined =
+                      total > 1 && currentIdx >= 0
+                        ? {
+                            index: currentIdx + 1,
+                            total,
+                            summary: formatVersionSummary({
+                              version: currentVersion,
+                              summary: activeSim.outputJson.refinementSummary,
+                              instruction: activeSim.outputJson.refinement?.instruction,
+                            }),
+                            fullInstruction:
+                              activeSim.outputJson.refinement?.instruction ?? undefined,
+                            onPrev: () => {
+                              const prevSim = activeCoachThread[currentIdx - 1];
+                              if (prevSim) {
+                                setActiveSimId(prevSim.id);
+                                setRefineError(null);
+                              }
+                            },
+                            onNext: () => {
+                              const nextSim = activeCoachThread[currentIdx + 1];
+                              if (nextSim) {
+                                setActiveSimId(nextSim.id);
+                                setRefineError(null);
+                              }
+                            },
+                          }
+                        : undefined;
+                    const maxVer = activeCoachThread.reduce(
+                      (m, s) => Math.max(m, getSimulationVersion(s)),
+                      1
+                    );
+                    return (
+                      <CoachResult
+                        output={activeSim.outputJson}
+                        copiedKey={copiedKey}
+                        onCopy={handleCopy}
+                        onTestDraft={handleTestCoachOption}
+                        version={versionProps}
+                        refining={refining}
+                        footer={
+                          <CoachRefineBar
+                            targetLabel={contact?.nickname}
+                            refining={refining}
+                            refiningInstruction={refiningInstruction}
+                            refineSuccessSeq={refineSuccessSeq}
+                            error={refineError}
+                            reachedLimit={maxVer >= SIMULATE_LIMITS.maxRefinementVersion}
+                            disabled={running}
+                            onRefine={(inst) => void handleRefineContactCoach(inst)}
+                            onCancelRefine={cancelRefine}
+                            onHandoffToAgent={handleHandoffToAgent}
+                            onFocusChange={setRefineInputFocused}
+                          />
+                        }
+                      />
+                    );
+                  })()}
                   {activeSim.outputJson.mode === "sandbox" && (
                     <SandboxResult
                       output={activeSim.outputJson}
@@ -1460,6 +1972,7 @@ export function CueStage({
       </div>
 
       {/* Mobile Bottom Single-Hand Input Dock */}
+      {!(refineInputFocused && shouldCollapseCompact) && (
       <div
         className={cn(
           "shrink-0 border-t border-line bg-surface md:hidden",
@@ -1475,7 +1988,13 @@ export function CueStage({
             onClick={() => setCompactInputOpen(true)}
             className="flex h-12 w-full items-center justify-between px-4 text-[13px] text-fg-secondary active:bg-hover"
           >
-            <span className="truncate">接着聊 · 贴一句或换个草稿</span>
+            <span className="truncate">
+              {activeMode === "coach"
+                ? "TA 又回了 · 贴进来接着聊"
+                : activeMode === "sandbox"
+                  ? "换个草稿再看看"
+                  : "再贴一段复盘"}
+            </span>
             <ChevronUp className="size-4 shrink-0 text-fg-subtle" strokeWidth={1.75} aria-hidden="true" />
           </button>
         ) : (
@@ -1484,7 +2003,7 @@ export function CueStage({
               <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-1.5">
                 <span className="text-xs text-fg-subtle">
                   {activeMode === "coach"
-                    ? "接着贴 TA 的话"
+                    ? "贴 TA 的新消息"
                     : activeMode === "sandbox"
                       ? "改改草稿再看看"
                       : "贴一段对话复盘"}
@@ -1505,6 +2024,7 @@ export function CueStage({
           </div>
         )}
       </div>
+      )}
 
       {/* Save Quick Cue Modal */}
       {isQuickCue && (
@@ -1513,9 +2033,24 @@ export function CueStage({
           onClose={() => setSaveModalOpen(false)}
           contacts={contacts}
           quickCue={quickResult}
+          refinementChain={
+            quickResult?.mode === "coach" && quickCueVersions.length > 0
+              ? quickCueVersions.map<SaveQuickCueChainItemPayload>((v) => ({
+                  localId: v.localId,
+                  parentLocalId: v.parentLocalId,
+                  version: v.version,
+                  instruction: v.instruction,
+                  outputJson: v.outputJson,
+                  createdAt: v.createdAt,
+                }))
+              : undefined
+          }
+          activeLocalId={activeQuickCueLocalId}
           initialTab={saveModalTab}
           onSaved={async (res) => {
             setQuickResult(null);
+            setQuickCueVersions([]);
+            setActiveQuickCueLocalId(null);
             await onQuickCueSaved?.(res);
           }}
         />

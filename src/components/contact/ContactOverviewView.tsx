@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import type { RelationDrawerTab } from "@/lib/app-nav";
 import { cn } from "@/lib/cn";
+import { groupSimulationsByThread } from "@/lib/simulation-utils";
 import { SOCIAL_PLATFORM_META } from "@/lib/social/url-client";
 import {
   RELATIONSHIP_STAGES,
@@ -225,7 +226,14 @@ export function ContactOverviewView({
     )[0];
   }, [socialSnapshots]);
 
-  const recentSims = useMemo(() => simulations.slice(0, 3), [simulations]);
+  const simThreadGroups = useMemo(
+    () => groupSimulationsByThread(simulations),
+    [simulations]
+  );
+  const recentSimGroups = useMemo(
+    () => simThreadGroups.slice(0, 3),
+    [simThreadGroups]
+  );
   const recentSessions = useMemo(() => sessions.slice(0, 2), [sessions]);
 
   const countsLoaded = Boolean(bundle);
@@ -248,7 +256,7 @@ export function ContactOverviewView({
     {
       key: "history",
       label: "军师记录",
-      count: simulations.length,
+      count: simThreadGroups.length,
       tab: "history",
     },
   ];
@@ -857,7 +865,7 @@ export function ContactOverviewView({
                 <div className="min-w-0 md:col-span-5">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <h2 className="text-xs font-medium text-fg-secondary">
-                      {recentSims.length === 0 && recentSessions.length > 0
+                      {recentSimGroups.length === 0 && recentSessions.length > 0
                         ? "最近聊天归档"
                         : "最近建议"}
                     </h2>
@@ -865,7 +873,7 @@ export function ContactOverviewView({
                       type="button"
                       onClick={() =>
                         onOpenRelationDrawer(
-                          recentSims.length === 0 && recentSessions.length > 0
+                          recentSimGroups.length === 0 && recentSessions.length > 0
                             ? "memory"
                             : "history"
                         )
@@ -877,23 +885,30 @@ export function ContactOverviewView({
                     </button>
                   </div>
 
-                  {recentSims.length > 0 ? (
+                  {recentSimGroups.length > 0 ? (
                     <div className="divide-y divide-line">
-                      {recentSims.map((sim) => (
+                      {recentSimGroups.map((group) => (
                         <button
-                          key={sim.id}
+                          key={group.rootId}
                           type="button"
-                          onClick={() => onOpenWorkspace(sim.mode, sim.id)}
+                          onClick={() =>
+                            onOpenWorkspace(group.latest.mode, group.latest.id)
+                          }
                           className="flex h-11 w-full items-center gap-2 text-left transition-colors hover:bg-hover-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
                         >
                           <span className="shrink-0 rounded-md border border-line bg-surface px-1.5 py-0.5 text-[10px] text-fg-secondary">
-                            {MODE_LABEL[sim.mode]}
+                            {MODE_LABEL[group.root.mode]}
                           </span>
                           <span className="min-w-0 flex-1 truncate text-[13px] text-fg-secondary">
-                            {getSimulationSummary(sim)}
+                            {getSimulationSummary(group.root)}
                           </span>
+                          {group.count > 1 && (
+                            <span className="shrink-0 rounded-full border border-line bg-surface-2 px-1.5 py-px text-[10px] tabular-nums text-fg-subtle">
+                              共 {group.count} 版
+                            </span>
+                          )}
                           <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">
-                            {formatRelativeTime(sim.createdAt)}
+                            {formatRelativeTime(group.latest.createdAt)}
                           </span>
                         </button>
                       ))}

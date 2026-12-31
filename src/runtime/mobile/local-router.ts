@@ -74,8 +74,10 @@ import {
   revokePrivacyPolicy,
 } from "@/lib/compliance";
 import {
+  CoachHandoffDraftSchema,
   QuickCueRequestSchema,
   SaveQuickCueRequestSchema,
+  SimulateRequestSchema,
 } from "@/lib/ai/schemas";
 import {
   distillSelfProfileFromChats,
@@ -99,7 +101,7 @@ import {
   DEFAULT_REASONER_MODEL,
   DEFAULT_VISION_MODEL,
 } from "@/lib/runtime-config";
-import { MEMORY_LIMITS, SIMULATE_LIMITS } from "@/lib/simulation-utils";
+import { MEMORY_LIMITS } from "@/lib/simulation-utils";
 import {
   SnapshotBuildError,
   buildContactSocialSnapshotProfile,
@@ -690,18 +692,6 @@ const CommitIngestSchema = z.object({
     .min(1, "至少需要 1 条消息才能归档"),
 });
 
-const SimulateRequestSchema = z.object({
-  contactId: z.string().trim().min(1),
-  mode: z.enum(["coach", "sandbox", "postmortem"]),
-  userGoal: z.string().max(SIMULATE_LIMITS.userGoal).optional(),
-  inputContext: z.string().max(SIMULATE_LIMITS.inputContext).default(""),
-  draftMessage: z.string().max(SIMULATE_LIMITS.draftMessage).optional(),
-  stageOverride: z
-    .enum(["initial", "warming", "flirting", "cooling", "dating", "work", "friend"])
-    .optional(),
-  imageDataUrls: z.array(z.string().min(1)).max(4).optional(),
-});
-
 const FeedbackSchema = z.object({
   simulationId: z.string().min(1),
   selectedOptionIdx: z.number().int().min(0).max(5).nullable().optional(),
@@ -867,6 +857,7 @@ const SendAgentMessageSchema = z.object({
   content: z.string().max(8000).default(""),
   imageDataUrls: z.array(z.string().min(1)).max(4).optional(),
   activeContactId: z.string().trim().min(1).optional(),
+  handoffContext: CoachHandoffDraftSchema.optional(),
 });
 
 const AgentConfirmSchema = z.object({
@@ -955,7 +946,7 @@ export async function handleMobileApiRequest(
           listChatSessions(id),
           listMemoryFacts(id),
           listEpisodicLessons(id),
-          listSimulations(id, 15),
+          listSimulations(id, 50),
           listSocialSnapshots(id, 5),
         ]);
         return jsonResponse({
@@ -1326,7 +1317,10 @@ export async function handleMobileApiRequest(
       await assertAiConsentForTargets(
         hasImages ? ["deepseek", "vision"] : ["deepseek"]
       );
-      const quickCue = await runQuickCueWorkflow(parsed);
+      const quickCue = await runQuickCueWorkflow({
+        ...parsed,
+        signal,
+      });
       assertNotAborted(signal);
       return jsonResponse({ quickCue }, 200);
     }
@@ -1341,6 +1335,9 @@ export async function handleMobileApiRequest(
       } catch (err) {
         if (err instanceof Error && err.message === "contact_not_found") {
           return jsonResponse({ error: "联系人不存在" }, 404);
+        }
+        if (err instanceof Error && err.message === "invalid_refinement_chain") {
+          return jsonResponse({ error: "版本链存在自引用或循环引用" }, 400);
         }
         throw err;
       }
@@ -1358,29 +1355,54 @@ export async function handleMobileApiRequest(
         const hasImages = Boolean(
           parsed.imageDataUrls && parsed.imageDataUrls.length > 0
         );
-        if (parsed.mode !== "sandbox" && hasDraft) {
-          return jsonResponse(
-            { error: "仅发前看看模式支持 draftMessage 字段" },
-            400
-          );
-        }
-        if (parsed.mode === "sandbox") {
-          if (!hasDraft && !hasInputContext) {
+        const isRefine = Boolean(parsed.refinement);
+        if (isRefine) {
+          if (parsed.mode !== "coach") {
             return jsonResponse(
-              { error: "请填写你打算发出去的草稿内容" },
+              { error: "仅帮我回模式支持原地微调" },
               400
             );
           }
-        } else if (!hasInputContext && !hasImages) {
-          return jsonResponse(
-            { error: "请输入聊天记录或粘贴对话截图" },
-            400
-          );
+          if (hasDraft) {
+            return jsonResponse(
+              { error: "微调请求不能同时携带 draftMessage" },
+              400
+            );
+          }
+          if (hasImages) {
+            return jsonResponse(
+              { error: "微调请求不支持重新附带截图" },
+              400
+            );
+          }
+        } else {
+          if (parsed.mode !== "sandbox" && hasDraft) {
+            return jsonResponse(
+              { error: "仅发前看看模式支持 draftMessage 字段" },
+              400
+            );
+          }
+          if (parsed.mode === "sandbox") {
+            if (!hasDraft && !hasInputContext) {
+              return jsonResponse(
+                { error: "请填写你打算发出去的草稿内容" },
+                400
+              );
+            }
+          } else if (!hasInputContext && !hasImages) {
+            return jsonResponse(
+              { error: "请输入聊天记录或粘贴对话截图" },
+              400
+            );
+          }
         }
         await assertAiConsentForTargets(
           hasImages ? ["deepseek", "vision"] : ["deepseek"]
         );
-        const simulation = await runSimulationWorkflow(parsed);
+        const simulation = await runSimulationWorkflow({
+          ...parsed,
+          signal,
+        });
         assertNotAborted(signal);
         return jsonResponse({ simulation }, 201);
       }
@@ -1975,6 +1997,7 @@ export async function handleMobileApiRequest(
         content: parsed.content,
         imageDataUrls: parsed.imageDataUrls,
         activeContactId: parsed.activeContactId,
+        handoffContext: parsed.handoffContext,
         host: createMobileAgentHost(platform),
         signal,
       });

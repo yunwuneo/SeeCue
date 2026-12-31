@@ -1767,6 +1767,14 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    public func listSimulationThread(contactId: String, rootSimulationId: String) async throws -> [SimulationRecord] {
+        let trimmedRoot = rootSimulationId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedRoot.isEmpty else { return [] }
+        return try await database.execute { exec in
+            try Self.listSimulationThreadSync(contactId: contactId, rootSimulationId: trimmedRoot, exec: exec)
+        }
+    }
+
     public func fetchSimulation(id: String) async throws -> SimulationRecord? {
         try await database.execute { exec in
             guard let row = try exec.queryOne(
@@ -1826,6 +1834,112 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
             saved.id = id
             saved.createdAt = createdAt
             return saved
+        }
+    }
+
+    public func saveQuickCueVersionChain(
+        contactId: String,
+        entries: [QuickCueVersionEntry],
+        activeLocalId: String
+    ) async throws -> (active: SimulationRecord, chain: [SimulationRecord]) {
+        guard !entries.isEmpty else {
+            throw AppError.invalidInput("没有可保存的回复版本")
+        }
+        let sortedEntries = entries.sorted { lhs, rhs in
+            if lhs.version != rhs.version { return lhs.version < rhs.version }
+            return lhs.result.generatedAt < rhs.result.generatedAt
+        }
+
+        return try await database.inTransaction { exec in
+            var localToRealId: [String: String] = [:]
+            var savedRecords: [SimulationRecord] = []
+            savedRecords.reserveCapacity(sortedEntries.count)
+            var lastCreatedAt: Int64 = 0
+            var activeIndex = sortedEntries.count - 1
+
+            for (idx, entry) in sortedEntries.enumerated() {
+                let realId = Self.newId(prefix: "sm")
+                localToRealId[entry.localId] = realId
+                if entry.localId == activeLocalId {
+                    activeIndex = idx
+                }
+
+                let rawTs = entry.result.generatedAt > 0 ? entry.result.generatedAt : Self.nowMs()
+                let createdAt = max(rawTs, lastCreatedAt + 1)
+                lastCreatedAt = createdAt
+
+                var output = entry.result.output
+                if case .coach(var coach) = output {
+                    if entry.version <= 1 {
+                        coach.refinement = nil
+                    } else {
+                        let rootRealId = localToRealId[entry.rootLocalId]
+                            ?? savedRecords.first?.id
+                            ?? realId
+                        let parentRealId = entry.parentLocalId.flatMap { localToRealId[$0] } ?? rootRealId
+                        let rawInstruction = (entry.instruction ?? coach.refinement?.instruction ?? "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        let instruction = rawInstruction.isEmpty ? "微调回复" : rawInstruction
+                        coach.refinement = CoachRefinementMeta(
+                            rootSimulationId: rootRealId,
+                            parentSimulationId: parentRealId,
+                            instruction: instruction,
+                            version: entry.version
+                        )
+                    }
+                    output = .coach(coach)
+                }
+
+                let savedContext: String = {
+                    if let parsed = entry.result.parsedTranscript?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !parsed.isEmpty {
+                        return entry.result.resolvedInputContext.isEmpty ? parsed : entry.result.resolvedInputContext
+                    }
+                    return entry.result.resolvedInputContext
+                }()
+                let goal = entry.result.userGoal?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                let outputJSON = try Self.encodeJSON(output)
+
+                try exec.run(
+                    """
+                    INSERT INTO simulations
+                    (id, contact_id, mode, stage_snapshot, user_goal, input_context, retrieved_refs, output_json, selected_option_idx, user_feedback, feedback_note, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, ?)
+                    """,
+                    bindings: [
+                        .text(realId),
+                        .text(contactId),
+                        .text(entry.result.mode.rawValue),
+                        .text(entry.result.stageSnapshot.rawValue),
+                        SQLiteValue(goal),
+                        .text(savedContext),
+                        .text(outputJSON),
+                        .integer(createdAt),
+                    ]
+                )
+
+                savedRecords.append(
+                    SimulationRecord(
+                        id: realId,
+                        contactId: contactId,
+                        mode: entry.result.mode,
+                        stageSnapshot: entry.result.stageSnapshot.rawValue,
+                        userGoal: goal,
+                        inputContext: savedContext,
+                        retrievedRefs: nil,
+                        outputJson: output,
+                        createdAt: createdAt
+                    )
+                )
+            }
+
+            let touchedAt = max(Self.nowMs(), lastCreatedAt)
+            try exec.run(
+                "UPDATE contacts SET updated_at = ? WHERE id = ?",
+                bindings: [.integer(touchedAt), .text(contactId)]
+            )
+
+            return (active: savedRecords[activeIndex], chain: savedRecords)
         }
     }
 
@@ -3504,6 +3618,34 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         return rows.map(Self.mapChatSession)
     }
 
+    private static func listSimulationThreadSync(
+        contactId: String,
+        rootSimulationId: String,
+        exec: SQLiteExecutor
+    ) throws -> [SimulationRecord] {
+        let rows = try exec.query(
+            """
+            SELECT * FROM simulations
+            WHERE contact_id = ?
+              AND mode = 'coach'
+              AND (id = ? OR json_extract(output_json, '$.refinement.rootSimulationId') = ?)
+            ORDER BY COALESCE(json_extract(output_json, '$.refinement.version'), 1) ASC, created_at ASC
+            """,
+            bindings: [.text(contactId), .text(rootSimulationId), .text(rootSimulationId)]
+        )
+        return rows
+            .compactMap { try? Self.mapSimulation($0) }
+            .sorted { lhs, rhs in
+                if lhs.coachVersionNumber != rhs.coachVersionNumber {
+                    return lhs.coachVersionNumber < rhs.coachVersionNumber
+                }
+                if lhs.createdAt != rhs.createdAt {
+                    return lhs.createdAt < rhs.createdAt
+                }
+                return lhs.id < rhs.id
+            }
+    }
+
     private static func listSimulationsSync(
         contactId: String,
         limit: Int,
@@ -3518,9 +3660,59 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
             """,
             bindings: [.text(contactId), .integer(Int64(limit))]
         )
-        return rows.compactMap { row in
+        var records = rows.compactMap { row in
             try? Self.mapSimulation(row)
         }
+
+        // 链完整性补全：确保返回列表中任何带 refinement.rootSimulationId（或其本身作为根节点）的同源链成员都被补全
+        var rootIds: [String] = []
+        var seenRoots = Set<String>()
+        for rec in records where rec.mode == .coach {
+            let rootId = rec.coachRootSimulationId
+            if seenRoots.insert(rootId).inserted {
+                rootIds.append(rootId)
+            }
+        }
+
+        if !rootIds.isEmpty {
+            var byId: [String: SimulationRecord] = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+            let chunkSize = 40
+            var start = 0
+            while start < rootIds.count {
+                let end = min(start + chunkSize, rootIds.count)
+                let chunk = Array(rootIds[start..<end])
+                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+                var bindings: [SQLiteValue] = [.text(contactId)]
+                bindings.append(contentsOf: chunk.map { .text($0) })
+                bindings.append(contentsOf: chunk.map { .text($0) })
+                let extraRows = try exec.query(
+                    """
+                    SELECT * FROM simulations
+                    WHERE contact_id = ?
+                      AND mode = 'coach'
+                      AND (
+                        id IN (\(placeholders))
+                        OR json_extract(output_json, '$.refinement.rootSimulationId') IN (\(placeholders))
+                      )
+                    """,
+                    bindings: bindings
+                )
+                for row in extraRows {
+                    if let decoded = try? Self.mapSimulation(row), byId[decoded.id] == nil {
+                        byId[decoded.id] = decoded
+                    }
+                }
+                start = end
+            }
+            records = byId.values.sorted { lhs, rhs in
+                if lhs.createdAt != rhs.createdAt {
+                    return lhs.createdAt > rhs.createdAt
+                }
+                return lhs.id > rhs.id
+            }
+        }
+
+        return records
     }
 
     private static func listSocialSnapshotsSync(

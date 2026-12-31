@@ -114,6 +114,7 @@ public final class AgentSessionController {
 
     public var draftText: String = ""
     public var draftImages: [PendingImageAttachment] = []
+    public var pendingCoachHandoff: AgentCoachHandoffDraft?
     public var isComposerFocused: Bool = false
     public var composerFocusTrigger: Int = 0
     public var scrollToBottomTrigger: Int = 0
@@ -343,18 +344,26 @@ public final class AgentSessionController {
 
     // MARK: - Conversation Management
 
-    public func startNewConversation(focusContactId: String? = nil) {
+    public func startNewConversation(
+        focusContactId: String? = nil,
+        pendingCoachHandoff: AgentCoachHandoffDraft? = nil
+    ) {
         activeConversation = nil
         messages = []
         draftText = ""
         draftImages = []
-        self.focusContactId = focusContactId
+        self.pendingCoachHandoff = pendingCoachHandoff
+        self.focusContactId = focusContactId ?? pendingCoachHandoff?.contactId
         if streamingConversationId == nil {
             clearLiveState()
         }
         confirmErrorsById.removeAll()
         socialCollectAnalysisByArtifactId.removeAll()
         composerFocusTrigger += 1
+    }
+
+    public func clearPendingCoachHandoff() {
+        pendingCoachHandoff = nil
     }
 
     public func selectConversation(id: String) async {
@@ -375,6 +384,7 @@ public final class AgentSessionController {
             activeConversation = record
             messages = loadedMessages
             focusContactId = record.lastContactId
+            pendingCoachHandoff = nil
             if streamingConversationId == id {
                 syncLiveIntoActiveAssistantMessage(isViewing: true)
             } else {
@@ -533,6 +543,7 @@ public final class AgentSessionController {
     public func sendDraft() async {
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let images = draftImages
+        let handoff = pendingCoachHandoff
         guard !text.isEmpty || !images.isEmpty else { return }
         guard !hasPendingConfirmation else {
             onShowToast("请先处理上面的确认卡片")
@@ -547,17 +558,25 @@ public final class AgentSessionController {
 
         draftText = ""
         draftImages = []
-        await sendMessage(content: text, attachments: images, restoreDraftOnFailure: true)
+        pendingCoachHandoff = nil
+        await sendMessage(
+            content: text,
+            attachments: images,
+            handoffContext: handoff,
+            restoreDraftOnFailure: true
+        )
     }
 
     public func sendMessage(
         content rawContent: String,
         attachments: [PendingImageAttachment] = [],
+        handoffContext: AgentCoachHandoffDraft? = nil,
         restoreDraftOnFailure: Bool = false
     ) async {
         await sendMessageInternal(
             content: rawContent,
             attachments: attachments,
+            handoffContext: handoffContext,
             restoreDraftOnFailure: restoreDraftOnFailure,
             didRetryPrivacy: false,
             didRetryAIConsent: false
@@ -567,6 +586,7 @@ public final class AgentSessionController {
     private func sendMessageInternal(
         content rawContent: String,
         attachments: [PendingImageAttachment],
+        handoffContext: AgentCoachHandoffDraft?,
         restoreDraftOnFailure: Bool,
         didRetryPrivacy: Bool,
         didRetryAIConsent: Bool
@@ -575,16 +595,19 @@ public final class AgentSessionController {
         guard !content.isEmpty || !attachments.isEmpty else { return }
         guard attachments.count <= Self.maxDraftImages else {
             onShowToast("一次最多附带 \(Self.maxDraftImages) 张截图")
+            if restoreDraftOnFailure, let handoffContext { pendingCoachHandoff = handoffContext }
             return
         }
         guard !hasPendingConfirmation else {
             onShowToast("请先处理上面的确认卡片")
+            if restoreDraftOnFailure, let handoffContext { pendingCoachHandoff = handoffContext }
             return
         }
         guard !isStreaming else {
             if restoreDraftOnFailure {
                 draftText = content
                 draftImages = attachments
+                if let handoffContext { pendingCoachHandoff = handoffContext }
             }
             if !isStreamingCurrentConversation {
                 onShowToast("上一条对话还在回复中，请先等它说完或回去停止")
@@ -602,7 +625,7 @@ public final class AgentSessionController {
             do {
                 let created = try await repository.createAgentConversation(
                     title: "新对话",
-                    lastContactId: focusContactId
+                    lastContactId: handoffContext?.contactId ?? focusContactId
                 )
                 activeConversation = created
                 conversation = created
@@ -612,6 +635,7 @@ public final class AgentSessionController {
                 if restoreDraftOnFailure {
                     draftText = content
                     draftImages = attachments
+                    if let handoffContext { pendingCoachHandoff = handoffContext }
                 }
                 onShowToast("创建对话失败，请稍后重试")
                 return
@@ -631,12 +655,34 @@ public final class AgentSessionController {
         let tempUserId = "tmp_u_\(UUID().uuidString.lowercased())"
         let tempAssistantId = "tmp_a_\(UUID().uuidString.lowercased())"
         let now = Int64.nowUnixMilliseconds()
+        let optimisticArtifacts: [AgentArtifact] = handoffContext.map { draft in
+            let hasContactBinding = !(draft.contactId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                && !(draft.simulationId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            return [
+                .coachHandoff(
+                    AgentCoachHandoffArtifact(
+                        id: "tmp_ho_\(tempUserId)",
+                        source: hasContactBinding ? "contact_coach" : "quick_cue_coach",
+                        contactId: hasContactBinding ? draft.contactId : nil,
+                        contactNickname: hasContactBinding ? draft.contactNickname : nil,
+                        simulationId: hasContactBinding ? draft.simulationId : nil,
+                        stageSnapshot: draft.stageSnapshot,
+                        inputContext: draft.inputContext,
+                        userGoal: draft.userGoal,
+                        versionNumber: draft.version,
+                        refinementInstruction: draft.output.refinement?.instruction,
+                        output: draft.output
+                    )
+                )
+            ]
+        } ?? []
         let optimisticUser = AgentMessageRecord(
             id: tempUserId,
             conversationId: convId,
             role: .user,
             content: content,
             status: .completed,
+            artifacts: optimisticArtifacts,
             createdAt: now,
             updatedAt: now
         )
@@ -658,7 +704,8 @@ public final class AgentSessionController {
                 conversationId: convId,
                 content: content,
                 imageDataList: attachments.map(\.data),
-                activeContactId: focusContactId
+                activeContactId: focusContactId,
+                handoffContext: handoffContext
             )
 
             streamTask?.cancel()
@@ -691,6 +738,7 @@ public final class AgentSessionController {
                         didCreateConversation: didCreateConversation,
                         content: content,
                         attachments: attachments,
+                        handoffContext: handoffContext,
                         restoreDraftOnFailure: restoreDraftOnFailure,
                         didRetryPrivacy: didRetryPrivacy,
                         didRetryAIConsent: didRetryAIConsent
@@ -701,12 +749,13 @@ public final class AgentSessionController {
                 self.onStreamFinished?(convId)
             }
         } catch AppError.privacyPolicyRequired {
-            // 回滚乐观消息并恢复用户输入草稿与附件
+            // 回滚乐观消息并恢复用户输入草稿、附件与带入上下文
             messages.removeAll { $0.id == tempUserId || $0.id == tempAssistantId }
             clearLiveState()
             streamingConversationId = nil
             if draftText.isEmpty { draftText = content }
             if draftImages.isEmpty { draftImages = attachments }
+            if pendingCoachHandoff == nil { pendingCoachHandoff = handoffContext }
 
             guard !didRetryPrivacy, let handler = onRequestPrivacyPolicy else {
                 await cleanupEmptyCreatedConversationIfNeeded(
@@ -717,7 +766,6 @@ public final class AgentSessionController {
             }
             let accepted = await handler(true)
             guard accepted else {
-                // 用户取消：保留草稿，静默清理本次新建的空对话
                 await cleanupEmptyCreatedConversationIfNeeded(
                     conversationId: convId,
                     didCreate: didCreateConversation
@@ -733,20 +781,23 @@ public final class AgentSessionController {
             }
             if draftText == content { draftText = "" }
             if draftImages == attachments { draftImages = [] }
+            if pendingCoachHandoff == handoffContext { pendingCoachHandoff = nil }
             await sendMessageInternal(
                 content: content,
                 attachments: attachments,
+                handoffContext: handoffContext,
                 restoreDraftOnFailure: restoreDraftOnFailure,
                 didRetryPrivacy: true,
                 didRetryAIConsent: didRetryAIConsent
             )
         } catch AppError.aiConsentRequired(let reason, let missingOrigins, let endpoints) {
-            // 回滚乐观消息并恢复用户输入草稿与附件
+            // 回滚乐观消息并恢复用户输入草稿、附件与带入上下文
             messages.removeAll { $0.id == tempUserId || $0.id == tempAssistantId }
             clearLiveState()
             streamingConversationId = nil
             if draftText.isEmpty { draftText = content }
             if draftImages.isEmpty { draftImages = attachments }
+            if pendingCoachHandoff == nil { pendingCoachHandoff = handoffContext }
 
             guard !didRetryAIConsent, let handler = onRequestAIConsent else {
                 await cleanupEmptyCreatedConversationIfNeeded(
@@ -757,7 +808,6 @@ public final class AgentSessionController {
             }
             let granted = await handler(reason, missingOrigins, endpoints)
             guard granted else {
-                // 用户取消：保留草稿，静默清理本次新建的空对话
                 await cleanupEmptyCreatedConversationIfNeeded(
                     conversationId: convId,
                     didCreate: didCreateConversation
@@ -773,9 +823,11 @@ public final class AgentSessionController {
             }
             if draftText == content { draftText = "" }
             if draftImages == attachments { draftImages = [] }
+            if pendingCoachHandoff == handoffContext { pendingCoachHandoff = nil }
             await sendMessageInternal(
                 content: content,
                 attachments: attachments,
+                handoffContext: handoffContext,
                 restoreDraftOnFailure: restoreDraftOnFailure,
                 didRetryPrivacy: didRetryPrivacy,
                 didRetryAIConsent: true
@@ -787,15 +839,17 @@ public final class AgentSessionController {
             if restoreDraftOnFailure {
                 if draftText.isEmpty { draftText = content }
                 if draftImages.isEmpty { draftImages = attachments }
+                if pendingCoachHandoff == nil { pendingCoachHandoff = handoffContext }
             }
         } catch {
-            // 回滚乐观消息并恢复草稿
+            // 回滚乐观消息并恢复草稿与带入上下文
             messages.removeAll { $0.id == tempUserId || $0.id == tempAssistantId }
             clearLiveState()
             streamingConversationId = nil
             if restoreDraftOnFailure {
                 if draftText.isEmpty { draftText = content }
                 if draftImages.isEmpty { draftImages = attachments }
+                if pendingCoachHandoff == nil { pendingCoachHandoff = handoffContext }
             }
             onShowToast(Self.friendlyErrorMessage(error))
             onStreamFinished?(convId)
@@ -842,6 +896,7 @@ public final class AgentSessionController {
         didCreateConversation: Bool,
         content: String,
         attachments: [PendingImageAttachment],
+        handoffContext: AgentCoachHandoffDraft?,
         restoreDraftOnFailure: Bool,
         didRetryPrivacy: Bool,
         didRetryAIConsent: Bool
@@ -857,6 +912,7 @@ public final class AgentSessionController {
 
         if draftText.isEmpty { draftText = content }
         if draftImages.isEmpty { draftImages = attachments }
+        if pendingCoachHandoff == nil { pendingCoachHandoff = handoffContext }
 
         switch detail {
         case .privacyPolicyRequired:
@@ -887,9 +943,11 @@ public final class AgentSessionController {
             }
             if draftText == content { draftText = "" }
             if draftImages == attachments { draftImages = [] }
+            if pendingCoachHandoff == handoffContext { pendingCoachHandoff = nil }
             await sendMessageInternal(
                 content: content,
                 attachments: attachments,
+                handoffContext: handoffContext,
                 restoreDraftOnFailure: restoreDraftOnFailure,
                 didRetryPrivacy: true,
                 didRetryAIConsent: didRetryAIConsent
@@ -923,9 +981,11 @@ public final class AgentSessionController {
             }
             if draftText == content { draftText = "" }
             if draftImages == attachments { draftImages = [] }
+            if pendingCoachHandoff == handoffContext { pendingCoachHandoff = nil }
             await sendMessageInternal(
                 content: content,
                 attachments: attachments,
+                handoffContext: handoffContext,
                 restoreDraftOnFailure: restoreDraftOnFailure,
                 didRetryPrivacy: didRetryPrivacy,
                 didRetryAIConsent: true
@@ -1617,6 +1677,7 @@ public final class AgentSessionController {
         activeConversation = nil
         messages = []
         focusContactId = nil
+        pendingCoachHandoff = nil
         await loadConversations()
     }
 

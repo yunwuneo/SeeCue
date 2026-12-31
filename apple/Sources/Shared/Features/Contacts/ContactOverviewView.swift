@@ -100,6 +100,44 @@ public struct ContactOverviewView: View {
         bundle?.simulations ?? []
     }
 
+    private struct CollapsedSimulationRow: Identifiable {
+        let id: String
+        let latest: SimulationRecord
+        let versionCount: Int
+    }
+
+    private var collapsedSimulations: [CollapsedSimulationRow] {
+        var coachGroups: [String: [SimulationRecord]] = [:]
+        var rows: [CollapsedSimulationRow] = []
+        for sim in simulations {
+            if sim.mode == .coach {
+                coachGroups[sim.coachRootSimulationId, default: []].append(sim)
+            } else {
+                rows.append(CollapsedSimulationRow(id: sim.id, latest: sim, versionCount: 1))
+            }
+        }
+        for (rootId, group) in coachGroups {
+            let sorted = group.sorted { lhs, rhs in
+                if lhs.coachVersionNumber != rhs.coachVersionNumber {
+                    return lhs.coachVersionNumber > rhs.coachVersionNumber
+                }
+                if lhs.createdAt != rhs.createdAt {
+                    return lhs.createdAt > rhs.createdAt
+                }
+                return lhs.id > rhs.id
+            }
+            if let latest = sorted.first {
+                rows.append(CollapsedSimulationRow(id: rootId, latest: latest, versionCount: sorted.count))
+            }
+        }
+        return rows.sorted { lhs, rhs in
+            if lhs.latest.createdAt != rhs.latest.createdAt {
+                return lhs.latest.createdAt > rhs.latest.createdAt
+            }
+            return lhs.latest.id > rhs.latest.id
+        }
+    }
+
     private var traitsCount: Int {
         if bundle != nil {
             return activeTraits.count
@@ -544,7 +582,7 @@ public struct ContactOverviewView: View {
                 )
                 countItem(
                     title: "军师记录",
-                    value: bundle == nil ? nil : simulations.count,
+                    value: bundle == nil ? nil : collapsedSimulations.count,
                     action: { openArchive(tab: 2) }
                 )
             }
@@ -1044,10 +1082,11 @@ public struct ContactOverviewView: View {
                 .buttonStyle(.plain)
             }
 
-            let recentSims = Array(simulations.prefix(3))
+            let recentSims = Array(collapsedSimulations.prefix(3))
             if !recentSims.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(recentSims.enumerated()), id: \.element.id) { index, sim in
+                    ForEach(Array(recentSims.enumerated()), id: \.element.id) { index, row in
+                        let sim = row.latest
                         Button {
                             store.openSimulation(sim, for: contactId)
                         } label: {
@@ -1060,6 +1099,17 @@ public struct ContactOverviewView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .background(SeeCueColor.accentSoft, in: Capsule())
+
+                                if row.versionCount > 1 {
+                                    Text("共 \(row.versionCount) 版")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(SeeCueColor.fgSubtle)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(SeeCueColor.surface2, in: Capsule())
+                                }
 
                                 Text(simulationOneLineSummary(sim))
                                     .font(.footnote)

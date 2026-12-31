@@ -317,6 +317,129 @@ export const SelfSocialDistillSchema = z.object({
 // Quick Cue (Instant Ear-Piece Mode)
 // ==========================================
 
+export const CoachRefinementMetaSchema = z.object({
+  rootSimulationId: z.string().trim().min(1).max(80),
+  parentSimulationId: z.string().trim().min(1).max(80),
+  instruction: z.string().trim().min(1).max(SIMULATE_LIMITS.refinementInstruction),
+  version: z.number().int().min(2).max(SIMULATE_LIMITS.maxRefinementVersion),
+});
+
+export const CoachStrategyOptionSchema = z.object({
+  riskLevel: z.enum(["conservative", "balanced", "bold"]),
+  riskLabel: z.string(),
+  strategyName: z.string(),
+  strategicIntent: z.string(),
+  pitfallCheck: z.string(),
+  messages: z.array(z.string()).min(1),
+  toneNotes: z.string(),
+});
+
+export const CoachOutputSchema = z.object({
+  mode: z.literal("coach").default("coach"),
+  situationAnalysis: z.object({
+    surfaceMeaning: z.string(),
+    subtext: z.string(),
+    emotionalTemperature: z.string(),
+    confidenceCaveat: z.string(),
+  }),
+  antiPitfallAlerts: z.array(z.string()).default([]),
+  options: z.array(CoachStrategyOptionSchema).min(1),
+  refinementSummary: z.string().trim().min(1).max(240).optional(),
+  refinement: CoachRefinementMetaSchema.optional(),
+});
+
+export const CoachRefineLlmOutputSchema = z.object({
+  refinementSummary: z.string().trim().min(1).max(240),
+  antiPitfallAlerts: z.array(z.string()).default([]),
+  options: z.array(CoachStrategyOptionSchema).min(1).max(3),
+});
+
+export const QuickCueRefinementTurnSchema = z.object({
+  version: z.number().int().min(1).max(SIMULATE_LIMITS.maxRefinementVersion),
+  instruction: z.string().trim().min(1).max(SIMULATE_LIMITS.refinementInstruction),
+  summary: z.string().trim().max(240).optional(),
+});
+
+export const SimulateRefinementRequestSchema = z.object({
+  parentSimulationId: z.string().trim().min(1, "缺少要微调的记录 ID").max(80),
+  instruction: z
+    .string()
+    .trim()
+    .min(1, "请先写一句想怎么改")
+    .max(SIMULATE_LIMITS.refinementInstruction, "微调要求最多 500 字"),
+});
+
+export const SimulateRequestSchema = z.object({
+  contactId: z.string().trim().min(1),
+  mode: z.enum(["coach", "sandbox", "postmortem"]),
+  userGoal: z.string().max(SIMULATE_LIMITS.userGoal).optional(),
+  inputContext: z.string().max(SIMULATE_LIMITS.inputContext).default(""),
+  draftMessage: z.string().max(SIMULATE_LIMITS.draftMessage).optional(),
+  stageOverride: RelationshipStageEnum.optional(),
+  imageDataUrls: z.array(z.string().min(1)).max(4).optional(),
+  refinement: SimulateRefinementRequestSchema.optional(),
+});
+
+export const CoachHandoffDraftSchema = z
+  .object({
+    source: z.enum(["contact_coach", "quick_cue_coach"]),
+    contactId: z.string().trim().min(1).max(80).optional(),
+    contactNickname: z.string().trim().max(80).optional(),
+    simulationId: z.string().trim().min(1).max(80).optional(),
+    stageSnapshot: RelationshipStageEnum,
+    inputContext: z
+      .string()
+      .max(16_000)
+      .refine(
+        (val) => !BASE64_IMAGE_DATA_URL_DETECT_RE.test(val),
+        "inputContext 不能包含 base64 图片数据"
+      ),
+    userGoal: z.string().max(SIMULATE_LIMITS.userGoal).nullable().optional(),
+    versionNumber: z
+      .number()
+      .int()
+      .min(1)
+      .max(SIMULATE_LIMITS.maxRefinementVersion)
+      .optional(),
+    refinementInstruction: z
+      .string()
+      .max(SIMULATE_LIMITS.refinementInstruction)
+      .nullable()
+      .optional(),
+    output: CoachOutputSchema,
+  })
+  .superRefine((data, ctx) => {
+    const serialized = JSON.stringify(data.output);
+    if (new TextEncoder().encode(serialized).length > 32_768) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["output"],
+        message: "带入的回复结果体积超出上限（32KB）",
+      });
+    }
+    if (BASE64_IMAGE_DATA_URL_DETECT_RE.test(serialized)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["output"],
+        message: "带入的回复结果不能包含 base64 图片数据",
+      });
+    }
+    if (data.source === "contact_coach" && !data.simulationId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["simulationId"],
+        message: "联系人「帮我回」带入必须包含 simulationId",
+      });
+    }
+    if (data.source === "quick_cue_coach" && data.inputContext.length > 4000) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["inputContext"],
+        message: "召唤军师带入的原文不能超过 4000 字",
+      });
+    }
+  });
+
 export const QuickCueRequestSchema = z
   .object({
     mode: z.enum(["coach", "sandbox"]).default("coach"),
@@ -326,11 +449,84 @@ export const QuickCueRequestSchema = z
     relationshipStage: RelationshipStageEnum.optional(),
     targetLabel: z.string().trim().max(40).optional(),
     imageDataUrls: z.array(ImageDataUrlSchema).max(4).optional(),
+    refinement: z
+      .object({
+        instruction: z
+          .string()
+          .trim()
+          .min(1, "请先写一句想怎么改")
+          .max(SIMULATE_LIMITS.refinementInstruction, "微调要求最多 500 字"),
+        previousOutput: CoachOutputSchema,
+        priorTurns: z
+          .array(QuickCueRefinementTurnSchema)
+          .max(SIMULATE_LIMITS.maxQuickCueHistoryTurns)
+          .optional(),
+      })
+      .optional(),
   })
   .superRefine((data, ctx) => {
     const hasDraft = Boolean(data.draftMessage?.trim());
     const hasInputContext = Boolean(data.inputContext.trim());
     const hasImages = Boolean(data.imageDataUrls && data.imageDataUrls.length > 0);
+    const isRefine = Boolean(data.refinement);
+
+    if (isRefine) {
+      if (data.mode !== "coach") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["refinement"],
+          message: "仅帮我回模式支持原地微调",
+        });
+      }
+      if (hasDraft) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["draftMessage"],
+          message: "微调请求不能同时携带 draftMessage",
+        });
+      }
+      if (hasImages) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["imageDataUrls"],
+          message: "微调请求不支持重新附带截图",
+        });
+      }
+      if (!hasInputContext) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["inputContext"],
+          message: "微调请求需要保留原始对话上下文",
+        });
+      }
+      const prevSerialized = JSON.stringify(data.refinement!.previousOutput);
+      if (new TextEncoder().encode(prevSerialized).length > 32_768) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["refinement", "previousOutput"],
+          message: "上一版回复结果体积超出上限（32KB）",
+        });
+      }
+      if (BASE64_IMAGE_DATA_URL_DETECT_RE.test(prevSerialized)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["refinement", "previousOutput"],
+          message: "上一版回复结果不能包含 base64 图片数据",
+        });
+      }
+      const maxPriorVersion = (data.refinement!.priorTurns ?? []).reduce(
+        (max, turn) => Math.max(max, turn.version),
+        data.refinement!.previousOutput.refinement?.version ?? 1
+      );
+      if (maxPriorVersion >= SIMULATE_LIMITS.maxRefinementVersion) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["refinement", "priorTurns"],
+          message: `本轮微调已达 ${SIMULATE_LIMITS.maxRefinementVersion} 版上限，可带去问问 SeeCue 继续深聊`,
+        });
+      }
+      return;
+    }
 
     if (data.mode !== "sandbox" && hasDraft) {
       ctx.addIssue({
@@ -357,26 +553,18 @@ export const QuickCueRequestSchema = z
     }
   });
 
-export const CoachStrategyOptionSchema = z.object({
-  riskLevel: z.enum(["conservative", "balanced", "bold"]),
-  riskLabel: z.string(),
-  strategyName: z.string(),
-  strategicIntent: z.string(),
-  pitfallCheck: z.string(),
-  messages: z.array(z.string()).min(1),
-  toneNotes: z.string(),
-});
-
-export const CoachOutputSchema = z.object({
-  mode: z.literal("coach").default("coach"),
-  situationAnalysis: z.object({
-    surfaceMeaning: z.string(),
-    subtext: z.string(),
-    emotionalTemperature: z.string(),
-    confidenceCaveat: z.string(),
-  }),
-  antiPitfallAlerts: z.array(z.string()).default([]),
-  options: z.array(CoachStrategyOptionSchema).min(1),
+export const QuickCueRefinementChainItemSchema = z.object({
+  localId: z.string().trim().min(1).max(80),
+  parentLocalId: z.string().trim().min(1).max(80).nullable().optional(),
+  version: z.number().int().min(1).max(SIMULATE_LIMITS.maxRefinementVersion),
+  instruction: z
+    .string()
+    .trim()
+    .max(SIMULATE_LIMITS.refinementInstruction)
+    .nullable()
+    .optional(),
+  outputJson: CoachOutputSchema,
+  createdAt: z.number().int().positive().optional(),
 });
 
 export const SaveQuickCueRequestSchema = z
@@ -413,6 +601,12 @@ export const SaveQuickCueRequestSchema = z
       .enum(["adopted", "ooc", "too_cringey", "worked", "backfired"])
       .nullable()
       .optional(),
+    refinementChain: z
+      .array(QuickCueRefinementChainItemSchema)
+      .min(1)
+      .max(SIMULATE_LIMITS.maxRefinementVersion)
+      .optional(),
+    activeLocalId: z.string().trim().min(1).max(80).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.outputJson.mode !== data.mode) {
@@ -436,5 +630,95 @@ export const SaveQuickCueRequestSchema = z
         path: ["outputJson"],
         message: "outputJson 不能包含 base64 图片数据",
       });
+    }
+
+    if (data.refinementChain) {
+      if (data.mode !== "coach") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["refinementChain"],
+          message: "仅帮我回模式支持保存多版微调记录",
+        });
+      }
+      const seenIds = new Set<string>();
+      const seenVersions = new Set<number>();
+      const parentById = new Map<string, string | null>();
+      for (let i = 0; i < data.refinementChain.length; i++) {
+        const item = data.refinementChain[i]!;
+        if (seenIds.has(item.localId)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["refinementChain", i, "localId"],
+            message: "版本链存在重复 localId",
+          });
+        }
+        if (seenVersions.has(item.version)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["refinementChain", i, "version"],
+            message: "版本链存在重复版本号",
+          });
+        }
+        if (item.parentLocalId && item.parentLocalId === item.localId) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["refinementChain", i, "parentLocalId"],
+            message: "版本链不能存在自引用",
+          });
+        }
+        seenIds.add(item.localId);
+        seenVersions.add(item.version);
+        parentById.set(item.localId, item.parentLocalId ?? null);
+        const itemStr = JSON.stringify(item.outputJson);
+        if (new TextEncoder().encode(itemStr).length > 32_768) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["refinementChain", i, "outputJson"],
+            message: "单个版本结果体积超出上限（32KB）",
+          });
+        }
+        if (BASE64_IMAGE_DATA_URL_DETECT_RE.test(itemStr)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["refinementChain", i, "outputJson"],
+            message: "版本结果不能包含 base64 图片数据",
+          });
+        }
+      }
+      for (let i = 0; i < data.refinementChain.length; i++) {
+        const item = data.refinementChain[i]!;
+        if (!item.parentLocalId || item.parentLocalId === item.localId) continue;
+        const visited = new Set<string>([item.localId]);
+        let cursor: string | null | undefined = item.parentLocalId;
+        while (cursor) {
+          if (visited.has(cursor)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["refinementChain", i, "parentLocalId"],
+              message: "版本链存在循环引用",
+            });
+            break;
+          }
+          visited.add(cursor);
+          cursor = parentById.get(cursor) ?? null;
+        }
+      }
+      if (data.activeLocalId && !seenIds.has(data.activeLocalId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["activeLocalId"],
+          message: "activeLocalId 不在版本链中",
+        });
+      }
+      const chainBytes = new TextEncoder().encode(
+        JSON.stringify(data.refinementChain)
+      ).length;
+      if (chainBytes > 256_000) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["refinementChain"],
+          message: "版本链总体积超出上限",
+        });
+      }
     }
   });

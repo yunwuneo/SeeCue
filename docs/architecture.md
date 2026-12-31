@@ -9,6 +9,11 @@
 3. **多模式综合推演（Strategy & Simulation）**：
    - 前台聚合为两大主场景（**实战参谋**［含策略生成与草稿排雷切换］/ **对话复盘**），底层保留 `coach` / `sandbox` / `postmortem` 三枚举零迁移向后兼容旧库与既有记录。
    - `coach`（目标导向实战参谋，两阶段流水线）：Stage 1 参谋脑（局势与潜台词拆解 + 2~3 档风险策略，按预算注入精简 `lifeProfile` 背景参考、严禁混入 `surfaceStyle`）→ Stage 2 替身嘴（注入完整自我体系与 `lifeProfile`，并明确私聊语言习惯对措辞拥有最高优先级，输出拟真分条台词）。
+   - **`coach` 原地微调血缘模型与单阶段管线（零迁移，保持 `CURRENT_SCHEMA_VERSION = 4`）**：
+     - 在 `CoachSimulationOutput` / `CoachOutputSchema` 新增可选 `refinementSummary`（≤ 240 字）与服务端写入的 `refinement: { rootSimulationId, parentSimulationId, instruction, version }` 元信息（`version >= 2`，上限 `SIMULATE_LIMITS.maxRefinementVersion = 10`）。
+     - 复用 `POST /api/simulate`（支持 `refinement: { parentSimulationId, instruction }`）与 `POST /api/quick-cue`（无状态传 `previousOutput` + `priorTurns`）：微调走单阶段主模型（默认 `deepseek-flash`，可选 `deepseek-v4-pro`，`temperature: 0.65`、`CoachRefineLlmOutputSchema`），直接继承父/根版本 `situationAnalysis`，仅重算 `refinementSummary`、`antiPitfallAlerts` 与 `options`；联系人端沿 `parentSimulationId` 回溯线性祖先链（隔离旁支），并按 `[originalInputContext, originalGoal, instruction]` 重新触发 FTS5 召回，落库为独立 `simulations` 行（保留根版本原 `user_goal`/`input_context`）。
+     - 仓储层新增 `listSimulationThread(contactId, rootSimulationId)`，并增强 `listSimulations(contactId, limit)`（联系人详情页提升至 `50`）自动补全链完整性；`saveQuickCueToContact` 支持可选 `refinementChain` + `activeLocalId` 单事务重写 `localId -> sim_*` 映射并返回 `{ contact, simulation, simulations, createdContact }`。
+     - 前端 `RelationDrawer` 按 `rootId`（`groupSimulationsByThread`）折叠同源微调链并显示 `共 N 版`；`CoachResult` / `CoachRefineBar` 支持 `‹ index / total ›` 步进切换与单飞 `AbortController` 并发保护。
    - `sandbox`（发前排雷沙盘）：支持 `draftMessage` 与 `inputContext`（聊天背景/截图）显式分离契约（同时向后兼容仅传 `inputContext` 的旧调用）。截图解析仅作用于 `inputContext` 聊天背景（保留 `system` 发送方与引用内容）；FTS5 召回与落库预览均以待测草稿优先（通过 `src/lib/simulation-utils.ts` 共享纯函数无损编解码）；Prompt 经 `<CHAT_CONTEXT>` 与 `<DRAFT_MESSAGE>` 定界防混淆与防注入，模拟高兴趣 / 平淡 / 敏感抵触基线下的反应与风险点。
    - `postmortem`（上帝视角复盘）：定位情绪拐点、失分原因与可替代回应，并额外输出结构化 `suggestedLessons`（0~4 条，经 `MEMORY_LIMITS` 截断与规则指纹去重）。前端可一键调用 `POST /api/contacts/[id]/memory`，后端通过 `createEpisodicLessonIdempotent` 依据归一化指纹（`normalizeLessonRuleFingerprint`）幂等防重沉淀（新建返回 `201`，重复命中返回 `200` 且不递增 `evidence_count`）；`DELETE` 同步校验 `contact_id` 防越权删除。
 4. **长期记忆与反馈闭环（Memory & Feedback Loop）**：
@@ -305,6 +310,7 @@ Apple 平台（**iOS 26.0+** 与 **macOS 26.0+**）统一由 `apple/` 目录下�
   - **归属权与状态校验**：涉及联系人子资源的工具（如 `resolve_profile_proposal` 等）强制校验 `contactId` 归属与当前状态（如 `pending`），防止跨联系人越权操作。
   - **高危操作原子确认闭环**：删除联系人（`request_delete_contact` → `actionType: "delete_contact"`）与风格蒸馏覆盖（`distill_self_style_from_chats`）均先输出 `confirmation` 卡片而非直接执行，待用户通过 `POST /api/agent/conversations/[id]/confirm` 交由 `executeAgentConfirmation` 原子确认或取消。
   - **防幻觉 `seecue://` 白名单清洗**：`src/lib/agent/links.ts` 的 `sanitizeMarkdownAndResolveLinks` 基于 `validContactIds`、`validSimulationIds` 与 `deletedContactIds` 白名单校验 Markdown 中的 `seecue://` 链接，拦截危险协议与已删除/不存在目标，并去重提取动作链接。
+- **`coach_handoff` 上下文衔接契约**：`AgentArtifact` 新增 `kind: "coach_handoff"` 变体，`POST /api/agent/conversations/[id]/messages` 与 `local-router.ts` 支持可选 `handoffContext: AgentCoachHandoffDraft`（经 `CoachHandoffDraftSchema` 校验，联系人模式按 `simulationId` 查库验权防伪造并绑定 `lastContactId` 与 `seecue://contact/<cid>/sim/<simId>` 链接；免建档模式限制 `inputContext <= 4000`、载荷 ≤ 32KB 且拒 base64）。首条 `user` 消息 `content` 仅存用户真实文本，`artifacts_json` 存 `[coachHandoffArtifact]`；引擎在首轮完整、历史轮压缩（≤ 1600 字）地序列化为 `<COACH_HANDOFF_CONTEXT>` 注入 Prompt，系统准则指引模型针对追问/对比/改写直接作答而不重复触发 `run_reply_coach`。
 
 ### 12.3 双模推理兼容与步骤级 NDJSON 流式镜像
 

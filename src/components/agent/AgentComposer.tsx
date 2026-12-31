@@ -1,7 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUp, ImagePlus, Square, X } from "lucide-react";
+import {
+  ArrowRight,
+  ArrowUp,
+  ChevronDown,
+  ImagePlus,
+  MessageSquareQuote,
+  Square,
+  X,
+} from "lucide-react";
+import type { AgentCoachHandoffDraft } from "@/lib/agent/types";
 import { cn } from "@/lib/cn";
 import { extractImagesFromClipboard, fileToDataUrl } from "@/lib/image-paste";
 import { openSettings } from "@/lib/settings-nav";
@@ -21,6 +30,8 @@ export interface AgentComposerProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   isVisible?: boolean;
   openImagePickerRef?: React.MutableRefObject<(() => void) | null>;
+  coachHandoff?: AgentCoachHandoffDraft | null;
+  onDismissCoachHandoff?: () => void;
   onFocusChange: (focused: boolean) => void;
   onSend: () => void;
   onStop: () => void;
@@ -38,6 +49,8 @@ export function AgentComposer({
   textareaRef,
   isVisible = true,
   openImagePickerRef,
+  coachHandoff = null,
+  onDismissCoachHandoff,
   onFocusChange,
   onSend,
   onStop,
@@ -46,6 +59,7 @@ export function AgentComposer({
   const [dragging, setDragging] = useState(false);
   const [isCoarsePointer, setIsCoarsePointer] = useState(false);
   const [limitNotice, setLimitNotice] = useState<string | null>(null);
+  const [handoffExpanded, setHandoffExpanded] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const limitTimerRef = useRef<number | null>(null);
 
@@ -209,6 +223,99 @@ export function AgentComposer({
             "data-[dragging=true]:border-dashed data-[dragging=true]:border-accent/60 data-[dragging=true]:bg-accent-soft"
           )}
         >
+          {coachHandoff && (() => {
+            const sourceLabel =
+              coachHandoff.source === "contact_coach"
+                ? coachHandoff.contactNickname || "联系人"
+                : "召唤军师";
+            const versionTag =
+              coachHandoff.versionNumber && coachHandoff.versionNumber > 1
+                ? ` · 第 ${coachHandoff.versionNumber} 版`
+                : "";
+            const previewRaw = (coachHandoff.inputContext || "")
+              .replace(/\s+/g, " ")
+              .trim();
+            const preview =
+              previewRaw.length > 36
+                ? `${previewRaw.slice(0, 36)}…`
+                : previewRaw ||
+                  coachHandoff.output?.situationAnalysis?.surfaceMeaning ||
+                  "";
+
+            return (
+              <div className="border-b border-line px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setHandoffExpanded((prev) => !prev)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs text-fg-secondary transition-colors hover:text-fg focus-visible:outline-none"
+                  >
+                    <MessageSquareQuote
+                      className="size-3.5 shrink-0 text-accent-fg"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span className="shrink-0 font-medium text-fg">
+                      来自帮我回 · {sourceLabel}
+                      {versionTag}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-fg-subtle">
+                      {preview}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "size-3.5 shrink-0 text-fg-subtle transition-transform",
+                        handoffExpanded && "rotate-180"
+                      )}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {onDismissCoachHandoff && (
+                    <button
+                      type="button"
+                      aria-label="移除带入的回复"
+                      onClick={() => {
+                        setHandoffExpanded(false);
+                        onDismissCoachHandoff();
+                      }}
+                      className="shrink-0 rounded-full p-1 text-fg-subtle transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                    >
+                      <X className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                {handoffExpanded && (
+                  <div className="mt-2 space-y-2 border-t border-line pt-2 text-xs leading-relaxed text-fg-muted">
+                    {coachHandoff.inputContext && (
+                      <p className="line-clamp-3 whitespace-pre-wrap break-words">
+                        <span className="text-fg-subtle">原话：</span>
+                        {coachHandoff.inputContext}
+                      </p>
+                    )}
+                    {Array.isArray(coachHandoff.output?.options) &&
+                      coachHandoff.output.options.length > 0 && (
+                        <div className="space-y-1">
+                          {coachHandoff.output.options.map((opt, idx) => (
+                            <div key={idx} className="truncate">
+                              <span className="text-fg-subtle">
+                                {idx + 1}. {opt?.riskLabel || "方案"}：
+                              </span>
+                              <span className="text-fg-secondary">
+                                {Array.isArray(opt?.messages)
+                                  ? opt.messages.join(" / ")
+                                  : ""}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {images.length > 0 && (
             <div className="space-y-1.5 px-3 pt-3">
               <div className="flex gap-2 overflow-x-auto pb-0.5">

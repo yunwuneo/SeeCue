@@ -1,21 +1,56 @@
 import SwiftUI
 
-/// 「帮我回」结果视图：See · 读懂 TA + Cue · 3 档右对齐拟真聊天气泡。
+/// 「帮我回」版本切换视图状态。
+public struct CueVersionState {
+    public let index: Int
+    public let total: Int
+    public let summary: String
+    public let onPrev: () -> Void
+    public let onNext: () -> Void
+
+    public init(
+        index: Int,
+        total: Int,
+        summary: String,
+        onPrev: @escaping () -> Void,
+        onNext: @escaping () -> Void
+    ) {
+        self.index = index
+        self.total = total
+        self.summary = summary
+        self.onPrev = onPrev
+        self.onNext = onNext
+    }
+}
+
+/// 「帮我回」结果视图：See · 读懂 TA + Cue · 3 档右对齐拟真聊天气泡 + 可选版本步进器与微调条。
 public struct CoachResultView: View {
     public let output: CoachAnalysisResult
+    public let version: CueVersionState?
+    public let isRefining: Bool
     public let onTestDraft: ((CoachReplyOption) -> Void)?
+    public let onRefineFromOption: ((CoachReplyOption) -> Void)?
     public let onCopied: ((String) -> Void)?
+    public let refineBar: AnyView?
 
     @State private var copyFeedback = CueCopyFeedback()
 
     public init(
         output: CoachAnalysisResult,
+        version: CueVersionState? = nil,
+        isRefining: Bool = false,
         onTestDraft: ((CoachReplyOption) -> Void)? = nil,
-        onCopied: ((String) -> Void)? = nil
+        onRefineFromOption: ((CoachReplyOption) -> Void)? = nil,
+        onCopied: ((String) -> Void)? = nil,
+        refineBar: AnyView? = nil
     ) {
         self.output = output
+        self.version = version
+        self.isRefining = isRefining
         self.onTestDraft = onTestDraft
+        self.onRefineFromOption = onRefineFromOption
         self.onCopied = onCopied
+        self.refineBar = refineBar
     }
 
     public var body: some View {
@@ -110,34 +145,110 @@ public struct CoachResultView: View {
     // MARK: - Cue · 3 档回复气泡
 
     private var cueSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Text("Cue")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(SeeCueColor.accentFg)
-                Text("·")
-                    .font(.caption)
-                    .foregroundStyle(SeeCueColor.fgSubtle)
-                Text("挑一句顺口的回")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(SeeCueColor.fgSubtle)
+        let versionIndex = version?.index ?? 1
+        return VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 8) {
+                    HStack(spacing: 5) {
+                        Text("Cue")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(SeeCueColor.accentFg)
+                        Text("·")
+                            .font(.caption)
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+                        Text("挑一句顺口的回")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if let version, version.total > 1 {
+                        versionStepper(version)
+                    }
+                }
+
+                if let version, version.total > 1 {
+                    Text(version.summary)
+                        .font(.caption)
+                        .foregroundStyle(SeeCueColor.fgMuted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             .padding(.bottom, 6)
+            .id("__cue_section_header__")
 
-            ForEach(Array(output.options.enumerated()), id: \.offset) { idx, option in
-                if idx > 0 {
-                    HairlineDivider()
-                        .padding(.vertical, 14)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(output.options.enumerated()), id: \.offset) { idx, option in
+                    if idx > 0 {
+                        HairlineDivider()
+                            .padding(.vertical, 14)
+                    }
+                    CueReplyOptionBlock(
+                        option: option,
+                        index: idx,
+                        keyPrefix: "coach-v\(versionIndex)",
+                        copyFeedback: copyFeedback,
+                        showsReason: true,
+                        onTestDraft: onTestDraft,
+                        onRefineFromOption: onRefineFromOption,
+                        onCopied: onCopied
+                    )
                 }
-                CueReplyOptionBlock(
-                    option: option,
-                    index: idx,
-                    copyFeedback: copyFeedback,
-                    showsReason: true,
-                    onTestDraft: onTestDraft,
-                    onCopied: onCopied
-                )
             }
+            .opacity(isRefining ? 0.5 : 1.0)
+            .allowsHitTesting(!isRefining)
+            .animation(.easeInOut(duration: 0.18), value: isRefining)
+
+            if let refineBar {
+                HairlineDivider()
+                    .padding(.top, 20)
+                    .padding(.bottom, 14)
+                refineBar
+                    .id("__cue_refine_bar__")
+            }
+        }
+    }
+
+    private func versionStepper(_ version: CueVersionState) -> some View {
+        let canPrev = version.index > 1 && !isRefining
+        let canNext = version.index < version.total && !isRefining
+        return HStack(spacing: 2) {
+            Button {
+                PlatformHaptics.selection()
+                version.onPrev()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(canPrev ? SeeCueColor.fgSecondary : SeeCueColor.fgSubtle.opacity(0.4))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canPrev)
+            .accessibilityLabel("上一版")
+
+            Text("\(version.index) / \(version.total)")
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .foregroundStyle(SeeCueColor.fgMuted)
+                .frame(minWidth: 34)
+
+            Button {
+                PlatformHaptics.selection()
+                version.onNext()
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(canNext ? SeeCueColor.fgSecondary : SeeCueColor.fgSubtle.opacity(0.4))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canNext)
+            .accessibilityLabel("下一版")
         }
     }
 }

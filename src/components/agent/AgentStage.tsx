@@ -14,6 +14,7 @@ import {
 import { openQuickKeyModal } from "@/lib/settings-nav";
 import type {
   AgentActionLinkTarget,
+  AgentCoachHandoffDraft,
   AgentConfirmResult,
   AgentMessageView,
   AgentStreamEvent,
@@ -53,6 +54,8 @@ export interface AgentStageProps {
   requestedConversationSignal?: number;
   focusContactId?: string | null;
   focusContactSignal?: number;
+  coachHandoff?: AgentCoachHandoffDraft | null;
+  coachHandoffSignal?: number;
   onNavigate: (detail: NavigateDetail) => void;
   onQuickCueSaved?: (res: SaveQuickCueResponse) => Promise<void> | void;
 }
@@ -124,6 +127,8 @@ export function AgentStage({
   requestedConversationSignal = 0,
   focusContactId = null,
   focusContactSignal = 0,
+  coachHandoff = null,
+  coachHandoffSignal = 0,
   onNavigate,
   onQuickCueSaved,
 }: AgentStageProps) {
@@ -155,6 +160,8 @@ export function AgentStage({
   const [quickCueToSave, setQuickCueToSave] =
     useState<QuickCueResultData | null>(null);
   const [focusedContactId, setFocusedContactId] = useState<string | null>(null);
+  const [pendingCoachHandoff, setPendingCoachHandoff] =
+    useState<AgentCoachHandoffDraft | null>(null);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -168,6 +175,7 @@ export function AgentStage({
   const sendingRunTokenRef = useRef<number | null>(null);
   const prevRequestedSignalRef = useRef(0);
   const prevFocusContactSignalRef = useRef(0);
+  const prevCoachHandoffSignalRef = useRef(0);
   const prevBackupGenRef = useRef(backupGeneration);
   const inlineNoticeTimerRef = useRef<number | null>(null);
   const streamingRef = useRef(false);
@@ -327,6 +335,7 @@ export function AgentStage({
     activeConversationIdRef.current = null;
     setActiveConversation(null);
     setFocusedContactId(null);
+    setPendingCoachHandoff(null);
     setMessages([]);
     setInput("");
     setImages([]);
@@ -344,6 +353,7 @@ export function AgentStage({
       detachActiveStream();
       activeConversationIdRef.current = null;
       setFocusedContactId(null);
+      setPendingCoachHandoff(null);
       setInlineNotice(null);
       void loadConversation(id);
     },
@@ -361,6 +371,7 @@ export function AgentStage({
     activeConversationIdRef.current = null;
     setActiveConversation(null);
     setFocusedContactId(null);
+    setPendingCoachHandoff(null);
     setMessages([]);
     setInput("");
     setImages([]);
@@ -410,12 +421,36 @@ export function AgentStage({
     setImages([]);
     setInlineNotice(null);
     setFocusedContactId(focusContactId);
+    setPendingCoachHandoff(null);
     stickToBottomRef.current = true;
     setIsNearBottom(true);
     window.requestAnimationFrame(() => {
       textareaRef.current?.focus();
     });
   }, [focusContactId, focusContactSignal, detachActiveStream]);
+
+  // External entry from Coach "带去问问 SeeCue 细聊"
+  useEffect(() => {
+    if (!coachHandoff || coachHandoffSignal === prevCoachHandoffSignalRef.current) {
+      return;
+    }
+    prevCoachHandoffSignalRef.current = coachHandoffSignal;
+    detachActiveStream();
+    loadSeqRef.current += 1;
+    activeConversationIdRef.current = null;
+    setActiveConversation(null);
+    setMessages([]);
+    setInput("");
+    setImages([]);
+    setInlineNotice(null);
+    setFocusedContactId(coachHandoff.contactId ?? null);
+    setPendingCoachHandoff(coachHandoff);
+    stickToBottomRef.current = true;
+    setIsNearBottom(true);
+    window.requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  }, [coachHandoff, coachHandoffSignal, detachActiveStream]);
 
   const handleRenameConversation = useCallback(
     async (id: string, title: string) => {
@@ -484,6 +519,7 @@ export function AgentStage({
         text: string;
         imageDataUrls: string[];
         activeContactId?: string;
+        handoffContext?: AgentCoachHandoffDraft | null;
         removeTempUserId?: string;
         onRestoreDraft?: () => void;
         _complianceRetried?: boolean;
@@ -496,6 +532,7 @@ export function AgentStage({
       text: string;
       imageDataUrls: string[];
       activeContactId?: string;
+      handoffContext?: AgentCoachHandoffDraft | null;
       removeTempUserId?: string;
       onRestoreDraft?: () => void;
       _complianceRetried?: boolean;
@@ -602,7 +639,15 @@ export function AgentStage({
           localPreviewUrls:
             params.imageDataUrls.length > 0 ? params.imageDataUrls : undefined,
           toolCalls: [],
-          artifacts: [],
+          artifacts: params.handoffContext
+            ? [
+                {
+                  kind: "coach_handoff",
+                  id: `tmp_hoff_${now}`,
+                  ...params.handoffContext,
+                },
+              ]
+            : [],
           links: [],
           errorMessage: null,
           createdAt: now,
@@ -867,6 +912,9 @@ export function AgentStage({
                   : undefined,
               activeContactId:
                 params.activeContactId ?? currentConv?.lastContactId ?? undefined,
+              ...(params.handoffContext
+                ? { handoffContext: params.handoffContext }
+                : {}),
             }),
             signal: controller.signal,
           }
@@ -1106,20 +1154,31 @@ export function AgentStage({
       !activeConversationIdRef.current && focusedContact?.id
         ? focusedContact.id
         : undefined;
+    const handoffToSend =
+      !activeConversationIdRef.current && pendingCoachHandoff
+        ? pendingCoachHandoff
+        : null;
     setInput("");
     setImages([]);
     if (nextContactId) {
       setFocusedContactId(null);
     }
+    if (handoffToSend) {
+      setPendingCoachHandoff(null);
+    }
     void sendTurn({
       text,
       imageDataUrls: attached,
       activeContactId: nextContactId,
+      handoffContext: handoffToSend,
       onRestoreDraft: () => {
         setInput((prev) => (prev ? prev : text));
         setImages((prev) => (prev.length > 0 ? prev : attached));
         if (nextContactId) {
           setFocusedContactId((prev) => prev ?? nextContactId);
+        }
+        if (handoffToSend) {
+          setPendingCoachHandoff((prev) => prev ?? handoffToSend);
         }
       },
     });
@@ -1129,6 +1188,7 @@ export function AgentStage({
     hasPendingConfirmation,
     images,
     input,
+    pendingCoachHandoff,
     sendTurn,
     visionConfigured,
   ]);
@@ -1159,21 +1219,32 @@ export function AgentStage({
         !activeConversationIdRef.current && focusedContact?.id
           ? focusedContact.id
           : undefined;
+      const handoffToSend =
+        !activeConversationIdRef.current && pendingCoachHandoff
+          ? pendingCoachHandoff
+          : null;
       if (nextContactId) {
         setFocusedContactId(null);
+      }
+      if (handoffToSend) {
+        setPendingCoachHandoff(null);
       }
       void sendTurn({
         text,
         imageDataUrls: [],
         activeContactId: nextContactId,
+        handoffContext: handoffToSend,
         onRestoreDraft: () => {
           if (nextContactId) {
             setFocusedContactId((prev) => prev ?? nextContactId);
           }
+          if (handoffToSend) {
+            setPendingCoachHandoff((prev) => prev ?? handoffToSend);
+          }
         },
       });
     },
-    [focusedContact?.id, hasPendingConfirmation, sendTurn]
+    [focusedContact?.id, hasPendingConfirmation, pendingCoachHandoff, sendTurn]
   );
 
   const resendFromUserMessage = useCallback(
@@ -1397,6 +1468,7 @@ export function AgentStage({
               <AgentEmptyState
                 contacts={contacts}
                 focusContact={focusedContact}
+                coachHandoff={pendingCoachHandoff}
                 composerFocused={composerFocused}
                 onFillPrompt={handleFillPrompt}
                 onSendPrompt={handleSendPrompt}
@@ -1455,7 +1527,7 @@ export function AgentStage({
         </div>
       )}
 
-      {isEmpty && focusedContact && (
+      {isEmpty && focusedContact && !pendingCoachHandoff && (
         <div className="shrink-0 bg-canvas px-3 pt-1 sm:px-6">
           <div className="mx-auto flex w-full max-w-[740px] items-center px-1">
             <span className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border border-line-strong bg-surface px-2 text-[11px] text-fg-secondary">
@@ -1491,6 +1563,11 @@ export function AgentStage({
         textareaRef={textareaRef}
         isVisible={isVisible}
         openImagePickerRef={openImagePickerRef}
+        coachHandoff={isEmpty ? pendingCoachHandoff : null}
+        onDismissCoachHandoff={() => {
+          setPendingCoachHandoff(null);
+          setFocusedContactId(null);
+        }}
         onFocusChange={setComposerFocused}
         onSend={handleSend}
         onStop={handleStop}

@@ -1351,21 +1351,60 @@ public struct CoachReplyOption: Codable, Sendable, Hashable {
     }
 }
 
+public enum CoachRefinementConstants {
+    public static let maxRefinementVersion = 10
+    public static let refinementInstructionMaxLength = 500
+    public static let maxQuickCueHistoryTurns = 8
+
+    /// 快捷微调胶囊预设（文案与指令与 Web 端完全对齐）。
+    public static let quickPills: [(label: String, instruction: String)] = [
+        ("再自然点", "去掉刻意感和书面腔，改得更像真人微信随口发的口语"),
+        ("再短点", "把每档回复都压短一些，保留核心意思，更干脆利落"),
+        ("委婉点", "语气放柔和一点，留点余地，别显得太急或有压迫感"),
+        ("主动点", "稍微更积极一点，多给一点话题钩子或推进感，但别油腻"),
+    ]
+}
+
+public struct CoachRefinementMeta: Codable, Sendable, Hashable {
+    public var rootSimulationId: String
+    public var parentSimulationId: String
+    public var instruction: String
+    public var version: Int
+
+    public init(
+        rootSimulationId: String,
+        parentSimulationId: String,
+        instruction: String,
+        version: Int
+    ) {
+        self.rootSimulationId = rootSimulationId
+        self.parentSimulationId = parentSimulationId
+        self.instruction = instruction
+        self.version = version
+    }
+}
+
 public struct CoachAnalysisResult: Codable, Sendable, Hashable {
     public var mode: SimulationMode
     public var situationAnalysis: SituationAnalysis
     public var antiPitfallAlerts: [String]
     public var options: [CoachReplyOption]
+    public var refinementSummary: String?
+    public var refinement: CoachRefinementMeta?
 
     public init(
         situationAnalysis: SituationAnalysis,
         antiPitfallAlerts: [String] = [],
-        options: [CoachReplyOption]
+        options: [CoachReplyOption],
+        refinementSummary: String? = nil,
+        refinement: CoachRefinementMeta? = nil
     ) {
         self.mode = .coach
         self.situationAnalysis = situationAnalysis
         self.antiPitfallAlerts = antiPitfallAlerts
         self.options = options
+        self.refinementSummary = refinementSummary
+        self.refinement = refinement
     }
 }
 
@@ -1679,6 +1718,26 @@ public struct SimulationRecord: Identifiable, Codable, Sendable, Hashable {
         self.userFeedback = userFeedback
         self.feedbackNote = feedbackNote
         self.createdAt = createdAt
+    }
+
+    /// 所属同源微调链的根记录 ID；非 coach 或未微调记录返回自身 ID。
+    public var coachRootSimulationId: String {
+        if case .coach(let coach) = outputJson,
+           let rootId = coach.refinement?.rootSimulationId.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rootId.isEmpty {
+            return rootId
+        }
+        return id
+    }
+
+    /// 该条记录在微调链中的版本号（根版本为 1）。
+    public var coachVersionNumber: Int {
+        if case .coach(let coach) = outputJson,
+           let version = coach.refinement?.version,
+           version >= 1 {
+            return version
+        }
+        return 1
     }
 }
 
@@ -2227,6 +2286,70 @@ public struct ContactBundle: Codable, Sendable, Hashable {
 
 // MARK: - AI Workflow Requests & Results
 
+public struct ContactCoachRefinementInput: Codable, Sendable, Hashable {
+    public var parentSimulationId: String
+    public var instruction: String
+
+    public init(parentSimulationId: String, instruction: String) {
+        self.parentSimulationId = parentSimulationId
+        self.instruction = instruction
+    }
+}
+
+public struct QuickCueRefinementTurn: Codable, Sendable, Hashable {
+    public var version: Int
+    public var instruction: String
+    public var summary: String?
+
+    public init(version: Int, instruction: String, summary: String? = nil) {
+        self.version = version
+        self.instruction = instruction
+        self.summary = summary
+    }
+}
+
+public struct QuickCueCoachRefinementInput: Codable, Sendable, Hashable {
+    public var instruction: String
+    public var previousOutput: CoachAnalysisResult
+    public var priorTurns: [QuickCueRefinementTurn]
+
+    public init(
+        instruction: String,
+        previousOutput: CoachAnalysisResult,
+        priorTurns: [QuickCueRefinementTurn] = []
+    ) {
+        self.instruction = instruction
+        self.previousOutput = previousOutput
+        self.priorTurns = priorTurns
+    }
+}
+
+public struct QuickCueVersionEntry: Identifiable, Codable, Sendable, Hashable {
+    public var id: String { localId }
+    public var localId: String
+    public var rootLocalId: String
+    public var parentLocalId: String?
+    public var version: Int
+    public var instruction: String?
+    public var result: QuickCueResult
+
+    public init(
+        localId: String,
+        rootLocalId: String,
+        parentLocalId: String? = nil,
+        version: Int,
+        instruction: String? = nil,
+        result: QuickCueResult
+    ) {
+        self.localId = localId
+        self.rootLocalId = rootLocalId
+        self.parentLocalId = parentLocalId
+        self.version = version
+        self.instruction = instruction
+        self.result = result
+    }
+}
+
 public struct QuickCueRequest: Sendable, Hashable {
     public var mode: SimulationMode
     public var inputContext: String
@@ -2235,6 +2358,7 @@ public struct QuickCueRequest: Sendable, Hashable {
     public var relationshipStage: RelationshipStage
     public var targetLabel: String?
     public var imageDataList: [Data]
+    public var refinement: QuickCueCoachRefinementInput?
 
     public init(
         mode: SimulationMode = .coach,
@@ -2243,7 +2367,8 @@ public struct QuickCueRequest: Sendable, Hashable {
         userGoal: String? = nil,
         relationshipStage: RelationshipStage = .initial,
         targetLabel: String? = nil,
-        imageDataList: [Data] = []
+        imageDataList: [Data] = [],
+        refinement: QuickCueCoachRefinementInput? = nil
     ) {
         self.mode = mode
         self.inputContext = inputContext
@@ -2252,6 +2377,7 @@ public struct QuickCueRequest: Sendable, Hashable {
         self.relationshipStage = relationshipStage
         self.targetLabel = targetLabel
         self.imageDataList = imageDataList
+        self.refinement = refinement
     }
 }
 
@@ -2301,6 +2427,7 @@ public struct ContactSimulationRequest: Sendable, Hashable {
     public var stageOverride: RelationshipStage?
     public var selectedSessionId: String?
     public var imageDataList: [Data]
+    public var refinement: ContactCoachRefinementInput?
 
     public init(
         contactId: String,
@@ -2310,7 +2437,8 @@ public struct ContactSimulationRequest: Sendable, Hashable {
         userGoal: String? = nil,
         stageOverride: RelationshipStage? = nil,
         selectedSessionId: String? = nil,
-        imageDataList: [Data] = []
+        imageDataList: [Data] = [],
+        refinement: ContactCoachRefinementInput? = nil
     ) {
         self.contactId = contactId
         self.mode = mode
@@ -2320,6 +2448,7 @@ public struct ContactSimulationRequest: Sendable, Hashable {
         self.stageOverride = stageOverride
         self.selectedSessionId = selectedSessionId
         self.imageDataList = imageDataList
+        self.refinement = refinement
     }
 }
 

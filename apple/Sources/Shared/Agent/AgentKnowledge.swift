@@ -145,6 +145,7 @@ public enum AgentKnowledge {
         1. 用户问「我要和 xxx 聊 yyy 怎么回」：
            - 先从下方联系人索引匹配 xxx；存在则直接调用 run_reply_coach（传入 contactId、场景与目标；若附带截图直接透传 mediaAssetIds），不要绕开专业参谋引擎自己凭空编造！
            - 若 xxx 不在库中，可先不传 contactId 调用 run_reply_coach（召唤军师）马上给用户可发回复，并在回答中自然提议是否要顺便为 xxx 建档。
+           - **如果消息已附带 `<COACH_HANDOFF_CONTEXT>`**（用户刚从「帮我回」带这组回复来深聊）：当用户在追问细节、比较哪档更好、微调语气、推演「如果 TA 回 X 怎么办」或聊策略时，**直接基于 `<COACH_HANDOFF_CONTEXT>` 自然回答，不要重复调用 run_reply_coach**；仅当用户明确要求重新生成一整组全新 3 档卡片，或完全切换到新场景/新对象时再调用。
         2. 用户发来社媒链接（如「你看这是他的微博/小红书/抖音主页 帮我分析一下」）：
            - 先调用 inspect_social_url 校验并识别平台。
            - 若是为某位联系人读档且对方尚未建档，可根据用户描述起个合适昵称先调用 create_contact（或复用已有联系人），再调用 start_social_collect 生成采集卡片；若用户说的是「我自己的主页」，则传 ownerType: "self"。

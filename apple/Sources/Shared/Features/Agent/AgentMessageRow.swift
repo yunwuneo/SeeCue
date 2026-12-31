@@ -174,9 +174,11 @@ public struct AgentUserMessageRow: View {
     public let onCopy: (String) -> Void
     public let onEditResend: (AgentMessageRecord) -> Void
     public let onOpenImages: ([Data], Int) -> Void
+    public let onOpenSeeCueLink: ((URL) -> Void)?
 
     @State private var loadedImages: [Data] = []
     @State private var isHovered = false
+    @State private var isHandoffExpanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
@@ -184,17 +186,32 @@ public struct AgentUserMessageRow: View {
         loadImageData: @escaping (String) async -> Data?,
         onCopy: @escaping (String) -> Void,
         onEditResend: @escaping (AgentMessageRecord) -> Void,
-        onOpenImages: @escaping ([Data], Int) -> Void
+        onOpenImages: @escaping ([Data], Int) -> Void,
+        onOpenSeeCueLink: ((URL) -> Void)? = nil
     ) {
         self.message = message
         self.loadImageData = loadImageData
         self.onCopy = onCopy
         self.onEditResend = onEditResend
         self.onOpenImages = onOpenImages
+        self.onOpenSeeCueLink = onOpenSeeCueLink
+    }
+
+    private var coachHandoffArtifact: AgentCoachHandoffArtifact? {
+        for artifact in message.artifacts {
+            if case .coachHandoff(let handoff) = artifact {
+                return handoff
+            }
+        }
+        return nil
     }
 
     public var body: some View {
         VStack(alignment: .trailing, spacing: SeeCueSpace.xs) {
+            if let handoff = coachHandoffArtifact {
+                coachHandoffPill(handoff)
+            }
+
             if !message.attachments.isEmpty {
                 imageGrid
             }
@@ -239,6 +256,91 @@ public struct AgentUserMessageRow: View {
                 }
             }
             loadedImages = dataList
+        }
+    }
+
+    private func coachHandoffPill(_ handoff: AgentCoachHandoffArtifact) -> some View {
+        let rawWho = handoff.contactNickname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let who = handoff.source == "contact_coach"
+            ? (rawWho.isEmpty ? "联系人" : rawWho)
+            : "召唤军师"
+        let verNum = handoff.versionNumber ?? 1
+        let versionPart = verNum > 1 ? " · 第 \(verNum) 版" : ""
+        let previewText = ContextAssembler.clipForBudget(
+            handoff.inputContext.split(whereSeparator: { $0.isWhitespace }).joined(separator: " "),
+            maxLength: 160
+        )
+        return VStack(alignment: .trailing, spacing: 6) {
+            Button {
+                PlatformHaptics.selection()
+                withAnimation(SeeCueMotion.snappy(reduceMotion, duration: 0.2)) {
+                    isHandoffExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.turn.down.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(SeeCueColor.accentFg)
+                    Text("引用了「帮我回」· \(who)\(versionPart)")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(SeeCueColor.fgMuted)
+                        .monospacedDigit()
+                    Image(systemName: isHandoffExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(SeeCueColor.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(SeeCueColor.line, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            if isHandoffExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !previewText.isEmpty {
+                        Text("\(Text("原话：").foregroundStyle(SeeCueColor.fgSubtle))\(Text(previewText).foregroundStyle(SeeCueColor.fgMuted))")
+                            .font(.caption)
+                            .lineLimit(4)
+                    }
+                    if !handoff.output.options.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(handoff.output.options.enumerated()), id: \.offset) { idx, opt in
+                                let joined = opt.messages.joined(separator: " / ")
+                                Text("\(Text("\(idx + 1). \(opt.riskLabel)：").foregroundStyle(SeeCueColor.fgSubtle))\(Text(joined).foregroundStyle(SeeCueColor.fgSecondary))")
+                                    .font(.caption)
+                                    .lineLimit(3)
+                            }
+                        }
+                    }
+                    if let link = handoff.link,
+                       let url = URL(string: link.href),
+                       let onOpenSeeCueLink {
+                        Button {
+                            PlatformHaptics.selection()
+                            onOpenSeeCueLink(url)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(link.label)
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(SeeCueColor.accentFg)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .frame(maxWidth: 320, alignment: .leading)
+                .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(SeeCueColor.line, lineWidth: 1)
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+            }
         }
     }
 
@@ -499,7 +601,7 @@ public struct AgentAssistantMessageRow: View {
         }
         return message.artifacts.filter {
             switch $0 {
-            case .mutation, .unknown:
+            case .mutation, .coachHandoff, .unknown:
                 return false
             case .socialAnalysisResult(let analysis):
                 return !collectSnapshotIds.contains(analysis.snapshotId)
@@ -656,7 +758,7 @@ public struct AgentAssistantMessageRow: View {
                 onOpenLink: onOpenSeeCueLink
             )
 
-        case .mutation, .unknown:
+        case .mutation, .coachHandoff, .unknown:
             EmptyView()
         }
     }

@@ -1,0 +1,1045 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SeeCue · 读懂 TA，顺口回</title>
+  <meta name="description" content="SeeCue 是本地私密的聊天参谋与关系备忘：读懂 TA 的潜台词，按你自己的口吻给出三档回复建议。iPhone 原生 SwiftUI，也支持 Mac、Windows、Android 与网页版。">
+
+  <meta name="theme-color" content="#FAF8F5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#161412" media="(prefers-color-scheme: dark)">
+
+  <!-- Anti-flash inline theme initializer -->
+  <script>
+    (function () {
+      try {
+        var p = localStorage.getItem('seecue-site-theme') || 'system';
+        var dark = p === 'dark' || (p === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.toggle('dark', dark);
+        document.documentElement.dataset.themePref = p;
+      } catch (e) {}
+    })();
+  </script>
+
+  <!-- Open Graph & Twitter -->
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="SeeCue · 读懂 TA，顺口回">
+  <meta property="og:description" content="贴上 TA 的话，看懂潜台词，再挑一句像你自己说的回复。聊过的点滴，只留在你自己的设备里。">
+  <meta property="og:image" content="assets/img/og-cover.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SeeCue · 读懂 TA，顺口回">
+  <meta name="twitter:description" content="贴上 TA 的话，看懂潜台词，再挑一句像你自己说的回复。">
+  <meta name="twitter:image" content="assets/img/og-cover.png">
+
+  <!-- Icons -->
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/img/brand/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/img/brand/apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+
+  <!-- JSON-LD -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "SeeCue",
+    "softwareVersion": "0.1.1",
+    "applicationCategory": "LifestyleApplication",
+    "operatingSystem": "iOS 26, macOS 26, Windows, Android, Web",
+    "description": "SeeCue 是本地私密的聊天参谋与关系备忘：读懂 TA 的潜台词，按你自己的口吻给出三档回复建议。"
+  }
+  </script>
+
+  <!-- Styles (zero external CDN, zero webfont) -->
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/keyframes.css">
+  <link rel="stylesheet" href="assets/css/base.css">
+  <link rel="stylesheet" href="assets/css/sections.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Inline Lucide SVG icon sprite (ISC License, https://lucide.dev) -->
+  <svg class="sr-only" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></symbol>
+      <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></symbol>
+      <symbol id="i-alert-triangle" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+      <symbol id="i-thermometer" viewBox="0 0 24 24"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+      <symbol id="i-hard-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol>
+      <symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></symbol>
+      <symbol id="i-refresh-ccw" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+      <symbol id="i-smartphone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></symbol>
+      <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+      <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></symbol>
+      <symbol id="i-plat-ios" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10.5 5.2h3"/><path d="M10 18.8h4"/></symbol>
+      <symbol id="i-plat-mac" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="11.5" rx="2"/><path d="M2 19h20"/></symbol>
+      <symbol id="i-brand-windows" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.2"/><rect x="13" y="3" width="8" height="8" rx="1.2"/><rect x="3" y="13" width="8" height="8" rx="1.2"/><rect x="13" y="13" width="8" height="8" rx="1.2"/></symbol>
+      <symbol id="i-brand-android" viewBox="0 0 24 24"><path d="M4.5 16.5a7.5 7.5 0 0 1 15 0z"/><path d="m8.2 9.4-1.8-3"/><path d="m15.8 9.4 1.8-3"/><circle cx="9.2" cy="13.5" r=".7" fill="currentColor" stroke="none"/><circle cx="14.8" cy="13.5" r=".7" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-brand-github" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
+      <symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- 2.0 Sticky Glass Nav -->
+  <header class="nav" id="site-nav">
+    <div class="container nav__inner">
+      <a class="brand-link" href="#top" aria-label="SeeCue 回到顶部">
+        <!-- Official minimal SeeCueCatHead glyph (22px) with hover wink -->
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 56" width="22" height="19" fill="none" aria-hidden="true">
+          <defs>
+            <radialGradient id="nav-eye-l" cx="0.46" cy="0.68" r="0.72"><stop offset="0%" stop-color="#F4A95D"/><stop offset="52%" stop-color="#E88B4B"/><stop offset="100%" stop-color="#B85032"/></radialGradient>
+            <radialGradient id="nav-eye-r" cx="0.54" cy="0.68" r="0.72"><stop offset="0%" stop-color="#F4A95D"/><stop offset="52%" stop-color="#E88B4B"/><stop offset="100%" stop-color="#B85032"/></radialGradient>
+          </defs>
+          <g class="cat-rim" fill="#FAF5EE" stroke="#FAF5EE" stroke-width="2.4" stroke-linejoin="round">
+            <path d="M 20.6 17.3 C 17.8 13.6, 14.9 9.5, 13.2 8.2 C 12.1 7.4, 10.9 8.1, 10.8 9.6 C 10.5 13.3, 10.4 20.6, 10.8 25.4 L 18.5 29.5 L 25.5 22 Z"/>
+            <path d="M 53.2 25.4 C 53.6 20.6, 53.5 13.3, 53.2 9.6 C 53.1 8.1, 51.9 7.4, 50.8 8.2 C 49.1 9.5, 46.2 13.6, 43.4 17.3 L 38.5 22 L 45.5 29.5 Z"/>
+            <path d="M 32 15.5 C 27 15.5, 22.8 16.4, 20.6 17.3 Q 14.5 19.8, 10.8 25.4 C 8.2 30.8, 8.6 38.6, 13.6 44.2 C 18.2 49.4, 25.0 51.5, 32 51.5 C 39.0 51.5, 45.8 49.4, 50.4 44.2 C 55.4 38.6, 55.8 30.8, 53.2 25.4 Q 49.5 19.8, 43.4 17.3 C 41.2 16.4, 37 15.5, 32 15.5 Z"/>
+          </g>
+          <g fill="var(--nm-cat-fur)">
+            <path d="M 20.6 17.3 C 17.8 13.6, 14.9 9.5, 13.2 8.2 C 12.1 7.4, 10.9 8.1, 10.8 9.6 C 10.5 13.3, 10.4 20.6, 10.8 25.4 L 18.5 29.5 L 25.5 22 Z"/>
+            <path d="M 53.2 25.4 C 53.6 20.6, 53.5 13.3, 53.2 9.6 C 53.1 8.1, 51.9 7.4, 50.8 8.2 C 49.1 9.5, 46.2 13.6, 43.4 17.3 L 38.5 22 L 45.5 29.5 Z"/>
+            <path d="M 32 15.5 C 27 15.5, 22.8 16.4, 20.6 17.3 Q 14.5 19.8, 10.8 25.4 C 8.2 30.8, 8.6 38.6, 13.6 44.2 C 18.2 49.4, 25.0 51.5, 32 51.5 C 39.0 51.5, 45.8 49.4, 50.4 44.2 C 55.4 38.6, 55.8 30.8, 53.2 25.4 Q 49.5 19.8, 43.4 17.3 C 41.2 16.4, 37 15.5, 32 15.5 Z"/>
+          </g>
+          <path d="M 14.2 30.0 C 16.1 26.4, 23.2 27.3, 27.8 33.4 C 26.2 38.0, 19.0 38.5, 15.0 34.4 C 13.9 33.2, 13.5 31.4, 14.2 30.0 Z" fill="url(#nav-eye-l)"/>
+          <ellipse cx="23.2" cy="32.8" rx="2.55" ry="4.6" fill="#161412" transform="rotate(-8 23.2 32.8)"/>
+          <g class="brand-link__eye-open">
+            <path d="M 49.8 30.0 C 47.9 26.4, 40.8 27.3, 36.2 33.4 C 37.8 38.0, 45.0 38.5, 49.0 34.4 C 50.1 33.2, 50.5 31.4, 49.8 30.0 Z" fill="url(#nav-eye-r)"/>
+            <ellipse cx="43.8" cy="32.8" rx="2.55" ry="4.6" fill="#161412" transform="rotate(8 43.8 32.8)"/>
+          </g>
+          <path class="brand-link__eye-wink" d="M 36.8 33.4 Q 42.6 35.4 48.2 31.6" stroke="var(--nm-cat-wink)" stroke-width="2.1" stroke-linecap="round" fill="none"/>
+          <path d="M 30.4 39.2 C 30.4 38.5, 33.6 38.5, 33.6 39.2 C 33.6 40.0, 32.6 40.8, 32 40.8 C 31.4 40.8, 30.4 40.0, 30.4 39.2 Z" fill="#C4562F"/>
+        </svg>
+        <span>SeeCue</span>
+      </a>
+
+      <nav class="nav__links" aria-label="主导航">
+        <a class="nav__link" href="#try">试一试</a>
+        <a class="nav__link" href="#screens">看界面</a>
+        <a class="nav__link" href="#profile">TA 的档案</a>
+        <a class="nav__link" href="#privacy">你的资料</a>
+        <a class="nav__link" href="#platforms">多端</a>
+      </nav>
+
+      <div class="nav__actions">
+        <button type="button" class="icon-btn theme-btn" data-theme-toggle aria-label="切换主题">
+          <svg class="ico ico--18 theme-btn__ico" aria-hidden="true"><use href="#i-monitor"></use></svg>
+        </button>
+        <a class="btn btn--ghost btn--sm" href="#get">开始用</a>
+        <button type="button" class="icon-btn nav__menu-btn" data-menu-open aria-label="打开菜单" aria-expanded="false" aria-controls="mobile-menu">
+          <svg class="ico ico--20" aria-hidden="true"><use href="#i-menu"></use></svg>
+        </button>
+      </div>
+    </div>
+    <div class="nav__progress" aria-hidden="true"></div>
+  </header>
+
+  <!-- Mobile menu drawer -->
+  <div class="mobile-menu" id="mobile-menu" hidden role="dialog" aria-modal="true" aria-label="页面导航">
+    <div class="mobile-menu__scrim" data-menu-close></div>
+    <div class="mobile-menu__sheet">
+      <div class="mobile-menu__head">
+        <span style="font-weight:650">SeeCue</span>
+        <button type="button" class="icon-btn" data-menu-close aria-label="关闭菜单">
+          <svg class="ico ico--20" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <ul class="mobile-menu__list">
+        <li><a class="mobile-menu__link" href="#try">试一试 <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg></a></li>
+        <li><a class="mobile-menu__link" href="#screens">看界面 <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg></a></li>
+        <li><a class="mobile-menu__link" href="#profile">TA 的档案 <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg></a></li>
+        <li><a class="mobile-menu__link" href="#privacy">你的资料 <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg></a></li>
+        <li><a class="mobile-menu__link" href="#platforms">多端 <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg></a></li>
+      </ul>
+      <div class="mobile-menu__footer">
+        <span class="footer__ver tabular">v0.1.1 · build 7</span>
+        <a class="btn btn--ghost btn--sm" href="#get">开始用</a>
+      </div>
+    </div>
+  </div>
+
+  <main id="main">
+    <!-- 2.1 Hero -->
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="container hero__grid">
+        <div class="hero__copy">
+          <span class="eyebrow tabular">SEECUE · <span class="eyebrow__keep-case">v0.1.1</span></span>
+          <h1 class="hero__title" id="hero-title">读懂 TA，顺口回</h1>
+          <p class="hero__lead">贴上 TA 的话，看懂潜台词，再挑一句像你自己说的回复。聊过的点滴，只留在你自己的设备里。</p>
+          <div class="hero__actions">
+            <a class="btn btn--primary" href="#try">现在试一试</a>
+            <a class="btn btn--ghost" href="#screens">看看真实界面</a>
+          </div>
+          <ul class="hero__platforms" aria-label="支持平台">
+            <li class="hero__plat" title="iOS · iPhone 原生 SwiftUI">
+              <svg class="ico" aria-hidden="true"><use href="#i-plat-ios"></use></svg>
+              <span>iOS</span>
+            </li>
+            <li class="hero__plat" title="macOS · Mac 原生 SwiftUI">
+              <svg class="ico" aria-hidden="true"><use href="#i-plat-mac"></use></svg>
+              <span>macOS</span>
+            </li>
+            <li class="hero__plat" title="Windows · 桌面应用">
+              <svg class="ico" aria-hidden="true"><use href="#i-brand-windows"></use></svg>
+              <span>Windows</span>
+            </li>
+            <li class="hero__plat" title="Android · 手机应用">
+              <svg class="ico" aria-hidden="true"><use href="#i-brand-android"></use></svg>
+              <span>Android</span>
+            </li>
+            <li class="hero__plat" title="Web · 网页版">
+              <svg class="ico" aria-hidden="true"><use href="#i-globe"></use></svg>
+              <span>Web</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="hero__stage">
+          <div class="hero__paper-blob" aria-hidden="true"></div>
+
+          <div class="hero__device-wrap" data-hero-deck>
+            <!-- Peeking cat head behind top-right corner of center iPhone (z-index: 2) -->
+            <div class="hero__cat-wrap" id="hero-cat"></div>
+
+            <!-- Interactive layered iOS screenshot deck (center z=3, sides z=1) -->
+            <div class="hero__deck" role="group" aria-label="SeeCue iPhone 界面预览，点击两侧切换">
+              <button type="button" class="hero__card" data-slot="left" data-hero-card="contact" aria-label="查看联系人概览界面" aria-pressed="false">
+                <figure class="device">
+                  <div class="device__bezel">
+                    <div class="device__screen">
+                      <picture class="device__shot is-active">
+                        <source srcset="assets/img/ios/06-contact.webp" type="image/webp">
+                        <img src="assets/img/ios/06-contact.png" width="860" height="1868" decoding="async" alt="iPhone 上的联系人概览界面：印象、记忆和军师记录一页看清">
+                      </picture>
+                      <span class="device__island" aria-hidden="true"></span>
+                    </div>
+                  </div>
+                </figure>
+              </button>
+
+              <button type="button" class="hero__card" data-slot="center" data-hero-card="coach" aria-label="当前展示：帮我回界面" aria-pressed="true">
+                <figure class="device" data-ambient-loop>
+                  <div class="device__bezel device-float">
+                    <div class="device__screen">
+                      <picture class="device__shot is-active">
+                        <source srcset="assets/img/ios/04-cue-coach.webp" type="image/webp">
+                        <img src="assets/img/ios/04-cue-coach.png" width="860" height="1868" fetchpriority="high" decoding="async" alt="iPhone 上的帮我回界面：See 读懂 TA、温度标签、红灯提醒与三档回复建议">
+                      </picture>
+                      <span class="device__island" aria-hidden="true"></span>
+                    </div>
+                  </div>
+                </figure>
+              </button>
+
+              <button type="button" class="hero__card" data-slot="right" data-hero-card="sandbox" aria-label="查看发前看看界面" aria-pressed="false">
+                <figure class="device">
+                  <div class="device__bezel">
+                    <div class="device__screen">
+                      <picture class="device__shot is-active">
+                        <source srcset="assets/img/ios/07-sandbox.webp" type="image/webp">
+                        <img src="assets/img/ios/07-sandbox.png" width="860" height="1868" decoding="async" alt="iPhone 上的发前看看界面：发前预演风险与 TA 可能的反应">
+                      </picture>
+                      <span class="device__island" aria-hidden="true"></span>
+                    </div>
+                  </div>
+                </figure>
+              </button>
+            </div>
+
+            <!-- Callout cue notes (max 2, desktop only) -->
+            <div class="hero__note hero__note--a cue-note" aria-hidden="true">
+              <span class="hero__note-kicker" data-note-a-kicker>See · 读懂 TA</span>
+              <span data-note-a-text>她在等你的主动邀约</span>
+              <span class="hero__note-line"></span>
+            </div>
+            <div class="hero__note hero__note--b cue-note" aria-hidden="true">
+              <span class="hero__note-kicker" data-note-b-kicker>Cue · 稳妥</span>
+              <span data-note-b-text>周六下午正好空着</span>
+              <span class="hero__note-line"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2.2 01 — TRY (Interactive Sandbox) -->
+    <section class="section section--surface section--divided" id="try" aria-labelledby="try-title">
+      <div class="container">
+        <div class="section__head section__head--center reveal">
+          <span class="eyebrow">01 — TRY</span>
+          <h2 class="h2" id="try-title">挑个场景，试一次</h2>
+          <p class="lead">切换场景、模式和你的说话风格，看 SeeCue 怎么读懂 TA、怎么替你开口。</p>
+        </div>
+
+        <div class="sandbox-controls reveal" style="--i:1">
+          <div class="sandbox-controls__row">
+            <div class="control-group" style="flex:1;min-width:0">
+              <span class="control-group__label">场景</span>
+              <div class="scenario-strip" role="tablist" aria-label="选择聊天场景" data-scenario-list>
+                <button type="button" class="chip" role="tab" aria-selected="true" aria-controls="sandbox-panel" tabindex="0" data-scenario="cafe">周末咖啡馆试探 · 林夏</button>
+                <button type="button" class="chip" role="tab" aria-selected="false" aria-controls="sandbox-panel" tabindex="-1" data-scenario="work">职场礼貌推脱 · 陈默</button>
+                <button type="button" class="chip" role="tab" aria-selected="false" aria-controls="sandbox-panel" tabindex="-1" data-scenario="icebreak">刚认识破冰 · 周予安</button>
+              </div>
+            </div>
+          </div>
+          <div class="sandbox-controls__row">
+            <div class="control-group">
+              <span class="control-group__label">模式</span>
+              <div class="segmented" role="tablist" aria-label="选择模式" data-mode-group>
+                <span class="segmented__thumb" aria-hidden="true"></span>
+                <button type="button" class="segmented__item" role="tab" aria-selected="true" aria-controls="sandbox-panel" tabindex="0" data-value="coach">帮我回</button>
+                <button type="button" class="segmented__item" role="tab" aria-selected="false" aria-controls="sandbox-panel" tabindex="-1" data-value="sandbox">发前看看</button>
+                <button type="button" class="segmented__item" role="tab" aria-selected="false" aria-controls="sandbox-panel" tabindex="-1" data-value="postmortem">聊后复盘</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <span class="control-group__label">我的说话风格</span>
+              <div class="segmented" role="tablist" aria-label="选择我的说话风格" data-style-group>
+                <span class="segmented__thumb" aria-hidden="true"></span>
+                <button type="button" class="segmented__item" role="tab" aria-selected="true" aria-controls="sandbox-panel" tabindex="0" data-value="short">短句连发·松弛随性</button>
+                <button type="button" class="segmented__item" role="tab" aria-selected="false" aria-controls="sandbox-panel" tabindex="-1" data-value="warm">一条把话说完·温和真诚</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sandbox-wrap reveal" style="--i:2">
+          <!-- Peeking black cat perched at y=102 on top border of sandbox card -->
+          <div class="sandbox-cat" id="sandbox-cat"></div>
+
+          <div class="sandbox-card">
+            <!-- Left Input Pane (statically pre-rendered default: cafe × coach × short) -->
+            <div class="sandbox-input" data-sandbox-input>
+              <div class="sandbox-input__head">
+                <div class="sandbox-contact">
+                  <span class="avatar-monogram" aria-hidden="true">林</span>
+                  <span class="sandbox-contact__name">林夏</span>
+                </div>
+                <span class="badge badge--neutral">聊得还行</span>
+              </div>
+              <div>
+                <span class="sandbox-input__label">TA 刚说的</span>
+                <div class="sandbox-bubble-stack">
+                  <div class="chat-bubble chat-bubble--other">城南那家新开的咖啡馆周五上了新豆子 周末想找个安静地方待会儿</div>
+                </div>
+              </div>
+              <div>
+                <label class="sandbox-input__label" for="sandbox-textarea">TA 发来的话</label>
+                <textarea id="sandbox-textarea" class="sandbox-textarea" rows="4">城南那家新开的咖啡馆周五上了新豆子 周末想找个安静地方待会儿</textarea>
+              </div>
+              <div class="sandbox-input__footer">
+                <button type="button" class="btn btn--primary" data-run-sandbox>
+                  <svg class="ico" aria-hidden="true"><use href="#i-sparkles"></use></svg>
+                  <span>让 SeeCue 看看</span>
+                </button>
+                <p class="sandbox-disclaimer">
+                  <svg class="ico" aria-hidden="true"><use href="#i-sparkles"></use></svg>
+                  <span>示例为预设演示，真实使用会结合你的档案与说话风格，由你自己的 AI 服务生成</span>
+                </p>
+              </div>
+            </div>
+
+            <!-- Right Output Pane (statically pre-rendered default for progressive enhancement) -->
+            <div class="sandbox-output" id="sandbox-panel" role="tabpanel" aria-live="polite" aria-busy="false" data-sandbox-output>
+              <div class="out-kicker-row">
+                <span class="out-kicker">See · 读懂 TA</span>
+                <span class="badge badge--neutral"><svg class="ico" aria-hidden="true"><use href="#i-thermometer"></use></svg>温和偏积极</span>
+              </div>
+              <p class="out-subtext">主动抛出地点和时间窗，是个带点开放性的分享信号，在看你怎么接。</p>
+              <p class="out-muted">字面上：她在说城南新咖啡馆上了新豆子，周末想找个安静地方。</p>
+              <p class="out-caution">留意：「偏好安静文艺空间」目前还是待验证的猜测，邀约宜轻、留白。</p>
+              <div class="red-flag">
+                <div class="red-flag__title"><svg class="ico" aria-hidden="true"><use href="#i-alert-triangle"></use></svg><span>这句先别这样回</span></div>
+                <ul class="red-flag__list">
+                  <li>· 别连续追问几点去、跟谁去、远不远</li>
+                  <li>· 别把“想安静待会儿”硬改成正式约会安排</li>
+                </ul>
+              </div>
+              <div class="out-divider"></div>
+              <div class="out-kicker-row">
+                <span class="out-kicker">Cue · 挑一句顺口的回</span>
+              </div>
+              <div class="tier-list">
+                <div class="tier-item" data-tier-idx="0">
+                  <div class="tier-item__head">
+                    <div class="tier-item__title">
+                      <span class="tier-dot tier-dot--success" aria-hidden="true"></span>
+                      <span>稳妥</span><span style="color:var(--nm-fg-subtle);font-weight:400">·</span><span>借豆子共鸣留白</span>
+                    </div>
+                    <div class="tier-item__actions">
+                      <button type="button" class="btn btn--text" data-copy-tier="0" data-copy-label="复制">
+                        <svg class="ico" aria-hidden="true"><use href="#i-copy"></use></svg><span>复制</span>
+                      </button>
+                      <button type="button" class="btn btn--text" data-try-draft="0">
+                        <svg class="ico" aria-hidden="true"><use href="#i-shield-check"></use></svg><span>发前看看</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="tier-bubbles" data-tier-bubbles="0">
+                    <div class="chat-bubble chat-bubble--cue">浅烘吗</div>
+                    <div class="chat-bubble chat-bubble--cue">要是果酸派 我有点心动</div>
+                  </div>
+                  <button type="button" class="why-toggle" aria-expanded="false" data-why-toggle="0">
+                    <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg><span>为什么这样说</span>
+                  </button>
+                  <div class="why-body" data-why-body="0"><div><p>先接住她分享的细节，不急着推进，给她留出主动邀请的空间。</p></div></div>
+                </div>
+
+                <div class="tier-item" data-tier-idx="1">
+                  <div class="tier-item__head">
+                    <div class="tier-item__title">
+                      <span class="tier-dot tier-dot--accent" aria-hidden="true"></span>
+                      <span>自然</span><span style="color:var(--nm-fg-subtle);font-weight:400">·</span><span>顺着话题搭一句</span>
+                    </div>
+                    <div class="tier-item__actions">
+                      <button type="button" class="btn btn--text" data-copy-tier="1" data-copy-label="复制">
+                        <svg class="ico" aria-hidden="true"><use href="#i-copy"></use></svg><span>复制</span>
+                      </button>
+                      <button type="button" class="btn btn--text" data-try-draft="1">
+                        <svg class="ico" aria-hidden="true"><use href="#i-shield-check"></use></svg><span>发前看看</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="tier-bubbles" data-tier-bubbles="1">
+                    <div class="chat-bubble chat-bubble--cue">那家我路过好几次</div>
+                    <div class="chat-bubble chat-bubble--cue">一直没进去 笑死</div>
+                  </div>
+                  <button type="button" class="why-toggle" aria-expanded="false" data-why-toggle="1">
+                    <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg><span>为什么这样说</span>
+                  </button>
+                  <div class="why-body" data-why-body="1"><div><p>把话题变成你们共同的小事，留一个她会想回的钩子。</p></div></div>
+                </div>
+
+                <div class="tier-item" data-tier-idx="2">
+                  <div class="tier-item__head">
+                    <div class="tier-item__title">
+                      <span class="tier-dot tier-dot--warning" aria-hidden="true"></span>
+                      <span>进取</span><span style="color:var(--nm-fg-subtle);font-weight:400">·</span><span>轻轻递个邀约</span>
+                    </div>
+                    <div class="tier-item__actions">
+                      <button type="button" class="btn btn--text" data-copy-tier="2" data-copy-label="复制">
+                        <svg class="ico" aria-hidden="true"><use href="#i-copy"></use></svg><span>复制</span>
+                      </button>
+                      <button type="button" class="btn btn--text" data-try-draft="2">
+                        <svg class="ico" aria-hidden="true"><use href="#i-shield-check"></use></svg><span>发前看看</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="tier-bubbles" data-tier-bubbles="2">
+                    <div class="chat-bubble chat-bubble--cue">周六下午我也想找地方发呆</div>
+                    <div class="chat-bubble chat-bubble--cue">要不拼个桌 各看各的</div>
+                  </div>
+                  <button type="button" class="why-toggle" aria-expanded="false" data-why-toggle="2">
+                    <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg><span>为什么这样说</span>
+                  </button>
+                  <div class="why-body" data-why-body="2"><div><p>顺着“安静”递邀约，“各看各的”降低了约会感的压力。</p></div></div>
+                </div>
+              </div>
+
+              <div class="feedback-bar">
+                <span class="feedback-bar__label">这次感觉</span>
+                <button type="button" class="feedback-chip" data-feedback="顺口已发" aria-pressed="false"><span class="feedback-chip__dot" aria-hidden="true"></span><span>顺口已发</span></button>
+                <button type="button" class="feedback-chip" data-feedback="确实管用" aria-pressed="false"><span class="feedback-chip__dot" aria-hidden="true"></span><span>确实管用</span></button>
+                <button type="button" class="feedback-chip" data-feedback="不像我会说的" aria-pressed="false"><span class="feedback-chip__dot" aria-hidden="true"></span><span>不像我会说的</span></button>
+                <button type="button" class="feedback-chip" data-feedback="翻车了" aria-pressed="false"><span class="feedback-chip__dot" aria-hidden="true"></span><span>翻车了</span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2.3 02 — SCREENS (iOS Scrollytelling + Mobile Carousel) -->
+    <section class="section section--divided" id="screens" aria-labelledby="screens-title">
+      <div class="container">
+        <div class="section__head section__head--left reveal">
+          <span class="eyebrow">02 — SCREENS</span>
+          <h2 class="h2" id="screens-title">聊天前、聊天中、聊天后</h2>
+          <p class="lead">iPhone 原生 SwiftUI + Liquid Glass 界面。每一屏都是真实截图，示例人物为虚构。</p>
+        </div>
+
+        <!-- Desktop scrollytelling -->
+        <div class="screens-desktop">
+          <div class="screens-steps">
+            <article class="screens-step is-active" data-step-idx="0">
+              <span class="screens-step__num tabular">01</span>
+              <h3 class="screens-step__title">问问 SeeCue</h3>
+              <p class="screens-step__desc">想到谁、遇到什么，直接说。也可以把聊天截图粘贴进来。</p>
+              <button type="button" class="screens-step__action" data-try-mode="coach">在上面试试这个 <svg class="ico" aria-hidden="true"><use href="#i-arrow-up"></use></svg></button>
+              <p class="screens-scroll-hint" data-scroll-hint aria-hidden="true">
+                <span>下滑查看更多界面</span>
+                <svg class="ico" aria-hidden="true"><use href="#i-arrow-down"></use></svg>
+              </p>
+            </article>
+            <article class="screens-step" data-step-idx="1">
+              <span class="screens-step__num tabular">02</span>
+              <h3 class="screens-step__title">帮我回</h3>
+              <p class="screens-step__desc">See 读懂 TA 的潜台词和温度，Cue 给你稳妥 / 自然 / 进取三档回法。</p>
+              <button type="button" class="screens-step__action" data-try-mode="coach">在上面试试这个 <svg class="ico" aria-hidden="true"><use href="#i-arrow-up"></use></svg></button>
+            </article>
+            <article class="screens-step" data-step-idx="2">
+              <span class="screens-step__num tabular">03</span>
+              <h3 class="screens-step__title">发前看看</h3>
+              <p class="screens-step__desc">写好了先预演：哪里加分、哪里会别扭、TA 可能怎么回。</p>
+              <button type="button" class="screens-step__action" data-try-mode="sandbox">在上面试试这个 <svg class="ico" aria-hidden="true"><use href="#i-arrow-up"></use></svg></button>
+            </article>
+            <article class="screens-step" data-step-idx="3">
+              <span class="screens-step__num tabular">04</span>
+              <h3 class="screens-step__title">联系人概览</h3>
+              <p class="screens-step__desc">TA 的印象、记忆和军师记录一页看清，从这里直接开始沟通。</p>
+              <a class="screens-step__action" href="#profile">看看档案抽屉 <svg class="ico" aria-hidden="true"><use href="#i-arrow-down"></use></svg></a>
+            </article>
+            <article class="screens-step" data-step-idx="4">
+              <span class="screens-step__num tabular">05</span>
+              <h3 class="screens-step__title">我的说话风格</h3>
+              <p class="screens-step__desc">点几个标签定下你的口吻，回复建议跟着你的习惯走。</p>
+              <button type="button" class="screens-step__action" data-try-mode="coach">在上面试试换风格 <svg class="ico" aria-hidden="true"><use href="#i-arrow-up"></use></svg></button>
+            </article>
+          </div>
+
+          <div class="screens-stage">
+            <figure class="device" data-screens-device>
+              <div class="device__bezel">
+                <div class="device__screen">
+                  <picture class="device__shot is-active" data-shot="01-agent">
+                    <source srcset="assets/img/ios/01-agent.webp" type="image/webp">
+                    <img src="assets/img/ios/01-agent.png" width="860" height="1868" loading="lazy" decoding="async" alt="iPhone 问问 SeeCue 空状态界面">
+                  </picture>
+                  <picture class="device__shot" data-shot="03-agent-coach">
+                    <source srcset="assets/img/ios/03-agent-coach.webp" type="image/webp">
+                    <img src="assets/img/ios/03-agent-coach.png" width="860" height="1868" loading="lazy" decoding="async" alt="iPhone 问问 SeeCue 对话中给出稳妥自然进取三档回复卡片">
+                  </picture>
+                  <picture class="device__shot" data-shot="04-cue-coach">
+                    <source srcset="assets/img/ios/04-cue-coach.webp" type="image/webp">
+                    <img src="assets/img/ios/04-cue-coach.png" width="860" height="1868" loading="lazy" decoding="async" alt="iPhone 帮我回界面，包含红灯提醒">
+                  </picture>
+                  <picture class="device__shot" data-shot="07-sandbox">
+                    <source srcset="assets/img/ios/07-sandbox.webp" type="image/webp">
+                    <img src="assets/img/ios/07-sandbox.png" width="860" height="1868" loading="lazy" decoding="async" alt="iPhone 发前看看预演界面，标注稍微留意风险胶囊">
+                  </picture>
+                  <picture class="device__shot" data-shot="06-contact">
+                    <source srcset="assets/img/ios/06-contact.webp" type="image/webp">
+                    <img src="assets/img/ios/06-contact.png" width="860" height="1868" loading="lazy" decoding="async" alt="iPhone 联系人概览界面，显示有 2 条新印象变化待你确认">
+                  </picture>
+                  <picture class="device__shot" data-shot="08-self-profile">
+                    <source srcset="assets/img/ios/08-self-profile.webp" type="image/webp">
+                    <img src="assets/img/ios/08-self-profile.png" width="860" height="1868" loading="lazy" decoding="async" alt="iPhone 我的说话风格界面，短句连发克制点缀松弛随性">
+                  </picture>
+                  <span class="device__highlight" aria-hidden="true"></span>
+                  <span class="device__island" aria-hidden="true"></span>
+                </div>
+              </div>
+              <figcaption class="device__caption">截图为浅色主题</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <!-- Mobile / Tablet horizontal carousel -->
+        <div class="screens-mobile">
+          <div class="screens-mobile__pills" role="tablist" aria-label="切换界面截图">
+            <button type="button" class="chip" role="tab" aria-selected="true" aria-controls="screens-slide-0" tabindex="0" data-mobile-step="0">问问 SeeCue</button>
+            <button type="button" class="chip" role="tab" aria-selected="false" aria-controls="screens-slide-1" tabindex="-1" data-mobile-step="1">帮我回</button>
+            <button type="button" class="chip" role="tab" aria-selected="false" aria-controls="screens-slide-2" tabindex="-1" data-mobile-step="2">发前看看</button>
+            <button type="button" class="chip" role="tab" aria-selected="false" aria-controls="screens-slide-3" tabindex="-1" data-mobile-step="3">联系人概览</button>
+            <button type="button" class="chip" role="tab" aria-selected="false" aria-controls="screens-slide-4" tabindex="-1" data-mobile-step="4">我的风格</button>
+          </div>
+
+          <div class="screens-carousel" data-screens-carousel>
+            <div class="screens-slide" id="screens-slide-0" role="tabpanel" aria-label="问问 SeeCue">
+              <figure class="device"><div class="device__bezel"><div class="device__screen">
+                <picture class="device__shot is-active"><source srcset="assets/img/ios/03-agent-coach.webp" type="image/webp"><img src="assets/img/ios/03-agent-coach.png" width="860" height="1868" loading="lazy" decoding="async" alt="问问 SeeCue 对话卡片"></picture>
+                <span class="device__island" aria-hidden="true"></span>
+              </div></div></figure>
+              <div class="screens-slide__meta"><h3>问问 SeeCue</h3><p>想到谁、遇到什么，直接说。也可以把聊天截图粘贴进来。</p></div>
+            </div>
+            <div class="screens-slide" id="screens-slide-1" role="tabpanel" aria-label="帮我回">
+              <figure class="device"><div class="device__bezel"><div class="device__screen">
+                <picture class="device__shot is-active"><source srcset="assets/img/ios/04-cue-coach.webp" type="image/webp"><img src="assets/img/ios/04-cue-coach.png" width="860" height="1868" loading="lazy" decoding="async" alt="帮我回界面"></picture>
+                <span class="device__island" aria-hidden="true"></span>
+              </div></div></figure>
+              <div class="screens-slide__meta"><h3>帮我回</h3><p>See 读懂 TA 的潜台词和温度，Cue 给你稳妥 / 自然 / 进取三档回法。</p></div>
+            </div>
+            <div class="screens-slide" id="screens-slide-2" role="tabpanel" aria-label="发前看看">
+              <figure class="device"><div class="device__bezel"><div class="device__screen">
+                <picture class="device__shot is-active"><source srcset="assets/img/ios/07-sandbox.webp" type="image/webp"><img src="assets/img/ios/07-sandbox.png" width="860" height="1868" loading="lazy" decoding="async" alt="发前看看界面"></picture>
+                <span class="device__island" aria-hidden="true"></span>
+              </div></div></figure>
+              <div class="screens-slide__meta"><h3>发前看看</h3><p>写好了先预演：哪里加分、哪里会别扭、TA 可能怎么回。</p></div>
+            </div>
+            <div class="screens-slide" id="screens-slide-3" role="tabpanel" aria-label="联系人概览">
+              <figure class="device"><div class="device__bezel"><div class="device__screen">
+                <picture class="device__shot is-active"><source srcset="assets/img/ios/06-contact.webp" type="image/webp"><img src="assets/img/ios/06-contact.png" width="860" height="1868" loading="lazy" decoding="async" alt="联系人概览界面"></picture>
+                <span class="device__island" aria-hidden="true"></span>
+              </div></div></figure>
+              <div class="screens-slide__meta"><h3>联系人概览</h3><p>TA 的印象、记忆和军师记录一页看清，从这里直接开始沟通。</p></div>
+            </div>
+            <div class="screens-slide" id="screens-slide-4" role="tabpanel" aria-label="我的风格">
+              <figure class="device"><div class="device__bezel"><div class="device__screen">
+                <picture class="device__shot is-active"><source srcset="assets/img/ios/08-self-profile.webp" type="image/webp"><img src="assets/img/ios/08-self-profile.png" width="860" height="1868" loading="lazy" decoding="async" alt="我的说话风格界面"></picture>
+                <span class="device__island" aria-hidden="true"></span>
+              </div></div></figure>
+              <div class="screens-slide__meta"><h3>我的说话风格</h3><p>点几个标签定下你的口吻，回复建议跟着你的习惯走。</p></div>
+            </div>
+          </div>
+
+          <div class="screens-dots" aria-label="截图页码">
+            <button type="button" class="is-active" aria-current="true" data-mobile-dot="0" aria-label="第 1 张"></button>
+            <button type="button" data-mobile-dot="1" aria-label="第 2 张"></button>
+            <button type="button" data-mobile-dot="2" aria-label="第 3 张"></button>
+            <button type="button" data-mobile-dot="3" aria-label="第 4 张"></button>
+            <button type="button" data-mobile-dot="4" aria-label="第 5 张"></button>
+          </div>
+          <p class="device__caption">截图为浅色主题</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2.4 03 — PROFILE -->
+    <section class="section section--surface section--divided" id="profile" aria-labelledby="profile-title">
+      <div class="container">
+        <div class="profile-grid">
+          <div class="profile-aside reveal">
+            <div class="section__head section__head--left profile-aside__head">
+              <span class="eyebrow">03 — PROFILE</span>
+              <h2 class="h2" id="profile-title">记住 TA，也分清哪些还只是猜测</h2>
+              <p class="lead">读 TA 主页得来的印象先算「待验证」，聊过之后由你亲手标为「已确认」或「已停用」。</p>
+            </div>
+
+            <ul class="profile-points">
+              <li class="profile-point">
+                <svg class="ico ico--18" aria-hidden="true"><use href="#i-archive"></use></svg>
+                <span>印象、记忆、军师记录收在一个抽屉里</span>
+              </li>
+              <li class="profile-point">
+                <svg class="ico ico--18" aria-hidden="true"><use href="#i-eye"></use></svg>
+                <span>读 TA 主页支持文字、截图或主页链接，登录与验证都由你亲手完成</span>
+              </li>
+              <li class="profile-point">
+                <svg class="ico ico--18" aria-hidden="true"><use href="#i-shield-check"></use></svg>
+                <span>每条变化都先给你过目，再决定要不要改</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="drawer reveal" style="--i:1" id="profile-drawer">
+            <div class="drawer__head">
+              <div>
+                <h3 class="drawer__title">林夏 · 档案</h3>
+                <p class="drawer__sub">这里记下的印象和经验，每次给建议时都会悄悄带上</p>
+              </div>
+              <button type="button" class="btn btn--text" data-profile-reset>
+                <svg class="ico" aria-hidden="true"><use href="#i-refresh-ccw"></use></svg>
+                <span>重置示例</span>
+              </button>
+            </div>
+
+            <div class="drawer__tabs" role="tablist" aria-label="档案标签" data-drawer-tabs>
+              <button type="button" class="drawer__tab" role="tab" aria-selected="true" aria-controls="profile-panel" tabindex="0" data-drawer-tab="traits">
+                <span>印象</span><span class="drawer__tab-count tabular" data-tab-count="traits">6</span>
+              </button>
+              <button type="button" class="drawer__tab" role="tab" aria-selected="false" aria-controls="profile-panel" tabindex="-1" data-drawer-tab="memories">
+                <span>记忆</span><span class="drawer__tab-count tabular" data-tab-count="memories">3</span>
+              </button>
+              <button type="button" class="drawer__tab" role="tab" aria-selected="false" aria-controls="profile-panel" tabindex="-1" data-drawer-tab="records">
+                <span>军师记录</span><span class="drawer__tab-count tabular" data-tab-count="records">2</span>
+              </button>
+              <span class="drawer__tab-line" data-drawer-tab-line aria-hidden="true"></span>
+            </div>
+
+            <div class="drawer__body" id="profile-panel" role="tabpanel" aria-label="档案内容">
+              <div class="drawer__filter-row" data-drawer-filter-row>
+                <div class="segmented" role="tablist" aria-label="筛选印象状态" data-drawer-seg>
+                  <span class="segmented__thumb" aria-hidden="true"></span>
+                  <button type="button" class="segmented__item" role="tab" aria-selected="true" aria-controls="profile-list" tabindex="0" data-value="confirmed">
+                    <span>已确认</span><span class="tabular" data-count="confirmed">4</span>
+                  </button>
+                  <button type="button" class="segmented__item" role="tab" aria-selected="false" aria-controls="profile-list" tabindex="-1" data-value="pending">
+                    <span>待验证</span><span class="tabular" data-count="pending">2</span>
+                  </button>
+                  <button type="button" class="segmented__item" role="tab" aria-selected="false" aria-controls="profile-list" tabindex="-1" data-value="disabled">
+                    <span>已停用</span><span class="tabular" data-count="disabled">0</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="proposal-banner" data-proposal-banner>
+                <div class="proposal-banner__head">
+                  <span class="proposal-banner__label">
+                    <span class="proposal-banner__dot" aria-hidden="true"></span>
+                    <span data-proposal-label>有 2 条新印象变化待你确认</span>
+                  </span>
+                  <button type="button" class="proposal-banner__trigger" data-proposal-trigger aria-expanded="false">
+                    <span>去确认</span>
+                    <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+                  </button>
+                </div>
+                <div class="proposal-expand" data-proposal-expand>
+                  <div>
+                    <div class="proposal-card" data-proposal-card></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="trait-list" id="profile-list" role="tabpanel" aria-label="条目列表" data-drawer-list></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2.5 04 — PRIVACY & .seecue Backup -->
+    <section class="section section--divided" id="privacy" aria-labelledby="privacy-title">
+      <div class="container">
+        <div class="section__head section__head--left reveal">
+          <span class="eyebrow">04 — PRIVACY</span>
+          <h2 class="h2" id="privacy-title">你的资料，只在你这儿</h2>
+          <p class="lead">没有开发者账号，也没有开发者服务器；不内置统计、广告或崩溃上报。</p>
+        </div>
+
+        <div class="privacy-facts reveal">
+          <div class="privacy-fact">
+            <svg class="ico ico--20" aria-hidden="true"><use href="#i-hard-drive"></use></svg>
+            <h3 class="privacy-fact__title">默认只存本机</h3>
+            <p class="privacy-fact__desc">对话、联系人、聊天记录与图片都保存在你自己的设备上</p>
+          </div>
+          <div class="privacy-fact">
+            <svg class="ico ico--20" aria-hidden="true"><use href="#i-shield-check"></use></svg>
+            <h3 class="privacy-fact__title">用 AI 前先问你</h3>
+            <p class="privacy-fact__desc">首次发送前列明接收方与发送范围，你同意后才直连你选的 AI 服务</p>
+          </div>
+          <div class="privacy-fact">
+            <svg class="ico ico--20" aria-hidden="true"><use href="#i-cloud"></use></svg>
+            <h3 class="privacy-fact__title">私人 iCloud 可选</h3>
+            <p class="privacy-fact__desc">仅 Apple 设备，默认关闭；API Key 与平台登录绝不上传</p>
+          </div>
+          <div class="privacy-fact">
+            <svg class="ico ico--20" aria-hidden="true"><use href="#i-trash-2"></use></svg>
+            <h3 class="privacy-fact__title">随时一键清空</h3>
+            <p class="privacy-fact__desc">也可以随时撤回 AI 发送授权或隐私同意</p>
+          </div>
+        </div>
+
+        <div class="backup-grid">
+          <div class="backup-copy reveal">
+            <h3 class="h3">换设备，带上一个 .seecue 就够了</h3>
+            <p>在电脑和手机之间离线搬家，也能导入旧版 .newmeet 数据包。导入前校验完整性，覆盖前自动留好最近 3 份安全备份。</p>
+          </div>
+
+          <div class="pkg-card reveal" style="--i:1" data-pkg-card>
+            <div class="pkg-target">
+              <div class="pkg-icon" data-pkg-icon aria-hidden="true">
+                <svg viewBox="0 0 64 74" width="64" height="74" fill="none">
+                  <path d="M 4 8 A 6 6 0 0 1 10 2 L 42 2 L 60 20 L 60 66 A 6 6 0 0 1 54 72 L 10 72 A 6 6 0 0 1 4 66 Z" fill="var(--nm-cat-note-bg)" stroke="var(--nm-cat-note-border)" stroke-width="1.5" stroke-linejoin="round"/>
+                  <path class="pkg-fold" d="M 42 2 L 42 16 A 4 4 0 0 0 46 20 L 60 20 Z" fill="#B85032"/>
+                  <g stroke="var(--nm-cat-note-line)" stroke-width="2.6" stroke-linecap="round">
+                    <line x1="16" y1="30" x2="40" y2="30"/>
+                    <line x1="16" y1="42" x2="48" y2="42"/>
+                    <line x1="16" y1="54" x2="34" y2="54"/>
+                  </g>
+                </svg>
+              </div>
+              <div class="pkg-name">SeeCue-备份.seecue</div>
+              <div class="pkg-meta" data-pkg-meta>含图片 · 可导入旧版 .newmeet</div>
+            </div>
+
+            <div class="pkg-cols">
+              <div>
+                <div class="pkg-col__title">会带走</div>
+                <ul class="pkg-list">
+                  <li class="pkg-item" data-pkg-item="chats">
+                    <span class="pkg-item__left"><span class="pkg-status"><svg class="ico" style="width:12px;height:12px" aria-hidden="true"><use href="#i-check"></use></svg></span><span>问问对话</span></span>
+                  </li>
+                  <li class="pkg-item" data-pkg-item="contacts">
+                    <span class="pkg-item__left"><span class="pkg-status"><svg class="ico" style="width:12px;height:12px" aria-hidden="true"><use href="#i-check"></use></svg></span><span>联系人档案与印象</span></span>
+                  </li>
+                  <li class="pkg-item" data-pkg-item="memories">
+                    <span class="pkg-item__left"><span class="pkg-status"><svg class="ico" style="width:12px;height:12px" aria-hidden="true"><use href="#i-check"></use></svg></span><span>聊天记录与记忆</span></span>
+                  </li>
+                  <li class="pkg-item" data-pkg-item="media">
+                    <span class="pkg-item__left"><span class="pkg-status"><svg class="ico" style="width:12px;height:12px" aria-hidden="true"><use href="#i-check"></use></svg></span><span>截图与图片（可选）</span></span>
+                    <button type="button" class="switch" role="switch" aria-checked="true" aria-label="打包时包含截图与图片" data-pkg-media-switch></button>
+                  </li>
+                </ul>
+              </div>
+
+              <div>
+                <div class="pkg-col__title">绝不带走</div>
+                <ul class="pkg-list">
+                  <li class="pkg-item pkg-item--blocked" data-pkg-blocked>
+                    <span class="pkg-item__left"><span class="pkg-status"><svg class="ico" style="width:14px;height:14px" aria-hidden="true"><use href="#i-lock"></use></svg></span><span class="pkg-item__text">API Key</span></span>
+                    <span class="pkg-lock-tag">留在本机</span>
+                  </li>
+                  <li class="pkg-item pkg-item--blocked" data-pkg-blocked>
+                    <span class="pkg-item__left"><span class="pkg-status"><svg class="ico" style="width:14px;height:14px" aria-hidden="true"><use href="#i-lock"></use></svg></span><span class="pkg-item__text">社交平台登录状态</span></span>
+                    <span class="pkg-lock-tag">留在本机</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <button type="button" class="btn btn--ghost" data-pkg-run>打包看看</button>
+            <p class="pkg-note">数据包属于高度私密的个人资料，请妥善离线保管</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2.6 05 — PLATFORMS -->
+    <section class="section section--surface section--divided" id="platforms" aria-labelledby="platforms-title">
+      <div class="container">
+        <div class="section__head section__head--left reveal">
+          <span class="eyebrow">05 — PLATFORMS</span>
+          <h2 class="h2" id="platforms-title">在 iPhone 上，原生的顺手</h2>
+          <p class="lead">Mac、Windows、Android 和网页版同样可用，彼此之间用 .seecue 数据包搬家。</p>
+        </div>
+
+        <div class="platforms-grid">
+          <div class="platform-list reveal" role="tablist" aria-orientation="vertical" aria-label="选择平台预览" data-platform-list>
+            <button type="button" class="platform-row platform-row--featured" role="tab" aria-selected="true" aria-controls="platform-panel" tabindex="0" data-platform="iphone">
+              <span class="platform-row__main">
+                <svg class="ico ico--20" aria-hidden="true"><use href="#i-smartphone"></use></svg>
+                <span>
+                  <span class="platform-row__name">iPhone</span>
+                  <span class="platform-row__desc">iOS 26 原生 SwiftUI + Liquid Glass</span>
+                  <span class="platform-row__sub">仅 Apple 设备可选私人 iCloud 同步，默认关闭</span>
+                </span>
+              </span>
+              <span class="badge badge--accent">首选</span>
+            </button>
+
+            <button type="button" class="platform-row" role="tab" aria-selected="false" aria-controls="platform-panel" tabindex="-1" data-platform="mac">
+              <span class="platform-row__main">
+                <svg class="ico ico--18" aria-hidden="true"><use href="#i-laptop"></use></svg>
+                <span>
+                  <span class="platform-row__name">Mac</span>
+                  <span class="platform-row__desc">macOS 26 原生 SwiftUI</span>
+                </span>
+              </span>
+            </button>
+
+            <button type="button" class="platform-row" role="tab" aria-selected="false" aria-controls="platform-panel" tabindex="-1" data-platform="windows">
+              <span class="platform-row__main">
+                <svg class="ico ico--18" aria-hidden="true"><use href="#i-monitor"></use></svg>
+                <span>
+                  <span class="platform-row__name">Windows</span>
+                  <span class="platform-row__desc">桌面应用（Tauri v2）</span>
+                </span>
+              </span>
+            </button>
+
+            <button type="button" class="platform-row" role="tab" aria-selected="false" aria-controls="platform-panel" tabindex="-1" data-platform="android">
+              <span class="platform-row__main">
+                <svg class="ico ico--18" aria-hidden="true"><use href="#i-smartphone"></use></svg>
+                <span>
+                  <span class="platform-row__name">Android</span>
+                  <span class="platform-row__desc">手机应用（Tauri v2）</span>
+                </span>
+              </span>
+            </button>
+
+            <button type="button" class="platform-row" role="tab" aria-selected="false" aria-controls="platform-panel" tabindex="-1" data-platform="web">
+              <span class="platform-row__main">
+                <svg class="ico ico--18" aria-hidden="true"><use href="#i-globe"></use></svg>
+                <span>
+                  <span class="platform-row__name">网页</span>
+                  <span class="platform-row__desc">本机自托管（Next.js，Node.js ≥ 22.5）</span>
+                </span>
+              </span>
+            </button>
+          </div>
+
+          <div class="platform-preview reveal" id="platform-panel" role="tabpanel" aria-label="平台界面预览" style="--i:1">
+            <div class="platform-stage">
+              <div class="platform-family is-active" data-family="apple">
+                <figure class="device">
+                  <div class="device__bezel">
+                    <div class="device__screen">
+                      <picture class="device__shot is-active">
+                        <source srcset="assets/img/ios/01-agent.webp" type="image/webp">
+                        <img src="assets/img/ios/01-agent.png" width="860" height="1868" loading="lazy" decoding="async" alt="iPhone 原生问问 SeeCue 界面">
+                      </picture>
+                      <span class="device__island" aria-hidden="true"></span>
+                    </div>
+                  </div>
+                </figure>
+              </div>
+
+              <div class="platform-family" data-family="web">
+                <div class="web-frame">
+                  <div class="web-frame__bar" aria-hidden="true">
+                    <span class="web-frame__dot"></span>
+                    <span class="web-frame__dot"></span>
+                    <span class="web-frame__dot"></span>
+                  </div>
+                  <div class="web-frame__body">
+                    <picture data-themed-picture>
+                      <source srcset="assets/img/desktop/hero-light.webp" type="image/webp" data-light="assets/img/desktop/hero-light.webp" data-dark="assets/img/desktop/hero-dark.webp">
+                      <img src="assets/img/desktop/hero-light.png" data-light="assets/img/desktop/hero-light.png" data-dark="assets/img/desktop/hero-dark.png" width="1440" height="937" loading="lazy" decoding="async" alt="SeeCue 网页版界面预览">
+                    </picture>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="platform-caption" data-platform-caption>iPhone 原生界面</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2.7 06 — GET -->
+    <section class="section section--divided" id="get" aria-labelledby="get-title">
+      <div class="container">
+        <div class="section__head section__head--center reveal">
+          <span class="eyebrow">06 — GET</span>
+          <h2 class="h2" id="get-title">开始用 SeeCue</h2>
+          <p class="lead">选择你的设备下载体验，或通过 GitHub 自行部署。</p>
+        </div>
+
+        <div class="download-grid reveal" style="--i:1" aria-label="各平台下载与体验入口" data-download-grid>
+          <div class="download-item is-soon" data-download-item="ios">
+            <div class="download-item__top">
+              <svg class="ico ico--20" aria-hidden="true"><use href="#i-plat-ios"></use></svg>
+              <span class="download-item__name">iOS</span>
+            </div>
+            <span class="download-item__meta">TestFlight</span>
+            <span class="download-item__action" data-download-action aria-disabled="true">即将开放</span>
+          </div>
+
+          <div class="download-item is-soon" data-download-item="macos">
+            <div class="download-item__top">
+              <svg class="ico ico--20" aria-hidden="true"><use href="#i-plat-mac"></use></svg>
+              <span class="download-item__name">macOS</span>
+            </div>
+            <span class="download-item__meta">下载 .dmg</span>
+            <span class="download-item__action" data-download-action aria-disabled="true">即将开放</span>
+          </div>
+
+          <div class="download-item is-soon" data-download-item="windows">
+            <div class="download-item__top">
+              <svg class="ico ico--20" aria-hidden="true"><use href="#i-brand-windows"></use></svg>
+              <span class="download-item__name">Windows</span>
+            </div>
+            <span class="download-item__meta">下载 .exe</span>
+            <span class="download-item__action" data-download-action aria-disabled="true">即将开放</span>
+          </div>
+
+          <div class="download-item is-soon" data-download-item="android">
+            <div class="download-item__top">
+              <svg class="ico ico--20" aria-hidden="true"><use href="#i-brand-android"></use></svg>
+              <span class="download-item__name">Android</span>
+            </div>
+            <span class="download-item__meta">下载 .apk</span>
+            <span class="download-item__action" data-download-action aria-disabled="true">即将开放</span>
+          </div>
+
+          <div class="download-item is-soon" data-download-item="web">
+            <div class="download-item__top">
+              <svg class="ico ico--20" aria-hidden="true"><use href="#i-globe"></use></svg>
+              <span class="download-item__name">网页</span>
+            </div>
+            <span class="download-item__meta">在线体验</span>
+            <span class="download-item__action" data-download-action aria-disabled="true">即将开放</span>
+          </div>
+        </div>
+
+        <div class="self-host reveal" style="--i:2">
+          <div class="self-host__head">
+            <div class="self-host__title-group">
+              <h3 class="self-host__title">自部署版本</h3>
+              <p class="self-host__desc">从源码本地构建，数据与 API Key 均掌握在你自己手里。</p>
+            </div>
+            <a class="btn btn--ghost btn--sm self-host__github" href="https://github.com/yunwuneo/SeeCue" target="_blank" rel="noopener noreferrer" data-github-link>
+              <svg class="ico" aria-hidden="true"><use href="#i-brand-github"></use></svg>
+              <span>GitHub 仓库</span>
+              <svg class="ico self-host__ext" aria-hidden="true"><use href="#i-external-link"></use></svg>
+            </a>
+          </div>
+
+          <div class="cmd-card" data-cmd-card>
+            <div class="cmd-tabs" role="tablist" aria-orientation="vertical" aria-label="选择构建平台">
+              <button type="button" class="cmd-tab" role="tab" aria-selected="true" aria-controls="cmd-panel" tabindex="0" data-cmd-tab="apple">iPhone / Mac</button>
+              <button type="button" class="cmd-tab" role="tab" aria-selected="false" aria-controls="cmd-panel" tabindex="-1" data-cmd-tab="windows">Windows</button>
+              <button type="button" class="cmd-tab" role="tab" aria-selected="false" aria-controls="cmd-panel" tabindex="-1" data-cmd-tab="android">Android</button>
+              <button type="button" class="cmd-tab" role="tab" aria-selected="false" aria-controls="cmd-panel" tabindex="-1" data-cmd-tab="web">网页</button>
+            </div>
+
+            <div class="cmd-panel" id="cmd-panel" role="tabpanel" aria-label="构建命令">
+              <p class="cmd-req" data-cmd-req>需要 Xcode 26 与 XcodeGen</p>
+              <div class="cmd-lines" data-cmd-lines></div>
+              <p class="cmd-hint" data-cmd-hint>iOS 真机安装与 macOS 原生构建命令</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Minimal Footer -->
+  <footer class="footer">
+    <div class="container footer__inner">
+      <div class="footer__brand">
+        <!-- Official BrandMark badge (24px) -->
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" fill="none" aria-hidden="true">
+          <defs>
+            <clipPath id="ft-badge-clip"><rect width="64" height="64" rx="15"/></clipPath>
+            <radialGradient id="ft-badge-l" cx="0.48" cy="0.7" r="0.74"><stop offset="0%" stop-color="#F4A95D"/><stop offset="55%" stop-color="#E88B4B"/><stop offset="100%" stop-color="#B85032"/></radialGradient>
+            <radialGradient id="ft-badge-r" cx="0.52" cy="0.7" r="0.74"><stop offset="0%" stop-color="#F4A95D"/><stop offset="55%" stop-color="#E88B4B"/><stop offset="100%" stop-color="#B85032"/></radialGradient>
+          </defs>
+          <rect width="64" height="64" rx="15" fill="#FAF8F5"/>
+          <g clip-path="url(#ft-badge-clip)">
+            <g transform="translate(2.5 0) rotate(-11 26 42)">
+              <path d="M 16.5 27 H 42 A 8.5 8.5 0 0 1 50.5 35.5 V 43.5 A 8.5 8.5 0 0 1 42 52 H 40.5 C 40.8 54.4, 42.0 56.4, 43.8 57.6 C 39.8 57.8, 36.4 55.9, 34.4 52 H 16.5 A 8.5 8.5 0 0 1 8 43.5 V 35.5 A 8.5 8.5 0 0 1 16.5 27 Z" fill="#FFFFFF" stroke="#3A342F" stroke-width="1.5" stroke-linejoin="round"/>
+              <circle cx="17" cy="44.2" r="2.3" fill="#CFC7BD"/>
+              <circle cx="23.6" cy="44.2" r="2.3" fill="#CFC7BD"/>
+              <circle cx="30.2" cy="44.2" r="2.3" fill="#C4562F"/>
+            </g>
+            <g transform="translate(31 -2) rotate(-6 22 24)">
+              <path d="M 22 10.6 C 18.4 10.6, 15.2 11.4, 13.5 12.1 C 11.3 9.2, 8.9 5.9, 7.6 4.9 C 6.7 4.2, 5.7 4.8, 5.6 6.0 C 5.4 9.0, 5.3 14.8, 5.6 18.6 C 3.5 22.9, 3.8 29.0, 7.8 33.4 C 11.4 37.4, 16.7 39.0, 22 39.0 C 27.3 39.0, 32.6 37.4, 36.2 33.4 C 40.2 29.0, 40.5 22.9, 38.4 18.6 C 38.7 14.8, 38.6 9.0, 38.4 6.0 C 38.3 4.8, 37.3 4.2, 36.4 4.9 C 35.1 5.9, 32.7 9.2, 30.5 12.1 C 28.8 11.4, 25.6 10.6, 22 10.6 Z" fill="#24211F"/>
+              <path d="M 8.6 22.6 C 10.1 19.7, 15.6 20.4, 19.1 25.1 C 17.9 28.7, 12.3 29.1, 9.2 25.9 C 8.3 25.0, 8.0 23.6, 8.6 22.6 Z" fill="url(#ft-badge-l)"/>
+              <ellipse cx="15.1" cy="24.6" rx="1.85" ry="3.45" fill="#161412" transform="rotate(-8 15.1 24.6)"/>
+              <path d="M 35.4 22.6 C 33.9 19.7, 28.4 20.4, 24.9 25.1 C 26.1 28.7, 31.7 29.1, 34.8 25.9 C 35.7 25.0, 36.0 23.6, 35.4 22.6 Z" fill="url(#ft-badge-r)"/>
+              <ellipse cx="30.6" cy="24.6" rx="1.85" ry="3.45" fill="#161412" transform="rotate(8 30.6 24.6)"/>
+              <ellipse cx="22.1" cy="29.4" rx="1.25" ry="0.9" fill="#C4562F"/>
+            </g>
+          </g>
+          <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" stroke="rgb(42 35 28 / 0.14)" stroke-width="1.5"/>
+        </svg>
+        <span>SeeCue</span>
+        <span class="footer__ver tabular">v0.1.1 · build 7</span>
+      </div>
+
+      <p class="footer__disclaimer">
+        <svg class="ico" style="width:14px;height:14px" aria-hidden="true"><use href="#i-sparkles"></use></svg>
+        <span>内容由 AI 生成，仅供参考，不构成心理、医疗或法律建议</span>
+      </p>
+
+      <div class="footer__right">
+        <a class="btn btn--text" href="#privacy">隐私要点</a>
+        <button type="button" class="icon-btn theme-btn" data-theme-toggle aria-label="切换主题">
+          <svg class="ico ico--18 theme-btn__ico" aria-hidden="true"><use href="#i-monitor"></use></svg>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="assets/js/main.js"></script>
+</body>
+</html>

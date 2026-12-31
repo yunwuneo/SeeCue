@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createAgentTurnNdjsonResponse } from "@/lib/agent/engine";
 import { createNodeAgentHost } from "@/lib/agent/node-host";
+import { CoachHandoffDraftSchema } from "@/lib/ai/schemas";
 import { AppHttpError, handleApiError } from "@/lib/http";
 import { assertSettingsWriteAllowed } from "@/lib/settings-guard";
 
@@ -11,6 +12,7 @@ const SendMessageSchema = z.object({
   content: z.string().max(8000).default(""),
   imageDataUrls: z.array(z.string().min(1)).max(4).optional(),
   activeContactId: z.string().trim().min(1).optional(),
+  handoffContext: CoachHandoffDraftSchema.optional(),
 });
 
 export async function POST(
@@ -34,6 +36,7 @@ export async function POST(
       content: parsed.content,
       imageDataUrls: parsed.imageDataUrls,
       activeContactId: parsed.activeContactId,
+      handoffContext: parsed.handoffContext,
       host: createNodeAgentHost(),
       signal: request.signal,
     });

@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/cn";
 import type { RelationDrawerTab } from "@/lib/app-nav";
+import {
+  getSimulationVersion,
+  groupSimulationsByThread,
+} from "@/lib/simulation-utils";
 import type {
   ContactBundle,
   RuntimePlatform,
@@ -84,10 +88,14 @@ export function RelationDrawer({
   }, [contactId]);
 
   const simulations = bundle?.simulations ?? [];
-  const filteredSims = useMemo(() => {
-    if (historyFilter === "all") return simulations;
-    return simulations.filter((sim) => sim.mode === historyFilter);
-  }, [simulations, historyFilter]);
+  const allThreadGroups = useMemo(
+    () => groupSimulationsByThread(simulations),
+    [simulations]
+  );
+  const filteredGroups = useMemo(() => {
+    if (historyFilter === "all") return allThreadGroups;
+    return allThreadGroups.filter((group) => group.root.mode === historyFilter);
+  }, [allThreadGroups, historyFilter]);
 
   const tabItems: Array<TabItem<RelationDrawerTab>> = bundle
     ? [
@@ -109,7 +117,7 @@ export function RelationDrawer({
         {
           value: "history",
           label: "军师记录",
-          count: bundle.simulations.length,
+          count: allThreadGroups.length,
         },
       ]
     : [];
@@ -207,20 +215,31 @@ export function RelationDrawer({
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 max-md:pb-safe">
-              {filteredSims.length === 0 ? (
+              {filteredGroups.length === 0 ? (
                 <p className="py-12 text-center text-xs text-fg-subtle">
                   {simulations.length === 0 ? "还没有军师记录" : "这一类暂时没有记录"}
                 </p>
               ) : (
                 <div className="divide-y divide-line">
-                  {filteredSims.map((sim) => {
-                    const selected = sim.id === activeSimId;
+                  {filteredGroups.map((group) => {
+                    const selected = group.versions.some((v) => v.id === activeSimId);
+                    const targetSim = group.latest;
+                    const displayFeedback =
+                      [...group.versions]
+                        .sort((a, b) => {
+                          if (b.createdAt !== a.createdAt) {
+                            return b.createdAt - a.createdAt;
+                          }
+                          return getSimulationVersion(b) - getSimulationVersion(a);
+                        })
+                        .find((v) => v.userFeedback != null)?.userFeedback ??
+                      null;
                     return (
                       <button
-                        key={sim.id}
+                        key={group.rootId}
                         type="button"
                         onClick={() => {
-                          onSelectSim(sim);
+                          onSelectSim(targetSim);
                           onClose();
                         }}
                         className={cn(
@@ -231,23 +250,28 @@ export function RelationDrawer({
                         )}
                       >
                         <span className="shrink-0 rounded-md border border-line bg-surface px-1.5 py-0.5 text-[11px] text-fg-secondary">
-                          {HISTORY_MODE_LABEL[sim.mode]}
+                          {HISTORY_MODE_LABEL[group.root.mode]}
                         </span>
                         <span className="min-w-0 flex-1 truncate text-[13px]">
-                          {getSimulationSummary(sim)}
+                          {getSimulationSummary(group.root)}
                         </span>
+                        {group.count > 1 && (
+                          <span className="shrink-0 rounded-full border border-line bg-surface-2 px-1.5 py-px text-[10px] tabular-nums text-fg-subtle">
+                            共 {group.count} 版
+                          </span>
+                        )}
                         <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-fg-subtle">
-                          {sim.userFeedback && (
+                          {displayFeedback && (
                             <span
-                              title={getFeedbackLabel(sim.userFeedback, sim.mode)}
-                              aria-label={getFeedbackLabel(sim.userFeedback, sim.mode)}
+                              title={getFeedbackLabel(displayFeedback, group.root.mode)}
+                              aria-label={getFeedbackLabel(displayFeedback, group.root.mode)}
                               className={cn(
                                 "size-1.5 rounded-full",
-                                getFeedbackDotClass(sim.userFeedback, sim.mode)
+                                getFeedbackDotClass(displayFeedback, group.root.mode)
                               )}
                             />
                           )}
-                          {formatShortDateTime(sim.createdAt)}
+                          {formatShortDateTime(targetSim.createdAt)}
                         </span>
                       </button>
                     );

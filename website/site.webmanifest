@@ -1,0 +1,21 @@
+{
+  "name": "SeeCue",
+  "short_name": "SeeCue",
+  "description": "读懂 TA，顺口回。本地私密的聊天参谋与关系备忘。",
+  "start_url": "./",
+  "display": "browser",
+  "background_color": "#FAF8F5",
+  "theme_color": "#B85032",
+  "icons": [
+    {
+      "src": "assets/img/brand/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/img/brand/app-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

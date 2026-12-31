@@ -15,7 +15,10 @@ export async function POST(request: Request) {
     const parsed = QuickCueRequestSchema.parse(body);
     const hasImages = Boolean(parsed.imageDataUrls && parsed.imageDataUrls.length > 0);
     await assertAiConsentForTargets(hasImages ? ["deepseek", "vision"] : ["deepseek"]);
-    const quickCue = await runQuickCueWorkflow(parsed);
+    const quickCue = await runQuickCueWorkflow({
+      ...parsed,
+      signal: request.signal,
+    });
     return NextResponse.json({ quickCue }, { status: 200 });
   } catch (err) {
     return handleApiError(err);

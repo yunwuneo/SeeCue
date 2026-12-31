@@ -1,7 +1,9 @@
 "use client";
 
+import type { ReactNode } from "react";
 import {
   Check,
+  ChevronLeft,
   ChevronRight,
   Copy,
   ShieldCheck,
@@ -11,11 +13,23 @@ import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui";
 import type { CoachSimulationOutput, CoachStrategyOption } from "@/types/domain";
 
+export interface CoachVersionProps {
+  index: number;
+  total: number;
+  summary: string;
+  fullInstruction?: string;
+  onPrev: () => void;
+  onNext: () => void;
+}
+
 interface CoachResultProps {
   output: CoachSimulationOutput;
   copiedKey: string | null;
   onCopy: (key: string, messages: string[]) => void;
   onTestDraft?: (option: CoachStrategyOption) => void;
+  version?: CoachVersionProps;
+  refining?: boolean;
+  footer?: ReactNode;
 }
 
 const RISK_DOT_CLASS: Record<CoachStrategyOption["riskLevel"], string> = {
@@ -37,8 +51,13 @@ export function CoachResult({
   copiedKey,
   onCopy,
   onTestDraft,
+  version,
+  refining = false,
+  footer,
 }: CoachResultProps) {
   const { situationAnalysis, antiPitfallAlerts, options } = output;
+  const versionKeyPrefix = version ? `coach-v${version.index}` : "coach-v1";
+  const showVersionStepper = Boolean(version && version.total > 1);
 
   return (
     <div className="space-y-7">
@@ -98,23 +117,68 @@ export function CoachResult({
       </section>
 
       {/* 第二乐章：Cue · 挑一句顺口的回 */}
-      <section className="space-y-2">
-        <h3 className="flex items-center gap-2 text-xs font-medium tracking-wide text-fg-subtle">
-          <span className="font-semibold text-accent-fg">Cue</span>
-          <span aria-hidden="true">·</span>
-          <span>挑一句顺口的回</span>
-        </h3>
+      <section className="space-y-2" data-coach-cue-header="true">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-xs font-medium tracking-wide text-fg-subtle">
+            <span className="font-semibold text-accent-fg">Cue</span>
+            <span aria-hidden="true">·</span>
+            <span>挑一句顺口的回</span>
+          </h3>
 
-        <div className="divide-y divide-line">
+          {showVersionStepper && version && (
+            <div
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-1 py-0.5 text-xs text-fg-muted"
+              aria-live="polite"
+            >
+              <button
+                type="button"
+                aria-label="上一版"
+                disabled={version.index <= 1 || refining}
+                onClick={version.onPrev}
+                className="inline-flex size-5 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <ChevronLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              <span className="min-w-[42px] text-center tabular-nums text-[11px] text-fg-secondary">
+                {version.index} / {version.total}
+              </span>
+              <button
+                type="button"
+                aria-label="下一版"
+                disabled={version.index >= version.total || refining}
+                onClick={version.onNext}
+                className="inline-flex size-5 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <ChevronRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {showVersionStepper && version && (
+          <p
+            title={version.fullInstruction || version.summary}
+            className="truncate text-xs text-fg-subtle"
+          >
+            {version.summary}
+          </p>
+        )}
+
+        <div
+          className={cn(
+            "divide-y divide-line transition-opacity duration-200",
+            refining && "pointer-events-none opacity-50"
+          )}
+        >
           {options.map((opt, idx) => {
-            const groupKey = `coach-${idx}`;
+            const groupKey = `${versionKeyPrefix}-${idx}`;
             const groupCopied = copiedKey === groupKey;
             const delayMs = STAGGER_DELAY_MS[idx] ?? 165;
             const tierLabel = opt.riskLabel || RISK_LABEL_FALLBACK[opt.riskLevel];
 
             return (
               <article
-                key={idx}
+                key={`${versionKeyPrefix}-opt-${idx}`}
                 className="space-y-3 py-5 first:pt-2.5 last:pb-0 motion-safe:animate-[cue-reveal_0.24s_cubic-bezier(0.22,1,0.36,1)_both]"
                 style={{ animationDelay: `${delayMs}ms` }}
               >
@@ -178,7 +242,7 @@ export function CoachResult({
                 {/* 右侧拟真聊天气泡（点气泡亦可一键复制） */}
                 <div className="flex flex-col items-end gap-1.5 pt-0.5">
                   {opt.messages.map((msg, mIdx) => {
-                    const bubbleKey = `coach-${idx}-msg-${mIdx}`;
+                    const bubbleKey = `${versionKeyPrefix}-${idx}-msg-${mIdx}`;
                     const bubbleCopied = copiedKey === bubbleKey;
                     const anyCopied = bubbleCopied || groupCopied;
                     return (
@@ -237,6 +301,8 @@ export function CoachResult({
             );
           })}
         </div>
+
+        {footer && <div className="pt-4">{footer}</div>}
       </section>
     </div>
   );

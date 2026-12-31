@@ -924,8 +924,7 @@ struct AIConnectionSettingsView: View {
 
     private static let deepseekQuickModels: [(id: String, label: String)] = [
         ("deepseek-flash", "deepseek-flash · 默认"),
-        ("deepseek-chat", "deepseek-chat"),
-        ("deepseek-reasoner", "deepseek-reasoner"),
+        ("deepseek-v4-pro", "deepseek-v4-pro"),
     ]
 
     @State private var draftConfig: AIConfiguration = .default

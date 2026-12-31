@@ -463,6 +463,18 @@ function WorkbenchModesDiagram() {
       <text x="378" y="58" fontSize="10.5" fill="var(--nm-fg-muted)">
         读潜台词，给 3 档顺口回复
       </text>
+      {/* Subtle in-place refinement loop pill on the right */}
+      <path
+        d="M542 46 H554 Q560 46 560 40 V32 Q560 28 564 28 H602 Q608 28 608 34 V54 Q608 60 602 60 H560"
+        fill="none"
+        stroke="var(--nm-info-fg)"
+        strokeWidth="1"
+        strokeDasharray="3 2"
+        opacity="0.7"
+      />
+      <text x="583" y="47" textAnchor="middle" fontSize="9.5" fontWeight="500" fill="var(--nm-info-fg)">
+        再改改
+      </text>
 
       {/* Row 2: Pre-send check */}
       <rect

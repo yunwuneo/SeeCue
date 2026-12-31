@@ -588,15 +588,21 @@ struct FeedbackStripView: View {
 
 // MARK: - FollowUpGlassCapsule
 
-/// 右下角 OS 26 原生 Liquid Glass「接着聊」悬浮胶囊。
+/// 右下角 OS 26 原生 Liquid Glass 悬浮胶囊（语义图标随模式区分）。
 struct FollowUpGlassCapsule: View {
     let title: String
+    let systemImage: String
     let action: () -> Void
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    init(title: String = "接着聊", action: @escaping () -> Void) {
+    init(
+        title: String = "接着聊",
+        systemImage: String = "plus.bubble",
+        action: @escaping () -> Void
+    ) {
         self.title = title
+        self.systemImage = systemImage
         self.action = action
     }
 
@@ -606,7 +612,7 @@ struct FollowUpGlassCapsule: View {
                 PlatformHaptics.lightImpact()
                 action()
             } label: {
-                Label(title, systemImage: "bubble.left.and.text.bubble.right")
+                Label(title, systemImage: systemImage)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(SeeCueColor.fg)
                     .padding(.horizontal, 14)
@@ -622,6 +628,248 @@ struct FollowUpGlassCapsule: View {
             }
             .modifier(OptionalGlassCapsuleModifier(enabled: !reduceTransparency))
         }
+    }
+}
+
+// MARK: - CueRefineBar (Content Layer, NO glassEffect)
+
+/// 「帮我回」结果下方的原地微调条（内容层组件，严禁使用 `.glassEffect()`）。
+public struct CueRefineBar: View {
+    private static let maxInputLength = 200
+    private static let countHintThreshold = 160
+
+    @Binding public var text: String
+    public let isRefining: Bool
+    public let refiningSummary: String?
+    public let errorMessage: String?
+    public let isAtLimit: Bool
+    public let focusTrigger: Int
+    public let onFocusChange: ((Bool) -> Void)?
+    public let onSubmit: (String) -> Void
+    public let onCancel: (() -> Void)?
+    public let onHandoff: () -> Void
+
+    @FocusState private var isFieldFocused: Bool
+
+    public init(
+        text: Binding<String>,
+        isRefining: Bool,
+        refiningSummary: String? = nil,
+        errorMessage: String? = nil,
+        isAtLimit: Bool = false,
+        focusTrigger: Int = 0,
+        onFocusChange: ((Bool) -> Void)? = nil,
+        onSubmit: @escaping (String) -> Void,
+        onCancel: (() -> Void)? = nil,
+        onHandoff: @escaping () -> Void
+    ) {
+        self._text = text
+        self.isRefining = isRefining
+        self.refiningSummary = refiningSummary
+        self.errorMessage = errorMessage
+        self.isAtLimit = isAtLimit
+        self.focusTrigger = focusTrigger
+        self.onFocusChange = onFocusChange
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+        self.onHandoff = onHandoff
+    }
+
+    private var trimmedDraft: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSend: Bool {
+        !isRefining && !isAtLimit && !trimmedDraft.isEmpty
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // 标题行
+            HStack(alignment: .center, spacing: 8) {
+                Text("再改改这组回复")
+                    .font(.caption)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+
+                Spacer(minLength: 8)
+
+                Button {
+                    PlatformHaptics.selection()
+                    isFieldFocused = false
+                    onHandoff()
+                } label: {
+                    Label("带去问问 SeeCue", systemImage: "bubble.left.and.text.bubble.right")
+                        .font(.caption)
+                        .foregroundStyle(SeeCueColor.fgMuted)
+                }
+                .buttonStyle(.plain)
+            }
+
+            // 4 个快捷词胶囊（横向无滚动条，点按直接触发微调）
+            if !isAtLimit {
+                HStack(spacing: 6) {
+                    ForEach(CoachRefinementConstants.quickPills, id: \.label) { pill in
+                        Button {
+                            guard !isRefining else { return }
+                            PlatformHaptics.selection()
+                            isFieldFocused = false
+                            onSubmit(pill.instruction)
+                        } label: {
+                            Text(pill.label)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(isRefining ? SeeCueColor.fgSubtle : SeeCueColor.fgSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity)
+                                .background(SeeCueColor.surface, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(SeeCueColor.line, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isRefining)
+                    }
+                }
+            }
+
+            // 输入框 / 微调中 / 已达上限
+            if isRefining {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在按「\(ContextAssembler.clipForBudget(refiningSummary ?? "你的要求", maxLength: 16))」改…")
+                        .font(.subheadline)
+                        .foregroundStyle(SeeCueColor.fgMuted)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let onCancel {
+                        Button("取消") {
+                            PlatformHaptics.selection()
+                            onCancel()
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(SeeCueColor.line, lineWidth: 1)
+                )
+            } else if isAtLimit {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle")
+                        .font(.footnote)
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                    Text("已经改到第 \(CoachRefinementConstants.maxRefinementVersion) 版啦，可以带去「问问 SeeCue」继续深聊。")
+                        .font(.caption)
+                        .foregroundStyle(SeeCueColor.fgMuted)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button("带去深聊") {
+                        PlatformHaptics.selection()
+                        onHandoff()
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SeeCueColor.accentFg)
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(SeeCueColor.line, lineWidth: 1)
+                )
+            } else {
+                HStack(spacing: 8) {
+                    TextField("比如：第二档再短点，别太刻意", text: $text)
+                        .textFieldStyle(.plain)
+                        .font(.subheadline)
+                        .foregroundStyle(SeeCueColor.fg)
+                        .submitLabel(.send)
+                        .focused($isFieldFocused)
+                        .onChange(of: text) { _, newValue in
+                            if newValue.count > Self.maxInputLength {
+                                text = String(newValue.prefix(Self.maxInputLength))
+                            }
+                        }
+                        .onSubmit {
+                            sendIfValid()
+                        }
+
+                    if text.count > Self.countHintThreshold {
+                        Text("\(text.count)/\(Self.maxInputLength)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(text.count >= Self.maxInputLength ? SeeCueColor.warning : SeeCueColor.fgSubtle)
+                    }
+
+                    Button {
+                        sendIfValid()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(canSend ? SeeCueColor.accentFg : SeeCueColor.fgSubtle)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                canSend ? SeeCueColor.accentSoft : SeeCueColor.surface2,
+                                in: Circle()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .accessibilityLabel("按要求微调")
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 8)
+                .padding(.vertical, 7)
+                .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(isFieldFocused ? SeeCueColor.accentBorder : SeeCueColor.line, lineWidth: 1)
+                )
+            }
+
+            if let errorMessage, !errorMessage.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(SeeCueColor.danger)
+                        .padding(.top, 1)
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(SeeCueColor.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(SeeCueColor.dangerSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .onChange(of: focusTrigger) { _, newValue in
+            guard newValue > 0, !isRefining, !isAtLimit else { return }
+            DispatchQueue.main.async {
+                isFieldFocused = true
+            }
+        }
+        .onChange(of: isFieldFocused) { _, focused in
+            onFocusChange?(focused)
+        }
+    }
+
+    private func sendIfValid() {
+        guard canSend else { return }
+        let payload = trimmedDraft
+        PlatformHaptics.lightImpact()
+        isFieldFocused = false
+        onSubmit(payload)
     }
 }
 
@@ -898,6 +1146,7 @@ public struct CueReplyOptionBlock: View {
     public let showsReason: Bool
     public let showsHeaderTestButton: Bool
     public let onTestDraft: ((CoachReplyOption) -> Void)?
+    public let onRefineFromOption: ((CoachReplyOption) -> Void)?
     public let onCopied: ((String) -> Void)?
     public var bubbleMaxWidth: CGFloat?
 
@@ -912,6 +1161,7 @@ public struct CueReplyOptionBlock: View {
         showsHeaderTestButton: Bool = true,
         bubbleMaxWidth: CGFloat? = SeeCueLayout.replyBubbleMaxWidth,
         onTestDraft: ((CoachReplyOption) -> Void)? = nil,
+        onRefineFromOption: ((CoachReplyOption) -> Void)? = nil,
         onCopied: ((String) -> Void)? = nil
     ) {
         self.option = option
@@ -922,6 +1172,7 @@ public struct CueReplyOptionBlock: View {
         self.showsHeaderTestButton = showsHeaderTestButton
         self.bubbleMaxWidth = bubbleMaxWidth
         self.onTestDraft = onTestDraft
+        self.onRefineFromOption = onRefineFromOption
         self.onCopied = onCopied
     }
 
@@ -996,6 +1247,14 @@ public struct CueReplyOptionBlock: View {
                             copyFeedback.copy(key: bubbleKey, messages: [msg], onCopied: onCopied)
                         } label: {
                             Label("复制", systemImage: "doc.on.doc")
+                        }
+                        if let onRefineFromOption {
+                            Button {
+                                PlatformHaptics.selection()
+                                onRefineFromOption(option)
+                            } label: {
+                                Label("按这档再改改", systemImage: "slider.horizontal.3")
+                            }
                         }
                         if let onTestDraft {
                             Button {

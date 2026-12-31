@@ -1,0 +1,193 @@
+/* SeeCue official website design tokens
+ * Light / dark --nm-* palette copied verbatim from src/app/globals.css
+ */
+
+:root {
+  color-scheme: light;
+  --nm-canvas: #FAF8F5;
+  --nm-surface: #F3EFE9;
+  --nm-surface-2: #EAE4DC;
+  --nm-elevated: #FFFFFF;
+  --nm-line: rgb(42 35 28 / 0.08);
+  --nm-line-strong: rgb(42 35 28 / 0.15);
+  --nm-hover-subtle: rgb(42 35 28 / 0.035);
+  --nm-hover: rgb(42 35 28 / 0.06);
+  --nm-hover-strong: rgb(42 35 28 / 0.10);
+  --nm-scrim: rgb(28 22 18 / 0.34);
+  --nm-scrim-strong: rgb(28 22 18 / 0.54);
+  --nm-fg: #1F1B18;
+  --nm-fg-secondary: #4A433C;
+  --nm-fg-muted: #5C544C;
+  --nm-fg-subtle: #71685F;
+  --nm-accent: #B85032;
+  --nm-accent-strong: #9E4227;
+  --nm-accent-fg: #A6462A;
+  --nm-on-accent: #FDFBF9;
+  --nm-accent-soft: rgb(184 80 50 / 0.09);
+  --nm-accent-border: rgb(184 80 50 / 0.25);
+  --nm-bubble-cue-bg: #FFFFFF;
+  --nm-bubble-other-bg: #EFEAE3;
+  --nm-scrollbar: rgb(42 35 28 / 0.14);
+  --nm-scrollbar-hover: rgb(42 35 28 / 0.26);
+  --nm-success-fg: #2B6B4F;
+  --nm-success-bg: rgb(43 107 79 / 0.09);
+  --nm-success-border: rgb(43 107 79 / 0.24);
+  --nm-warning-fg: #96620C;
+  --nm-warning-bg: rgb(180 122 18 / 0.10);
+  --nm-warning-border: rgb(180 122 18 / 0.26);
+  --nm-danger-fg: #B5304A;
+  --nm-danger-bg: rgb(181 48 74 / 0.08);
+  --nm-danger-border: rgb(181 48 74 / 0.24);
+  --nm-info-fg: #4B637A;
+  --nm-info-bg: rgb(75 99 122 / 0.09);
+  --nm-info-border: rgb(75 99 122 / 0.22);
+  --nm-sand-fg: #7A5448;
+  --nm-sand-bg: rgb(122 84 72 / 0.12);
+  --nm-cat-fur: #221F1D;
+  --nm-cat-fur-deep: #191614;
+  --nm-cat-outline: rgb(34 31 29 / 0);
+  --nm-cat-crease: rgb(250 245 238 / 0.14);
+  --nm-cat-whisker: rgb(113 104 95 / 0.42);
+  --nm-cat-wink: #D97E4C;
+  --nm-cat-note-bg: #FFFFFF;
+  --nm-cat-note-border: rgb(42 35 28 / 0.16);
+  --nm-cat-note-line: rgb(113 104 95 / 0.34);
+  --nm-cat-dot-muted: rgb(113 104 95 / 0.35);
+
+  /* Website-derived tokens */
+  --site-nav-glass: color-mix(in srgb, var(--nm-canvas) 74%, transparent);
+  --site-device-bezel: #1C1A18;
+  --site-device-rim: rgb(255 255 255 / 0.12);
+  --site-device-btn: #2A2623;
+  --site-paper-opacity: 0.035;
+  --site-elevated-rim: transparent;
+  --site-cat-rim-opacity: 0;
+  --site-liquid-bg: color-mix(in srgb, var(--nm-elevated) 72%, transparent);
+  --site-liquid-highlight: inset 0 1px 0 rgb(255 255 255 / 0.65);
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  --font-serif: ui-serif, "New York", "Songti SC", Georgia, serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --fs-display: clamp(38px, 4.5vw, 60px);
+  --fs-h2: clamp(28px, 3.4vw, 44px);
+  --fs-h3: 20px;
+  --fs-lead: clamp(16.5px, 1.35vw, 19px);
+  --fs-body: 16px;
+  --fs-ui: 15px;
+  --fs-small: 14px;
+  --fs-micro: 12px;
+  --fs-eyebrow: 12px;
+
+  /* Spacing & Layout */
+  --container-max: 1160px;
+  --gutter: 48px;
+  --nav-h: 64px;
+  --section-py: clamp(48px, 6.5vh, 72px);
+
+  /* Radii */
+  --r-xs: 6px;
+  --r-sm: 10px;
+  --r-md: 15px;
+  --r-lg: 22px;
+  --r-xl: 32px;
+  --r-pill: 999px;
+
+  /* Shadows */
+  --shadow-paper: 0 1px 0 rgb(42 35 28 / 0.04), 0 10px 28px -14px rgb(42 35 28 / 0.14);
+  --shadow-lift: 0 28px 56px -28px rgb(42 35 28 / 0.22), 0 1px 0 rgb(42 35 28 / 0.04);
+  --shadow-device: 0 40px 80px -36px rgb(42 35 28 / 0.34), 0 0 0 1px rgb(42 35 28 / 0.06);
+
+  /* Motion */
+  --ease-soft: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-reveal: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-pop: cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  --ease-loop: ease-in-out;
+
+  --t-instant: 120ms;
+  --t-quick: 180ms;
+  --t-base: 260ms;
+  --t-slow: 420ms;
+  --t-theme: 360ms;
+}
+
+.dark {
+  color-scheme: dark;
+  --nm-canvas: #161412;
+  --nm-surface: #1D1A17;
+  --nm-surface-2: #26221E;
+  --nm-elevated: #211D1A;
+  --nm-line: rgb(250 245 238 / 0.08);
+  --nm-line-strong: rgb(250 245 238 / 0.15);
+  --nm-hover-subtle: rgb(250 245 238 / 0.04);
+  --nm-hover: rgb(250 245 238 / 0.07);
+  --nm-hover-strong: rgb(250 245 238 / 0.11);
+  --nm-scrim: rgb(8 6 5 / 0.62);
+  --nm-scrim-strong: rgb(8 6 5 / 0.78);
+  --nm-fg: #F3EFEA;
+  --nm-fg-secondary: #D4CCC3;
+  --nm-fg-muted: #A79E94;
+  --nm-fg-subtle: #8E857B;
+  --nm-accent: #DF7B5B;
+  --nm-accent-strong: #EA9073;
+  --nm-accent-fg: #E5896B;
+  --nm-on-accent: #181310;
+  --nm-accent-soft: rgb(223 123 91 / 0.13);
+  --nm-accent-border: rgb(223 123 91 / 0.28);
+  --nm-bubble-cue-bg: #26211D;
+  --nm-bubble-other-bg: #1F1B18;
+  --nm-scrollbar: rgb(250 245 238 / 0.13);
+  --nm-scrollbar-hover: rgb(250 245 238 / 0.24);
+  --nm-success-fg: #6FC29A;
+  --nm-success-bg: rgb(111 194 154 / 0.11);
+  --nm-success-border: rgb(111 194 154 / 0.24);
+  --nm-warning-fg: #E6B95E;
+  --nm-warning-bg: rgb(230 185 94 / 0.12);
+  --nm-warning-border: rgb(230 185 94 / 0.25);
+  --nm-danger-fg: #EE7F93;
+  --nm-danger-bg: rgb(238 127 147 / 0.12);
+  --nm-danger-border: rgb(238 127 147 / 0.26);
+  --nm-info-fg: #8FAAC4;
+  --nm-info-bg: rgb(143 170 196 / 0.12);
+  --nm-info-border: rgb(143 170 196 / 0.25);
+  --nm-sand-fg: #C69C8E;
+  --nm-sand-bg: rgb(198 156 142 / 0.15);
+  --nm-cat-fur: #2B2724;
+  --nm-cat-fur-deep: #211D1A;
+  --nm-cat-outline: rgb(250 245 238 / 0.16);
+  --nm-cat-crease: rgb(250 245 238 / 0.18);
+  --nm-cat-whisker: rgb(250 245 238 / 0.24);
+  --nm-cat-wink: #E8925C;
+  --nm-cat-note-bg: #2C2723;
+  --nm-cat-note-border: rgb(250 245 238 / 0.20);
+  --nm-cat-note-line: rgb(250 245 238 / 0.28);
+  --nm-cat-dot-muted: rgb(250 245 238 / 0.28);
+
+  --site-device-bezel: #0E0C0B;
+  --site-device-rim: rgb(250 245 238 / 0.14);
+  --site-device-btn: #26221E;
+  --site-paper-opacity: 0.05;
+  --site-elevated-rim: inset 0 1px 0 rgb(250 245 238 / 0.05);
+  --site-cat-rim-opacity: 0.16;
+  --site-liquid-bg: color-mix(in srgb, var(--nm-elevated) 78%, transparent);
+  --site-liquid-highlight: inset 0 1px 0 rgb(250 245 238 / 0.09);
+
+  --shadow-paper: 0 1px 0 rgb(0 0 0 / 0.3), 0 12px 28px -16px rgb(0 0 0 / 0.55);
+  --shadow-lift: 0 28px 56px -28px rgb(0 0 0 / 0.72);
+  --shadow-device: 0 40px 80px -36px rgb(0 0 0 / 0.82), 0 0 0 1px var(--site-device-rim);
+}
+
+@media (max-width: 959px) {
+  :root {
+    --gutter: 32px;
+  }
+}
+
+@media (max-width: 639px) {
+  :root {
+    --gutter: 20px;
+    --section-py: 56px;
+  }
+}

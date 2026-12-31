@@ -4,9 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
+  MessageSquareQuote,
   Pencil,
   RotateCcw,
 } from "lucide-react";
@@ -147,12 +149,16 @@ function ImageStrip({
 function UserMessageRow({
   message,
   onEditResend,
+  onNavigate,
   onOpenLightbox,
 }: {
   message: UiAgentMessageView;
   onEditResend: (msg: UiAgentMessageView) => void;
+  onNavigate: (target: AgentActionLinkTarget) => void;
   onOpenLightbox: (imageUrls: string[], index: number) => void;
 }) {
+  const [handoffOpen, setHandoffOpen] = useState(false);
+
   const imageUrls = useMemo(() => {
     const persisted = (message.attachments || [])
       .map((a) => a.assetId)
@@ -162,8 +168,90 @@ function UserMessageRow({
     return (message.localPreviewUrls || []).filter(Boolean);
   }, [message.attachments, message.localPreviewUrls]);
 
+  const handoffArtifact = useMemo(() => {
+    return (message.artifacts || []).find(
+      (a): a is Extract<AgentArtifact, { kind: "coach_handoff" }> =>
+        a.kind === "coach_handoff"
+    );
+  }, [message.artifacts]);
+
   return (
     <div className="group/user flex flex-col items-end gap-1.5 motion-safe:animate-fade-up">
+      {handoffArtifact && (() => {
+        const sourceLabel =
+          handoffArtifact.source === "contact_coach"
+            ? handoffArtifact.contactNickname || "联系人"
+            : "召唤军师";
+        const versionTag =
+          handoffArtifact.versionNumber && handoffArtifact.versionNumber > 1
+            ? ` · 第 ${handoffArtifact.versionNumber} 版`
+            : "";
+        return (
+          <div className="w-full max-w-[85%] max-md:max-w-[88%]">
+            <button
+              type="button"
+              onClick={() => setHandoffOpen((prev) => !prev)}
+              className="ml-auto flex max-w-full items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] text-fg-muted transition-colors hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+            >
+              <MessageSquareQuote
+                className="size-3 shrink-0 text-accent-fg"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span className="truncate">
+                引用了「帮我回」· {sourceLabel}
+                {versionTag}
+              </span>
+              <ChevronDown
+                className={cn(
+                  "size-3 shrink-0 transition-transform",
+                  handoffOpen && "rotate-180"
+                )}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            </button>
+            {handoffOpen && (
+              <div className="mt-1.5 space-y-2 rounded-xl border border-line bg-surface/70 px-3 py-2.5 text-left text-xs leading-relaxed text-fg-muted">
+                {handoffArtifact.inputContext && (
+                  <p className="whitespace-pre-wrap break-words">
+                    <span className="text-fg-subtle">原话：</span>
+                    {handoffArtifact.inputContext}
+                  </p>
+                )}
+                {Array.isArray(handoffArtifact.output?.options) &&
+                  handoffArtifact.output.options.length > 0 && (
+                    <div className="space-y-1">
+                      {handoffArtifact.output.options.map((opt, idx) => (
+                        <div key={idx}>
+                          <span className="text-fg-subtle">
+                            {idx + 1}. {opt?.riskLabel || "方案"}：
+                          </span>
+                          <span className="text-fg-secondary">
+                            {Array.isArray(opt?.messages)
+                              ? opt.messages.join(" / ")
+                              : ""}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                {handoffArtifact.link?.target && (
+                  <div className="pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(handoffArtifact.link!.target)}
+                      className="text-xs text-accent-fg underline-offset-2 hover:underline"
+                    >
+                      {handoffArtifact.link.label}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
       {imageUrls.length > 0 && (
         <ImageStrip
           imageUrls={imageUrls}
@@ -486,6 +574,7 @@ export function AgentMessageList({
                 key={msg.id}
                 message={msg}
                 onEditResend={onEditResend}
+                onNavigate={onNavigate}
                 onOpenLightbox={(imageUrls, index) =>
                   setLightbox({ imageUrls, index })
                 }

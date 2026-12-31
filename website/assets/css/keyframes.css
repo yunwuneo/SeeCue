@@ -1,0 +1,149 @@
+/* Keyframes copied from src/app/globals.css + website-specific additions */
+
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes drawer-in {
+  from { transform: translateX(16px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+@keyframes sheet-up {
+  from { transform: translateY(-10px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes tour-ring {
+  0%, 100% {
+    border-color: color-mix(in srgb, var(--nm-accent) 42%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--nm-accent) 16%, transparent);
+  }
+  50% {
+    border-color: var(--nm-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-accent) 16%, transparent);
+  }
+}
+
+@keyframes cue-reveal {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes copy-pop {
+  0% { transform: scale(0.86); }
+  60% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+@keyframes cue-copied-flash {
+  0% { background-color: var(--nm-accent-soft); }
+  100% { background-color: var(--nm-bubble-cue-bg); }
+}
+
+@keyframes cue-copied-flash-row {
+  0% { background-color: var(--nm-accent-soft); }
+  100% { background-color: transparent; }
+}
+
+@keyframes cue-dot-pulse {
+  0%, 80%, 100% { transform: scale(0.86); opacity: 0.35; }
+  40% { transform: scale(1.12); opacity: 1; }
+}
+
+@keyframes cat-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.06); }
+  98% { transform: scaleY(1); }
+}
+
+@keyframes cat-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.4px); }
+}
+
+@keyframes cat-ear-twitch {
+  0%, 88%, 96%, 100% { transform: rotate(0deg); }
+  90% { transform: rotate(-6deg); }
+  92% { transform: rotate(2deg); }
+  94% { transform: rotate(-3deg); }
+}
+
+@keyframes cat-tail-sway {
+  0%, 100% { transform: rotate(-5deg); }
+  50% { transform: rotate(6deg); }
+}
+
+@keyframes cat-eye-scan {
+  0%, 100% { transform: translateX(-1.8px); }
+  50% { transform: translateX(1.8px); }
+}
+
+@keyframes cat-head-think {
+  0%, 100% { transform: rotate(-2.5deg); }
+  50% { transform: rotate(2.5deg); }
+}
+
+/* Website additions */
+@keyframes site-reveal {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes note-pop {
+  0% { opacity: 0; transform: translateY(4px) scale(0.92) rotate(-2deg); }
+  100% { opacity: 1; transform: none; }
+}
+
+@keyframes device-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes pkg-bump {
+  0% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(3px) scale(0.98); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+@keyframes fold-glow {
+  0% { filter: brightness(1); }
+  45% { filter: brightness(1.38); }
+  100% { filter: brightness(1); }
+}
+
+@keyframes nav-scroll-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes bubble-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-4px); }
+}
+
+@keyframes row-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-8px); }
+}
+
+@keyframes hint-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(4px); }
+}
+
+/* View transition for circular theme reveal */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2;
+}

@@ -19,6 +19,11 @@ public struct ContactCueWorkspaceView: View {
     @State private var showDeleteConfirm = false
     @State private var showCompactComposerSheet = false
     @State private var showLocalQuickKeySheet = false
+    @State private var refineDraft: String = ""
+    @State private var refineFocusTrigger: Int = 0
+    @State private var isRefineFocused: Bool = false
+    @State private var lastRefinedRootId: String?
+    @State private var scrollToCueHeaderToken: Int = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -78,12 +83,48 @@ public struct ContactCueWorkspaceView: View {
         store.runningContactSimIds.contains(contactId)
     }
 
+    private var isRefiningCoach: Bool {
+        store.isRefiningContactCoach(contactId)
+    }
+
     private var activeSimulation: SimulationRecord? {
         guard let simId = activeSimulationId else { return nil }
         if let pinned = store.activeSimulationByContact[contactId], pinned.id == simId {
             return pinned
         }
         return bundle?.simulations.first(where: { $0.id == simId })
+    }
+
+    private func coachThread(for sim: SimulationRecord) -> [SimulationRecord] {
+        guard sim.mode == .coach else { return [sim] }
+        let rootId = sim.coachRootSimulationId
+        var byId: [String: SimulationRecord] = [:]
+        for item in bundle?.simulations ?? [] where item.mode == .coach && item.coachRootSimulationId == rootId {
+            byId[item.id] = item
+        }
+        if let pinned = store.activeSimulationByContact[contactId],
+           pinned.mode == .coach,
+           pinned.coachRootSimulationId == rootId {
+            byId[pinned.id] = pinned
+        }
+        byId[sim.id] = sim
+        return byId.values.sorted { lhs, rhs in
+            if lhs.coachVersionNumber != rhs.coachVersionNumber {
+                return lhs.coachVersionNumber < rhs.coachVersionNumber
+            }
+            if lhs.createdAt != rhs.createdAt {
+                return lhs.createdAt < rhs.createdAt
+            }
+            return lhs.id < rhs.id
+        }
+    }
+
+    private var followUpCapsuleConfig: (title: String, systemImage: String) {
+        switch activeMode {
+        case .coach: return ("TA 又回了", "plus.bubble")
+        case .sandbox: return ("换个草稿", "square.and.pencil")
+        case .postmortem: return ("再贴一段", "doc.on.clipboard")
+        }
     }
 
     private var latestSimulationForCurrentMode: SimulationRecord? {
@@ -121,13 +162,20 @@ public struct ContactCueWorkspaceView: View {
             await store.loadContactBundle(contactId: contactId)
             validateInitialSimulationIfNeeded()
         }
-        .onChange(of: store.activeSimulationByContact[contactId]?.id) { _, newId in
+        .onChange(of: store.activeSimulationByContact[contactId]?.id) { oldId, newId in
             if let newId, let pinned = store.activeSimulationByContact[contactId], pinned.id == newId {
                 activeSimulationId = newId
                 activeMode = pinned.mode
+                if oldId != nil && oldId != newId && pinned.coachVersionNumber > 1 {
+                    lastRefinedRootId = pinned.coachRootSimulationId
+                    scrollToCueHeaderToken += 1
+                }
             } else if newId == nil {
                 activeSimulationId = nil
             }
+        }
+        .onChange(of: store.contactRefineSuccessSeqById[contactId] ?? 0) { _, _ in
+            refineDraft = ""
         }
         .confirmationDialog(
             "确认删除「\(nickname)」？",
@@ -148,7 +196,7 @@ public struct ContactCueWorkspaceView: View {
             NavigationStack {
                 composerPanel(style: .sheet)
                     .background(SeeCueColor.canvas)
-                    .navigationTitle(activeMode.displayName)
+                    .navigationTitle(followUpCapsuleConfig.title)
                     .inlineNavigationTitle()
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -201,13 +249,20 @@ public struct ContactCueWorkspaceView: View {
                         HairlineDivider()
                         resultScrollCanvas(for: sim)
                             .overlay(alignment: .bottomTrailing) {
-                                FollowUpGlassCapsule(title: "接着聊") {
-                                    showCompactComposerSheet = true
+                                if !isRefineFocused && !isRefiningCoach {
+                                    FollowUpGlassCapsule(
+                                        title: followUpCapsuleConfig.title,
+                                        systemImage: followUpCapsuleConfig.systemImage
+                                    ) {
+                                        showCompactComposerSheet = true
+                                    }
+                                    .padding(.trailing, 18)
+                                    .padding(.bottom, 14)
+                                    .transition(.scale(scale: 0.92).combined(with: .opacity))
                                 }
-                                .padding(.trailing, 18)
-                                .padding(.bottom, 14)
-                                .transition(.scale(scale: 0.92).combined(with: .opacity))
                             }
+                            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.2), value: isRefineFocused)
+                            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.2), value: isRefiningCoach)
                         FeedbackStripView(selectedFeedback: sim.userFeedback) { next in
                             let toggled: SimulationFeedback? = (sim.userFeedback == next) ? nil : next
                             Task {
@@ -230,7 +285,7 @@ public struct ContactCueWorkspaceView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: isRunning)
-            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: activeSimulation?.id)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: activeSimulation?.coachRootSimulationId)
             .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22), value: activeMode)
         }
         .navigationTitle(nickname)
@@ -291,7 +346,7 @@ public struct ContactCueWorkspaceView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: isRunning)
-            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: activeSimulation?.id)
+            .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.26), value: activeSimulation?.coachRootSimulationId)
             .animation(SeeCueMotion.snappy(reduceMotion, duration: 0.22), value: activeMode)
         }
         .navigationTitle("")
@@ -496,83 +551,178 @@ public struct ContactCueWorkspaceView: View {
     }
 
     private func resultScrollCanvas(for sim: SimulationRecord) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                switch sim.outputJson {
-                case .coach(let output):
-                    CoachResultView(
-                        output: output,
-                        onTestDraft: { option in
-                            sandboxDraft = CueSandboxDraft(
-                                draft: option.messages.joined(separator: "\n"),
-                                background: sim.inputContext,
-                                worry: sim.userGoal ?? "",
-                                images: [],
-                                originSimId: sim.id,
-                                originLabel: option.riskLabel
-                            )
-                            startFreshInput()
-                            activeMode = .sandbox
-                            #if os(iOS)
-                            showCompactComposerSheet = false
-                            #endif
-                        },
-                        onCopied: { _ in
-                            store.showToast("已复制这句回复", tone: .success)
-                        }
-                    )
-                case .sandbox(let output):
-                    SandboxResultView(
-                        output: output,
-                        onRetestRewrite: { lines in
-                            let parsed = CueCopy.parseSandboxInputContext(sim.inputContext)
-                            sandboxDraft.draft = lines.joined(separator: "\n")
-                            if !parsed.chatContext.isEmpty {
-                                sandboxDraft.background = parsed.chatContext
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    switch sim.outputJson {
+                    case .coach(let output):
+                        let thread = coachThread(for: sim)
+                        let currentIdx = thread.firstIndex(where: { $0.id == sim.id }) ?? max(0, thread.count - 1)
+                        let maxVer = thread.map(\.coachVersionNumber).max() ?? sim.coachVersionNumber
+                        let isAtLimit = maxVer >= CoachRefinementConstants.maxRefinementVersion
+                        let versionSummary: String = {
+                            if sim.coachVersionNumber <= 1 {
+                                return "最初的建议"
                             }
-                            sandboxDraft.worry = sim.userGoal ?? ""
-                            sandboxDraft.images = []
-                            sandboxDraft.originSimId = nil
-                            sandboxDraft.originLabel = nil
-                            startFreshInput()
-                            activeMode = .sandbox
-                            #if os(iOS)
-                            showCompactComposerSheet = false
-                            #endif
-                        },
-                        onCopied: { _ in
-                            store.showToast("已复制改写内容", tone: .success)
-                        }
-                    )
-                case .postmortem(let output):
-                    PostmortemResultView(
-                        contactId: contactId,
-                        output: output,
-                        lessons: lessons,
-                        onSaveLesson: { suggested in
-                            await store.saveLessonFromPostmortem(contactId: contactId, suggested: suggested)
-                        },
-                        onDeleteLesson: { lessonId in
-                            await store.deleteEpisodicLesson(contactId: contactId, lessonId: lessonId)
-                        },
-                        onCopied: { _ in
-                            store.showToast("已复制备选说法", tone: .success)
-                        }
-                    )
-                }
+                            if let s = output.refinementSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+                                return s
+                            }
+                            return "已按你的要求微调"
+                        }()
+                        let versionState = CueVersionState(
+                            index: currentIdx + 1,
+                            total: thread.count,
+                            summary: versionSummary,
+                            onPrev: {
+                                guard currentIdx > 0 else { return }
+                                let prevSim = thread[currentIdx - 1]
+                                activeSimulationId = prevSim.id
+                                store.selectSimulation(prevSim, for: contactId)
+                                store.contactRefineErrorById.removeValue(forKey: contactId)
+                            },
+                            onNext: {
+                                guard currentIdx < thread.count - 1 else { return }
+                                let nextSim = thread[currentIdx + 1]
+                                activeSimulationId = nextSim.id
+                                store.selectSimulation(nextSim, for: contactId)
+                                store.contactRefineErrorById.removeValue(forKey: contactId)
+                            }
+                        )
+                        CoachResultView(
+                            output: output,
+                            version: versionState,
+                            isRefining: isRefiningCoach,
+                            onTestDraft: { option in
+                                sandboxDraft = CueSandboxDraft(
+                                    draft: option.messages.joined(separator: "\n"),
+                                    background: sim.inputContext,
+                                    worry: sim.userGoal ?? "",
+                                    images: [],
+                                    originSimId: sim.id,
+                                    originLabel: option.riskLabel
+                                )
+                                startFreshInput()
+                                activeMode = .sandbox
+                                #if os(iOS)
+                                showCompactComposerSheet = false
+                                #endif
+                            },
+                            onRefineFromOption: { option in
+                                refineDraft = "按「\(option.riskLabel)」那档，"
+                                refineFocusTrigger += 1
+                            },
+                            onCopied: { _ in
+                                store.showToast("已复制这句回复", tone: .success)
+                            },
+                            refineBar: AnyView(
+                                CueRefineBar(
+                                    text: $refineDraft,
+                                    isRefining: isRefiningCoach,
+                                    refiningSummary: store.refiningContactSummaryById[contactId],
+                                    errorMessage: store.contactRefineErrorById[contactId],
+                                    isAtLimit: isAtLimit,
+                                    focusTrigger: refineFocusTrigger,
+                                    onFocusChange: { focused in
+                                        withAnimation(SeeCueMotion.snappy(reduceMotion, duration: 0.2)) {
+                                            isRefineFocused = focused
+                                        }
+                                        if focused {
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                                                withAnimation(.easeOut(duration: 0.22)) {
+                                                    proxy.scrollTo("__cue_refine_bar__", anchor: .bottom)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onSubmit: { instruction in
+                                        store.refineContactCoach(
+                                            contactId: contactId,
+                                            parentSimulationId: sim.id,
+                                            instruction: instruction
+                                        )
+                                    },
+                                    onCancel: {
+                                        store.cancelContactCoachRefinement(contactId: contactId)
+                                    },
+                                    onHandoff: {
+                                        let handoff = AgentCoachHandoffDraft(
+                                            contactId: contactId,
+                                            contactNickname: nickname,
+                                            simulationId: sim.id,
+                                            stageSnapshot: RelationshipStage(rawValue: sim.stageSnapshot) ?? relationshipStage,
+                                            version: sim.coachVersionNumber,
+                                            userGoal: sim.userGoal,
+                                            inputContext: sim.inputContext,
+                                            output: output
+                                        )
+                                        store.openAgentWithCoachHandoff(handoff)
+                                    }
+                                )
+                            )
+                        )
+                    case .sandbox(let output):
+                        SandboxResultView(
+                            output: output,
+                            onRetestRewrite: { lines in
+                                let parsed = CueCopy.parseSandboxInputContext(sim.inputContext)
+                                sandboxDraft.draft = lines.joined(separator: "\n")
+                                if !parsed.chatContext.isEmpty {
+                                    sandboxDraft.background = parsed.chatContext
+                                }
+                                sandboxDraft.worry = sim.userGoal ?? ""
+                                sandboxDraft.images = []
+                                sandboxDraft.originSimId = nil
+                                sandboxDraft.originLabel = nil
+                                startFreshInput()
+                                activeMode = .sandbox
+                                #if os(iOS)
+                                showCompactComposerSheet = false
+                                #endif
+                            },
+                            onCopied: { _ in
+                                store.showToast("已复制改写内容", tone: .success)
+                            }
+                        )
+                    case .postmortem(let output):
+                        PostmortemResultView(
+                            contactId: contactId,
+                            output: output,
+                            lessons: lessons,
+                            onSaveLesson: { suggested in
+                                await store.saveLessonFromPostmortem(contactId: contactId, suggested: suggested)
+                            },
+                            onDeleteLesson: { lessonId in
+                                await store.deleteEpisodicLesson(contactId: contactId, lessonId: lessonId)
+                            },
+                            onCopied: { _ in
+                                store.showToast("已复制备选说法", tone: .success)
+                            }
+                        )
+                    }
 
-                HairlineDivider()
-                    .padding(.top, 20)
-                    .padding(.bottom, 10)
-                AIDisclosureNote(.standard)
+                    HairlineDivider()
+                        .padding(.top, 20)
+                        .padding(.bottom, 10)
+                    AIDisclosureNote(.standard)
+                }
+                .frame(maxWidth: 700, alignment: .leading)
+                .padding(.horizontal, 22)
+                .padding(.top, 22)
+                .padding(.bottom, 76)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 700, alignment: .leading)
-            .padding(.horizontal, 22)
-            .padding(.top, 22)
-            .padding(.bottom, 76)
-            .frame(maxWidth: .infinity)
+            .scrollDismissesKeyboard(.interactively)
+            .background(SeeCueColor.canvas)
+            .onChange(of: scrollToCueHeaderToken) { _, _ in
+                if lastRefinedRootId == sim.coachRootSimulationId {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        withAnimation(.easeOut(duration: 0.26)) {
+                            proxy.scrollTo("__cue_section_header__", anchor: .top)
+                        }
+                    }
+                }
+            }
         }
-        .background(SeeCueColor.canvas)
     }
 
     private var emptyResultPlaceholder: some View {
@@ -742,7 +892,11 @@ public struct ContactCueWorkspaceView: View {
     }
 
     private func startFreshInput() {
+        store.cancelContactCoachRefinement(contactId: contactId)
         errorMessage = nil
+        refineDraft = ""
+        isRefineFocused = false
+        store.contactRefineErrorById.removeValue(forKey: contactId)
         activeSimulationId = nil
         store.activeSimulationByContact.removeValue(forKey: contactId)
     }

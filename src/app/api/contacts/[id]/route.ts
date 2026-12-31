@@ -42,7 +42,7 @@ export async function GET(
       sessions: await listChatSessions(id),
       facts: await listMemoryFacts(id),
       lessons: await listEpisodicLessons(id),
-      simulations: await listSimulations(id, 15),
+      simulations: await listSimulations(id, 50),
       socialSnapshots: await listSocialSnapshots(id, 5),
     });
   } catch (err) {

@@ -5,6 +5,7 @@ import { AlertCircle } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import {
   RELATIONSHIP_STAGES,
+  type CoachSimulationOutput,
   type ContactRecord,
   type QuickCueResultData,
   type RelationshipStage,
@@ -14,11 +15,22 @@ import { Button, Modal, SegmentedControl, type TabItem } from "@/components/ui";
 import { getContactAvatarTone, getContactInitial } from "@/components/workbench/types";
 import { cn } from "@/lib/cn";
 
+export interface SaveQuickCueChainItemPayload {
+  localId: string;
+  parentLocalId?: string | null;
+  version: number;
+  instruction?: string | null;
+  outputJson: CoachSimulationOutput;
+  createdAt?: number;
+}
+
 export interface SaveQuickCueModalProps {
   open: boolean;
   onClose: () => void;
   contacts: ContactRecord[];
   quickCue: QuickCueResultData | null;
+  refinementChain?: SaveQuickCueChainItemPayload[];
+  activeLocalId?: string | null;
   initialTab?: "existing" | "new";
   onSaved: (res: SaveQuickCueResponse) => Promise<void> | void;
 }
@@ -33,6 +45,8 @@ export function SaveQuickCueModal({
   onClose,
   contacts,
   quickCue,
+  refinementChain,
+  activeLocalId,
   initialTab,
   onSaved,
 }: SaveQuickCueModalProps) {
@@ -86,6 +100,11 @@ export function SaveQuickCueModal({
               currentGoal: currentGoal.trim() || undefined,
             };
 
+      const includeChain =
+        quickCue.mode === "coach" &&
+        refinementChain &&
+        refinementChain.length > 0;
+
       const res = await apiFetch("/api/quick-cue/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -96,6 +115,12 @@ export function SaveQuickCueModal({
           userGoal: quickCue.userGoal,
           inputContext: quickCue.resolvedInputContext,
           outputJson: quickCue.outputJson,
+          ...(includeChain
+            ? {
+                refinementChain,
+                ...(activeLocalId ? { activeLocalId } : {}),
+              }
+            : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));

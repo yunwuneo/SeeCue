@@ -147,9 +147,19 @@ public final class AppStore {
     public var quickCueResult: QuickCueResult?
     public var lastQuickCueRequest: QuickCueRequest?
     public var isRunningQuickCue: Bool = false
+    public var quickCueVersions: [QuickCueVersionEntry] = []
+    public var activeQuickCueVersionLocalId: String?
+    public var isRefiningQuickCue: Bool = false
+    public var refiningQuickCueSummary: String?
+    public var quickCueRefineError: String?
+    public var quickCueRefineSuccessSeq: Int = 0
 
     public var runningContactSimIds: Set<String> = []
     public var activeSimulationByContact: [String: SimulationRecord] = [:]
+    public var refiningContactIds: Set<String> = []
+    public var refiningContactSummaryById: [String: String] = [:]
+    public var contactRefineErrorById: [String: String] = [:]
+    public var contactRefineSuccessSeqById: [String: Int] = [:]
 
     public var toast: GlassToastMessage?
     public var toastUndoHandler: (() -> Void)?
@@ -191,6 +201,10 @@ public final class AppStore {
     // MARK: - Private Tasks
 
     private var toastDismissTask: Task<Void, Never>?
+    private var quickCueRefineTask: Task<Void, Never>?
+    private var quickCueRefineToken: UUID?
+    private var contactRefineTasks: [String: Task<Void, Never>] = [:]
+    private var contactRefineTokens: [String: UUID] = [:]
     private var navigationSeq: Int = 0
     private var bundleInvalidationSeq: [String: Int] = [:]
     private let beforeRestoreHookId: UUID
@@ -296,6 +310,9 @@ public final class AppStore {
         self.agentController = controller
         self.syncCoordinator = syncCoordinator
         self.beforeRestoreHookId = backupService.registerBeforeRestoreHook {
+            await MainActor.run {
+                weakBox.store?.cancelAllRefinementTasks()
+            }
             await engine.abortAllForBackupRestore()
         }
         self.afterRestoreHookId = backupService.registerAfterRestoreHook {
@@ -507,6 +524,9 @@ public final class AppStore {
     /// 备份恢复完成后清空旧缓存并全面刷新配置与数据。
     public func reloadAfterBackupRestore() async {
         navigationSeq += 1
+        cancelAllRefinementTasks()
+        contactRefineSuccessSeqById.removeAll()
+        resetQuickCue()
         for key in activeBundles.keys {
             bundleInvalidationSeq[key, default: 0] += 1
         }
@@ -683,7 +703,20 @@ public final class AppStore {
         agentController.startNewConversation(focusContactId: focusContactId)
     }
 
+    public func openAgentWithCoachHandoff(_ handoff: AgentCoachHandoffDraft) {
+        activeTab = .agent
+        agentController.startNewConversation(
+            focusContactId: handoff.contactId,
+            pendingCoachHandoff: handoff
+        )
+    }
+
     public func prepareSaveQuickCueFromAgentCoach(_ artifact: AgentCoachArtifact) {
+        cancelQuickCueCoachRefinement()
+        quickCueRefineError = nil
+        quickCueVersions = []
+        activeQuickCueVersionLocalId = nil
+
         let context = artifact.inputSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let resolvedContext = context.isEmpty ? "来自「问问 SeeCue」的回复建议" : context
         lastQuickCueRequest = QuickCueRequest(
@@ -1086,6 +1119,9 @@ public final class AppStore {
     public func deleteContact(id: String) async {
         do {
             try await repository.deleteContact(id: id)
+            cancelContactCoachRefinement(contactId: id)
+            contactRefineErrorById.removeValue(forKey: id)
+            contactRefineSuccessSeqById.removeValue(forKey: id)
             navigationSeq += 1
             bundleInvalidationSeq[id, default: 0] += 1
             activeBundles.removeValue(forKey: id)
@@ -1095,6 +1131,9 @@ public final class AppStore {
             contacts.removeAll { $0.id == id }
             if agentController.focusContactId == id {
                 agentController.focusContactId = nil
+            }
+            if agentController.pendingCoachHandoff?.contactId == id {
+                agentController.clearPendingCoachHandoff()
             }
             if contactNavigationPathContains(contactId: id) || selectedContactId == id {
                 contactNavigationPath = []
@@ -1136,7 +1175,8 @@ public final class AppStore {
         }
 
         do {
-            // 1. 阻断并中止所有活跃 Agent 对话
+            // 1. 阻断并中止所有活跃 Agent 对话与在途微调任务
+            cancelAllRefinementTasks()
             await agentEngine.abortAllForBackupRestore()
 
             // 2. 取消活跃社媒采集任务并清空内存任务表
@@ -1195,8 +1235,8 @@ public final class AppStore {
 
             // 9. 复位全部内存态并切回干净空态「问问 SeeCue」（绝不触发新手引导）
             cancelAllComplianceSheets()
-            quickCueResult = nil
-            lastQuickCueRequest = nil
+            cancelAllRefinementTasks()
+            resetQuickCue()
             isRunningQuickCue = false
             selectedContactId = nil
             showRelationArchive = false
@@ -1959,6 +1999,20 @@ public final class AppStore {
 
     // MARK: - Quick Cue
 
+    public var activeQuickCueVersionIndex: Int? {
+        guard let activeId = activeQuickCueVersionLocalId else {
+            return quickCueVersions.isEmpty ? nil : quickCueVersions.count - 1
+        }
+        return quickCueVersions.firstIndex(where: { $0.localId == activeId })
+    }
+
+    public var activeQuickCueVersionEntry: QuickCueVersionEntry? {
+        guard let idx = activeQuickCueVersionIndex, quickCueVersions.indices.contains(idx) else {
+            return nil
+        }
+        return quickCueVersions[idx]
+    }
+
     @discardableResult
     public func runQuickCue(request: QuickCueRequest) async throws -> QuickCueResult {
         let policyOK = await requestPrivacyPolicyIfNeeded(triggeredByAction: true)
@@ -1967,6 +2021,12 @@ public final class AppStore {
             showQuickKeySheet = true
             throw AppError.aiNotConfigured("请先填写 API Key 后再试")
         }
+        quickCueRefineTask?.cancel()
+        quickCueRefineTask = nil
+        quickCueRefineToken = nil
+        isRefiningQuickCue = false
+        refiningQuickCueSummary = nil
+        quickCueRefineError = nil
         isRunningQuickCue = true
         lastQuickCueRequest = request
         defer { isRunningQuickCue = false }
@@ -1976,13 +2036,178 @@ public final class AppStore {
             try await aiService.runQuickCue(request)
         }
         quickCueResult = result
+        if result.mode == .coach {
+            let rootLocalId = "qc_\(UUID().uuidString.lowercased().prefix(12))"
+            let entry = QuickCueVersionEntry(
+                localId: rootLocalId,
+                rootLocalId: rootLocalId,
+                parentLocalId: nil,
+                version: 1,
+                instruction: nil,
+                result: result
+            )
+            quickCueVersions = [entry]
+            activeQuickCueVersionLocalId = rootLocalId
+        } else {
+            quickCueVersions = []
+            activeQuickCueVersionLocalId = nil
+        }
         PlatformHaptics.success()
         return result
     }
 
+    public func selectQuickCueVersion(localId: String) {
+        guard let entry = quickCueVersions.first(where: { $0.localId == localId }) else { return }
+        activeQuickCueVersionLocalId = entry.localId
+        quickCueResult = entry.result
+        quickCueRefineError = nil
+    }
+
+    public func refineQuickCue(instruction rawInstruction: String) {
+        let instruction = rawInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !instruction.isEmpty else { return }
+        guard instruction.count <= CoachRefinementConstants.refinementInstructionMaxLength else {
+            quickCueRefineError = "微调要求最多 \(CoachRefinementConstants.refinementInstructionMaxLength) 字，精简一下再试吧。"
+            return
+        }
+        guard let parentEntry = activeQuickCueVersionEntry,
+              case .coach(let parentCoach) = parentEntry.result.output else {
+            return
+        }
+        let maxVersion = quickCueVersions.map(\.version).max() ?? 1
+        guard maxVersion < CoachRefinementConstants.maxRefinementVersion else {
+            quickCueRefineError = "已达到 \(CoachRefinementConstants.maxRefinementVersion) 版微调上限，可以带去「问问 SeeCue」继续深聊。"
+            return
+        }
+
+        // 线性回溯祖先链构造 priorTurns（防止分支微调旁支污染）
+        let byLocalId = Dictionary(uniqueKeysWithValues: quickCueVersions.map { ($0.localId, $0) })
+        var ancestors: [QuickCueVersionEntry] = []
+        var visited = Set<String>()
+        var cursor: QuickCueVersionEntry? = parentEntry
+        while let current = cursor, !visited.contains(current.localId) {
+            visited.insert(current.localId)
+            ancestors.append(current)
+            if let pid = current.parentLocalId, pid != current.localId {
+                cursor = byLocalId[pid]
+            } else {
+                cursor = nil
+            }
+        }
+        let priorTurns: [QuickCueRefinementTurn] = ancestors
+            .reversed()
+            .compactMap { item in
+                guard item.version >= 2,
+                      let inst = item.instruction,
+                      !inst.isEmpty else {
+                    return nil
+                }
+                let summary: String?
+                if case .coach(let c) = item.result.output {
+                    summary = c.refinementSummary
+                } else {
+                    summary = nil
+                }
+                return QuickCueRefinementTurn(version: item.version, instruction: inst, summary: summary)
+            }
+
+        let rootEntry = byLocalId[parentEntry.rootLocalId] ?? ancestors.last ?? parentEntry
+        let baseRequest = lastQuickCueRequest
+        let request = QuickCueRequest(
+            mode: .coach,
+            inputContext: rootEntry.result.resolvedInputContext,
+            userGoal: rootEntry.result.userGoal ?? baseRequest?.userGoal,
+            relationshipStage: parentEntry.result.stageSnapshot,
+            targetLabel: baseRequest?.targetLabel,
+            imageDataList: [],
+            refinement: QuickCueCoachRefinementInput(
+                instruction: instruction,
+                previousOutput: parentCoach,
+                priorTurns: priorTurns
+            )
+        )
+
+        quickCueRefineTask?.cancel()
+        let runToken = UUID()
+        quickCueRefineToken = runToken
+        isRefiningQuickCue = true
+        refiningQuickCueSummary = ContextAssembler.clipForBudget(instruction, maxLength: 16)
+        quickCueRefineError = nil
+
+        quickCueRefineTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.quickCueRefineToken == runToken {
+                    self.isRefiningQuickCue = false
+                    self.refiningQuickCueSummary = nil
+                    self.quickCueRefineTask = nil
+                    self.quickCueRefineToken = nil
+                }
+            }
+
+            let policyOK = await self.requestPrivacyPolicyIfNeeded(triggeredByAction: true)
+            guard policyOK, !Task.isCancelled, self.quickCueRefineToken == runToken else { return }
+            if self.needsAIKey {
+                self.showQuickKeySheet = true
+                self.quickCueRefineError = "请先填写 API Key 后再试"
+                return
+            }
+
+            do {
+                let result = try await self.withAIConsent(targets: [.chat]) {
+                    try await self.aiService.runQuickCue(request)
+                }
+                guard !Task.isCancelled, self.quickCueRefineToken == runToken else { return }
+                let nextVersion = (self.quickCueVersions.map(\.version).max() ?? 1) + 1
+                var fixedResult = result
+                if case .coach(var coach) = fixedResult.output {
+                    coach.refinement = CoachRefinementMeta(
+                        rootSimulationId: parentEntry.rootLocalId,
+                        parentSimulationId: parentEntry.localId,
+                        instruction: instruction,
+                        version: nextVersion
+                    )
+                    fixedResult.output = .coach(coach)
+                }
+                let newLocalId = "qc_\(UUID().uuidString.lowercased().prefix(12))"
+                let newEntry = QuickCueVersionEntry(
+                    localId: newLocalId,
+                    rootLocalId: parentEntry.rootLocalId,
+                    parentLocalId: parentEntry.localId,
+                    version: nextVersion,
+                    instruction: instruction,
+                    result: fixedResult
+                )
+                self.quickCueVersions.append(newEntry)
+                self.activeQuickCueVersionLocalId = newLocalId
+                self.quickCueResult = fixedResult
+                self.quickCueRefineError = nil
+                self.quickCueRefineSuccessSeq += 1
+                PlatformHaptics.success()
+            } catch is CancellationError {
+                return
+            } catch let appError as AppError {
+                if appError == .cancelled || appError.isComplianceCancelledOrRequired {
+                    return
+                }
+                self.quickCueRefineError = appError.errorDescription
+            } catch {
+                self.quickCueRefineError = error.localizedDescription
+            }
+        }
+    }
+
     public func resetQuickCue() {
+        quickCueRefineTask?.cancel()
+        quickCueRefineTask = nil
+        quickCueRefineToken = nil
+        isRefiningQuickCue = false
+        refiningQuickCueSummary = nil
+        quickCueRefineError = nil
         quickCueResult = nil
         lastQuickCueRequest = nil
+        quickCueVersions = []
+        activeQuickCueVersionLocalId = nil
     }
 
     public func attributeQuickCue(
@@ -1990,30 +2215,40 @@ public final class AppStore {
         request: QuickCueRequest,
         result: QuickCueResult
     ) async throws {
-        let savedContext: String
-        if let parsed = result.parsedTranscript?.nilIfBlank {
-            savedContext = result.resolvedInputContext.isEmpty ? parsed : result.resolvedInputContext
+        let saved: SimulationRecord
+        if result.mode == .coach, !quickCueVersions.isEmpty {
+            let activeLocalId = activeQuickCueVersionLocalId ?? quickCueVersions.last!.localId
+            let chainResult = try await repository.saveQuickCueVersionChain(
+                contactId: contactId,
+                entries: quickCueVersions,
+                activeLocalId: activeLocalId
+            )
+            saved = chainResult.active
         } else {
-            savedContext = result.resolvedInputContext.isEmpty ? request.inputContext : result.resolvedInputContext
-        }
+            let savedContext: String
+            if let parsed = result.parsedTranscript?.nilIfBlank {
+                savedContext = result.resolvedInputContext.isEmpty ? parsed : result.resolvedInputContext
+            } else {
+                savedContext = result.resolvedInputContext.isEmpty ? request.inputContext : result.resolvedInputContext
+            }
 
-        let simRecord = SimulationRecord(
-            contactId: contactId,
-            mode: result.mode,
-            stageSnapshot: result.stageSnapshot.rawValue,
-            userGoal: result.userGoal ?? request.userGoal?.nilIfBlank,
-            inputContext: savedContext,
-            outputJson: result.output,
-            createdAt: result.generatedAt
-        )
-        let saved = try await repository.saveSimulation(simRecord)
+            let simRecord = SimulationRecord(
+                contactId: contactId,
+                mode: result.mode,
+                stageSnapshot: result.stageSnapshot.rawValue,
+                userGoal: result.userGoal ?? request.userGoal?.nilIfBlank,
+                inputContext: savedContext,
+                outputJson: result.output,
+                createdAt: result.generatedAt
+            )
+            saved = try await repository.saveSimulation(simRecord)
+        }
         activeSimulationByContact[contactId] = saved
         contacts = (try? await repository.listContacts()) ?? contacts
         await loadContactBundle(contactId: contactId, force: true)
 
         navigationSeq += 1
-        quickCueResult = nil
-        lastQuickCueRequest = nil
+        resetQuickCue()
         showSaveQuickCueSheet = false
         selectedContactId = contactId
         activeTab = .contacts
@@ -2031,6 +2266,121 @@ public final class AppStore {
 
     // MARK: - Contact Simulations
 
+    public func isRefiningContactCoach(_ contactId: String) -> Bool {
+        refiningContactIds.contains(contactId)
+    }
+
+    public func cancelQuickCueCoachRefinement() {
+        quickCueRefineTask?.cancel()
+        quickCueRefineTask = nil
+        quickCueRefineToken = nil
+        isRefiningQuickCue = false
+        refiningQuickCueSummary = nil
+    }
+
+    public func cancelContactCoachRefinement(contactId: String) {
+        contactRefineTasks[contactId]?.cancel()
+        contactRefineTasks.removeValue(forKey: contactId)
+        contactRefineTokens.removeValue(forKey: contactId)
+        refiningContactIds.remove(contactId)
+        refiningContactSummaryById.removeValue(forKey: contactId)
+    }
+
+    private func cancelAllRefinementTasks() {
+        quickCueRefineTask?.cancel()
+        quickCueRefineTask = nil
+        quickCueRefineToken = nil
+        isRefiningQuickCue = false
+        refiningQuickCueSummary = nil
+        quickCueRefineError = nil
+        for task in contactRefineTasks.values {
+            task.cancel()
+        }
+        contactRefineTasks.removeAll()
+        contactRefineTokens.removeAll()
+        refiningContactIds.removeAll()
+        refiningContactSummaryById.removeAll()
+        contactRefineErrorById.removeAll()
+    }
+
+    public func refineContactCoach(
+        contactId: String,
+        parentSimulationId: String,
+        instruction rawInstruction: String
+    ) {
+        let instruction = rawInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !instruction.isEmpty else { return }
+        guard instruction.count <= CoachRefinementConstants.refinementInstructionMaxLength else {
+            contactRefineErrorById[contactId] = "微调要求最多 \(CoachRefinementConstants.refinementInstructionMaxLength) 字，精简一下再试吧。"
+            return
+        }
+
+        contactRefineTasks[contactId]?.cancel()
+        let runToken = UUID()
+        contactRefineTokens[contactId] = runToken
+        refiningContactIds.insert(contactId)
+        refiningContactSummaryById[contactId] = ContextAssembler.clipForBudget(instruction, maxLength: 16)
+        contactRefineErrorById.removeValue(forKey: contactId)
+
+        let request = ContactSimulationRequest(
+            contactId: contactId,
+            mode: .coach,
+            inputContext: "",
+            refinement: ContactCoachRefinementInput(
+                parentSimulationId: parentSimulationId,
+                instruction: instruction
+            )
+        )
+
+        contactRefineTasks[contactId] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.contactRefineTokens[contactId] == runToken {
+                    self.refiningContactIds.remove(contactId)
+                    self.refiningContactSummaryById.removeValue(forKey: contactId)
+                    self.contactRefineTasks.removeValue(forKey: contactId)
+                    self.contactRefineTokens.removeValue(forKey: contactId)
+                }
+            }
+
+            let policyOK = await self.requestPrivacyPolicyIfNeeded(triggeredByAction: true)
+            guard policyOK, !Task.isCancelled, self.contactRefineTokens[contactId] == runToken else { return }
+            if self.needsAIKey {
+                self.showQuickKeySheet = true
+                self.contactRefineErrorById[contactId] = "请先填写 API Key 后再试"
+                return
+            }
+
+            do {
+                let saved = try await self.withAIConsent(targets: [.chat]) {
+                    try await self.aiService.runContactSimulation(request)
+                }
+                guard !Task.isCancelled, self.contactRefineTokens[contactId] == runToken else { return }
+                // 静默写回对应 contact 的 bundle，若用户已切走则不抢夺前台视图
+                if var bundle = self.activeBundles[contactId] {
+                    bundle.simulations.removeAll { $0.id == saved.id }
+                    bundle.simulations.insert(saved, at: 0)
+                    self.activeBundles[contactId] = bundle
+                }
+                if self.selectedContactId == contactId {
+                    self.activeSimulationByContact[contactId] = saved
+                    self.contactRefineSuccessSeqById[contactId, default: 0] += 1
+                    PlatformHaptics.success()
+                }
+                await self.loadContactBundle(contactId: contactId, force: true)
+            } catch is CancellationError {
+                return
+            } catch let appError as AppError {
+                if appError == .cancelled || appError.isComplianceCancelledOrRequired {
+                    return
+                }
+                self.contactRefineErrorById[contactId] = appError.errorDescription
+            } catch {
+                self.contactRefineErrorById[contactId] = error.localizedDescription
+            }
+        }
+    }
+
     @discardableResult
     public func runContactSimulation(request: ContactSimulationRequest) async throws -> SimulationRecord {
         let policyOK = await requestPrivacyPolicyIfNeeded(triggeredByAction: true)
@@ -2040,6 +2390,8 @@ public final class AppStore {
             throw AppError.aiNotConfigured("请先填写 API Key 后再试")
         }
         let contactId = request.contactId
+        cancelContactCoachRefinement(contactId: contactId)
+        contactRefineErrorById.removeValue(forKey: contactId)
         runningContactSimIds.insert(contactId)
         defer { runningContactSimIds.remove(contactId) }
 

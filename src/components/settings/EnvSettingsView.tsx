@@ -2058,8 +2058,7 @@ export function EnvSettingsView({
                             hideEnvKey
                             presets={[
                               { value: "deepseek-flash", note: "默认" },
-                              { value: "deepseek-chat" },
-                              { value: "deepseek-reasoner" },
+                              { value: "deepseek-v4-pro" },
                             ]}
                           />
                           <EnvTextField

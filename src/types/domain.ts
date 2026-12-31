@@ -203,6 +203,13 @@ export interface CoachStrategyOption {
   toneNotes: string;
 }
 
+export interface CoachRefinementMeta {
+  rootSimulationId: string;
+  parentSimulationId: string;
+  instruction: string;
+  version: number; // >= 2
+}
+
 export interface CoachSimulationOutput {
   mode: "coach";
   situationAnalysis: {
@@ -213,6 +220,8 @@ export interface CoachSimulationOutput {
   };
   antiPitfallAlerts: string[];
   options: CoachStrategyOption[];
+  refinementSummary?: string;
+  refinement?: CoachRefinementMeta;
 }
 
 export interface SandboxReactionBranch {
@@ -1015,6 +1024,7 @@ export interface QuickCueResponse {
 export interface SaveQuickCueResponse {
   contact: ContactRecord;
   simulation: SimulationRecord;
+  simulations: SimulationRecord[];
   createdContact: boolean;
 }
 

@@ -151,8 +151,14 @@ public protocol DatabaseRepositoryProtocol: Sendable {
 
     // Simulations
     func listSimulations(contactId: String, limit: Int) async throws -> [SimulationRecord]
+    func listSimulationThread(contactId: String, rootSimulationId: String) async throws -> [SimulationRecord]
     func fetchSimulation(id: String) async throws -> SimulationRecord?
     func saveSimulation(_ simulation: SimulationRecord) async throws -> SimulationRecord
+    func saveQuickCueVersionChain(
+        contactId: String,
+        entries: [QuickCueVersionEntry],
+        activeLocalId: String
+    ) async throws -> (active: SimulationRecord, chain: [SimulationRecord])
     func updateSimulationFeedback(
         id: String,
         selectedOptionIdx: Int?,

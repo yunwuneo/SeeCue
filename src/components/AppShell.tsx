@@ -44,6 +44,7 @@ import {
   type NavigateDetail,
   type RelationDrawerTab,
 } from "@/lib/app-nav";
+import type { AgentCoachHandoffDraft } from "@/lib/agent/types";
 import type { SimulationMode } from "@/types/domain";
 import {
   APP_SETTINGS_UPDATED_EVENT,
@@ -234,6 +235,9 @@ export function AppShell() {
     null
   );
   const [agentFocusContactSignal, setAgentFocusContactSignal] = useState(0);
+  const [agentCoachHandoff, setAgentCoachHandoff] =
+    useState<AgentCoachHandoffDraft | null>(null);
+  const [agentCoachHandoffSignal, setAgentCoachHandoffSignal] = useState(0);
 
   // Guide, About & Tour states
   const [guideSectionId, setGuideSectionId] = useState<string | null>(null);
@@ -508,7 +512,10 @@ export function AppShell() {
         if (detail.view === "agent") {
           setRelationDrawerOpen(false);
           clearAllPendingDeepLinks();
-          if (detail.agentFocusContactId) {
+          if (detail.agentCoachHandoff) {
+            setAgentCoachHandoff(detail.agentCoachHandoff);
+            setAgentCoachHandoffSignal((n) => n + 1);
+          } else if (detail.agentFocusContactId) {
             setAgentFocusContactId(detail.agentFocusContactId);
             setAgentFocusContactSignal((n) => n + 1);
           } else if (detail.conversationId) {
@@ -729,6 +736,7 @@ export function AppShell() {
       await fetchContacts();
       notifySelfProfileUpdated();
       setBackupGeneration((n) => n + 1);
+      setQuickCueResetGen((n) => n + 1);
       if (selectedContactIdRef.current) {
         await fetchBundle(selectedContactIdRef.current);
       }
@@ -1625,6 +1633,8 @@ export function AppShell() {
             requestedConversationSignal={agentRequestedConversationSignal}
             focusContactId={agentFocusContactId}
             focusContactSignal={agentFocusContactSignal}
+            coachHandoff={agentCoachHandoff}
+            coachHandoffSignal={agentCoachHandoffSignal}
             onNavigate={navigateTo}
             onQuickCueSaved={handleQuickCueSaved}
           />
@@ -1851,7 +1861,7 @@ export function AppShell() {
               </div>
             ) : activeBundle ? (
               <CueStage
-                key={`contact-${activeBundle.contact.id}`}
+                key={`contact-${activeBundle.contact.id}-${backupGeneration}`}
                 contact={activeBundle.contact}
                 contacts={contacts}
                 simulations={activeBundle.simulations}

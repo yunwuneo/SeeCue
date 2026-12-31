@@ -1,4 +1,7 @@
-import type { AgentInvalidatedScope } from "@/lib/agent/types";
+import type {
+  AgentCoachHandoffDraft,
+  AgentInvalidatedScope,
+} from "@/lib/agent/types";
 import type { SimulationMode } from "@/types/domain";
 import type { SettingsSectionId } from "./settings-nav";
 
@@ -30,6 +33,7 @@ export interface NavigateDetail {
   cueMode?: SimulationMode;
   openSocialCollector?: boolean;
   agentFocusContactId?: string;
+  agentCoachHandoff?: AgentCoachHandoffDraft;
 }
 
 export interface AgentDataInvalidatedDetail {

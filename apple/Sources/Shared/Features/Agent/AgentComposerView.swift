@@ -16,6 +16,7 @@ public struct AgentComposerView: View {
 
     @Binding public var text: String
     @Binding public var images: [PendingImageAttachment]
+    public let pendingCoachHandoff: AgentCoachHandoffDraft?
     public let focusContactId: String?
     public let contacts: [ContactSummary]
     public let aiStatus: AIRuntimeStatus
@@ -28,6 +29,7 @@ public struct AgentComposerView: View {
 
     public let onAddImages: ([Data]) -> Void
     public let onRemoveImage: (UUID) -> Void
+    public let onClearCoachHandoff: (() -> Void)?
     public let onSelectFocusContact: (String?) -> Void
     public let onSend: () -> Void
     public let onStop: () -> Void
@@ -45,6 +47,7 @@ public struct AgentComposerView: View {
     public init(
         text: Binding<String>,
         images: Binding<[PendingImageAttachment]>,
+        pendingCoachHandoff: AgentCoachHandoffDraft? = nil,
         focusContactId: String?,
         contacts: [ContactSummary],
         aiStatus: AIRuntimeStatus,
@@ -56,6 +59,7 @@ public struct AgentComposerView: View {
         photoPickerTrigger: Int,
         onAddImages: @escaping ([Data]) -> Void,
         onRemoveImage: @escaping (UUID) -> Void,
+        onClearCoachHandoff: (() -> Void)? = nil,
         onSelectFocusContact: @escaping (String?) -> Void,
         onSend: @escaping () -> Void,
         onStop: @escaping () -> Void,
@@ -65,6 +69,7 @@ public struct AgentComposerView: View {
     ) {
         self._text = text
         self._images = images
+        self.pendingCoachHandoff = pendingCoachHandoff
         self.focusContactId = focusContactId
         self.contacts = contacts
         self.aiStatus = aiStatus
@@ -76,6 +81,7 @@ public struct AgentComposerView: View {
         self.photoPickerTrigger = photoPickerTrigger
         self.onAddImages = onAddImages
         self.onRemoveImage = onRemoveImage
+        self.onClearCoachHandoff = onClearCoachHandoff
         self.onSelectFocusContact = onSelectFocusContact
         self.onSend = onSend
         self.onStop = onStop
@@ -147,6 +153,10 @@ public struct AgentComposerView: View {
 
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
+                if let handoff = pendingCoachHandoff {
+                    coachHandoffBanner(handoff)
+                }
+
                 if let hint = hintContent {
                     hintRow(hint)
                 }
@@ -264,6 +274,61 @@ public struct AgentComposerView: View {
             isDropTargeted = targeted
         }
         #endif
+    }
+
+    private func coachHandoffBanner(_ handoff: AgentCoachHandoffDraft) -> some View {
+        let rawWho = handoff.contactNickname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let who = rawWho.isEmpty ? "召唤军师" : rawWho
+        let versionPart = handoff.version > 1 ? " · 第 \(handoff.version) 版" : ""
+        let preview = ContextAssembler.clipForBudget(
+            handoff.inputContext.split(whereSeparator: { $0.isWhitespace }).joined(separator: " "),
+            maxLength: 56
+        )
+        return HStack(spacing: 8) {
+            Image(systemName: "arrow.turn.down.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(SeeCueColor.accentFg)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("来自帮我回 · \(who)\(versionPart)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SeeCueColor.fgSecondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                if !preview.isEmpty {
+                    Text(preview)
+                        .font(.caption2)
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if let onClearCoachHandoff {
+                Button {
+                    PlatformHaptics.selection()
+                    onClearCoachHandoff()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(SeeCueColor.fgSubtle)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("移除带入的帮我回上下文")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(SeeCueColor.line, lineWidth: 1)
+        )
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
     }
 
     private func hintRow(

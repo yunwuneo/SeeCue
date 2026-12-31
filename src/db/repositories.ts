@@ -2095,6 +2095,25 @@ export async function getSimulationById(
   return row ? mapSimulation(row) : null;
 }
 
+export async function listSimulationThread(
+  contactId: string,
+  rootSimulationId: string
+): Promise<SimulationRecord[]> {
+  const db = getDbAdapter();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM simulations
+     WHERE contact_id = ?
+       AND (id = ? OR json_extract(output_json, '$.refinement.rootSimulationId') = ?)
+     ORDER BY
+       COALESCE(CAST(json_extract(output_json, '$.refinement.version') AS INTEGER), 1) ASC,
+       created_at ASC,
+       id ASC`,
+    [contactId, rootSimulationId, rootSimulationId]
+  );
+
+  return rows.map(mapSimulation);
+}
+
 export async function listSimulations(
   contactId: string,
   limit = 15
@@ -2108,7 +2127,42 @@ export async function listSimulations(
     [contactId, limit]
   );
 
-  return rows.map(mapSimulation);
+  const sims = rows.map(mapSimulation);
+  const rootIds = new Set<string>();
+  for (const sim of sims) {
+    if (sim.outputJson.mode === "coach") {
+      rootIds.add(sim.outputJson.refinement?.rootSimulationId || sim.id);
+    }
+  }
+
+  if (rootIds.size === 0) {
+    return sims;
+  }
+
+  const byId = new Map<string, SimulationRecord>();
+  for (const sim of sims) {
+    byId.set(sim.id, sim);
+  }
+
+  const rootIdList = Array.from(rootIds);
+  const placeholders = rootIdList.map(() => "?").join(", ");
+  const extraRows = await db.all<Record<string, unknown>>(
+    `SELECT * FROM simulations
+     WHERE contact_id = ?
+       AND (id IN (${placeholders}) OR json_extract(output_json, '$.refinement.rootSimulationId') IN (${placeholders}))`,
+    [contactId, ...rootIdList, ...rootIdList]
+  );
+  for (const row of extraRows) {
+    const mapped = mapSimulation(row);
+    if (!byId.has(mapped.id)) {
+      byId.set(mapped.id, mapped);
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+    return b.id.localeCompare(a.id);
+  });
 }
 
 export async function updateSimulationFeedback(
@@ -2191,6 +2245,15 @@ export async function updateSimulationFeedbackForContact(
   return updated ? mapSimulation(updated) : null;
 }
 
+export interface SaveQuickCueRefinementChainItem {
+  localId: string;
+  parentLocalId?: string | null;
+  version: number;
+  instruction?: string | null;
+  outputJson: CoachSimulationOutput;
+  createdAt?: number;
+}
+
 export interface SaveQuickCueInput {
   target:
     | { kind: "existing"; contactId: string }
@@ -2206,20 +2269,31 @@ export interface SaveQuickCueInput {
   inputContext: string;
   outputJson: CoachSimulationOutput | SandboxSimulationOutput;
   userFeedback?: SimulationFeedback | null;
+  refinementChain?: SaveQuickCueRefinementChainItem[];
+  activeLocalId?: string;
 }
 
 export async function saveQuickCueToContact(input: SaveQuickCueInput): Promise<{
   contact: ContactRecord;
   simulation: SimulationRecord;
+  simulations: SimulationRecord[];
   createdContact: boolean;
 }> {
   const db = getDbAdapter();
-  const createdAt = Date.now();
-  const simId = newId("sim");
+  const baseCreatedAt = Date.now();
 
   return db.transaction(async (tx) => {
     let contactId: string;
     let createdContact: boolean;
+
+    const hasChain = Boolean(
+      input.mode === "coach" &&
+        input.refinementChain &&
+        input.refinementChain.length > 0
+    );
+    const contactUpdatedAt = hasChain
+      ? baseCreatedAt + input.refinementChain!.length - 1
+      : baseCreatedAt;
 
     if (input.target.kind === "existing") {
       const existingRow = await tx.get<{ id: string }>(
@@ -2232,7 +2306,7 @@ export async function saveQuickCueToContact(input: SaveQuickCueInput): Promise<{
       contactId = String(existingRow.id);
       createdContact = false;
       await tx.run("UPDATE contacts SET updated_at = ? WHERE id = ?", [
-        createdAt,
+        contactUpdatedAt,
         contactId,
       ]);
     } else {
@@ -2246,8 +2320,8 @@ export async function saveQuickCueToContact(input: SaveQuickCueInput): Promise<{
           input.target.nickname.trim(),
           input.target.relationshipStage || "initial",
           input.target.currentGoal?.trim() || null,
-          createdAt,
-          createdAt,
+          baseCreatedAt,
+          contactUpdatedAt,
         ]
       );
     }
@@ -2267,6 +2341,133 @@ export async function saveQuickCueToContact(input: SaveQuickCueInput): Promise<{
     const normalizedGoal = input.userGoal?.trim() || null;
     const normalizedFeedback = input.userFeedback ?? null;
 
+    if (hasChain) {
+      const parentById = new Map<string, string | null>();
+      for (const item of input.refinementChain!) {
+        if (item.parentLocalId && item.parentLocalId === item.localId) {
+          throw new Error("invalid_refinement_chain");
+        }
+        parentById.set(item.localId, item.parentLocalId ?? null);
+      }
+      for (const startId of parentById.keys()) {
+        const visited = new Set<string>();
+        let cursor: string | null | undefined = startId;
+        while (cursor) {
+          if (visited.has(cursor)) {
+            throw new Error("invalid_refinement_chain");
+          }
+          visited.add(cursor);
+          cursor = parentById.get(cursor) ?? null;
+        }
+      }
+
+      const sorted = [...input.refinementChain!].sort((a, b) => {
+        if (a.version !== b.version) return a.version - b.version;
+        return (a.createdAt ?? 0) - (b.createdAt ?? 0);
+      });
+
+      const localToRealId = new Map<string, string>();
+      for (const item of sorted) {
+        localToRealId.set(item.localId, newId("sim"));
+      }
+
+      const rootItem =
+        sorted.find((item) => item.version === 1) ??
+        sorted.find((item) => !item.parentLocalId) ??
+        sorted[0]!;
+      const realRootId = localToRealId.get(rootItem.localId)!;
+
+      const savedSimulations: SimulationRecord[] = [];
+      let prevRealId = realRootId;
+
+      for (let idx = 0; idx < sorted.length; idx++) {
+        const item = sorted[idx]!;
+        const realId = localToRealId.get(item.localId)!;
+        const createdAt = baseCreatedAt + idx;
+        const isActive = input.activeLocalId
+          ? item.localId === input.activeLocalId
+          : idx === sorted.length - 1;
+        const itemFeedback = isActive ? normalizedFeedback : null;
+
+        let normalizedOutput: CoachSimulationOutput;
+        if (idx === 0 || item.version === 1) {
+          const { refinement: _dropRefinement, ...rest } = item.outputJson;
+          void _dropRefinement;
+          normalizedOutput = {
+            ...rest,
+            mode: "coach",
+          };
+        } else {
+          const mappedParentId =
+            (item.parentLocalId && localToRealId.get(item.parentLocalId)) ||
+            prevRealId ||
+            realRootId;
+          const instruction =
+            item.instruction?.trim() ||
+            item.outputJson.refinement?.instruction?.trim() ||
+            item.outputJson.refinementSummary?.trim() ||
+            "微调回复";
+          normalizedOutput = {
+            ...item.outputJson,
+            mode: "coach",
+            refinement: {
+              rootSimulationId: realRootId,
+              parentSimulationId: mappedParentId,
+              instruction,
+              version: item.version >= 2 ? item.version : idx + 1,
+            },
+          };
+        }
+
+        await tx.run(
+          `INSERT INTO simulations
+           (id, contact_id, mode, stage_snapshot, user_goal, input_context, retrieved_refs, output_json, user_feedback, created_at)
+           VALUES (?, ?, 'coach', ?, ?, ?, NULL, ?, ?, ?)`,
+          [
+            realId,
+            contactId,
+            stageSnapshot,
+            normalizedGoal,
+            input.inputContext,
+            JSON.stringify(normalizedOutput),
+            itemFeedback,
+            createdAt,
+          ]
+        );
+
+        savedSimulations.push({
+          id: realId,
+          contactId,
+          mode: "coach",
+          stageSnapshot,
+          userGoal: normalizedGoal,
+          inputContext: input.inputContext,
+          retrievedRefs: null,
+          outputJson: normalizedOutput,
+          selectedOptionIdx: null,
+          userFeedback: itemFeedback,
+          feedbackNote: null,
+          createdAt,
+        });
+        prevRealId = realId;
+      }
+
+      const activeRealId = input.activeLocalId
+        ? localToRealId.get(input.activeLocalId)
+        : undefined;
+      const activeSimulation =
+        (activeRealId && savedSimulations.find((s) => s.id === activeRealId)) ||
+        savedSimulations[savedSimulations.length - 1]!;
+
+      return {
+        contact,
+        simulation: activeSimulation,
+        simulations: savedSimulations,
+        createdContact,
+      };
+    }
+
+    const simId = newId("sim");
     await tx.run(
       `INSERT INTO simulations
        (id, contact_id, mode, stage_snapshot, user_goal, input_context, retrieved_refs, output_json, user_feedback, created_at)
@@ -2280,7 +2481,7 @@ export async function saveQuickCueToContact(input: SaveQuickCueInput): Promise<{
         input.inputContext,
         JSON.stringify(input.outputJson),
         normalizedFeedback,
-        createdAt,
+        baseCreatedAt,
       ]
     );
 
@@ -2296,10 +2497,15 @@ export async function saveQuickCueToContact(input: SaveQuickCueInput): Promise<{
       selectedOptionIdx: null,
       userFeedback: normalizedFeedback,
       feedbackNote: null,
-      createdAt,
+      createdAt: baseCreatedAt,
     };
 
-    return { contact, simulation, createdContact };
+    return {
+      contact,
+      simulation,
+      simulations: [simulation],
+      createdContact,
+    };
   });
 }
 

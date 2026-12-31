@@ -4,17 +4,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Link2,
   ListChecks,
+  MessageCircleMore,
   Reply,
   ShieldCheck,
   UserPlus,
   type LucideIcon,
 } from "lucide-react";
+import type { AgentCoachHandoffDraft } from "@/lib/agent/types";
 import type { ContactRecord } from "@/types/domain";
 import { SeeCueCatHead } from "@/components/SeeCueCat";
 
 export interface AgentEmptyStateProps {
   contacts: ContactRecord[];
   focusContact?: ContactRecord | null;
+  coachHandoff?: AgentCoachHandoffDraft | null;
   composerFocused: boolean;
   onFillPrompt: (text: string, selection?: { start: number; end: number }) => void;
   onSendPrompt: (text: string) => void;
@@ -30,6 +33,7 @@ interface PromptChipItem {
 export function AgentEmptyState({
   contacts,
   focusContact = null,
+  coachHandoff = null,
   composerFocused,
   onFillPrompt,
   onSendPrompt,
@@ -62,6 +66,40 @@ export function AgentEmptyState({
   }, []);
 
   const prompts = useMemo<PromptChipItem[]>(() => {
+    if (coachHandoff) {
+      const target = coachHandoff.contactNickname || "TA";
+      return [
+        {
+          key: "handoff-compare",
+          icon: MessageCircleMore,
+          node: <span>这 3 句里哪句最合适，为什么？</span>,
+          onClick: () =>
+            onSendPrompt("这 3 句里哪句最合适，帮我比比各自的风险和效果？"),
+        },
+        {
+          key: "handoff-subtext",
+          icon: Reply,
+          node: <span>再深聊下 {target} 这句话的潜台词</span>,
+          onClick: () =>
+            onSendPrompt(`再帮我细拆一下 ${target} 这句话背后的情绪和潜台词。`),
+        },
+        {
+          key: "handoff-next",
+          icon: ShieldCheck,
+          node: <span>如果我发第二句，{target} 可能会怎么接？</span>,
+          onClick: () =>
+            onSendPrompt(`如果我按第 2 句发出去，${target} 大概率会怎么接，我下一步怎么聊？`),
+        },
+        {
+          key: "handoff-rewrite",
+          icon: Link2,
+          node: <span>帮我把这几句改得更轻松不刻意</span>,
+          onClick: () =>
+            onSendPrompt("帮我把上面最稳的那句再改得更轻松随手一点，不要太像刻意接话。"),
+        },
+      ];
+    }
+
     if (focusContact) {
       const nick = focusContact.nickname;
       return [
@@ -173,16 +211,18 @@ export function AgentEmptyState({
     });
 
     return items.slice(0, 4);
-  }, [contacts, focusContact, onFillPrompt, onSendPrompt]);
+  }, [coachHandoff, contacts, focusContact, onFillPrompt, onSendPrompt]);
 
   return (
     <div className="my-auto flex flex-col items-center pb-[8vh] text-center">
       <SeeCueCatHead mood={winking ? "wink" : "observe"} size={40} />
       <h1 className="mt-4 text-[20px] font-medium tracking-tight text-fg sm:text-[22px]">
-        想到谁、遇到什么，直接说
+        {coachHandoff ? "接着这组回复，想细聊什么？" : "想到谁、遇到什么，直接说"}
       </h1>
       <p className="mt-1.5 text-[13px] text-fg-subtle">
-        也可以把聊天截图粘贴进来
+        {coachHandoff
+          ? "已带上原话和当前这版建议，直接问就行"
+          : "也可以把聊天截图粘贴进来"}
       </p>
       <div className="mt-7 flex w-full max-w-[560px] flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-center">
         {prompts.map((p) => {

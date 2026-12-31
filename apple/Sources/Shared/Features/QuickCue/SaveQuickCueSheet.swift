@@ -71,6 +71,22 @@ public struct SaveQuickCueSheet: View {
                         }
                         .transition(SeeCueMotion.swapTransition(reduceMotion))
 
+                        if store.quickCueResult?.mode == .coach && store.quickCueVersions.count > 1 {
+                            HStack(spacing: 6) {
+                                Image(systemName: "square.stack")
+                                    .font(.caption)
+                                    .foregroundStyle(SeeCueColor.accentFg)
+                                Text("将一并保存全部 \(store.quickCueVersions.count) 版回复记录")
+                                    .font(.caption)
+                                    .foregroundStyle(SeeCueColor.fgMuted)
+                                    .monospacedDigit()
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(SeeCueColor.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+
                         if let errorMessage, !errorMessage.isEmpty {
                             Text(errorMessage)
                                 .font(.caption)

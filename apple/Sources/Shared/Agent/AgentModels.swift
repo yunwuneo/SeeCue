@@ -1259,6 +1259,189 @@ public struct AgentConfirmationArtifact: Codable, Sendable, Hashable {
     }
 }
 
+public struct AgentCoachHandoffDraft: Codable, Sendable, Hashable {
+    public var contactId: String?
+    public var contactNickname: String?
+    public var simulationId: String?
+    public var stageSnapshot: RelationshipStage
+    public var version: Int
+    public var userGoal: String?
+    public var inputContext: String
+    public var output: CoachAnalysisResult
+
+    public init(
+        contactId: String? = nil,
+        contactNickname: String? = nil,
+        simulationId: String? = nil,
+        stageSnapshot: RelationshipStage,
+        version: Int = 1,
+        userGoal: String? = nil,
+        inputContext: String,
+        output: CoachAnalysisResult
+    ) {
+        self.contactId = contactId
+        self.contactNickname = contactNickname
+        self.simulationId = simulationId
+        self.stageSnapshot = stageSnapshot
+        self.version = max(1, version)
+        self.userGoal = userGoal
+        self.inputContext = inputContext
+        var normalized = output
+        normalized.mode = .coach
+        self.output = normalized
+    }
+}
+
+public struct AgentCoachHandoffArtifact: Codable, Sendable, Hashable {
+    public var id: String
+    /// `"contact_coach"` | `"quick_cue_coach"`
+    public var source: String
+    public var contactId: String?
+    public var contactNickname: String?
+    public var simulationId: String?
+    public var stageSnapshot: RelationshipStage
+    public var inputContext: String
+    public var userGoal: String?
+    public var versionNumber: Int?
+    public var refinementInstruction: String?
+    public var output: CoachAnalysisResult
+    public var link: AgentActionLink?
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case source
+        case contactId
+        case contactNickname
+        case simulationId
+        case stageSnapshot
+        case inputContext
+        case userGoal
+        case versionNumber
+        case refinementInstruction
+        case output
+        case link
+    }
+
+    private enum LegacyCodingKeys: String, CodingKey {
+        case version
+        case inputPreview
+    }
+
+    public init(
+        id: String,
+        source: String,
+        contactId: String? = nil,
+        contactNickname: String? = nil,
+        simulationId: String? = nil,
+        stageSnapshot: RelationshipStage,
+        inputContext: String,
+        userGoal: String? = nil,
+        versionNumber: Int? = 1,
+        refinementInstruction: String? = nil,
+        output: CoachAnalysisResult,
+        link: AgentActionLink? = nil
+    ) {
+        self.id = id
+        if source == "contact_coach" || source == "quick_cue_coach" {
+            self.source = source
+        } else {
+            let hasContact = !(contactId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            self.source = hasContact ? "contact_coach" : "quick_cue_coach"
+        }
+        self.contactId = contactId
+        self.contactNickname = contactNickname
+        self.simulationId = simulationId
+        self.stageSnapshot = stageSnapshot
+        self.inputContext = inputContext
+        self.userGoal = userGoal
+        self.versionNumber = versionNumber.map { max(1, $0) }
+        self.refinementInstruction = refinementInstruction
+        var normalized = output
+        normalized.mode = .coach
+        self.output = normalized
+        self.link = link
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let legacyContainer = try decoder.container(keyedBy: LegacyCodingKeys.self)
+
+        let id = (try? container.decodeIfPresent(String.self, forKey: .id))
+            ?? "ho_\(UUID().uuidString.lowercased().prefix(12))"
+        let contactId = try? container.decodeIfPresent(String.self, forKey: .contactId)
+        let contactNickname = try? container.decodeIfPresent(String.self, forKey: .contactNickname)
+        let simulationId = try? container.decodeIfPresent(String.self, forKey: .simulationId)
+        let rawSource = try? container.decodeIfPresent(String.self, forKey: .source)
+        let resolvedSource: String = {
+            if rawSource == "contact_coach" || rawSource == "quick_cue_coach" {
+                return rawSource!
+            }
+            let hasContact = !(contactId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            return hasContact ? "contact_coach" : "quick_cue_coach"
+        }()
+
+        let stageSnapshot = (try? container.decodeIfPresent(RelationshipStage.self, forKey: .stageSnapshot)) ?? .initial
+        let inputContext = (try? container.decodeIfPresent(String.self, forKey: .inputContext))
+            ?? (try? legacyContainer.decodeIfPresent(String.self, forKey: .inputPreview))
+            ?? ""
+        let userGoal = try? container.decodeIfPresent(String.self, forKey: .userGoal)
+        let rawVersion = (try? container.decodeIfPresent(Int.self, forKey: .versionNumber))
+            ?? (try? legacyContainer.decodeIfPresent(Int.self, forKey: .version))
+        let versionNumber = rawVersion.map { max(1, $0) }
+        let refinementInstruction = try? container.decodeIfPresent(String.self, forKey: .refinementInstruction)
+
+        var output: CoachAnalysisResult
+        if let decoded = try? container.decodeIfPresent(CoachAnalysisResult.self, forKey: .output) {
+            output = decoded
+        } else {
+            output = CoachAnalysisResult(
+                situationAnalysis: SituationAnalysis(
+                    surfaceMeaning: "",
+                    subtext: "",
+                    emotionalTemperature: "",
+                    confidenceCaveat: ""
+                ),
+                antiPitfallAlerts: [],
+                options: []
+            )
+        }
+        output.mode = .coach
+
+        let link = try? container.decodeIfPresent(AgentActionLink.self, forKey: .link)
+
+        self.id = id
+        self.source = resolvedSource
+        self.contactId = contactId
+        self.contactNickname = contactNickname
+        self.simulationId = simulationId
+        self.stageSnapshot = stageSnapshot
+        self.inputContext = inputContext
+        self.userGoal = userGoal
+        self.versionNumber = versionNumber
+        self.refinementInstruction = refinementInstruction
+        self.output = output
+        self.link = link
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(source, forKey: .source)
+        try container.encodeIfPresent(contactId, forKey: .contactId)
+        try container.encodeIfPresent(contactNickname, forKey: .contactNickname)
+        try container.encodeIfPresent(simulationId, forKey: .simulationId)
+        try container.encode(stageSnapshot, forKey: .stageSnapshot)
+        try container.encode(inputContext, forKey: .inputContext)
+        try container.encodeIfPresent(userGoal, forKey: .userGoal)
+        try container.encodeIfPresent(versionNumber, forKey: .versionNumber)
+        try container.encodeIfPresent(refinementInstruction, forKey: .refinementInstruction)
+        var normalized = output
+        normalized.mode = .coach
+        try container.encode(normalized, forKey: .output)
+        try container.encodeIfPresent(link, forKey: .link)
+    }
+}
+
 public struct AgentMutationArtifact: Codable, Sendable, Hashable {
     public var id: String
     public var mutationType: AgentMutationType
@@ -1291,6 +1474,7 @@ public enum AgentArtifact: Codable, Sendable, Hashable, Identifiable {
     case socialAnalysisResult(AgentSocialAnalysisArtifact)
     case confirmation(AgentConfirmationArtifact)
     case mutation(AgentMutationArtifact)
+    case coachHandoff(AgentCoachHandoffArtifact)
     case unknown(id: String, kind: String, raw: [String: AnyJSONValue])
 
     private enum CodingKeys: String, CodingKey {
@@ -1307,6 +1491,7 @@ public enum AgentArtifact: Codable, Sendable, Hashable, Identifiable {
         case .socialAnalysisResult(let a): return a.id
         case .confirmation(let a): return a.id
         case .mutation(let a): return a.id
+        case .coachHandoff(let a): return a.id
         case .unknown(let id, _, _): return id
         }
     }
@@ -1320,6 +1505,7 @@ public enum AgentArtifact: Codable, Sendable, Hashable, Identifiable {
         case .socialAnalysisResult: return "social_analysis_result"
         case .confirmation: return "confirmation"
         case .mutation: return "mutation"
+        case .coachHandoff: return "coach_handoff"
         case .unknown(_, let kind, _): return kind
         }
     }
@@ -1332,6 +1518,7 @@ public enum AgentArtifact: Codable, Sendable, Hashable, Identifiable {
         case .socialCollectJob(let a): return a.link
         case .socialAnalysisResult(let a): return a.link
         case .mutation(let a): return a.link
+        case .coachHandoff(let a): return a.link
         case .confirmation, .unknown: return nil
         }
     }
@@ -1354,6 +1541,8 @@ public enum AgentArtifact: Codable, Sendable, Hashable, Identifiable {
             self = .confirmation(try AgentConfirmationArtifact(from: decoder))
         case "mutation":
             self = .mutation(try AgentMutationArtifact(from: decoder))
+        case "coach_handoff":
+            self = .coachHandoff(try AgentCoachHandoffArtifact(from: decoder))
         default:
             let id = (try? container.decode(String.self, forKey: .id)) ?? UUID().uuidString.lowercased()
             let raw = AnyJSONValue.parseRawDict(from: decoder)
@@ -1380,6 +1569,8 @@ public enum AgentArtifact: Codable, Sendable, Hashable, Identifiable {
             try Self.encodeWithKind("confirmation", value: a, to: encoder)
         case .mutation(let a):
             try Self.encodeWithKind("mutation", value: a, to: encoder)
+        case .coachHandoff(let a):
+            try Self.encodeWithKind("coach_handoff", value: a, to: encoder)
         case .unknown(let id, let kind, let raw):
             var merged = raw
             merged["id"] = .string(id)
@@ -1629,10 +1820,12 @@ public enum AgentMessagePayloadLimits {
         if let data = try? encoder.encode(current), data.count <= maxArtifactsBytes {
             return String(data: data, encoding: .utf8)
         }
-        // Then remove earliest non-confirmation artifacts while preserving confirmations
+        // Then remove earliest non-confirmation / non-handoff artifacts while preserving confirmations and handoffs
         while let dropIdx = current.firstIndex(where: {
-            if case .confirmation = $0 { return false }
-            return true
+            switch $0 {
+            case .confirmation, .coachHandoff: return false
+            default: return true
+            }
         }) {
             current.remove(at: dropIdx)
             if let data = try? encoder.encode(current), data.count <= maxArtifactsBytes {

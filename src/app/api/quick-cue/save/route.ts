@@ -18,6 +18,12 @@ export async function POST(request: Request) {
     if (err instanceof Error && err.message === "contact_not_found") {
       return NextResponse.json({ error: "联系人不存在" }, { status: 404 });
     }
+    if (err instanceof Error && err.message === "invalid_refinement_chain") {
+      return NextResponse.json(
+        { error: "版本链存在自引用或循环引用" },
+        { status: 400 }
+      );
+    }
     return handleApiError(err);
   }
 }

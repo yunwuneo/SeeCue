@@ -94,13 +94,50 @@ public struct RelationArchiveView: View {
         return (bundle?.facts ?? []).filter(\.isActive)
     }
 
-    private var filteredSimulations: [SimulationRecord] {
+    private struct CollapsedSimulationRow: Identifiable {
+        let id: String
+        let latest: SimulationRecord
+        let versionCount: Int
+    }
+
+    private var collapsedSimulations: [CollapsedSimulationRow] {
         let all = bundle?.simulations ?? []
+        let filtered: [SimulationRecord]
         switch simFilter {
-        case .all: return all
-        case .coach: return all.filter { $0.mode == .coach }
-        case .sandbox: return all.filter { $0.mode == .sandbox }
-        case .postmortem: return all.filter { $0.mode == .postmortem }
+        case .all: filtered = all
+        case .coach: filtered = all.filter { $0.mode == .coach }
+        case .sandbox: filtered = all.filter { $0.mode == .sandbox }
+        case .postmortem: filtered = all.filter { $0.mode == .postmortem }
+        }
+
+        var coachGroups: [String: [SimulationRecord]] = [:]
+        var rows: [CollapsedSimulationRow] = []
+        for sim in filtered {
+            if sim.mode == .coach {
+                coachGroups[sim.coachRootSimulationId, default: []].append(sim)
+            } else {
+                rows.append(CollapsedSimulationRow(id: sim.id, latest: sim, versionCount: 1))
+            }
+        }
+        for (rootId, group) in coachGroups {
+            let sorted = group.sorted { lhs, rhs in
+                if lhs.coachVersionNumber != rhs.coachVersionNumber {
+                    return lhs.coachVersionNumber > rhs.coachVersionNumber
+                }
+                if lhs.createdAt != rhs.createdAt {
+                    return lhs.createdAt > rhs.createdAt
+                }
+                return lhs.id > rhs.id
+            }
+            if let latest = sorted.first {
+                rows.append(CollapsedSimulationRow(id: rootId, latest: latest, versionCount: sorted.count))
+            }
+        }
+        return rows.sorted { lhs, rhs in
+            if lhs.latest.createdAt != rhs.latest.createdAt {
+                return lhs.latest.createdAt > rhs.latest.createdAt
+            }
+            return lhs.latest.id > rhs.latest.id
         }
     }
 
@@ -707,12 +744,13 @@ public struct RelationArchiveView: View {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
 
-            if filteredSimulations.isEmpty {
+            if collapsedSimulations.isEmpty {
                 ContentUnavailableView("还没有军师记录", systemImage: "clock.arrow.circlepath", description: Text("在对话工作台发起分析后会自动留在这里。"))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             } else {
-                ForEach(filteredSimulations) { sim in
+                ForEach(collapsedSimulations) { row in
+                    let sim = row.latest
                     Button {
                         store.openSimulation(sim, for: contactId)
                         #if os(iOS)
@@ -727,6 +765,15 @@ public struct RelationArchiveView: View {
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
                                     .background(SeeCueColor.accentSoft, in: Capsule())
+                                if row.versionCount > 1 {
+                                    Text("共 \(row.versionCount) 版")
+                                        .font(.caption2.weight(.medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(SeeCueColor.fgMuted)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(SeeCueColor.surface2, in: Capsule())
+                                }
                                 Spacer()
                                 Text(ContactsFormatters.shortDateTime(from: sim.createdAt))
                                     .font(.caption2)
