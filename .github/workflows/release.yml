@@ -67,6 +67,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Windows desktop installer
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
         run: pnpm desktop:build
 
       - name: Stage Windows installer
@@ -119,12 +121,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android platform, build-tools, and NDK
         run: |
-          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          SDK_MANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDK_MANAGER}" ]; then
+            SDK_MANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          fi
+          if [ -z "${SDK_MANAGER}" ] || [ ! -x "${SDK_MANAGER}" ]; then
+            echo "::error::Could not locate sdkmanager under ANDROID_HOME=${ANDROID_HOME}"
+            exit 1
+          fi
+          echo "Using sdkmanager: ${SDK_MANAGER}"
+          yes | "${SDK_MANAGER}" --licenses > /dev/null || true
+          "${SDK_MANAGER}" --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
           NDK_PATH="${ANDROID_HOME}/ndk/27.2.12479018"
           echo "NDK_HOME=${NDK_PATH}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=${NDK_PATH}" >> "$GITHUB_ENV"

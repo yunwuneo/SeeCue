@@ -8,6 +8,10 @@ const versionJson = JSON.parse(
 
 const nextConfig: NextConfig = {
   output: process.env.NEWMEET_STANDALONE === "1" ? "standalone" : undefined,
+  outputFileTracingRoot: process.cwd(),
+  outputFileTracingExcludes: {
+    "*": ["**/Application Data/**", "**/AppData/**"],
+  },
   serverExternalPackages: ["playwright-core"],
   env: {
     NEXT_PUBLIC_APP_VERSION:
@@ -23,6 +27,10 @@ const nextConfig: NextConfig = {
         config.externals.push("node:sqlite");
       }
     }
+    config.watchOptions = {
+      ...config.watchOptions,
+      ignored: ["**/Application Data/**", "**/AppData/**"],
+    };
     return config;
   },
 };
