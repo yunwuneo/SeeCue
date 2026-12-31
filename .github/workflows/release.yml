@@ -67,9 +67,23 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Windows desktop installer
+        shell: pwsh
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-        run: pnpm desktop:build
+        run: |
+          $env:PATH = "$env:GITHUB_WORKSPACE\node_modules\.bin;$env:PATH"
+          $tmpLocal = Join-Path $env:RUNNER_TEMP "next-localappdata"
+          New-Item -ItemType Directory -Force -Path $tmpLocal | Out-Null
+          $origLocal = $env:LOCALAPPDATA
+          $env:LOCALAPPDATA = $tmpLocal
+          try {
+            node scripts/desktop/prepare-standalone.mjs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            $env:LOCALAPPDATA = $origLocal
+          }
+          pnpm exec tauri build --config src-tauri/tauri.desktop.conf.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage Windows installer
         shell: pwsh
@@ -159,6 +173,9 @@ jobs:
 
       - name: Initialize Tauri Android project
         run: pnpm exec tauri android init --config src-tauri/tauri.mobile.conf.json --ci
+
+      - name: Expose root node_modules/.bin for Gradle Tauri hook
+        run: echo "${GITHUB_WORKSPACE}/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Build Android release APK (arm64)
         run: pnpm exec tauri android build --config src-tauri/tauri.mobile.conf.json --apk --target aarch64 --ci
