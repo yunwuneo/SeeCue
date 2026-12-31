@@ -83,7 +83,7 @@ function syncButtons(pref, animate = false) {
   });
 }
 
-function applyTheme(pref, { animate = false, originBtn = null, fadeImages = animate } = {}) {
+function applyTheme(pref, { animate = false, originBtn = null, fadeImages = animate && !reducedMotion() } = {}) {
   const isDark = resolveDark(pref);
   const root = document.documentElement;
 

@@ -823,11 +823,12 @@
           <span class="eyebrow">05 — PLATFORMS</span>
           <h2 class="h2" id="platforms-title">在 iPhone 上，原生的顺手</h2>
           <p class="lead">Mac、Windows、Android 和网页版同样可用，彼此之间用 .seecue 数据包搬家。</p>
+          <a class="platform-preview-link" href="#platform-preview">查看下方预览 <svg class="ico" aria-hidden="true"><use href="#i-arrow-down"></use></svg></a>
         </div>
 
         <div class="platforms-grid">
           <div class="platform-list reveal" role="tablist" aria-orientation="vertical" aria-label="选择平台预览" data-platform-list>
-            <button type="button" class="platform-row platform-row--featured" role="tab" aria-selected="true" aria-controls="platform-panel" tabindex="0" data-platform="iphone">
+            <button type="button" class="platform-row platform-row--featured" id="platform-tab-iphone" role="tab" aria-selected="true" aria-controls="platform-panel-iphone" tabindex="0" data-platform="iphone">
               <span class="platform-row__main">
                 <svg class="ico ico--20" aria-hidden="true"><use href="#i-smartphone"></use></svg>
                 <span>
@@ -839,7 +840,7 @@
               <span class="badge badge--accent">首选</span>
             </button>
 
-            <button type="button" class="platform-row" role="tab" aria-selected="false" aria-controls="platform-panel" tabindex="-1" data-platform="mac">
+            <button type="button" class="platform-row" id="platform-tab-mac" role="tab" aria-selected="false" aria-controls="platform-panel-mac" tabindex="-1" data-platform="mac">
               <span class="platform-row__main">
                 <svg class="ico ico--18" aria-hidden="true"><use href="#i-laptop"></use></svg>
                 <span>
@@ -849,7 +850,7 @@
               </span>
             </button>
 
-            <button type="button" class="platform-row" role="tab" aria-selected="false" aria-controls="platform-panel" tabindex="-1" data-platform="windows">
+            <button type="button" class="platform-row" id="platform-tab-windows" role="tab" aria-selected="false" aria-controls="platform-panel-windows" tabindex="-1" data-platform="windows">
               <span class="platform-row__main">
                 <svg class="ico ico--18" aria-hidden="true"><use href="#i-monitor"></use></svg>
                 <span>
@@ -859,7 +860,7 @@
               </span>
             </button>
 
-            <button type="button" class="platform-row" role="tab" aria-selected="false" aria-controls="platform-panel" tabindex="-1" data-platform="android">
+            <button type="button" class="platform-row" id="platform-tab-android" role="tab" aria-selected="false" aria-controls="platform-panel-android" tabindex="-1" data-platform="android">
               <span class="platform-row__main">
                 <svg class="ico ico--18" aria-hidden="true"><use href="#i-smartphone"></use></svg>
                 <span>
@@ -869,7 +870,7 @@
               </span>
             </button>
 
-            <button type="button" class="platform-row" role="tab" aria-selected="false" aria-controls="platform-panel" tabindex="-1" data-platform="web">
+            <button type="button" class="platform-row" id="platform-tab-web" role="tab" aria-selected="false" aria-controls="platform-panel-web" tabindex="-1" data-platform="web">
               <span class="platform-row__main">
                 <svg class="ico ico--18" aria-hidden="true"><use href="#i-globe"></use></svg>
                 <span>
@@ -880,9 +881,10 @@
             </button>
           </div>
 
-          <div class="platform-preview reveal" id="platform-panel" role="tabpanel" aria-label="平台界面预览" style="--i:1">
+          <div class="platform-preview reveal" id="platform-preview" style="--i:1">
             <div class="platform-stage">
-              <div class="platform-family is-active" data-family="apple">
+              <!-- iPhone: Real iOS screenshot -->
+              <div class="platform-panel is-active" id="platform-panel-iphone" role="tabpanel" aria-labelledby="platform-tab-iphone" aria-hidden="false" aria-describedby="platform-caption" tabindex="0" data-platform-panel="iphone">
                 <figure class="device">
                   <div class="device__bezel">
                     <div class="device__screen">
@@ -896,12 +898,76 @@
                 </figure>
               </div>
 
-              <div class="platform-family" data-family="web">
+              <!-- Mac: Contact overview rendered from the native macOS app -->
+              <div class="platform-panel" id="platform-panel-mac" role="tabpanel" aria-labelledby="platform-tab-mac" aria-hidden="true" aria-describedby="platform-caption" tabindex="-1" data-platform-panel="mac">
+                <div class="web-frame mac-frame">
+                  <div class="web-frame__bar web-frame__bar--browser" aria-hidden="true">
+                    <span class="web-frame__dots">
+                      <span class="web-frame__dot"></span>
+                      <span class="web-frame__dot"></span>
+                      <span class="web-frame__dot"></span>
+                    </span>
+                    <span class="mac-frame__title">SeeCue · macOS</span>
+                    <span class="web-frame__spacer"></span>
+                  </div>
+                  <div class="web-frame__body mac-frame__body">
+                    <picture data-themed-picture>
+                      <img src="assets/img/desktop/macos-light.webp" data-light="assets/img/desktop/macos-light.webp" data-dark="assets/img/desktop/macos-dark.webp" width="1920" height="1240" loading="lazy" decoding="async" alt="macOS 原生联系人概览，包含档案摘要和三种沟通场景">
+                    </picture>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Windows: Distinct Windows frame wrapping shared workbench Web screenshot -->
+              <div class="platform-panel" id="platform-panel-windows" role="tabpanel" aria-labelledby="platform-tab-windows" aria-hidden="true" aria-describedby="platform-caption" tabindex="-1" data-platform-panel="windows">
+                <div class="web-frame win-frame">
+                  <div class="win-frame__bar" aria-hidden="true">
+                    <div class="win-frame__title">
+                      <svg class="ico" style="width:13px;height:13px" aria-hidden="true"><use href="#i-brand-windows"></use></svg>
+                      <span>SeeCue</span>
+                      <span class="win-frame__tag">共用工作台</span>
+                    </div>
+                    <div class="win-frame__controls">
+                      <span class="win-frame__ctrl win-frame__ctrl--min"></span>
+                      <span class="win-frame__ctrl win-frame__ctrl--max"></span>
+                      <span class="win-frame__ctrl win-frame__ctrl--close"></span>
+                    </div>
+                  </div>
+                  <div class="web-frame__body">
+                    <picture data-themed-picture>
+                      <source srcset="assets/img/desktop/hero-light.webp" type="image/webp" data-light="assets/img/desktop/hero-light.webp" data-dark="assets/img/desktop/hero-dark.webp">
+                      <img src="assets/img/desktop/hero-light.png" data-light="assets/img/desktop/hero-light.png" data-dark="assets/img/desktop/hero-dark.png" width="1440" height="937" loading="lazy" decoding="async" alt="Windows 共用工作台界面，以网页版浅深主题截图示意">
+                    </picture>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Android: Real Android SPA screenshot in distinct Android bezel (themed) -->
+              <div class="platform-panel" id="platform-panel-android" role="tabpanel" aria-labelledby="platform-tab-android" aria-hidden="true" aria-describedby="platform-caption" tabindex="-1" data-platform-panel="android">
+                <figure class="android-frame">
+                  <div class="android-frame__bezel">
+                    <div class="android-frame__screen">
+                      <picture class="android-frame__shot" data-themed-picture>
+                        <source srcset="assets/img/android/cue-light.webp" type="image/webp" data-light="assets/img/android/cue-light.webp" data-dark="assets/img/android/cue-dark.webp">
+                        <img src="assets/img/android/cue-light.webp" data-light="assets/img/android/cue-light.webp" data-dark="assets/img/android/cue-dark.webp" width="824" height="1830" loading="lazy" decoding="async" alt="SeeCue Android 版召唤军师界面">
+                      </picture>
+                      <span class="android-frame__cam" aria-hidden="true"></span>
+                    </div>
+                  </div>
+                </figure>
+              </div>
+
+              <!-- Web: Real Web workbench screenshot inside minimal browser frame -->
+              <div class="platform-panel" id="platform-panel-web" role="tabpanel" aria-labelledby="platform-tab-web" aria-hidden="true" aria-describedby="platform-caption" tabindex="-1" data-platform-panel="web">
                 <div class="web-frame">
-                  <div class="web-frame__bar" aria-hidden="true">
-                    <span class="web-frame__dot"></span>
-                    <span class="web-frame__dot"></span>
-                    <span class="web-frame__dot"></span>
+                  <div class="web-frame__bar web-frame__bar--browser" aria-hidden="true">
+                    <span class="web-frame__dots">
+                      <span class="web-frame__dot"></span>
+                      <span class="web-frame__dot"></span>
+                      <span class="web-frame__dot"></span>
+                    </span>
+                    <span class="web-frame__addr">localhost:3000</span>
+                    <span class="web-frame__spacer"></span>
                   </div>
                   <div class="web-frame__body">
                     <picture data-themed-picture>
@@ -912,7 +978,7 @@
                 </div>
               </div>
             </div>
-            <p class="platform-caption" data-platform-caption>iPhone 原生界面</p>
+            <p class="platform-caption" id="platform-caption" data-platform-caption>iPhone 原生界面 · iOS 26 SwiftUI</p>
           </div>
         </div>
       </div>
@@ -1066,16 +1132,13 @@
         <span class="footer__ver tabular">v0.1.1 · build 7</span>
       </div>
 
-      <p class="footer__disclaimer">
-        <svg class="ico" style="width:14px;height:14px" aria-hidden="true"><use href="#i-sparkles"></use></svg>
-        <span>内容由 AI 生成，仅供参考，不构成心理、医疗或法律建议</span>
-      </p>
-
       <div class="footer__right">
-        <a class="btn btn--text" href="#privacy">隐私要点</a>
+        <a class="btn btn--text" href="guide.html">使用文档</a>
+        <a class="btn btn--text" href="privacy.html">隐私政策</a>
         <button type="button" class="icon-btn theme-btn" data-theme-toggle aria-label="切换主题">
           <svg class="ico ico--18 theme-btn__ico" aria-hidden="true"><use href="#i-monitor"></use></svg>
         </button>
+        <a class="footer__icp tabular" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">沪ICP备2022031180号-3</a>
       </div>
     </div>
   </footer>

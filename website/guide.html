@@ -1,0 +1,563 @@
+<!doctype html>
+<html class="doc-html" lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>使用文档 · SeeCue</title>
+  <meta name="description" content="SeeCue 使用文档：下载与自部署入口、首次配置与授权、问问 SeeCue、召唤军师、联系人与三种场景、TA 的档案抽屉、说话风格与记忆、备份同步及常见问题。">
+
+  <meta name="theme-color" content="#FAF8F5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#161412" media="(prefers-color-scheme: dark)">
+
+  <!-- Anti-flash inline theme initializer (shared with index.html) -->
+  <script>
+    (function () {
+      try {
+        var p = localStorage.getItem('seecue-site-theme') || 'system';
+        var dark = p === 'dark' || (p === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.toggle('dark', dark);
+        document.documentElement.dataset.themePref = p;
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/img/brand/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/img/brand/apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+
+  <!-- Styles (zero external CDN, zero webfont) -->
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/keyframes.css">
+  <link rel="stylesheet" href="assets/css/base.css">
+  <link rel="stylesheet" href="assets/css/docs.css">
+</head>
+<body class="doc-page">
+  <a class="skip-link" href="#doc-main">跳到正文</a>
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Minimal inline Lucide SVG sprite (ISC License, https://lucide.dev) -->
+  <svg class="sr-only" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- Fixed Header -->
+  <header class="doc-header">
+    <div class="doc-header__inner">
+      <div class="doc-header__left">
+        <button type="button" class="doc-toc-btn" data-toc-open aria-label="打开目录" aria-expanded="false" aria-controls="doc-toc-drawer">
+          <svg class="ico" aria-hidden="true"><use href="#i-menu"></use></svg>
+          <span>目录</span>
+        </button>
+        <a class="brand-link" href="index.html" aria-label="SeeCue 返回官网首页">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 56" width="22" height="19" fill="none" aria-hidden="true">
+            <defs>
+              <radialGradient id="doc-eye-l" cx="0.46" cy="0.68" r="0.72"><stop offset="0%" stop-color="#F4A95D"/><stop offset="52%" stop-color="#E88B4B"/><stop offset="100%" stop-color="#B85032"/></radialGradient>
+              <radialGradient id="doc-eye-r" cx="0.54" cy="0.68" r="0.72"><stop offset="0%" stop-color="#F4A95D"/><stop offset="52%" stop-color="#E88B4B"/><stop offset="100%" stop-color="#B85032"/></radialGradient>
+            </defs>
+            <g class="cat-rim" fill="#FAF5EE" stroke="#FAF5EE" stroke-width="2.4" stroke-linejoin="round">
+              <path d="M 20.6 17.3 C 17.8 13.6, 14.9 9.5, 13.2 8.2 C 12.1 7.4, 10.9 8.1, 10.8 9.6 C 10.5 13.3, 10.4 20.6, 10.8 25.4 L 18.5 29.5 L 25.5 22 Z"/>
+              <path d="M 53.2 25.4 C 53.6 20.6, 53.5 13.3, 53.2 9.6 C 53.1 8.1, 51.9 7.4, 50.8 8.2 C 49.1 9.5, 46.2 13.6, 43.4 17.3 L 38.5 22 L 45.5 29.5 Z"/>
+              <path d="M 32 15.5 C 27 15.5, 22.8 16.4, 20.6 17.3 Q 14.5 19.8, 10.8 25.4 C 8.2 30.8, 8.6 38.6, 13.6 44.2 C 18.2 49.4, 25.0 51.5, 32 51.5 C 39.0 51.5, 45.8 49.4, 50.4 44.2 C 55.4 38.6, 55.8 30.8, 53.2 25.4 Q 49.5 19.8, 43.4 17.3 C 41.2 16.4, 37 15.5, 32 15.5 Z"/>
+            </g>
+            <g fill="var(--nm-cat-fur)">
+              <path d="M 20.6 17.3 C 17.8 13.6, 14.9 9.5, 13.2 8.2 C 12.1 7.4, 10.9 8.1, 10.8 9.6 C 10.5 13.3, 10.4 20.6, 10.8 25.4 L 18.5 29.5 L 25.5 22 Z"/>
+              <path d="M 53.2 25.4 C 53.6 20.6, 53.5 13.3, 53.2 9.6 C 53.1 8.1, 51.9 7.4, 50.8 8.2 C 49.1 9.5, 46.2 13.6, 43.4 17.3 L 38.5 22 L 45.5 29.5 Z"/>
+              <path d="M 32 15.5 C 27 15.5, 22.8 16.4, 20.6 17.3 Q 14.5 19.8, 10.8 25.4 C 8.2 30.8, 8.6 38.6, 13.6 44.2 C 18.2 49.4, 25.0 51.5, 32 51.5 C 39.0 51.5, 45.8 49.4, 50.4 44.2 C 55.4 38.6, 55.8 30.8, 53.2 25.4 Q 49.5 19.8, 43.4 17.3 C 41.2 16.4, 37 15.5, 32 15.5 Z"/>
+            </g>
+            <path d="M 14.2 30.0 C 16.1 26.4, 23.2 27.3, 27.8 33.4 C 26.2 38.0, 19.0 38.5, 15.0 34.4 C 13.9 33.2, 13.5 31.4, 14.2 30.0 Z" fill="url(#doc-eye-l)"/>
+            <ellipse cx="23.2" cy="32.8" rx="2.55" ry="4.6" fill="#161412" transform="rotate(-8 23.2 32.8)"/>
+            <path d="M 49.8 30.0 C 47.9 26.4, 40.8 27.3, 36.2 33.4 C 37.8 38.0, 45.0 38.5, 49.0 34.4 C 50.1 33.2, 50.5 31.4, 49.8 30.0 Z" fill="url(#doc-eye-r)"/>
+            <ellipse cx="43.8" cy="32.8" rx="2.55" ry="4.6" fill="#161412" transform="rotate(8 43.8 32.8)"/>
+            <path d="M 30.4 39.2 C 30.4 38.5, 33.6 38.5, 33.6 39.2 C 33.6 40.0, 32.6 40.8, 32 40.8 C 31.4 40.8, 30.4 40.0, 30.4 39.2 Z" fill="#C4562F"/>
+          </svg>
+          <span>SeeCue</span>
+        </a>
+      </div>
+
+      <nav class="doc-header__nav" aria-label="站点导航">
+        <a class="doc-nav__link" href="index.html">官网</a>
+        <a class="doc-nav__link" href="guide.html" aria-current="page">使用文档</a>
+        <a class="doc-nav__link" href="privacy.html">隐私政策</a>
+      </nav>
+
+      <div class="doc-header__actions">
+        <button type="button" class="icon-btn theme-btn" data-theme-toggle aria-label="切换主题">
+          <svg class="ico ico--18 theme-btn__ico" aria-hidden="true"><use href="#i-monitor"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- One-Screen Locked Workspace -->
+  <div class="doc-workspace">
+    <!-- Desktop TOC Sidebar -->
+    <aside class="doc-sidebar" aria-label="本页目录">
+      <nav class="doc-toc" aria-label="使用文档章节">
+        <div>
+          <p class="doc-toc__group-label">开始使用</p>
+          <ul class="doc-toc__list">
+            <li><a class="doc-toc__link" href="#get-started">下载与自部署入口</a></li>
+            <li><a class="doc-toc__link" href="#setup-consent">首次配置与授权</a></li>
+            <li><a class="doc-toc__link" href="#ask-seecue">问问 SeeCue</a></li>
+            <li><a class="doc-toc__link" href="#quick-cue">召唤军师</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="doc-toc__group-label">日常用法</p>
+          <ul class="doc-toc__list">
+            <li><a class="doc-toc__link" href="#workbench">联系人与三种场景</a></li>
+            <li><a class="doc-toc__link" href="#contact-profile">TA 的档案抽屉</a></li>
+            <li><a class="doc-toc__link" href="#style-memory">说话风格与记忆</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="doc-toc__group-label">设置与支持</p>
+          <ul class="doc-toc__list">
+            <li><a class="doc-toc__link" href="#backup-privacy">备份、同步与授权</a></li>
+            <li><a class="doc-toc__link" href="#faq">常见问题</a></li>
+          </ul>
+        </div>
+      </nav>
+      <div class="doc-sidebar__meta">
+        <p>更新日期：<span class="tabular">2026-12-30</span></p>
+        <p>适用版本：<span class="tabular">v0.1.1</span></p>
+      </div>
+    </aside>
+
+    <!-- Scrollable Main Reading Pane -->
+    <main class="doc-main" id="doc-main" tabindex="0" aria-labelledby="guide-title">
+      <article class="doc-article">
+        <header class="doc-hero">
+          <h1 class="doc-hero__title" id="guide-title">SeeCue 使用文档</h1>
+          <p class="doc-hero__lead">从安装和配置 AI 开始，了解怎么问问题、整理联系人和备份资料。</p>
+          <div class="doc-hero__meta tabular">
+            <span>版本：v0.1.1</span>
+            <span>更新日期：2026-12-30</span>
+            <span>覆盖 iPhone / Mac / Windows / Android / 网页版</span>
+          </div>
+        </header>
+
+        <!-- 1. Get Started -->
+        <section class="doc-section" id="get-started" aria-labelledby="h-get-started">
+          <h2 class="doc-section__title" id="h-get-started">下载与自部署入口</h2>
+          <p class="doc-p">你可以直接安装各平台发布包，也可以在自己的电脑上从源码运行网页版或自行构建客户端。</p>
+          <div class="doc-entry-list">
+            <div class="doc-entry-row">
+              <span class="doc-entry-row__label">iPhone (iOS)</span>
+              <span class="doc-entry-row__desc">通过 Apple 官方 TestFlight 公测通道安装（iOS 26 原生 SwiftUI）。</span>
+            </div>
+            <div class="doc-entry-row">
+              <span class="doc-entry-row__label">Mac (macOS)</span>
+              <span class="doc-entry-row__desc">下载 <code class="doc-code">.dmg</code> 安装包（提供 Apple 芯片版与通用版；macOS 26 原生 SwiftUI）。</span>
+            </div>
+            <div class="doc-entry-row">
+              <span class="doc-entry-row__label">Windows</span>
+              <span class="doc-entry-row__desc">下载 x64 安装包 <code class="doc-code">.exe</code>（Tauri v2 桌面端）。</span>
+            </div>
+            <div class="doc-entry-row">
+              <span class="doc-entry-row__label">Android</span>
+              <span class="doc-entry-row__desc">下载 arm64 安装包 <code class="doc-code">.apk</code>（Tauri v2 手机端）。</span>
+            </div>
+            <div class="doc-entry-row">
+              <span class="doc-entry-row__label">网页版 / 自部署</span>
+              <span class="doc-entry-row__desc">在线体验即将开放；目前可在官网下载区查看各平台构建与本机启动命令（网页版需要 Node.js ≥ 22.5 与 pnpm）。</span>
+            </div>
+          </div>
+          <div class="doc-actions">
+            <a class="btn btn--primary btn--sm" href="index.html#get">前往下载与自部署区</a>
+          </div>
+        </section>
+
+        <!-- 2. Setup & Consent -->
+        <section class="doc-section" id="setup-consent" aria-labelledby="h-setup-consent">
+          <h2 class="doc-section__title" id="h-setup-consent">首次配置与授权</h2>
+          <p class="doc-p">第一次打开 SeeCue 只需几步，平时翻看本地档案无需联网，只有你主动使用 AI 功能且同意后才会直连你配置的 AI 服务。</p>
+          <ol class="doc-steps">
+            <li class="doc-step">
+              <span class="doc-step__num">1</span>
+              <div>
+                <h3 class="doc-step__title">确认隐私说明</h3>
+                <p class="doc-step__detail">首次打开会先请你确认《隐私政策》与数据保存方式。如果暂不同意，仍可进入「仅离线浏览模式」查看本机内容与说明，之后随时点顶部「去确认」重新开启。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">2</span>
+              <div>
+                <h3 class="doc-step__title">填入 AI 连接钥匙并测试</h3>
+                <p class="doc-step__detail">打开「设置 → AI 连接」，填入你的 DeepSeek API Key 并点「测试连接」。默认使用 <code class="doc-code">deepseek-flash</code> 模型，文字对话与看懂截图可同时使用。</p>
+                <p class="doc-step__tip">如需使用其他兼容服务，可切换到「其他服务」填写接口地址与模型；也可按需展开「独立看图服务（可选）」单独配置看图 API Key。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">3</span>
+              <div>
+                <h3 class="doc-step__title">AI 发送前单独确认</h3>
+                <p class="doc-step__detail">第一次发送提问、聊天文字或截图前，应用会弹窗列明接收方域名与发送内容范围，等你亲手点击同意后再直接发送。更换新的 AI 接口地址（文字或看图）时，会再次请你确认，绝不静默沿用旧授权。</p>
+              </div>
+            </li>
+          </ol>
+        </section>
+
+        <!-- 3. Ask SeeCue -->
+        <section class="doc-section" id="ask-seecue" aria-labelledby="h-ask-seecue">
+          <h2 class="doc-section__title" id="h-ask-seecue">打开就能聊，有事直接「问问 SeeCue」</h2>
+          <p class="doc-p">不知道先点哪，或者想一次把事办完，直接在「问问 SeeCue」（打开软件默认首页；桌面 / Mac 左侧栏首位「问问 SeeCue」，手机端底栏首位「问问」）里像和朋友发消息一样说就行。</p>
+          <div class="doc-flow" aria-label="问问 SeeCue 流程">
+            <span class="doc-flow__step">自然说、贴图或发链接</span>
+            <span class="doc-flow__arrow" aria-hidden="true">→</span>
+            <span class="doc-flow__step">翻阅你的档案与风格</span>
+            <span class="doc-flow__arrow" aria-hidden="true">→</span>
+            <span class="doc-flow__step">卡片与一键直达入口</span>
+          </div>
+          <ol class="doc-steps">
+            <li class="doc-step">
+              <span class="doc-step__num">1</span>
+              <div>
+                <h3 class="doc-step__title">直接说需求，或者贴聊天截图</h3>
+                <p class="doc-step__detail">直接说「小林说周末约饭，我怎么回」，也可以粘贴或选择聊天截图（iPhone / Mac 端一次最多 4 张）。它会自动翻出对方以前的印象、记住的小事和你平时的口吻，马上给出语气解读和顺口回复。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">2</span>
+              <div>
+                <h3 class="doc-step__title">发一条主页链接，让它帮你读懂对方</h3>
+                <p class="doc-step__detail">把对方的抖音、小红书或微博主页链接直接发进对话里，它会检查链接并读取公开内容，整理出初始印象和参考卡片。遇到需要登录或验证时，会轻轻提醒你亲手完成。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">3</span>
+              <div>
+                <h3 class="doc-step__title">结果变成卡片，重要改动先问你</h3>
+                <p class="doc-step__detail">军师建议、发前看看、聊后复盘和读主页进度都会以清晰卡片出现在对话里；点气泡就能复制，点卡片底部就能直达对应联系人、档案或设置页。涉及删除联系人或覆盖你的说话风格这类重要改动前，会先弹出确认卡片请你亲手确认（iPhone / Mac 端 15 分钟内有效，过期自动作废）。</p>
+              </div>
+            </li>
+          </ol>
+          <div class="doc-note">
+            <strong>小提示</strong>：iPhone / Mac 端可点左上角时钟按钮翻看历史对话（左滑置顶或删除）；Mac 上按 <kbd class="doc-kbd">⌘N</kbd> 开新对话、<kbd class="doc-kbd">⌘⇧H</kbd> 翻历史对话，正在回复时按 <kbd class="doc-kbd">Esc</kbd> 可以停下来。
+          </div>
+        </section>
+
+        <!-- 4. Quick Cue -->
+        <section class="doc-section" id="quick-cue" aria-labelledby="h-quick-cue">
+          <h2 class="doc-section__title" id="h-quick-cue">只想快点回？用「召唤军师」</h2>
+          <p class="doc-p">「问问」旁边就是专注快速求助的「召唤军师」（手机端底栏点「军师」，Mac 侧栏「召唤军师」）。</p>
+          <div class="doc-flow" aria-label="召唤军师流程">
+            <span class="doc-flow__step">贴图或贴字</span>
+            <span class="doc-flow__arrow" aria-hidden="true">→</span>
+            <span class="doc-flow__step">See 读懂潜台词</span>
+            <span class="doc-flow__arrow" aria-hidden="true">→</span>
+            <span class="doc-flow__step">Cue 三档顺口回</span>
+            <span class="doc-flow__arrow" aria-hidden="true">→</span>
+            <span class="doc-flow__step">可选存进档案</span>
+          </div>
+          <ol class="doc-steps">
+            <li class="doc-step">
+              <span class="doc-step__num">1</span>
+              <div>
+                <h3 class="doc-step__title">贴进来就能拿到三档回复</h3>
+                <p class="doc-step__detail">直接粘贴聊天文字或微信截图，会帮你读出 TA 这句话的潜台词和语气温度，并给出「稳妥 / 自然 / 进取」3 档不同分寸、可以直接发出去的回复建议。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">2</span>
+              <div>
+                <h3 class="doc-step__title">原地「再改改这组回复」</h3>
+                <p class="doc-step__detail">觉得太长或不够像自己，点下方的「再自然点 / 再短点 / 委婉点 / 主动点」，或者写一句要求（iPhone / Mac 上长按某句气泡还能选「按这档再改改」）。点标题旁的 <code class="doc-code">‹ 1 / 2 ›</code> 可随时翻看对比，同一组最多微调 10 版。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">3</span>
+              <div>
+                <h3 class="doc-step__title">接着聊或存进联系人</h3>
+                <p class="doc-step__detail">想长期跟进，点「归给已有联系人 / 新建 TA 并保存」（iPhone / Mac 端「存给 TA」），整组微调版本会一并收进档案。等对方回了新消息，点「TA 又回了」接着贴下一轮；想推演后续走势，点「带去问问 SeeCue」接着聊。</p>
+              </div>
+            </li>
+          </ol>
+        </section>
+
+        <!-- 5. Contacts & 3 Modes -->
+        <section class="doc-section" id="workbench" aria-labelledby="h-workbench">
+          <h2 class="doc-section__title" id="h-workbench">联系人与三种场景</h2>
+          <p class="doc-p">点开一位联系人会先来到 TA 的概览页：关系阶段、档案计数、避坑提醒、初步印象和最近建议一屏看清；想直接沟通时点进对应场景，默认是清爽的空白输入区，旧记录按需回看。</p>
+          <div class="doc-flow" aria-label="联系人工作流">
+            <span class="doc-flow__step">联系人概览</span>
+            <span class="doc-flow__arrow" aria-hidden="true">→</span>
+            <span class="doc-flow__step">帮我回</span>
+            <span class="doc-flow__step">发前看看</span>
+            <span class="doc-flow__step">聊后复盘</span>
+          </div>
+          <ol class="doc-steps">
+            <li class="doc-step">
+              <span class="doc-step__num">1</span>
+              <div>
+                <h3 class="doc-step__title">帮我回（刚收到 TA 的消息）</h3>
+                <p class="doc-step__detail">贴上 TA 的话或截图，先看清潜台词与情绪温度，再拿 3 档不同分寸的回复。同样支持在底部原地「再改改这组回复」、「‹ 1 / 2 ›」翻看版本、「带去问问 SeeCue」深聊，以及「TA 又回了」接下一轮。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">2</span>
+              <div>
+                <h3 class="doc-step__title">发前看看（写好了怕说错）</h3>
+                <p class="doc-step__detail">把背景和草稿分开填，提前模拟 TA 在不同心情下可能的反应，并标出容易踩坑或冷场的地方。想换说法时直接点「换个草稿」。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">3</span>
+              <div>
+                <h3 class="doc-step__title">聊后复盘（刚聊完一段）</h3>
+                <p class="doc-step__detail">帮你找到情绪转折点，说清哪里加分、哪里失分，并挑出以后用得上的小经验，点一下就能存进记忆。</p>
+              </div>
+            </li>
+          </ol>
+          <div class="doc-note">
+            <strong>快捷操作</strong>：电脑端输入框按 <kbd class="doc-kbd">Ctrl</kbd> / <kbd class="doc-kbd">⌘</kbd> + <kbd class="doc-kbd">V</kbd> 可直接粘贴聊天截图；Mac 上按 <kbd class="doc-kbd">⌘[</kbd> 可从场景工作台退回联系人概览；结果页点右上角「新一次」即可回到空白输入区。微信截图尽量保留完整上下几句，判断会稳很多。
+          </div>
+        </section>
+
+        <!-- 6. Contact Profile Drawer -->
+        <section class="doc-section" id="contact-profile" aria-labelledby="h-contact-profile">
+          <h2 class="doc-section__title" id="h-contact-profile">「TA 的档案」抽屉一站管全</h2>
+          <p class="doc-p">在联系人概览页或任意聊天场景里，点右上角「TA 的档案」抽屉（Mac 上可按 <kbd class="doc-kbd">⌘]</kbd> 随时开关），就能在同一处切换查看「印象」「记忆」和「军师记录」。</p>
+          <div class="doc-flow" aria-label="印象核对流程">
+            <span class="doc-flow__step">读 TA 主页（待验证）</span>
+            <span class="doc-flow__arrow" aria-hidden="true">→</span>
+            <span class="doc-flow__step">真实聊天核对</span>
+            <span class="doc-flow__arrow" aria-hidden="true">→</span>
+            <span class="doc-flow__step">已确认 / 已停用</span>
+          </div>
+          <ol class="doc-steps">
+            <li class="doc-step">
+              <span class="doc-step__num">1</span>
+              <div>
+                <h3 class="doc-step__title">「印象」：分清已确认与待验证</h3>
+                <p class="doc-step__detail">贴入抖音、小红书或微博链接，或者粘贴朋友圈文字与截图，即可整理初步印象。刚整理出来的内容先标为「待验证」，可按需选择每个板块读取数量（快速 20 / 标准 60 / 深度 200 / 全部 / 自定义），中途随时可点「就到这里，先保存」。</p>
+                <p class="doc-step__tip">iPhone / Mac 端支持在印象列表中右滑「确认」、左滑「停用」或删除，单手就能完成核对。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">2</span>
+              <div>
+                <h3 class="doc-step__title">登录与验证由你亲手完成</h3>
+                <p class="doc-step__detail">读主页默认在后台安静进行。只有平台要求登录、扫码或验证时才会轻提醒你；也可提前在「设置 → 读 TA 主页」手动登录。Windows 桌面版和网页版会弹出独立窗口（与日常浏览器隔离），Mac、iPhone 和 Android 端会打开应用内隔离网页供你操作。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">3</span>
+              <div>
+                <h3 class="doc-step__title">核对后标为「已确认」或「已停用」</h3>
+                <p class="doc-step__detail">真实聊天验证靠谱的条目确认升级为「已确认」；明显误判的标为「已停用」或直接删除。下次问军师时，SeeCue 会优先参考「已确认」的内容。</p>
+              </div>
+            </li>
+          </ol>
+        </section>
+
+        <!-- 7. Self Style & Memory -->
+        <section class="doc-section" id="style-memory" aria-labelledby="h-style-memory">
+          <h2 class="doc-section__title" id="h-style-memory">我的说话风格与记忆</h2>
+          <p class="doc-p">想让回复更像你自己，去「我的」（电脑端左侧边栏「我的说话风格」/ 手机端底部「我的」）补充一下口吻习惯；想把聊过的点滴留下来，就用「TA 的档案 → 记忆」。</p>
+          <ul class="doc-list">
+            <li><strong>30 秒定口吻或贴素材自动学</strong>：iPhone / Mac 端可点选发消息长短、表情浓度、说话底色、口头禅与雷区，也可贴社交主页或几张聊天截图自动整理；网页 / Windows / Android 端可在「导入素材 → 聊天记录」贴旧聊天（建议标出「我：」），看过草稿再保存。</li>
+            <li><strong>写明「绝对不说的话」与原话示例</strong>：比如「别叫亲爱的」「别用波浪号」，再攒几句觉得聊得自然的高光回复，给出来的句子会顺口很多。</li>
+            <li><strong>生活日常与私聊习惯互不覆盖</strong>：补充自己的社交主页兴趣后，回复仍优先按你的私聊习惯写，不会把文案腔带进聊天里。</li>
+            <li><strong>导入聊天与记忆沉淀</strong>：在「记忆 → 聊过的记录」导入文字或截图（认反了可点「互换双方」），自动分成「有效经验」「避坑经验」和「记住的小事」（iPhone / Mac 端支持本机全文搜索）。</li>
+            <li><strong>新印象变化先提醒再确认</strong>：新聊天出现与旧印象呼应或矛盾的线索时，会先弹出提醒，等你亲手确认才会更新档案，绝不擅自改乱。</li>
+          </ul>
+        </section>
+
+        <!-- 8. Backup, Sync & Privacy -->
+        <section class="doc-section" id="backup-privacy" aria-labelledby="h-backup-privacy">
+          <h2 class="doc-section__title" id="h-backup-privacy">备份、同步、设置分区与授权</h2>
+          <p class="doc-p">设置页精简为「AI 连接」「读 TA 主页」「数据与备份」「存储与更多」四个板块，什么时候联网、数据存在哪，一目了然。</p>
+          <ol class="doc-steps">
+            <li class="doc-step">
+              <span class="doc-step__num">1</span>
+              <div>
+                <h3 class="doc-step__title">Apple 设备间：可选个人 iCloud 自动同步</h3>
+                <p class="doc-step__detail">在 iPhone、iPad 或 Mac 的「设置 → 数据与备份」中可手动开启个人 iCloud 云同步（默认关闭）。资料只同步到你本人的私人 iCloud 空间，不经过开发者服务器；API Key 与平台登录状态永远只留本机，绝不上传。停止同步或清除本地数据不会删除云端或其他设备上的资料。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">2</span>
+              <div>
+                <h3 class="doc-step__title">跨平台搬家：.seecue 离线数据包</h3>
+                <p class="doc-step__detail">在「设置 → 数据与备份」导出 <code class="doc-code">.seecue</code> 文件（可勾选是否包含图片），导入时同时兼容旧版 <code class="doc-code">.newmeet</code> 数据包。导入前会先展示包内内容数量，覆盖前自动保留最近 3 份安全备份。API Key 与平台登录状态绝不写入导出包。</p>
+              </div>
+            </li>
+            <li class="doc-step">
+              <span class="doc-step__num">3</span>
+              <div>
+                <h3 class="doc-step__title">隐私与授权管理及清空数据</h3>
+                <p class="doc-step__detail">在「设置 → 存储与更多 → 隐私与授权」中，可随时查看已授权服务商、一键撤回 AI 发送授权，或撤回隐私政策同意退回仅离线浏览模式（均保留本机已有数据）。这里也提供外观主题切换（浅色 / 深色 / 跟随系统）、默认关闭的「调试模式」，以及最底部的「危险操作 → 清除本地所有数据」。</p>
+              </div>
+            </li>
+          </ol>
+          <div class="doc-note">
+            <strong>提醒</strong>：导出的 <code class="doc-code">.seecue</code> 文件包含私密聊天记录与联系人印象，请妥善离线保管。完整条款与外部服务直连清单请查看 <a class="doc-inline-link" href="privacy.html">《隐私政策》</a>。
+          </div>
+        </section>
+
+        <!-- 9. FAQ -->
+        <section class="doc-section" id="faq" aria-labelledby="h-faq">
+          <h2 class="doc-section__title" id="h-faq">大家最常问的几个问题</h2>
+          <div class="doc-faq">
+            <details class="doc-faq__item" open>
+              <summary class="doc-faq__q">
+                <span>不想先建联系人，能直接问怎么回吗？</span>
+                <svg class="doc-faq__icon ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </summary>
+              <p class="doc-faq__a">可以。打开软件默认在「问问」（桌面侧栏首位「问问 SeeCue」，移动底栏首位「问问」），直接打字、贴截图或发链接就能问；旁边就是「召唤军师」（手机端底栏点「军师」），粘贴聊天文字或截图就能拿到潜台词解读和 3 档回复建议。觉得以后还会常聊，再一键归给已有联系人或新建 TA 并保存。</p>
+            </details>
+
+            <details class="doc-faq__item">
+              <summary class="doc-faq__q">
+                <span>手机端怎么切换页面和返回？</span>
+                <svg class="doc-faq__icon ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </summary>
+              <p class="doc-faq__a">Android 手机端底部固定有 5 项入口：「问问 / 军师 / 联系人 / 我的 / 设置」，点进去后进入详情页，点左上角返回按钮或使用系统返回键 / 边缘返回手势即可回到上一层；iPhone 端通过底部标签栏切换核心板块。</p>
+            </details>
+
+            <details class="doc-faq__item">
+              <summary class="doc-faq__q">
+                <span>为什么给出来的回复不够像我平时说话？</span>
+                <svg class="doc-faq__icon ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </summary>
+              <p class="doc-faq__a">大概率是「我的」里还太空。去写清平时的句长、标点和口头禅（iPhone / Mac 可 30 秒点选标签），补上「绝对不说的话」，再贴几句「我的原话示例」当范例，语气马上就会自然很多。</p>
+            </details>
+
+            <details class="doc-faq__item">
+              <summary class="doc-faq__q">
+                <span>读小红书、抖音主页时提示要登录或验证怎么办？</span>
+                <svg class="doc-faq__icon ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </summary>
+              <p class="doc-faq__a">你可以提前在「设置 → 读 TA 主页」手动登录抖音、小红书或微博，登录状态仅保存在本机。软件不会绕过验证，也不会收集账号密码。看到轻提醒时点按钮，Windows 桌面版和网页版会打开独立授权窗口，Mac、iPhone 和 Android 端会打开应用内隔离网页；由你亲手完成登录或验证后即可继续读取。</p>
+            </details>
+
+            <details class="doc-faq__item">
+              <summary class="doc-faq__q">
+                <span>对方主页有几百条动态，读取会不会等很久？</span>
+                <svg class="doc-faq__icon ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </summary>
+              <p class="doc-faq__a">可在链接框下方按需选择「快速 20」「标准 60」「深度 200」「全部」或「自定义」。内容较多时，会重点细读最近 20 条、其余自动分段归档提炼；只要已经读到至少 1 条，随时可以点「就到这里，先保存」。</p>
+            </details>
+
+            <details class="doc-faq__item">
+              <summary class="doc-faq__q">
+                <span>粘贴截图提示看图没配好怎么办？</span>
+                <svg class="doc-faq__icon ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </summary>
+              <p class="doc-faq__a">先去「设置 → AI 连接」确认 DeepSeek API Key 已填好并保存；如果你单独填过别家看图服务，确认它的独立看图 API Key 也已保存。点一下「测试连接」就能立刻看出原因。</p>
+            </details>
+
+            <details class="doc-faq__item">
+              <summary class="doc-faq__q">
+                <span>以前导出的 .newmeet 数据包还能用吗？</span>
+                <svg class="doc-faq__icon ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </summary>
+              <p class="doc-faq__a">可以。新版导出统一使用 <code class="doc-code">.seecue</code> 数据包，但在「设置 → 数据与备份」里导入时完全兼容读取旧版 <code class="doc-code">.newmeet</code> 数据包。导出包永不含 API Key，导入后在新设备上重新填写即可。</p>
+            </details>
+
+            <details class="doc-faq__item">
+              <summary class="doc-faq__q">
+                <span>怎么切换浅色、深色或跟随系统主题？</span>
+                <svg class="doc-faq__icon ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </summary>
+              <p class="doc-faq__a">Windows 桌面端和网页端可在侧边栏或「设置 → 存储与更多」切换，macOS 端可在「设置 → 存储与更多」切换；Android / iOS 手机端可在「设置」首页的「外观主题」里直接切换。偏好只记在你当前设备上。</p>
+            </details>
+
+            <details class="doc-faq__item">
+              <summary class="doc-faq__q">
+                <span>撤回 AI 授权或隐私同意后，以前的数据会丢吗？</span>
+                <svg class="doc-faq__icon ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </summary>
+              <p class="doc-faq__a">不会。撤回 AI 授权只会清除 AI 发送许可，下次使用 AI 前会重新请你确认；撤回隐私政策同意会退回仅离线浏览模式并同步撤回 AI 授权，你保存在这台设备上的联系人、对话与记忆都会完整保留。</p>
+            </details>
+
+            <details class="doc-faq__item">
+              <summary class="doc-faq__q">
+                <span>新手引导关掉了，怎么重新看一遍？</span>
+                <svg class="doc-faq__icon ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+              </summary>
+              <p class="doc-faq__a">电脑端可在应用内使用文档页右上角点「重新播放新手引导」或侧边栏底部的指南针图标；手机端可在「设置」里点「重看新手引导」，或在应用内使用文档页右上角点「重播引导」。</p>
+            </details>
+          </div>
+          <div class="doc-actions">
+            <a class="btn btn--ghost btn--sm" href="privacy.html">查看隐私政策</a>
+            <a class="btn btn--text" href="index.html">返回官网首页</a>
+          </div>
+        </section>
+      </article>
+    </main>
+  </div>
+
+  <!-- Mobile TOC Drawer (native dialog) -->
+  <dialog class="doc-drawer" id="doc-toc-drawer" aria-label="本页目录">
+    <div class="doc-drawer__panel">
+      <div class="doc-drawer__head">
+        <span>目录</span>
+        <button type="button" class="icon-btn" data-toc-close aria-label="关闭目录">
+          <svg class="ico ico--20" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <div class="doc-drawer__body">
+        <nav class="doc-toc" aria-label="使用文档章节（移动端）">
+          <div>
+            <p class="doc-toc__group-label">开始使用</p>
+            <ul class="doc-toc__list">
+              <li><a class="doc-toc__link" href="#get-started">下载与自部署入口</a></li>
+              <li><a class="doc-toc__link" href="#setup-consent">首次配置与授权</a></li>
+              <li><a class="doc-toc__link" href="#ask-seecue">问问 SeeCue</a></li>
+              <li><a class="doc-toc__link" href="#quick-cue">召唤军师</a></li>
+            </ul>
+          </div>
+          <div>
+            <p class="doc-toc__group-label">日常用法</p>
+            <ul class="doc-toc__list">
+              <li><a class="doc-toc__link" href="#workbench">联系人与三种场景</a></li>
+              <li><a class="doc-toc__link" href="#contact-profile">TA 的档案抽屉</a></li>
+              <li><a class="doc-toc__link" href="#style-memory">说话风格与记忆</a></li>
+            </ul>
+          </div>
+          <div>
+            <p class="doc-toc__group-label">设置与支持</p>
+            <ul class="doc-toc__list">
+              <li><a class="doc-toc__link" href="#backup-privacy">备份、同步与授权</a></li>
+              <li><a class="doc-toc__link" href="#faq">常见问题</a></li>
+            </ul>
+          </div>
+          <div>
+            <p class="doc-toc__group-label">页面导航</p>
+            <ul class="doc-toc__list">
+              <li><a class="doc-toc__link" href="index.html">返回官网首页</a></li>
+              <li><a class="doc-toc__link" href="privacy.html">隐私政策</a></li>
+            </ul>
+          </div>
+        </nav>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Compact Pinned Footer -->
+  <footer class="doc-footer">
+    <div class="doc-footer__inner">
+      <div class="doc-footer__links">
+        <a class="doc-footer__link" href="index.html">返回官网</a>
+        <a class="doc-footer__link" href="guide.html" aria-current="page">使用文档</a>
+        <a class="doc-footer__link" href="privacy.html">隐私政策</a>
+      </div>
+      <div class="doc-footer__links">
+        <span class="tabular">SeeCue v0.1.1</span>
+        <a class="doc-footer__link tabular" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">沪ICP备2022031180号-3</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="assets/js/docs.js"></script>
+</body>
+</html>

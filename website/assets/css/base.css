@@ -338,6 +338,15 @@ a {
   color: var(--nm-fg);
 }
 
+.theme-btn__ico {
+  transition: transform 120ms var(--ease-soft), opacity 120ms var(--ease-soft);
+}
+
+.theme-btn.is-swapping .theme-btn__ico {
+  transform: rotate(-30deg) scale(0.8);
+  opacity: 0;
+}
+
 /* Segmented control with animated thumb */
 .segmented {
   position: relative;
@@ -627,12 +636,12 @@ html.js-reveal .reveal.is-in {
   .chip,
   .segmented__thumb,
   .device__shot,
+  .hero__cat-bubble,
   .cat-head-group,
   .cat-pupil-group,
   .why-body,
   .proposal-expand,
-  .platform-family,
-  .platform-caption,
+  .platform-panel,
   .web-frame__body img,
   .tier-bubbles {
     transition: none !important;

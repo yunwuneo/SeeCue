@@ -1,0 +1,392 @@
+<!doctype html>
+<html class="doc-html" lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>隐私政策 · SeeCue</title>
+  <meta name="description" content="SeeCue 隐私政策：纯本地保存与零开发者收集、AI 发送前单独同意、.seecue 离线数据包与密钥隔离、Apple 端可选私人 iCloud 同步说明。">
+
+  <meta name="theme-color" content="#FAF8F5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#161412" media="(prefers-color-scheme: dark)">
+
+  <!-- Anti-flash inline theme initializer (shared with index.html) -->
+  <script>
+    (function () {
+      try {
+        var p = localStorage.getItem('seecue-site-theme') || 'system';
+        var dark = p === 'dark' || (p === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.toggle('dark', dark);
+        document.documentElement.dataset.themePref = p;
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/img/brand/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/img/brand/apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+
+  <!-- Styles (zero external CDN, zero webfont) -->
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/keyframes.css">
+  <link rel="stylesheet" href="assets/css/base.css">
+  <link rel="stylesheet" href="assets/css/docs.css">
+</head>
+<body class="doc-page">
+  <a class="skip-link" href="#doc-main">跳到正文</a>
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Minimal inline Lucide SVG sprite (ISC License, https://lucide.dev) -->
+  <svg class="sr-only" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- Fixed Header -->
+  <header class="doc-header">
+    <div class="doc-header__inner">
+      <div class="doc-header__left">
+        <button type="button" class="doc-toc-btn" data-toc-open aria-label="打开目录" aria-expanded="false" aria-controls="doc-toc-drawer">
+          <svg class="ico" aria-hidden="true"><use href="#i-menu"></use></svg>
+          <span>目录</span>
+        </button>
+        <a class="brand-link" href="index.html" aria-label="SeeCue 返回官网首页">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 56" width="22" height="19" fill="none" aria-hidden="true">
+            <defs>
+              <radialGradient id="doc-eye-l" cx="0.46" cy="0.68" r="0.72"><stop offset="0%" stop-color="#F4A95D"/><stop offset="52%" stop-color="#E88B4B"/><stop offset="100%" stop-color="#B85032"/></radialGradient>
+              <radialGradient id="doc-eye-r" cx="0.54" cy="0.68" r="0.72"><stop offset="0%" stop-color="#F4A95D"/><stop offset="52%" stop-color="#E88B4B"/><stop offset="100%" stop-color="#B85032"/></radialGradient>
+            </defs>
+            <g class="cat-rim" fill="#FAF5EE" stroke="#FAF5EE" stroke-width="2.4" stroke-linejoin="round">
+              <path d="M 20.6 17.3 C 17.8 13.6, 14.9 9.5, 13.2 8.2 C 12.1 7.4, 10.9 8.1, 10.8 9.6 C 10.5 13.3, 10.4 20.6, 10.8 25.4 L 18.5 29.5 L 25.5 22 Z"/>
+              <path d="M 53.2 25.4 C 53.6 20.6, 53.5 13.3, 53.2 9.6 C 53.1 8.1, 51.9 7.4, 50.8 8.2 C 49.1 9.5, 46.2 13.6, 43.4 17.3 L 38.5 22 L 45.5 29.5 Z"/>
+              <path d="M 32 15.5 C 27 15.5, 22.8 16.4, 20.6 17.3 Q 14.5 19.8, 10.8 25.4 C 8.2 30.8, 8.6 38.6, 13.6 44.2 C 18.2 49.4, 25.0 51.5, 32 51.5 C 39.0 51.5, 45.8 49.4, 50.4 44.2 C 55.4 38.6, 55.8 30.8, 53.2 25.4 Q 49.5 19.8, 43.4 17.3 C 41.2 16.4, 37 15.5, 32 15.5 Z"/>
+            </g>
+            <g fill="var(--nm-cat-fur)">
+              <path d="M 20.6 17.3 C 17.8 13.6, 14.9 9.5, 13.2 8.2 C 12.1 7.4, 10.9 8.1, 10.8 9.6 C 10.5 13.3, 10.4 20.6, 10.8 25.4 L 18.5 29.5 L 25.5 22 Z"/>
+              <path d="M 53.2 25.4 C 53.6 20.6, 53.5 13.3, 53.2 9.6 C 53.1 8.1, 51.9 7.4, 50.8 8.2 C 49.1 9.5, 46.2 13.6, 43.4 17.3 L 38.5 22 L 45.5 29.5 Z"/>
+              <path d="M 32 15.5 C 27 15.5, 22.8 16.4, 20.6 17.3 Q 14.5 19.8, 10.8 25.4 C 8.2 30.8, 8.6 38.6, 13.6 44.2 C 18.2 49.4, 25.0 51.5, 32 51.5 C 39.0 51.5, 45.8 49.4, 50.4 44.2 C 55.4 38.6, 55.8 30.8, 53.2 25.4 Q 49.5 19.8, 43.4 17.3 C 41.2 16.4, 37 15.5, 32 15.5 Z"/>
+            </g>
+            <path d="M 14.2 30.0 C 16.1 26.4, 23.2 27.3, 27.8 33.4 C 26.2 38.0, 19.0 38.5, 15.0 34.4 C 13.9 33.2, 13.5 31.4, 14.2 30.0 Z" fill="url(#doc-eye-l)"/>
+            <ellipse cx="23.2" cy="32.8" rx="2.55" ry="4.6" fill="#161412" transform="rotate(-8 23.2 32.8)"/>
+            <path d="M 49.8 30.0 C 47.9 26.4, 40.8 27.3, 36.2 33.4 C 37.8 38.0, 45.0 38.5, 49.0 34.4 C 50.1 33.2, 50.5 31.4, 49.8 30.0 Z" fill="url(#doc-eye-r)"/>
+            <ellipse cx="43.8" cy="32.8" rx="2.55" ry="4.6" fill="#161412" transform="rotate(8 43.8 32.8)"/>
+            <path d="M 30.4 39.2 C 30.4 38.5, 33.6 38.5, 33.6 39.2 C 33.6 40.0, 32.6 40.8, 32 40.8 C 31.4 40.8, 30.4 40.0, 30.4 39.2 Z" fill="#C4562F"/>
+          </svg>
+          <span>SeeCue</span>
+        </a>
+      </div>
+
+      <nav class="doc-header__nav" aria-label="站点导航">
+        <a class="doc-nav__link" href="index.html">官网</a>
+        <a class="doc-nav__link" href="guide.html">使用文档</a>
+        <a class="doc-nav__link" href="privacy.html" aria-current="page">隐私政策</a>
+      </nav>
+
+      <div class="doc-header__actions">
+        <button type="button" class="icon-btn theme-btn" data-theme-toggle aria-label="切换主题">
+          <svg class="ico ico--18 theme-btn__ico" aria-hidden="true"><use href="#i-monitor"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- One-Screen Locked Workspace -->
+  <div class="doc-workspace">
+    <!-- Desktop TOC Sidebar -->
+    <aside class="doc-sidebar" aria-label="本页目录">
+      <nav class="doc-toc" aria-label="隐私政策章节">
+        <div>
+          <p class="doc-toc__group-label">隐私政策条款</p>
+          <ul class="doc-toc__list">
+            <li><a class="doc-toc__link" href="#storage">1. 纯本地保存与零开发者收集</a></li>
+            <li><a class="doc-toc__link" href="#network">2. 调用 AI 前的单独同意</a></li>
+            <li><a class="doc-toc__link" href="#ai-boundary">3. AI 内容与敏感信息提醒</a></li>
+            <li><a class="doc-toc__link" href="#backup">4. 数据包与密钥隔离</a></li>
+            <li><a class="doc-toc__link" href="#rights">5. 你的权利与未成年人保护</a></li>
+            <li><a class="doc-toc__link" href="#updates">6. 政策更新说明</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="doc-toc__group-label">附录与说明</p>
+          <ul class="doc-toc__list">
+            <li><a class="doc-toc__link" href="#static-site">关于本网站</a></li>
+            <li><a class="doc-toc__link" href="#info-checklist">信息保存与收集清单</a></li>
+            <li><a class="doc-toc__link" href="#external-checklist">外部服务直连清单</a></li>
+          </ul>
+        </div>
+      </nav>
+      <div class="doc-sidebar__meta">
+        <p>更新日期：<span class="tabular">2026-12-30</span></p>
+        <p>适用版本：<span class="tabular">v0.1.1</span></p>
+      </div>
+    </aside>
+
+    <!-- Scrollable Main Reading Pane -->
+    <main class="doc-main" id="doc-main" tabindex="0" aria-labelledby="privacy-title">
+      <article class="doc-article">
+        <header class="doc-hero">
+          <h1 class="doc-hero__title" id="privacy-title">SeeCue 隐私政策</h1>
+          <p class="doc-hero__lead">了解资料保存在何处、何时发送给外部服务，以及怎样撤回授权。</p>
+          <div class="doc-hero__meta tabular">
+            <span>更新日期：2026-12-30</span>
+            <span>与 SeeCue 应用内正式条款保持一致</span>
+          </div>
+
+          <section class="doc-summary" aria-label="核心要点">
+            <h2 class="doc-summary__title">三句话看懂</h2>
+            <ul class="doc-summary__list">
+              <li>所有档案、聊天记录、图片与偏好默认只存在你自己的设备上；没有开发者账号或服务器，不内置统计、广告或崩溃上报。</li>
+              <li>调用 AI 前会请你单独确认数据接收方和发送范围；内容直连你配置的 AI 服务，更换新接口地址会重新请你确认。</li>
+              <li>你随时可以导出 .seecue 数据包、撤回 AI 发送授权或隐私同意，也可以一键彻底清空本机数据。</li>
+            </ul>
+          </section>
+        </header>
+
+        <section class="doc-section" id="storage" aria-labelledby="h-storage">
+          <h2 class="doc-section__title" id="h-storage">1. 纯本地保存与零开发者收集</h2>
+          <p class="doc-p">SeeCue 是面向个人自用的本地私密工具，没有注册登录体系，没有开发者托管的云端数据库或同步服务器，也没有任何使用统计、广告跟踪或崩溃上报。</p>
+          <p class="doc-p">网页、Windows 与 Android 版的所有资料都严格保存在当前设备本地；Apple 端（iPhone / iPad / Mac）默认同样只存本机，仅在你手动开启后才会通过你自己的私人 iCloud 空间在多台 Apple 设备间同步：</p>
+          <ul class="doc-list">
+            <li>「问问」对话、联系人、印象、聊天记录与记忆：保存在本机应用数据目录（桌面版与网页版）或应用私有存储（手机版）中。</li>
+            <li>截图与精选图片：你在「问问」里发送或在其他页面上传的截图，以及读 TA 主页时截取的公开内容画面，仅保存在本机。</li>
+            <li>平台登录状态：你在抖音、小红书或微博的登录状态仅留在本机，与日常浏览器隔离，可随时清除。</li>
+            <li>本机 API Key 与授权记录：API Key、服务地址、浅色/深色主题、新手引导记录以及你的隐私同意与 AI 授权记录，均只保存在当前设备本地。</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="network" aria-labelledby="h-network">
+          <h2 class="doc-section__title" id="h-network">2. 调用 AI 前的单独同意与第三方直连</h2>
+          <p class="doc-p">平时浏览已有档案、聊天记录和记忆时，数据只在你本机读写，不会向外发送。只有当你主动发起 AI 功能时，SeeCue 才会按以下规则直连你所选的 AI 服务，不经过 SeeCue 服务器：</p>
+          <ul class="doc-list">
+            <li>首次调用前单独确认：在把任何提问、聊天内容、联系人/自我风格摘要或截图发给 AI 服务前，都会弹出确认框列明具体接收方域名与发送范围，只有你点击同意后才会发送。</li>
+            <li>更换新接口重新确认：当你将主服务或独立看图服务改为新的接口地址时，会再次请你单独确认新接收方。</li>
+            <li>自定义与境外接口提醒：如你配置了非 DeepSeek 官方且非本机/局域网的第三方接口，请自行确认该服务商的隐私政策与合规要求（如涉及境外接口，数据将直接出境至该服务商）。</li>
+            <li>读 TA 主页与测试连接：读主页仅访问你填写的公开链接，登录与安全验证由你亲手完成；点击「测试连接」时仅做最小连通性探测，不包含任何联系人、聊天记录或截图。</li>
+            <li>可选个人 iCloud 同步（仅 Apple 端）：默认关闭；开启后仅同步至你本人 Apple 账号下的私人 iCloud 空间，API Key 与平台登录状态绝不上传。</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="ai-boundary" aria-labelledby="h-ai-boundary">
+          <h2 class="doc-section__title" id="h-ai-boundary">3. AI 生成内容与敏感信息提醒</h2>
+          <p class="doc-p">SeeCue 提供的潜台词解读、回复建议、沙盘预演、复盘分析和主页印象整理均由 AI 模型生成，旨在提供沟通灵感与参考。</p>
+          <ul class="doc-list">
+            <li>所有 AI 生成内容仅供参考，不构成心理咨询、医疗诊断或法律意见，也不保证沟通结果。</li>
+            <li>读主页整理的印象条目会默认标为「待验证」，请结合真实相处自行核对与判断。</li>
+            <li>请避免向 AI 服务发送身份证号、银行卡号、密码、验证码、医疗隐私或他人的高度敏感个人信息；发送前可先做打码或删减。</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="backup" aria-labelledby="h-backup">
+          <h2 class="doc-section__title" id="h-backup">4. 数据包（.seecue）与密钥隔离</h2>
+          <p class="doc-p">SeeCue 提供离线导出与导入 .seecue 数据包功能（兼容导入旧版 .newmeet 数据包），方便你在不同设备间迁移或定期留底：</p>
+          <ul class="doc-list">
+            <li>导出文件包含对话、联系人档案、印象、聊天记录、记忆与可选图片，属于高度私密的个人资料，请妥善离线保管。</li>
+            <li>API Key 与社交平台登录状态绝不会写入导出数据包；导入覆盖前，程序会自动保留最近 3 份安全备份。</li>
+            <li>不同来源的看图服务禁止混用主服务 API Key；修改服务地址来源时不会自动沿用旧 API Key，降低误发风险。</li>
+            <li>运行记录默认隐藏，仅在你手动开启「调试模式」后在当前设备本地显示。</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="rights" aria-labelledby="h-rights">
+          <h2 class="doc-section__title" id="h-rights">5. 你的权利与未成年人保护</h2>
+          <p class="doc-p">你对自己设备上的数据拥有完全控制权，并可随时撤回授权或清理数据：</p>
+          <ul class="doc-list">
+            <li>查看、修改与导出：可在各模块内直接增删改联系人、印象、记忆和对话，并在「设置 → 数据与备份」随时导出 .seecue 数据包。</li>
+            <li>撤回授权：随时可在「设置 → 存储与更多 → 隐私与授权」一键撤回 AI 发送授权（下次使用 AI 前会重新请你确认），或撤回隐私政策同意并退回仅离线浏览模式（保留本机已有数据）。</li>
+            <li>彻底清空：随时可在「设置 → 存储与更多 → 危险操作」永久清除本机全部数据，并可按需选择是否同时清除 API Key 或社交平台登录状态。</li>
+            <li>成年人与未成年人提醒：SeeCue 主要面向 18 岁及以上成年人设计。若你未满 18 周岁，请在监护人阅读并同意本隐私政策与使用须知后，在监护人指导下使用，并特别注意保护个人隐私及他人信息安全。</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="updates" aria-labelledby="h-updates">
+          <h2 class="doc-section__title" id="h-updates">6. 政策更新说明</h2>
+          <p class="doc-p">若后续功能调整涉及本地数据处理方式、外部服务接入范围或授权机制的变化，SeeCue 会在本页更新日期并同步更新条款内容；如涉及重要变化，会在你下次打开应用或使用相关功能前再次请你确认。</p>
+          <p class="doc-p">本政策更新日期：<span class="tabular">2026-12-30</span>。</p>
+        </section>
+
+        <section class="doc-section" id="static-site" aria-labelledby="h-static-site">
+          <h2 class="doc-section__title" id="h-static-site">关于本网站</h2>
+          <p class="doc-p">本网站仅用于介绍 SeeCue、提供使用文档与隐私说明，不提供账号注册、登录或在线提交资料的功能；页面演示里的示例人物与对话均为虚构。</p>
+          <ul class="doc-list">
+            <li><strong>网站外观偏好</strong>：你在本网站切换浅色 / 深色 / 跟随系统外观时，浏览器只会在本机记下你的外观选择，不涉及个人信息，也与 SeeCue 应用内的资料彼此独立、互不读取。</li>
+            <li><strong>网站与应用资料的区别</strong>：网页、Windows 与 Android 版 SeeCue 的资料仅保存在你自己的设备本机；Apple 端（iPhone / iPad / Mac）默认同样只存本机，仅在你手动开启后才会通过你本人的私人 iCloud 空间同步（API Key 与平台登录状态绝不上传）。</li>
+            <li><strong>外部链接与下载通道</strong>：点击下载、仓库、友情链接或备案查询后会前往外部服务。直连下载来自 GitHub / TestFlight；如你主动切换为「国内镜像加速」，下载会前往第三方镜像服务（gh-proxy.com），相关访问由相应站点按各自规则处理。</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="info-checklist" aria-labelledby="h-info-checklist">
+          <h2 class="doc-section__title" id="h-info-checklist">信息保存与收集清单</h2>
+          <p class="doc-p">以下清单与 SeeCue 应用内保持一致，列明各项资料的本地保存位置与开发者收集情况：</p>
+          <p class="doc-table-hint">左右滑动查看完整清单</p>
+          <div class="doc-table-wrap" role="region" tabindex="0" aria-labelledby="h-info-checklist">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">类别</th>
+                  <th scope="col">具体内容</th>
+                  <th scope="col">用途</th>
+                  <th scope="col">保存位置</th>
+                  <th scope="col">开发者收集</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>关系与档案资料</td>
+                  <td>联系人昵称、关系阶段、印象条目、记住的小事、经验总结、自我说话风格</td>
+                  <td>整理关系备忘，让回复建议更贴合语境与你的口吻</td>
+                  <td>仅存本机（Apple 端可按需同步私人 iCloud）</td>
+                  <td>0 项（开发者不收集）</td>
+                </tr>
+                <tr>
+                  <td>对话与聊天内容</td>
+                  <td>「问问」消息、粘贴的聊天文字、待发草稿、推演结果与复盘记录</td>
+                  <td>生成潜台词解读、回复建议与历史回看</td>
+                  <td>仅存本机（Apple 端可按需同步私人 iCloud）</td>
+                  <td>0 项（开发者不收集）</td>
+                </tr>
+                <tr>
+                  <td>截图与公开主页画面</td>
+                  <td>主动上传或粘贴的聊天截图、读主页时保存的精选配图与视频画面</td>
+                  <td>识别聊天内容与辅助理解公开主页氛围</td>
+                  <td>仅存本机（Apple 端可按需同步私人 iCloud）</td>
+                  <td>0 项（开发者不收集）</td>
+                </tr>
+                <tr>
+                  <td>API Key 与接口配置</td>
+                  <td>你自行填写的 AI 服务地址、模型名与 API Key（界面打码显示）</td>
+                  <td>代表你本机直连所选 AI 服务</td>
+                  <td>仅存本机，不随数据包导出、不上传 iCloud</td>
+                  <td>0 项（开发者不收集）</td>
+                </tr>
+                <tr>
+                  <td>社媒登录态与本地偏好</td>
+                  <td>独立保存的平台登录会话、主题模式、引导进度、隐私与 AI 授权记录</td>
+                  <td>免重复登录、保持界面偏好与记录授权状态</td>
+                  <td>仅存本机，不随数据包导出、不上传 iCloud</td>
+                  <td>0 项（开发者不收集）</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="doc-section" id="external-checklist" aria-labelledby="h-external-checklist">
+          <h2 class="doc-section__title" id="h-external-checklist">外部服务直连清单</h2>
+          <p class="doc-p">仅在你主动触发相关功能或手动开启 Apple 私人 iCloud 同步时，应用才会与下列服务直接通信：</p>
+          <p class="doc-table-hint">左右滑动查看完整清单</p>
+          <div class="doc-table-wrap" role="region" tabindex="0" aria-labelledby="h-external-checklist">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">服务名称</th>
+                  <th scope="col">触发时机</th>
+                  <th scope="col">发送内容</th>
+                  <th scope="col">目标地址</th>
+                  <th scope="col">备注</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>DeepSeek 官方 API（默认）</td>
+                  <td>你主动发送提问、推演、解析、看图或点击测试连接时</td>
+                  <td>当次提问/聊天内容、关联档案与风格摘要、主动附带的截图（测试连接不含任何业务数据）</td>
+                  <td>api.deepseek.com（直连）</td>
+                  <td>使用前需单独同意；按服务商隐私政策处理</td>
+                </tr>
+                <tr>
+                  <td>你自定义的兼容 AI / 看图服务</td>
+                  <td>你在设置中切换为自定义接口并主动使用 AI 功能时</td>
+                  <td>当次请求所需的文字、关联摘要或主动附带的截图</td>
+                  <td>你填写的对应接口域名（直连）</td>
+                  <td>更换新域名会重新确认；如在境外，数据将直接出境</td>
+                </tr>
+                <tr>
+                  <td>抖音 / 小红书 / 微博网页</td>
+                  <td>你主动点击「读 TA 主页」或手动打开登录窗口时</td>
+                  <td>访问公开主页及登录会话所需的基础网页请求</td>
+                  <td>对应社交平台官方站点</td>
+                  <td>无自动上传；密码与验证仅在平台官方页面由你亲手操作</td>
+                </tr>
+                <tr>
+                  <td>Apple 私人 iCloud（仅 Apple 端可选）</td>
+                  <td>你在 iPhone / iPad / Mac 手动开启同步开关后</td>
+                  <td>你的档案、对话与相关图片（绝不含 API Key 与平台登录态）</td>
+                  <td>你本人 Apple 账号的私人 iCloud 空间</td>
+                  <td>默认关闭；不经过开发者服务器</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="doc-actions">
+            <a class="btn btn--ghost btn--sm" href="guide.html">查看使用文档</a>
+            <a class="btn btn--text" href="index.html">返回官网首页</a>
+          </div>
+        </section>
+      </article>
+    </main>
+  </div>
+
+  <!-- Mobile TOC Drawer (native dialog) -->
+  <dialog class="doc-drawer" id="doc-toc-drawer" aria-label="本页目录">
+    <div class="doc-drawer__panel">
+      <div class="doc-drawer__head">
+        <span>目录</span>
+        <button type="button" class="icon-btn" data-toc-close aria-label="关闭目录">
+          <svg class="ico ico--20" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <div class="doc-drawer__body">
+        <nav class="doc-toc" aria-label="隐私政策章节（移动端）">
+          <div>
+            <p class="doc-toc__group-label">隐私政策条款</p>
+            <ul class="doc-toc__list">
+              <li><a class="doc-toc__link" href="#storage">1. 纯本地保存与零开发者收集</a></li>
+              <li><a class="doc-toc__link" href="#network">2. 调用 AI 前的单独同意</a></li>
+              <li><a class="doc-toc__link" href="#ai-boundary">3. AI 内容与敏感信息提醒</a></li>
+              <li><a class="doc-toc__link" href="#backup">4. 数据包与密钥隔离</a></li>
+              <li><a class="doc-toc__link" href="#rights">5. 你的权利与未成年人保护</a></li>
+              <li><a class="doc-toc__link" href="#updates">6. 政策更新说明</a></li>
+            </ul>
+          </div>
+          <div>
+            <p class="doc-toc__group-label">附录与说明</p>
+            <ul class="doc-toc__list">
+              <li><a class="doc-toc__link" href="#static-site">关于本网站</a></li>
+              <li><a class="doc-toc__link" href="#info-checklist">信息保存与收集清单</a></li>
+              <li><a class="doc-toc__link" href="#external-checklist">外部服务直连清单</a></li>
+            </ul>
+          </div>
+          <div>
+            <p class="doc-toc__group-label">页面导航</p>
+            <ul class="doc-toc__list">
+              <li><a class="doc-toc__link" href="index.html">返回官网首页</a></li>
+              <li><a class="doc-toc__link" href="guide.html">使用文档</a></li>
+            </ul>
+          </div>
+        </nav>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Compact Pinned Footer -->
+  <footer class="doc-footer">
+    <div class="doc-footer__inner">
+      <div class="doc-footer__links">
+        <a class="doc-footer__link" href="index.html">返回官网</a>
+        <a class="doc-footer__link" href="guide.html">使用文档</a>
+        <a class="doc-footer__link" href="privacy.html" aria-current="page">隐私政策</a>
+      </div>
+      <div class="doc-footer__links">
+        <span class="tabular">SeeCue v0.1.1</span>
+        <a class="doc-footer__link tabular" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">沪ICP备2022031180号-3</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="assets/js/docs.js"></script>
+</body>
+</html>
