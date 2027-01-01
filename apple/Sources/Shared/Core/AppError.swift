@@ -23,6 +23,7 @@ public enum AppError: LocalizedError, Sendable, Equatable {
     // MARK: - 凭证与配置
     case secretStoreError(String)
     case invalidInput(String)
+    case sandboxDraftMissing(parsedTranscript: String)
 
     // MARK: - 社交主页采集
     case socialInvalidURL(String)
@@ -98,6 +99,8 @@ public enum AppError: LocalizedError, Sendable, Equatable {
             return detail.isEmpty ? "安全保存 API Key 失败，请重试。" : "安全保存 API Key 失败：\(detail)"
         case .invalidInput(let detail):
             return detail.isEmpty ? "输入内容不符合要求，请检查后重试。" : detail
+        case .sandboxDraftMissing:
+            return "截图里没看到输入框中正在写的草稿，请直接输入你想发的话，我马上帮你排雷。"
 
         case .socialInvalidURL(let detail):
             return detail.isEmpty ? "没有识别出有效的社交主页链接，请粘贴完整链接或分享口令。" : detail

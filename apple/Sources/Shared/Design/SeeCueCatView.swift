@@ -337,6 +337,7 @@ private enum CatGeometry {
 public struct SeeCueCatHeadView: View {
     public let mood: SeeCueCatMood
     public let size: CGFloat
+    private let staticEyesClosed: Bool?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -344,48 +345,63 @@ public struct SeeCueCatHeadView: View {
     public init(mood: SeeCueCatMood = .idle, size: CGFloat = 44) {
         self.mood = mood
         self.size = size
+        staticEyesClosed = nil
+    }
+
+    init(staticMood mood: SeeCueCatMood, size: CGFloat, eyesClosed: Bool = false) {
+        self.mood = mood
+        self.size = size
+        staticEyesClosed = eyesClosed
     }
 
     public var body: some View {
-        let height = (size * 56.0) / 64.0
+        Group {
+            if let staticEyesClosed {
+                head(blink: staticEyesClosed && !reduceMotion ? 0.08 : 1)
+            } else {
+                TimelineView(.animation(paused: reduceMotion)) { timeline in
+                    let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                    head(
+                        blink: reduceMotion ? 1 : CatGeometry.blinkScale(time: t),
+                        earAngle: (reduceMotion || size < 26) ? .zero : .degrees(CatGeometry.earTwitchDegrees(time: t)),
+                        tilt: mood == .thinking && !reduceMotion ? .degrees(sin(t * 2.1) * 3.5) : .zero,
+                        scanX: mood == .thinking && !reduceMotion ? CGFloat(sin(t * 3.2) * 1.6) : 0
+                    )
+                }
+            }
+        }
+        .frame(width: size, height: size * 56 / 64)
+        .accessibilityHidden(true)
+    }
+
+    private func head(blink: CGFloat, earAngle: Angle = .zero, tilt: Angle = .zero, scanX: CGFloat = 0) -> some View {
         let fur = colorScheme == .dark ? Color(red: 0x0D / 255.0, green: 0x0B / 255.0, blue: 0x0A / 255.0) : Color(red: 0x1F / 255.0, green: 0x1B / 255.0, blue: 0x18 / 255.0)
         let outline = colorScheme == .dark ? Color(red: 0xFA / 255.0, green: 0xF5 / 255.0, blue: 0xEE / 255.0).opacity(0.20) : .clear
         let whisker = colorScheme == .dark ? Color(red: 0xFA / 255.0, green: 0xF5 / 255.0, blue: 0xEE / 255.0).opacity(0.36) : Color(red: 0x2A / 255.0, green: 0x23 / 255.0, blue: 0x1C / 255.0).opacity(0.34)
         let winkColor = Color(red: 0xFA / 255.0, green: 0xF5 / 255.0, blue: 0xEE / 255.0).opacity(0.92)
 
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
-            let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-            let blink = reduceMotion ? 1.0 : CatGeometry.blinkScale(time: t)
-            let earAngle: Angle = (reduceMotion || size < 26) ? .zero : .degrees(CatGeometry.earTwitchDegrees(time: t))
-            let headTilt: Angle = (mood == .thinking && !reduceMotion) ? .degrees(sin(t * 2.1) * 3.5) : .zero
-            let scanX: CGFloat = (mood == .thinking && !reduceMotion) ? CGFloat(sin(t * 3.2) * 1.6) : 0
-            let observeY: CGFloat = mood == .observing ? 1.1 : 0
+        return Canvas { context, canvasSize in
+            context.scaleBy(x: canvasSize.width / 64.0, y: canvasSize.height / 56.0)
+            context.translateBy(x: 32, y: 46)
+            context.rotate(by: tilt)
+            context.translateBy(x: -32, y: -46)
 
-            Canvas { context, canvasSize in
-                context.scaleBy(x: canvasSize.width / 64.0, y: canvasSize.height / 56.0)
-                context.translateBy(x: 32, y: 46)
-                context.rotate(by: headTilt)
-                context.translateBy(x: -32, y: -46)
-
-                CatGeometry.drawHead(
-                    in: &context,
-                    mood: mood,
-                    wink: false,
-                    pupilOffset: CGSize(width: scanX, height: observeY),
-                    blinkScaleY: blink,
-                    earTwitchAngle: earAngle,
-                    outlineWidth: 1.2,
-                    whiskerWidth: 0.9,
-                    showWhiskers: size >= 26,
-                    furColor: fur,
-                    outlineColor: outline,
-                    whiskerColor: whisker,
-                    winkColor: winkColor
-                )
-            }
+            CatGeometry.drawHead(
+                in: &context,
+                mood: mood,
+                wink: false,
+                pupilOffset: CGSize(width: scanX, height: mood == .observing ? 1.1 : 0),
+                blinkScaleY: blink,
+                earTwitchAngle: earAngle,
+                outlineWidth: 1.2,
+                whiskerWidth: 0.9,
+                showWhiskers: size >= 26,
+                furColor: fur,
+                outlineColor: outline,
+                whiskerColor: whisker,
+                winkColor: winkColor
+            )
         }
-        .frame(width: size, height: height)
-        .accessibilityHidden(true)
     }
 }
 

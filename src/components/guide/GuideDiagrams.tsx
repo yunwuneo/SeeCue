@@ -355,12 +355,15 @@ function QuickLoopDiagram() {
 }
 
 function WorkbenchModesDiagram() {
+  const publicWeb = isPublicWebRuntime();
   return (
     <svg
       viewBox="0 0 640 228"
       className="block h-auto w-full"
       role="img"
-      aria-label="联系人概览与三种聊天场景选择图：先来到联系人概览看状态与入口，刚收到消息选帮我回，写好了怕说错选发前看看，刚聊完一段选聊后复盘"
+      aria-label={publicWeb
+        ? "从联系人概览选择帮我回、发前看看或聊后复盘"
+        : "从联系人概览进入，或在 Mac 桌宠首次确认截屏须知后查看截图，再选择帮我回、发前看看或事后复盘"}
     >
       <defs>
         <marker
@@ -395,10 +398,10 @@ function WorkbenchModesDiagram() {
         strokeWidth="1.2"
       />
       <text x="81" y="110" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="var(--nm-fg)">
-        联系人概览
+        {publicWeb ? "联系人概览" : "联系人 / Mac 桌宠"}
       </text>
       <text x="81" y="128" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">
-        看近况 · 选入口
+        {publicWeb ? "看近况 · 选入口" : "首次截屏先确认"}
       </text>
 
       {/* Branch paths */}
@@ -557,6 +560,11 @@ function WorkbenchModesDiagram() {
       <text x="378" y="194" fontSize="10.5" fill="var(--nm-fg-muted)">
         找情绪拐点，存下可用经验
       </text>
+      {!publicWeb && (
+        <text x="24" y="221" fontSize="10.5" fill="var(--nm-fg-muted)">
+          Mac 可按 ⌥⇧C 截取整块屏幕，确认画面后选模式
+        </text>
+      )}
     </svg>
   );
 }

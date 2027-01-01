@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 第一屏闪回提词视图：无摩擦贴文字/截图即刻读懂 TA 并给出 3 档耳返回复。
+/// 用文字或截图获取回复建议、检查待发草稿、复盘聊天。
 public struct QuickCueView: View {
     @Bindable public var store: AppStore
 
@@ -10,7 +10,7 @@ public struct QuickCueView: View {
     @State private var quickStage: RelationshipStage = .initial
     @State private var coachDraft = CueCoachDraft()
     @State private var sandboxDraft = CueSandboxDraft()
-    @State private var unusedPostmortemDraft = CuePostmortemDraft()
+    @State private var postmortemDraft = CuePostmortemDraft()
     @State private var errorMessage: String?
     @State private var isComposerFocused = false
     @State private var showFollowUpSheet = false
@@ -24,17 +24,28 @@ public struct QuickCueView: View {
     }
 
     private var hasImages: Bool {
-        quickMode == .coach ? !coachDraft.images.isEmpty : !sandboxDraft.images.isEmpty
+        switch quickMode {
+        case .coach: !coachDraft.images.isEmpty
+        case .sandbox: !sandboxDraft.images.isEmpty
+        case .postmortem: !postmortemDraft.images.isEmpty
+        }
     }
 
     private var hasText: Bool {
-        if quickMode == .coach {
-            return !coachDraft.context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || !coachDraft.goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let fields = switch quickMode {
+        case .coach: [coachDraft.context, coachDraft.goal]
+        case .sandbox: [sandboxDraft.draft, sandboxDraft.background, sandboxDraft.worry]
+        case .postmortem: [postmortemDraft.context, postmortemDraft.focus]
         }
-        return !sandboxDraft.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !sandboxDraft.background.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !sandboxDraft.worry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return fields.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private var heroTitle: String {
+        switch quickMode {
+        case .coach: "发来什么了？贴给我看看"
+        case .sandbox: "准备发什么？发前先看看反应"
+        case .postmortem: "贴一段聊天，看看哪里发生了转折"
+        }
     }
 
     private var followUpCapsuleConfig: (title: String, systemImage: String) {
@@ -47,33 +58,36 @@ public struct QuickCueView: View {
 
     private var quickModeBinding: Binding<SimulationMode> {
         Binding(
-            get: { quickMode == .sandbox ? .sandbox : .coach },
-            set: { next in
-                let target: SimulationMode = (next == .sandbox) ? .sandbox : .coach
-                if target != quickMode {
-                    quickMode = target
-                    errorMessage = nil
-                    refineDraft = ""
-                    isRefineFocused = false
-                    if store.quickCueResult != nil && store.quickCueResult?.mode != target {
-                        store.resetQuickCue()
-                    }
+            get: { quickMode },
+            set: { target in
+                guard target != quickMode else { return }
+                quickMode = target
+                errorMessage = nil
+                refineDraft = ""
+                isRefineFocused = false
+                if let result = store.quickCueResult, result.mode != target {
+                    store.resetQuickCue()
                 }
             }
         )
     }
 
+    private func quickModePicker(_ title: LocalizedStringKey) -> some View {
+        Picker(title, selection: quickModeBinding) {
+            Text("帮我回").tag(SimulationMode.coach)
+            Text("发前看看").tag(SimulationMode.sandbox)
+            Text("事后复盘").tag(SimulationMode.postmortem)
+        }
+        .pickerStyle(.segmented)
+        .disabled(store.isRunningQuickCue)
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             #if os(iOS)
-            Picker("选择方式", selection: quickModeBinding) {
-                Text("帮我回").tag(SimulationMode.coach)
-                Text("发前看看").tag(SimulationMode.sandbox)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .disabled(store.isRunningQuickCue)
+            quickModePicker("选择方式")
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
 
             HairlineDivider()
             #endif
@@ -118,13 +132,8 @@ public struct QuickCueView: View {
         .toolbar {
             #if os(macOS)
             ToolbarItem(placement: .principal) {
-                Picker("选择方式", selection: quickModeBinding) {
-                    Text("帮我回").tag(SimulationMode.coach)
-                    Text("发前看看").tag(SimulationMode.sandbox)
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 190)
-                .disabled(store.isRunningQuickCue)
+                quickModePicker("选择方式")
+                    .frame(maxWidth: 270)
             }
             #endif
 
@@ -155,6 +164,10 @@ public struct QuickCueView: View {
             followUpSheet
         }
         .onAppear {
+            if let result = store.quickCueResult {
+                quickMode = result.mode
+                quickStage = result.stageSnapshot
+            }
             consumePendingQuickCueMode()
         }
         .onChange(of: store.pendingQuickCueMode) { _, _ in
@@ -169,9 +182,21 @@ public struct QuickCueView: View {
     private func consumePendingQuickCueMode() {
         guard let target = store.pendingQuickCueMode else { return }
         store.pendingQuickCueMode = nil
-        if target == .coach || target == .sandbox {
-            quickMode = target
-            errorMessage = nil
+        quickModeBinding.wrappedValue = target
+        errorMessage = nil
+        refineDraft = ""
+        isRefineFocused = false
+        if let result = store.quickCueResult, result.mode == target {
+            quickStage = result.stageSnapshot
+            showFollowUpSheet = false
+            if target == .sandbox {
+                let parsed = CueCopy.parseSandboxInputContext(result.resolvedInputContext)
+                sandboxDraft = CueSandboxDraft(
+                    draft: result.detectedDraft ?? parsed.draftMessage,
+                    background: parsed.chatContext,
+                    worry: result.userGoal ?? ""
+                )
+            }
         }
     }
 
@@ -182,7 +207,7 @@ public struct QuickCueView: View {
             VStack(spacing: 0) {
                 Spacer(minLength: 28)
 
-                Text(quickMode == .coach ? "发来什么了？贴给我看看" : "准备发什么？发前先看看反应")
+                Text(heroTitle)
                     .font(.title2.weight(.medium))
                     .foregroundStyle(SeeCueColor.fg)
                     .multilineTextAlignment(.center)
@@ -227,7 +252,7 @@ public struct QuickCueView: View {
                         stage: $quickStage,
                         coachDraft: $coachDraft,
                         sandboxDraft: $sandboxDraft,
-                        postmortemDraft: $unusedPostmortemDraft,
+                        postmortemDraft: $postmortemDraft,
                         isRunning: store.isRunningQuickCue,
                         errorMessage: errorMessage,
                         onFocusChange: { focused in
@@ -292,7 +317,7 @@ public struct QuickCueView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                } else {
+                } else if quickMode == .coach {
                     Text("试试这样贴")
                         .font(.caption)
                         .foregroundStyle(SeeCueColor.fgSubtle)
@@ -434,6 +459,15 @@ public struct QuickCueView: View {
                             )
                         )
                     case .sandbox(let output):
+                        if let detectedDraft = result.detectedDraft {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("从截图读到的草稿")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(SeeCueColor.fgSubtle)
+                                Text(detectedDraft)
+                                    .textSelection(.enabled)
+                            }
+                        }
                         SandboxResultView(
                             output: output,
                             onRetestRewrite: { lines in
@@ -509,13 +543,9 @@ public struct QuickCueView: View {
     private var followUpSheet: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("切换模式", selection: quickModeBinding) {
-                    Text("帮我回").tag(SimulationMode.coach)
-                    Text("发前看看").tag(SimulationMode.sandbox)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                quickModePicker("切换模式")
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
 
                 HairlineDivider()
 
@@ -526,7 +556,7 @@ public struct QuickCueView: View {
                     stage: $quickStage,
                     coachDraft: $coachDraft,
                     sandboxDraft: $sandboxDraft,
-                    postmortemDraft: $unusedPostmortemDraft,
+                    postmortemDraft: $postmortemDraft,
                     isRunning: store.isRunningQuickCue,
                     errorMessage: errorMessage,
                     onSubmit: {
@@ -560,9 +590,12 @@ public struct QuickCueView: View {
     private func submitQuickCue() async {
         errorMessage = nil
         let modeAtSubmit = quickMode
+        let sandboxDraftAtSubmit = sandboxDraft
+        let runToken = UUID()
         let request: QuickCueRequest
 
-        if modeAtSubmit == .coach {
+        switch modeAtSubmit {
+        case .coach:
             request = QuickCueRequest(
                 mode: .coach,
                 inputContext: coachDraft.context,
@@ -570,7 +603,7 @@ public struct QuickCueView: View {
                 relationshipStage: quickStage,
                 imageDataList: coachDraft.images
             )
-        } else {
+        case .sandbox:
             request = QuickCueRequest(
                 mode: .sandbox,
                 inputContext: sandboxDraft.background,
@@ -579,21 +612,43 @@ public struct QuickCueView: View {
                 relationshipStage: quickStage,
                 imageDataList: sandboxDraft.images
             )
+        case .postmortem:
+            request = QuickCueRequest(
+                mode: .postmortem,
+                inputContext: postmortemDraft.context,
+                userGoal: postmortemDraft.focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : postmortemDraft.focus,
+                relationshipStage: quickStage,
+                imageDataList: postmortemDraft.images
+            )
         }
 
         do {
-            _ = try await store.runQuickCue(request: request)
-            if modeAtSubmit == .coach {
-                coachDraft.images = []
-            } else {
+            let result = try await store.runQuickCue(request: request, runToken: runToken)
+            guard store.isCurrentQuickCueRun(runToken) else { return }
+            switch modeAtSubmit {
+            case .coach: coachDraft.images = []
+            case .sandbox:
+                guard sandboxDraft == sandboxDraftAtSubmit else { return }
                 sandboxDraft.images = []
+                if let detectedDraft = result.detectedDraft {
+                    sandboxDraft.draft = detectedDraft
+                    sandboxDraft.background = CueCopy.parseSandboxInputContext(result.resolvedInputContext).chatContext
+                }
+            case .postmortem: postmortemDraft.images = []
             }
         } catch let appError as AppError {
-            if appError.isComplianceCancelledOrRequired {
-                return
+            guard store.isCurrentQuickCueRun(runToken), !appError.isComplianceCancelledOrRequired else { return }
+            if case .sandboxDraftMissing(let transcript) = appError {
+                guard sandboxDraft == sandboxDraftAtSubmit else { return }
+                sandboxDraft.images = []
+                sandboxDraft.background = transcript
+                if store.quickCueResult != nil {
+                    showFollowUpSheet = true
+                }
             }
             errorMessage = appError.errorDescription
         } catch {
+            guard store.isCurrentQuickCueRun(runToken) else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -606,5 +661,6 @@ public struct QuickCueView: View {
         refineDraft = ""
         coachDraft = CueCoachDraft()
         sandboxDraft = CueSandboxDraft()
+        postmortemDraft = CuePostmortemDraft()
     }
 }

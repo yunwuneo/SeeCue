@@ -62,7 +62,7 @@ public enum ComplianceContent {
                 "截图与主页精选图片：仅在你主动粘贴、选取或读取公开主页后保存在本机私有图片目录中。",
                 "API Key 与模型配置：保存在本机系统钥匙串与私有配置中，界面仅显示打码摘要，绝不随备份导出，也不会上传到 iCloud。",
                 "社交平台登录状态：保存在本机独立的隔离网页空间中，不读取你的日常浏览器数据，也不会随备份导出或上传。",
-            ]
+            ] + desktopPetPrivacyDetails
         ),
         PolicySection(
             id: "ai-consent",
@@ -119,6 +119,18 @@ public enum ComplianceContent {
             ]
         ),
     ]
+
+    private static var desktopPetPrivacyDetails: [String] {
+        #if os(macOS)
+        [
+            "首次通过 Mac 桌宠截屏前，须阅读并勾选确认《桌面浮窗截屏须知》。只有你主动召唤或重截时，桌宠才会截取当前整块屏幕。",
+            "桌宠截屏只在本次查看期间暂留内存，结束查看、撤回授权或退出应用后释放。点选分析模式并完成 AI 发送授权后，截图才会发给你配置的看图服务。存入联系人档案的是对话文字和建议。",
+            "在「设置 → 存储与更多 → 隐私与授权」可随时一键撤回桌面截屏授权。该授权只留在本机，不随 .seecue 备份迁移或通过 iCloud 同步。",
+        ]
+        #else
+        []
+        #endif
+    }
 
     // MARK: - 《用户使用须知》
 

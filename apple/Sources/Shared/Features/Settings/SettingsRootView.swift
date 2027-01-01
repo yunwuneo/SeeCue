@@ -1951,6 +1951,10 @@ struct StorageMoreSettingsView: View {
     @State private var stats: DatabaseStats?
     @State private var showResetSheet = false
     @State private var showRevokePrivacyConfirm = false
+    #if os(macOS)
+    @State private var showDesktopCaptureNotice = false
+    @State private var hasSystemScreenCapturePermission = false
+    #endif
 
     private var isAIConsentActive: Bool {
         let consent = store.complianceConsent
@@ -2097,6 +2101,10 @@ struct StorageMoreSettingsView: View {
                         }
                     }
 
+                    #if os(macOS)
+                    desktopCaptureConsentRows
+                    #endif
+
                     Button {
                         showRevokePrivacyConfirm = true
                     } label: {
@@ -2170,6 +2178,18 @@ struct StorageMoreSettingsView: View {
         .sheet(isPresented: $showResetSheet) {
             LocalDataResetSheet(store: store)
         }
+        #if os(macOS)
+        .sheet(isPresented: $showDesktopCaptureNotice) {
+            DesktopCaptureConsentSheet(store: store, readOnly: true)
+        }
+        .onAppear(perform: refreshSystemScreenCapturePermission)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshSystemScreenCapturePermission()
+        }
+        .onChange(of: store.complianceConsent.isDesktopCaptureConsented) { _, _ in
+            refreshSystemScreenCapturePermission()
+        }
+        #endif
         .confirmationDialog("撤回《隐私政策》同意？", isPresented: $showRevokePrivacyConfirm, titleVisibility: .visible) {
             Button("撤回并退回离线浏览", role: .destructive) {
                 Task { await store.revokePrivacyPolicy() }
@@ -2209,6 +2229,67 @@ struct StorageMoreSettingsView: View {
     }
 
     #if os(macOS)
+    @ViewBuilder
+    private var desktopCaptureConsentRows: some View {
+        let consent = store.complianceConsent
+        let isAuthorized = consent.isDesktopCaptureConsented
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("桌面浮窗截屏授权")
+                    .font(SettingsFont.rowTitle)
+                    .foregroundStyle(SeeCueColor.fg)
+                Spacer(minLength: 8)
+                SettingsStatusPill(
+                    text: isAuthorized ? "已授权" : "未授权",
+                    foreground: isAuthorized ? SeeCueColor.success : SeeCueColor.fgMuted,
+                    background: isAuthorized ? SeeCueColor.successSoft : SeeCueColor.surface2,
+                    dotColor: isAuthorized ? SeeCueColor.success : nil
+                )
+            }
+
+            if isAuthorized, let consentedAt = consent.desktopCaptureConsentedAt {
+                Text("授权时间：\(Self.consentDateFormatter.string(from: consentedAt.unixMillisecondsDate))")
+                    .font(SettingsFont.captionDigits)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+                Text(hasSystemScreenCapturePermission ? "系统录屏权限：已允许" : "系统录屏权限：未允许")
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SeeCueColor.fgMuted)
+            } else {
+                Text("下次召唤桌面浮窗截屏前，会先向你展示隐私须知并需勾选确认。")
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SeeCueColor.fgMuted)
+            }
+        }
+        .padding(.vertical, 2)
+
+        if isAuthorized {
+            Button {
+                Task { await store.revokeDesktopCaptureConsent() }
+            } label: {
+                Text("撤回桌面截屏授权")
+                    .font(SettingsFont.rowTitleMedium)
+                    .foregroundStyle(SeeCueColor.warning)
+            }
+        }
+
+        Button(action: DesktopScreenCaptureService.openScreenCaptureSystemSettings) {
+            docEntryRow("前往系统录屏设置")
+        }
+        .buttonStyle(.plain)
+
+        Button {
+            showDesktopCaptureNotice = true
+        } label: {
+            docEntryRow("查看桌面截屏须知")
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func refreshSystemScreenCapturePermission() {
+        hasSystemScreenCapturePermission = store.complianceConsent.isDesktopCaptureConsented
+            && DesktopScreenCaptureService.hasScreenCapturePermission()
+    }
+
     private func docEntryRow(_ title: String) -> some View {
         HStack {
             Text(title)

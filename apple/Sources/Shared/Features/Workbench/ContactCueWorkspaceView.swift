@@ -835,7 +835,13 @@ public struct ContactCueWorkspaceView: View {
             activeSimulationId = saved.id
             switch modeAtSubmit {
             case .coach: coachDraft.images = []
-            case .sandbox: sandboxDraft.images = []
+            case .sandbox:
+                sandboxDraft.images = []
+                if (request.draftMessage ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let parsed = CueCopy.parseSandboxInputContext(saved.inputContext)
+                    sandboxDraft.draft = parsed.draftMessage
+                    sandboxDraft.background = parsed.chatContext
+                }
             case .postmortem: postmortemDraft.images = []
             }
         } catch let appError as AppError {
@@ -846,6 +852,10 @@ public struct ContactCueWorkspaceView: View {
                 }
                 #endif
                 return
+            }
+            if case .sandboxDraftMissing(let transcript) = appError {
+                sandboxDraft.images = []
+                sandboxDraft.background = transcript
             }
             errorMessage = appError.errorDescription
             #if os(iOS)

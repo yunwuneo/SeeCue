@@ -89,7 +89,7 @@ public struct GuideNativeView: View {
             tips: [
                 "截图尽量保留完整上下几句，对语气的判断会稳很多。",
                 "Mac 上按 ⌘[ 可以从场景工作台退回联系人概览，再点一次左侧当前联系人也能回到概览。",
-            ]
+            ] + GuideNativeView.desktopPetTips
         ),
         GuideSectionItem(
             id: "contact-profile",
@@ -139,6 +139,18 @@ public struct GuideNativeView: View {
             ]
         ),
     ]
+
+    private static var desktopPetTips: [String] {
+        #if os(macOS)
+        [
+            "打开聊天后点桌面小猫、菜单栏的「截屏召唤」，或按 ⌥⇧C。首次截屏前须阅读并勾选确认《桌面浮窗截屏须知》，再允许系统录屏权限。桌宠会截取当前整块屏幕，你也可以直接粘贴截图。",
+            "桌宠截屏仅暂留内存。核对画面后，选择联系人或不绑定具体联系人，再点「帮我回」「发前看看」或「事后复盘」。截图会在完成 AI 发送授权后才发往你配置的看图服务。可在「设置 → 存储与更多 → 隐私与授权」随时一键撤回桌面截屏授权。",
+            "点回复气泡就能复制。还可以用同一张截图「换个模式」，或点「存给 TA」「在主窗口打开」。分析时收起浮层，再点桌宠就能接着看。",
+        ]
+        #else
+        []
+        #endif
+    }
 
     public init(store: AppStore) {
         self.store = store
@@ -271,8 +283,16 @@ private struct GuideVectorDiagram: View {
                 node("3 档回复", icon: "bubble.left.and.text.bubble.right")
             case .workbenchModes:
                 VStack(spacing: 6) {
+                    #if os(macOS)
+                    HStack(spacing: 6) {
+                        node("联系人概览", icon: "person.text.rectangle")
+                        node("桌宠首次截屏先确认", icon: "camera.viewfinder")
+                    }
+                    .frame(maxWidth: 320)
+                    #else
                     node("联系人概览", icon: "person.text.rectangle")
                         .frame(maxWidth: 160)
+                    #endif
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(SeeCueColor.fgSubtle)

@@ -12,23 +12,34 @@ public enum OpenAIImageEncoder {
     public static let maxEncodedBytes: Int = 6 * 1024 * 1024
 
     /// 将原始图片二进制按最长边不超过 `maxPixelSize` 缩放并编码为 JPEG `data:image/jpeg;base64,...`。
+    /// 仅对应用已编码且确认无源图片元数据的 JPEG 启用直通。
     public static func makeJPEGDataURL(
         from imageData: Data,
         maxPixelSize: Int = defaultMaxPixelSize,
-        quality: CGFloat = defaultJPEGQuality
+        quality: CGFloat = defaultJPEGQuality,
+        skipReencodingIfAlreadyNormalized: Bool = false
     ) throws -> String {
-        let jpegData = try encodeResizedJPEG(
-            from: imageData,
-            maxPixelSize: maxPixelSize,
-            quality: quality
-        )
+        try validatePixelLimit(maxPixelSize)
+        let source = try makeImageSource(from: imageData)
+        if skipReencodingIfAlreadyNormalized,
+           imageData.count <= maxEncodedBytes,
+           CGImageSourceGetType(source) as String? == UTType.jpeg.identifier,
+           CGImageSourceGetStatus(source) == .statusComplete,
+           CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int,
+           width > 0, height > 0, max(width, height) <= maxPixelSize,
+           (properties[kCGImagePropertyOrientation] as? Int ?? 1) == 1 {
+            return "data:image/jpeg;base64,\(imageData.base64EncodedString())"
+        }
+
+        var jpegData = try encodeResizedJPEG(from: source, maxPixelSize: maxPixelSize, quality: quality)
+        if jpegData.count > maxEncodedBytes {
+            jpegData = try encodeResizedJPEG(from: source, maxPixelSize: min(maxPixelSize, 1200), quality: 0.72)
+        }
         guard jpegData.count <= maxEncodedBytes else {
-            // 超过 6MB 时二次压缩降低尺寸与质量
-            let smaller = try encodeResizedJPEG(from: imageData, maxPixelSize: 1200, quality: 0.72)
-            guard smaller.count <= maxEncodedBytes else {
-                throw AppError.mediaError("单张图片体积过大，压缩后仍超过 6MB，请换一张截图。")
-            }
-            return "data:image/jpeg;base64,\(smaller.base64EncodedString())"
+            throw AppError.mediaError("单张图片体积过大，压缩后仍超过 6MB，请换一张截图。")
         }
         return "data:image/jpeg;base64,\(jpegData.base64EncodedString())"
     }
@@ -37,10 +48,14 @@ public enum OpenAIImageEncoder {
     public static func makeJPEGDataURLs(
         from images: [Data],
         maxPixelSize: Int = defaultMaxPixelSize,
-        quality: CGFloat = defaultJPEGQuality
+        quality: CGFloat = defaultJPEGQuality,
+        skipReencodingIfAlreadyNormalized: Bool = false
     ) throws -> [String] {
         try images.map { data in
-            try makeJPEGDataURL(from: data, maxPixelSize: maxPixelSize, quality: quality)
+            try makeJPEGDataURL(
+                from: data, maxPixelSize: maxPixelSize, quality: quality,
+                skipReencodingIfAlreadyNormalized: skipReencodingIfAlreadyNormalized
+            )
         }
     }
 
@@ -50,6 +65,40 @@ public enum OpenAIImageEncoder {
         maxPixelSize: Int = defaultMaxPixelSize,
         quality: CGFloat = defaultJPEGQuality
     ) throws -> Data {
+        try validatePixelLimit(maxPixelSize)
+        return try encodeResizedJPEG(from: makeImageSource(from: imageData), maxPixelSize: maxPixelSize, quality: quality)
+    }
+
+    /// 直接缩放并编码内存中的截屏，不经中间图片格式。
+    public static func encodeCGImageToJPEG(_ cgImage: CGImage, maxPixelSize: Int, quality: CGFloat) throws -> Data {
+        try validatePixelLimit(maxPixelSize)
+        let longestSide = max(cgImage.width, cgImage.height)
+        guard longestSide > maxPixelSize else { return try encodeJPEG(cgImage, quality: quality) }
+
+        let scale = Double(maxPixelSize) / Double(longestSide)
+        let width = max(1, Int((Double(cgImage.width) * scale).rounded()))
+        let height = max(1, Int((Double(cgImage.height) * scale).rounded()))
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else {
+            throw AppError.mediaError("无法创建图片缩放缓冲区。")
+        }
+        context.interpolationQuality = .high
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let resized = context.makeImage() else {
+            throw AppError.mediaError("无法缩放图片。")
+        }
+        return try encodeJPEG(resized, quality: quality)
+    }
+
+    private static func validatePixelLimit(_ maxPixelSize: Int) throws {
+        guard maxPixelSize > 0 else {
+            throw AppError.mediaError("图片最长边尺寸必须大于 0。")
+        }
+    }
+
+    private static func makeImageSource(from imageData: Data) throws -> CGImageSource {
         guard !imageData.isEmpty else {
             throw AppError.mediaError("图片数据为空。")
         }
@@ -60,18 +109,24 @@ public enum OpenAIImageEncoder {
         guard let source = CGImageSourceCreateWithData(imageData as CFData, sourceOptions as CFDictionary) else {
             throw AppError.mediaError("无法识别的图片格式，请使用 JPEG / PNG / WebP / HEIC 图片。")
         }
+        return source
+    }
 
+    private static func encodeResizedJPEG(from source: CGImageSource, maxPixelSize: Int, quality: CGFloat) throws -> Data {
         let thumbnailOptions: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(256, maxPixelSize),
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
 
         guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
             throw AppError.mediaError("无法解码图片像素数据。")
         }
+        return try encodeJPEG(cgImage, quality: quality)
+    }
 
+    private static func encodeJPEG(_ cgImage: CGImage, quality: CGFloat) throws -> Data {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             output,
@@ -193,7 +248,29 @@ public final class OpenAICompatibleClient: Sendable {
     private static let fallbackCacheLock = NSLock()
     private static var jsonReActFallbackCache: [String: Date] = [:]
 
+    private final class SameOriginRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let originalURL = task.originalRequest?.url?.absoluteString,
+                  let targetURL = request.url?.absoluteString,
+                  let originalOrigin = LocalAIConfigStore.canonicalOrigin(for: originalURL),
+                  let targetOrigin = LocalAIConfigStore.canonicalOrigin(for: targetURL),
+                  originalOrigin == targetOrigin else {
+                // 禁止跨域重定向，避免 API Key 或聊天截图被转发至未经用户授权的第三方域名
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
+        }
+    }
+
     private let session: URLSession
+    private let redirectGuard = SameOriginRedirectGuard()
     private let defaultTimeoutSeconds: TimeInterval
     private let consentAuthorizer: (@Sendable (AIRequestPurpose, String) async throws -> Void)?
 
@@ -210,7 +287,11 @@ public final class OpenAICompatibleClient: Sendable {
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        self.session = URLSession(configuration: configuration)
+        self.session = URLSession(configuration: configuration, delegate: redirectGuard, delegateQueue: nil)
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
     }
 
     // MARK: - Endpoint Normalization & JSON Extraction

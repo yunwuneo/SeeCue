@@ -90,6 +90,8 @@
 	</dict>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>用于选取你主动指定的聊天或社交主页截图。图片仅保存在本机应用目录，并仅在你主动发起看图分析且明确同意后，直连发往你自行配置的 AI 服务。</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>用于在你主动召唤桌面浮窗时截取当前整块屏幕画面，以识别其中的聊天内容。图片仅在内存中使用，默认不保存。</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>
