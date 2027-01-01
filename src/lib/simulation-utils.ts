@@ -17,6 +17,25 @@ export const SIMULATE_LIMITS = {
   maxQuickCueHistoryTurns: 8,
 } as const;
 
+export class SandboxDraftMissingError extends Error {
+  readonly statusCode = 422;
+  readonly code = "SANDBOX_DRAFT_MISSING" as const;
+  readonly parsedTranscript: string;
+
+  constructor(
+    parsedTranscript: string,
+    message = "没在最后一张截图的输入框里识别出未发送草稿，请补填一句或换一张更清晰的截图。"
+  ) {
+    super(message);
+    this.name = "SandboxDraftMissingError";
+    const trimmed = parsedTranscript.trim();
+    this.parsedTranscript =
+      trimmed.length <= SIMULATE_LIMITS.inputContext
+        ? trimmed
+        : trimmed.slice(0, SIMULATE_LIMITS.inputContext);
+  }
+}
+
 export function getSimulationRootId(sim: SimulationRecord): string {
   return (
     (sim.outputJson.mode === "coach" && sim.outputJson.refinement?.rootSimulationId) ||

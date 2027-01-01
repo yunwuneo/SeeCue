@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pet-clear-capture"
+description = "Enables the pet_clear_capture command without any pre-configured scope."
+commands.allow = ["pet_clear_capture"]
+
+[[permission]]
+identifier = "deny-pet-clear-capture"
+description = "Denies the pet_clear_capture command without any pre-configured scope."
+commands.deny = ["pet_clear_capture"]

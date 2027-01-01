@@ -2264,11 +2264,11 @@ export interface SaveQuickCueInput {
         relationshipStage: RelationshipStage;
         currentGoal?: string;
       };
-  mode: "coach" | "sandbox";
+  mode: SimulationMode;
   stageSnapshot?: RelationshipStage | null;
   userGoal?: string | null;
   inputContext: string;
-  outputJson: CoachSimulationOutput | SandboxSimulationOutput;
+  outputJson: SimulationOutput;
   userFeedback?: SimulationFeedback | null;
   refinementChain?: SaveQuickCueRefinementChainItem[];
   activeLocalId?: string;

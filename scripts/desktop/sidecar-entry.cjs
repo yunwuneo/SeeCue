@@ -10,8 +10,18 @@ process.chdir(SERVER_DIR);
 process.env.NODE_ENV = "production";
 
 const BOOTSTRAP_TTL_MS = 60 * 1000;
+const ISSUED_BOOTSTRAP_TTL_MS = 30 * 1000;
+const MAX_BOOTSTRAP_NONCES = 16;
+const MAX_INTERNAL_JSON_BYTES = 4096;
 const SESSION_COOKIE_NAME = "__nm_desktop";
 const TOKEN_HEADER_NAME = "x-newmeet-token";
+
+const ALLOWED_BOOTSTRAP_NEXT_PATHS = new Set([
+  "/",
+  "/desktop-pet/orb",
+  "/desktop-pet/panel",
+  "/desktop-pet/consent",
+]);
 
 const ALLOWED_CONFIG_ENV_KEYS = new Set([
   "DEEPSEEK_API_KEY",
@@ -296,6 +306,40 @@ function sendUnauthorized(res) {
   res.end(body);
 }
 
+function readJsonBodyWithLimit(req, maxBytes = MAX_INTERNAL_JSON_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    req.on("data", (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        settled = true;
+        reject(Object.assign(new Error("Payload too large"), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      try {
+        const text = Buffer.concat(chunks).toString("utf8").trim();
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        reject(Object.assign(new Error("Invalid JSON"), { statusCode: 400 }));
+      }
+    });
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+  });
+}
+
 function loadStandaloneNextConfig() {
   const manifestPath = path.join(SERVER_DIR, ".next", "required-server-files.json");
   if (!fs.existsSync(manifestPath)) {
@@ -397,10 +441,10 @@ async function main() {
   process.env.NEWMEET_DESKTOP_MODE = "1";
 
   const desktopToken = (process.env.NEWMEET_DESKTOP_TOKEN || "").trim();
-  let bootstrapNonce = (process.env.NEWMEET_BOOTSTRAP_NONCE || "").trim();
+  const initialBootstrapNonce = (process.env.NEWMEET_BOOTSTRAP_NONCE || "").trim();
   delete process.env.NEWMEET_DESKTOP_TOKEN;
   delete process.env.NEWMEET_BOOTSTRAP_NONCE;
-  if (!desktopToken || !bootstrapNonce) {
+  if (!desktopToken || !initialBootstrapNonce) {
     throw new Error(
       "NEWMEET_DESKTOP_TOKEN and NEWMEET_BOOTSTRAP_NONCE are required"
     );
@@ -411,7 +455,45 @@ async function main() {
 
   // Strip wrapper-only secrets from child env after capturing in closure
   const sessionToken = crypto.randomBytes(32).toString("hex");
-  const bootstrapExpiresAt = Date.now() + BOOTSTRAP_TTL_MS;
+  const bootstrapNonces = new Map();
+  bootstrapNonces.set(initialBootstrapNonce, {
+    next: "/",
+    expiresAt: Date.now() + BOOTSTRAP_TTL_MS,
+  });
+
+  function pruneExpiredBootstrapNonces(now = Date.now()) {
+    for (const [key, entry] of bootstrapNonces.entries()) {
+      if (!entry || entry.expiresAt < now) {
+        bootstrapNonces.delete(key);
+      }
+    }
+  }
+
+  function consumeBootstrapNonce(rawNonce) {
+    const now = Date.now();
+    pruneExpiredBootstrapNonces(now);
+    if (typeof rawNonce !== "string" || rawNonce.length === 0) {
+      return null;
+    }
+    let matchedKey = null;
+    let matchedEntry = null;
+    // Scan all entries without short-circuiting so comparisons stay constant-time across keys
+    for (const [key, entry] of bootstrapNonces.entries()) {
+      if (timingSafeEqualStr(rawNonce, key)) {
+        matchedKey = key;
+        matchedEntry = entry;
+      }
+    }
+    if (!matchedKey || !matchedEntry) {
+      return null;
+    }
+    // Single-use nonce: invalidate immediately upon first valid exchange
+    bootstrapNonces.delete(matchedKey);
+    if (!ALLOWED_BOOTSTRAP_NEXT_PATHS.has(matchedEntry.next)) {
+      return "/";
+    }
+    return matchedEntry.next;
+  }
 
   const nextConfig = loadStandaloneNextConfig();
   process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(nextConfig);
@@ -517,23 +599,70 @@ async function main() {
         return;
       }
 
+      if (pathname === "/__nm_internal/issue-bootstrap") {
+        if (!hasValidDesktopToken(req)) {
+          sendJson(res, 403, { error: "Forbidden" });
+          return;
+        }
+        if (method !== "POST") {
+          sendJson(res, 405, { error: "Method Not Allowed" });
+          return;
+        }
+        if (shuttingDown) {
+          sendJson(res, 503, { error: "Server is shutting down" });
+          return;
+        }
+        let body;
+        try {
+          body = await readJsonBodyWithLimit(req, MAX_INTERNAL_JSON_BYTES);
+        } catch (err) {
+          const status =
+            err && typeof err.statusCode === "number" ? err.statusCode : 400;
+          sendJson(res, status, { error: err?.message || "Invalid JSON" });
+          return;
+        }
+        const nextPath = body && typeof body.next === "string" ? body.next : "";
+        if (!ALLOWED_BOOTSTRAP_NEXT_PATHS.has(nextPath)) {
+          sendJson(res, 400, { error: "Invalid bootstrap next path" });
+          return;
+        }
+        const now = Date.now();
+        pruneExpiredBootstrapNonces(now);
+        while (bootstrapNonces.size >= MAX_BOOTSTRAP_NONCES) {
+          const oldestKey = bootstrapNonces.keys().next().value;
+          if (oldestKey === undefined) break;
+          bootstrapNonces.delete(oldestKey);
+        }
+        const issuedNonce = crypto.randomBytes(24).toString("hex");
+        const expiresAt = now + ISSUED_BOOTSTRAP_TTL_MS;
+        bootstrapNonces.set(issuedNonce, { next: nextPath, expiresAt });
+        sendJson(res, 200, {
+          nonce: issuedNonce,
+          url: `http://127.0.0.1:${boundPort}/__nm_internal/bootstrap?nonce=${encodeURIComponent(issuedNonce)}`,
+          expiresAt,
+        });
+        return;
+      }
+
       if (pathname === "/__nm_internal/bootstrap" && method === "GET") {
         const nonce = parsedUrl.searchParams.get("nonce") || "";
-        const valid =
-          bootstrapNonce !== null &&
-          Date.now() <= bootstrapExpiresAt &&
-          nonce.length > 0 &&
-          timingSafeEqualStr(nonce, bootstrapNonce);
-        if (!valid) {
+        const nextPath = consumeBootstrapNonce(nonce);
+        if (!nextPath) {
           sendUnauthorized(res);
           return;
         }
-        // Single-use nonce: invalidate immediately upon first valid exchange
-        bootstrapNonce = null;
-        // Return 200 HTML instead of 302 so macOS WKWebView persists the HttpOnly
-        // cookie before issuing a true same-origin navigation to "/".
+        const isTransparentPetPage =
+          nextPath === "/desktop-pet/orb" || nextPath === "/desktop-pet/panel";
+        const styleCss = isTransparentPetPage
+          ? "html,body{margin:0;height:100%;background:transparent}"
+          : "html,body{margin:0;height:100%;background:#faf8f5}@media(prefers-color-scheme:dark){html,body{background:#161412}}";
+        const metaColorScheme = isTransparentPetPage
+          ? ""
+          : '<meta name="color-scheme" content="light dark">';
+        // Return 200 HTML instead of 302 so WebView persists the HttpOnly
+        // cookie before issuing a true same-origin navigation to nextPath.
         const html =
-          '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>SeeCue</title><style>html,body{margin:0;height:100%;background:#faf8f5}@media(prefers-color-scheme:dark){html,body{background:#161412}}</style><noscript><meta http-equiv="refresh" content="0;url=/"></noscript></head><body><script>window.location.replace("/");</script></body></html>';
+          `<!doctype html><html><head><meta charset="utf-8">${metaColorScheme}<title>SeeCue</title><style>${styleCss}</style><noscript><meta http-equiv="refresh" content="0;url=${nextPath}"></noscript></head><body><script>window.location.replace(${JSON.stringify(nextPath)});</script></body></html>`;
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           "Set-Cookie": `${SESSION_COOKIE_NAME}=${sessionToken}; HttpOnly; SameSite=Lax; Path=/`,

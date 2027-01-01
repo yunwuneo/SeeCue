@@ -48,6 +48,18 @@ import {
   postComplianceAction,
   requestPrivacyPolicySingleFlight,
 } from "@/lib/compliance-client";
+import {
+  DEFAULT_PET_STATE,
+  isWindowsDesktopShell,
+  listenPetEvent,
+  PET_EVENTS,
+  petBroadcastSync,
+  petGetState,
+  petRevokeDesktopCapture,
+  petSetVisible,
+  type PetStateSnapshot,
+} from "@/lib/desktop-pet-bridge";
+import { DesktopCaptureConsentModal } from "@/components/desktop-pet/DesktopCaptureConsentModal";
 import { Button, ConfirmModal, SegmentedControl, type TabItem } from "@/components/ui";
 import type {
   AppSettingsSnapshot,
@@ -302,6 +314,10 @@ export function EnvSettingsView({
   const [revokingAiConsent, setRevokingAiConsent] = useState(false);
   const [revokePolicyConfirmOpen, setRevokePolicyConfirmOpen] = useState(false);
   const [revokingPolicy, setRevokingPolicy] = useState(false);
+  const [revokingDesktopCapture, setRevokingDesktopCapture] = useState(false);
+  const [desktopConsentModalOpen, setDesktopConsentModalOpen] = useState(false);
+  const [petState, setPetState] = useState<PetStateSnapshot>(DEFAULT_PET_STATE);
+  const [togglingPet, setTogglingPet] = useState(false);
 
   // Connection test states
   const [testingTarget, setTestingTarget] = useState<
@@ -338,6 +354,8 @@ export function EnvSettingsView({
     effectivePlatform === "desktop" &&
     typeof window !== "undefined" &&
     "__TAURI_INTERNALS__" in window;
+  const isWindowsPetShell =
+    !IS_PUBLIC_WEB_BUILD && !publicWeb && isWindowsDesktopShell();
 
   const effectiveDebugMode =
     !IS_PUBLIC_WEB_BUILD && !publicWeb && (propDebugMode ?? localDebugMode);
@@ -547,16 +565,86 @@ export function EnvSettingsView({
     };
   }, []);
 
-  const formatConsentDate = (ts: number | null | undefined): string => {
+  const formatConsentDate = (ts: number | string | null | undefined): string => {
     if (!ts) return "";
     try {
       const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return typeof ts === "string" ? ts.slice(0, 10) : "";
       const y = d.getFullYear();
       const m = String(d.getMonth() + 1).padStart(2, "0");
       const day = String(d.getDate()).padStart(2, "0");
       return `${y}-${m}-${day}`;
     } catch {
       return "";
+    }
+  };
+
+  // Sync Windows desktop pet state & visibility
+  useEffect(() => {
+    if (!isWindowsPetShell) return;
+    let active = true;
+    void petGetState().then((snap) => {
+      if (active && snap) setPetState(snap);
+    });
+    let unlisten: (() => void) | null = null;
+    void listenPetEvent<PetStateSnapshot>(PET_EVENTS.stateChanged, (snap) => {
+      if (active && snap) setPetState(snap);
+    }).then((fn) => {
+      if (!active) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [isWindowsPetShell]);
+
+  const handleTogglePetVisible = async (nextVisible: boolean) => {
+    if (!isWindowsPetShell || togglingPet) return;
+    setTogglingPet(true);
+    try {
+      const updated = await petSetVisible(nextVisible);
+      if (!mountedRef.current) return;
+      if (updated) {
+        setPetState(updated);
+      } else {
+        setPetState((prev) => ({ ...prev, visible: nextVisible }));
+      }
+      showInlineToast(
+        nextVisible ? "已显示桌面黑猫桌宠" : "已隐藏桌面黑猫桌宠"
+      );
+    } catch {
+      if (mountedRef.current) {
+        showInlineToast("切换桌宠显示状态失败，请稍后再试");
+      }
+    } finally {
+      if (mountedRef.current) setTogglingPet(false);
+    }
+  };
+
+  const handleRevokeDesktopCapture = async () => {
+    if (revokingDesktopCapture) return;
+    setRevokingDesktopCapture(true);
+    try {
+      const updated = await postComplianceAction({
+        action: "revoke_desktop_capture",
+      });
+      await petRevokeDesktopCapture(false, "user_revoked");
+      await petBroadcastSync("compliance_changed");
+      if (!mountedRef.current) return;
+      setCompliance(updated);
+      showInlineToast("已撤回桌面截屏授权，下次召唤前会重新请你确认");
+    } catch (err) {
+      if (mountedRef.current) {
+        showInlineToast(
+          err instanceof Error ? err.message : "撤回授权失败，稍后再试"
+        );
+      }
+    } finally {
+      if (mountedRef.current) setRevokingDesktopCapture(false);
     }
   };
 
@@ -573,6 +661,9 @@ export function EnvSettingsView({
     setRevokingAiConsent(true);
     try {
       const updated = await postComplianceAction({ action: "revoke_ai_consent" });
+      if (isWindowsPetShell) {
+        await petBroadcastSync("compliance_changed");
+      }
       if (!mountedRef.current) return;
       setCompliance(updated);
       showInlineToast("已撤回 AI 发送授权，下次使用 AI 前会重新请你确认");
@@ -594,6 +685,10 @@ export function EnvSettingsView({
       const updated = await postComplianceAction({
         action: "revoke_privacy_policy",
       });
+      if (isWindowsPetShell) {
+        await petRevokeDesktopCapture(true, "privacy_policy_revoked");
+        await petBroadcastSync("compliance_changed");
+      }
       if (!mountedRef.current) return;
       setCompliance(updated);
       setRevokePolicyConfirmOpen(false);
@@ -2572,28 +2667,84 @@ export function EnvSettingsView({
                     </>
                   )}
 
-                  {onOpenAbout && (
+                  {isWindowsPetShell && (
+                    <div className="space-y-1.5 px-3.5 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[13px] font-medium text-fg">
+                            桌面浮窗截屏授权
+                          </span>
+                          {compliance?.desktopCaptureConsented ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-success-border bg-success-bg px-2 py-0.5 text-[10.5px] font-medium text-success-fg">
+                              <span
+                                className="size-1.5 rounded-full bg-success-fg"
+                                aria-hidden="true"
+                              />
+                              已授权
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full border border-line bg-surface-2 px-2 py-0.5 text-[10.5px] font-medium text-fg-muted">
+                              未授权
+                            </span>
+                          )}
+                        </div>
+                        {compliance?.desktopCaptureConsented && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            loading={revokingDesktopCapture}
+                            onClick={() => void handleRevokeDesktopCapture()}
+                            className="border border-line-strong bg-surface text-fg hover:border-warning-border hover:bg-warning-bg hover:text-warning-fg"
+                          >
+                            撤回截屏授权
+                          </Button>
+                        )}
+                      </div>
+                      <p className="text-[11px] tabular-nums text-fg-muted">
+                        {compliance?.desktopCaptureConsented
+                          ? `授权于 ${formatConsentDate(compliance.consent.desktopCaptureConsentedAt) || "当前设备"} · 仅主动触发时截取并暂存内存`
+                          : "下次召唤桌面浮窗截屏前，会先向你展示隐私须知并需勾选确认"}
+                      </p>
+                    </div>
+                  )}
+
+                  {(onOpenAbout || isWindowsPetShell) && (
                     <div className="divide-y divide-line">
-                      {(
-                        [
-                          { tab: "privacy", label: "隐私政策" },
-                          { tab: "terms", label: "用户须知与数据清单" },
-                        ] as Array<{ tab: AboutTabKey; label: string }>
-                      ).map((row) => (
+                      {isWindowsPetShell && (
                         <button
-                          key={row.label}
                           type="button"
-                          onClick={() => onOpenAbout(row.tab)}
+                          onClick={() => setDesktopConsentModalOpen(true)}
                           className="flex min-h-10 w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-[13px] text-fg-secondary transition-colors hover:bg-hover-subtle hover:text-fg"
                         >
-                          <span>{row.label}</span>
+                          <span>查看桌面截屏须知</span>
                           <ChevronRight
                             className="size-3.5 shrink-0 text-fg-subtle"
                             strokeWidth={1.75}
                             aria-hidden="true"
                           />
                         </button>
-                      ))}
+                      )}
+                      {onOpenAbout &&
+                        (
+                          [
+                            { tab: "privacy", label: "隐私政策" },
+                            { tab: "terms", label: "用户须知与数据清单" },
+                          ] as Array<{ tab: AboutTabKey; label: string }>
+                        ).map((row) => (
+                          <button
+                            key={row.label}
+                            type="button"
+                            onClick={() => onOpenAbout(row.tab)}
+                            className="flex min-h-10 w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-[13px] text-fg-secondary transition-colors hover:bg-hover-subtle hover:text-fg"
+                          >
+                            <span>{row.label}</span>
+                            <ChevronRight
+                              className="size-3.5 shrink-0 text-fg-subtle"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        ))}
                     </div>
                   )}
                 </div>
@@ -2619,6 +2770,46 @@ export function EnvSettingsView({
                       items={THEME_ITEMS}
                     />
                   </div>
+                  {isWindowsPetShell && (
+                    <div className="px-3.5 py-3">
+                      <div className="flex items-start justify-between gap-4">
+                        <label
+                          htmlFor="settings-desktop-pet-visible"
+                          className={cn(
+                            "min-w-0 flex-1 select-none",
+                            togglingPet ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[13px] font-medium text-fg">
+                              显示桌面黑猫桌宠
+                            </span>
+                            {petState.hotkeyRegistered ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-md border border-line bg-surface px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-fg-muted">
+                                Alt+Shift+C
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center rounded-md border border-warning-border bg-warning-bg px-1.5 py-0.5 text-[10.5px] leading-none text-warning-fg">
+                                快捷键 Alt+Shift+C 已被占用
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[11px] leading-relaxed text-fg-muted">
+                            悬浮在桌面角落，点击或按 Alt+Shift+C 随时截屏召唤
+                          </div>
+                        </label>
+                        <div className="pt-0.5">
+                          <Switch
+                            id="settings-desktop-pet-visible"
+                            checked={petState.visible}
+                            disabled={togglingPet}
+                            ariaLabel="显示桌面黑猫桌宠"
+                            onChange={(next) => void handleTogglePetVisible(next)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   {!IS_PUBLIC_WEB_BUILD && !publicWeb && <div className="px-3.5 py-3">
                     <Switch
                       id="settings-debug-mode"
@@ -2790,6 +2981,12 @@ export function EnvSettingsView({
         description="撤回后将退回仅离线浏览模式，并同步撤回 AI 发送授权；你保存在这台设备上的原有数据不会被删除。"
         confirmLabel="撤回并离线浏览"
         tone="danger"
+      />
+
+      <DesktopCaptureConsentModal
+        open={desktopConsentModalOpen}
+        readOnly
+        onClose={() => setDesktopConsentModalOpen(false)}
       />
 
       <ResetLocalDataModal

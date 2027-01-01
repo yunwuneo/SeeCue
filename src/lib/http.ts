@@ -6,6 +6,7 @@ import {
   AiConsentRequiredError,
   PrivacyPolicyRequiredError,
 } from "@/lib/compliance";
+import { SandboxDraftMissingError } from "@/lib/simulation-utils";
 
 export class AppHttpError extends Error {
   statusCode: number;
@@ -46,6 +47,16 @@ export function handleApiError(err: unknown) {
         requiredVersion: err.requiredVersion,
         missingOrigins: err.missingOrigins,
         endpoints: err.endpoints,
+      },
+      { status: err.statusCode }
+    );
+  }
+  if (err instanceof SandboxDraftMissingError) {
+    return NextResponse.json(
+      {
+        error: err.message,
+        code: err.code,
+        parsedTranscript: err.parsedTranscript,
       },
       { status: err.statusCode }
     );

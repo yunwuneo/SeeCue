@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pet-set-panel-focusable"
+description = "Enables the pet_set_panel_focusable command without any pre-configured scope."
+commands.allow = ["pet_set_panel_focusable"]
+
+[[permission]]
+identifier = "deny-pet-set-panel-focusable"
+description = "Denies the pet_set_panel_focusable command without any pre-configured scope."
+commands.deny = ["pet_set_panel_focusable"]

@@ -13,6 +13,7 @@ import {
 } from "@/lib/api-client";
 import { PUBLIC_WEB_BACKUP_LIMITS } from "@/lib/public-web-config";
 import { bytesToBase64 } from "@/lib/bytes";
+import { petSetPrivacyLocked } from "@/lib/desktop-pet-bridge";
 import { Button, ConfirmModal, Modal } from "@/components/ui";
 import type { BackupInspectResult, RuntimePlatform } from "@/types/domain";
 import { getPlainBackupError } from "./ai-error-copy";
@@ -205,6 +206,7 @@ export function BackupMigrationSection({
     if (!pendingFile || importing) return;
     setImporting(true);
     setImportError(null);
+    await petSetPrivacyLocked(true);
     try {
       const bytes = await pendingFile.arrayBuffer();
       const res = await apiFetch("/api/backup/import", {
@@ -229,6 +231,7 @@ export function BackupMigrationSection({
         err instanceof Error ? err.message : "导入没成功，当前数据未受影响"
       );
     } finally {
+      await petSetPrivacyLocked(false);
       setImporting(false);
     }
   };

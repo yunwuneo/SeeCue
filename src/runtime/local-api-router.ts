@@ -77,6 +77,7 @@ import {
 import {
   AiConsentRequiredError,
   PrivacyPolicyRequiredError,
+  acceptDesktopCaptureConsent,
   acceptPrivacyPolicy,
   acceptSocialCollectNotice,
   assertAiConsentForTargets,
@@ -85,6 +86,7 @@ import {
   getComplianceStatusSummary,
   grantAiConsent,
   revokeAiConsent,
+  revokeDesktopCaptureConsent,
   revokePrivacyPolicy,
 } from "@/lib/compliance";
 import {
@@ -109,7 +111,7 @@ import {
   ResetLocalDataRequestSchema,
   type ResetLocalDataResponse,
 } from "@/lib/local-reset";
-import { MEMORY_LIMITS } from "@/lib/simulation-utils";
+import { MEMORY_LIMITS, SandboxDraftMissingError } from "@/lib/simulation-utils";
 import {
   SnapshotBuildError,
   buildContactSocialSnapshotProfile,
@@ -239,6 +241,16 @@ function handleLocalError(err: unknown, sanitize?: (err: unknown) => string): Re
         requiredVersion: err.requiredVersion,
         missingOrigins: err.missingOrigins,
         endpoints: err.endpoints,
+      },
+      err.statusCode
+    );
+  }
+  if (err instanceof SandboxDraftMissingError) {
+    return jsonResponse(
+      {
+        error: err.message,
+        code: err.code,
+        parsedTranscript: err.parsedTranscript,
       },
       err.statusCode
     );
@@ -692,6 +704,16 @@ const ComplianceActionSchema = z.discriminatedUnion("action", [
     .object({
       action: z.literal("accept_social_collect_notice"),
       version: z.number().int().min(1).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("accept_desktop_capture"),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("revoke_desktop_capture"),
     })
     .strict(),
 ]);
@@ -1364,7 +1386,7 @@ export function createLocalApiRouter(host: LocalApiRouterHost): MobileApiHandler
               );
             }
             if (parsed.mode === "sandbox") {
-              if (!hasDraft && !hasInputContext) {
+              if (!hasDraft && !hasInputContext && !hasImages) {
                 return jsonResponse(
                   { error: "请填写你打算发出去的草稿内容" },
                   400
@@ -1380,12 +1402,19 @@ export function createLocalApiRouter(host: LocalApiRouterHost): MobileApiHandler
           await assertAiConsentForTargets(
             hasImages ? ["deepseek", "vision"] : ["deepseek"]
           );
+          let detectedDraft: string | null = null;
           const simulation = await runSimulationWorkflow({
             ...parsed,
             signal,
+            onDraftDetected: (draft) => {
+              detectedDraft = draft;
+            },
           });
           assertNotAborted(signal);
-          return jsonResponse({ simulation }, 201);
+          return jsonResponse(
+            detectedDraft ? { simulation, detectedDraft } : { simulation },
+            201
+          );
         }
         if (method === "PATCH") {
           const { simulationId, ...patch } = FeedbackSchema.parse(
@@ -1459,6 +1488,21 @@ export function createLocalApiRouter(host: LocalApiRouterHost): MobileApiHandler
               break;
             case "accept_social_collect_notice":
               await acceptSocialCollectNotice(parsed.version);
+              break;
+            case "accept_desktop_capture":
+              try {
+                await acceptDesktopCaptureConsent();
+              } catch (err) {
+                if (err instanceof PrivacyPolicyRequiredError) {
+                  throw new LocalHttpError(400, err.message, err.code, {
+                    requiredVersion: err.requiredVersion,
+                  });
+                }
+                throw err;
+              }
+              break;
+            case "revoke_desktop_capture":
+              await revokeDesktopCaptureConsent();
               break;
           }
           const summary = await getComplianceStatusSummary();

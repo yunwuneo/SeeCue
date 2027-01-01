@@ -16,6 +16,7 @@ import {
   CURRENT_AI_CONSENT_VERSION,
   CURRENT_PRIVACY_POLICY_VERSION,
   CURRENT_SOCIAL_COLLECT_NOTICE_VERSION,
+  DESKTOP_CAPTURE_CONSENT_VERSION,
   type AiConsentEndpointInfo,
   type AiConsentRequiredReason,
   type AuthorizedAiEndpointInfo,
@@ -28,6 +29,7 @@ export {
   CURRENT_AI_CONSENT_VERSION,
   CURRENT_PRIVACY_POLICY_VERSION,
   CURRENT_SOCIAL_COLLECT_NOTICE_VERSION,
+  DESKTOP_CAPTURE_CONSENT_VERSION,
 };
 
 export type AiConsentTarget = "deepseek" | "vision";
@@ -98,6 +100,9 @@ const ComplianceConsentRecordSchema = z.object({
   aiConsentRevokedAt: z.number().finite().nullable().default(null),
   socialCollectNoticeVersion: z.number().int().finite().nullable().default(null),
   socialCollectNoticeAcceptedAt: z.number().finite().nullable().default(null),
+  desktopCaptureConsentVersion: z.number().int().finite().default(0),
+  desktopCaptureConsentedAt: z.string().nullable().default(null),
+  desktopCaptureRevokedAt: z.string().nullable().default(null),
   updatedAt: z.number().finite().default(0),
 });
 
@@ -114,6 +119,9 @@ export function createEmptyComplianceConsent(): ComplianceConsentRecord {
     aiConsentRevokedAt: null,
     socialCollectNoticeVersion: null,
     socialCollectNoticeAcceptedAt: null,
+    desktopCaptureConsentVersion: 0,
+    desktopCaptureConsentedAt: null,
+    desktopCaptureRevokedAt: null,
     updatedAt: 0,
   };
 }
@@ -379,6 +387,9 @@ export async function saveComplianceConsent(
     aiConsentRevokedAt: record.aiConsentRevokedAt,
     socialCollectNoticeVersion: record.socialCollectNoticeVersion,
     socialCollectNoticeAcceptedAt: record.socialCollectNoticeAcceptedAt,
+    desktopCaptureConsentVersion: record.desktopCaptureConsentVersion ?? 0,
+    desktopCaptureConsentedAt: record.desktopCaptureConsentedAt ?? null,
+    desktopCaptureRevokedAt: record.desktopCaptureRevokedAt ?? null,
     updatedAt: record.updatedAt > 0 ? record.updatedAt : Date.now(),
   };
 
@@ -399,6 +410,16 @@ function isPrivacyAccepted(consent: ComplianceConsentRecord): boolean {
     consent.privacyPolicyAcceptedAt !== null &&
     consent.policyVersion !== null &&
     consent.policyVersion >= CURRENT_PRIVACY_POLICY_VERSION
+  );
+}
+
+export function isDesktopCaptureConsented(
+  consent: ComplianceConsentRecord
+): boolean {
+  return (
+    consent.desktopCaptureConsentVersion >= DESKTOP_CAPTURE_CONSENT_VERSION &&
+    Boolean(consent.desktopCaptureConsentedAt) &&
+    !consent.desktopCaptureRevokedAt
   );
 }
 
@@ -470,6 +491,8 @@ export async function getComplianceStatusSummary(): Promise<ComplianceStatusSumm
   const privacyPolicyDeclined =
     !privacyPolicyAccepted && consent.privacyPolicyDeclinedAt !== null;
   const socialCollectNoticeAccepted = isSocialNoticeAccepted(consent);
+  const desktopCaptureConsented =
+    privacyPolicyAccepted && isDesktopCaptureConsented(consent);
 
   let configuredEndpoints: AiConsentEndpointInfo[] = [];
   let endpointResolveFailed = false;
@@ -517,10 +540,12 @@ export async function getComplianceStatusSummary(): Promise<ComplianceStatusSumm
       privacyPolicy: CURRENT_PRIVACY_POLICY_VERSION,
       aiConsent: CURRENT_AI_CONSENT_VERSION,
       socialCollectNotice: CURRENT_SOCIAL_COLLECT_NOTICE_VERSION,
+      desktopCaptureConsent: DESKTOP_CAPTURE_CONSENT_VERSION,
     },
     privacyPolicyAccepted,
     privacyPolicyDeclined,
     socialCollectNoticeAccepted,
+    desktopCaptureConsented,
     aiConsentState,
     configuredEndpoints,
     missingOrigins: aiEval.missingOrigins,
@@ -609,6 +634,12 @@ export async function declinePrivacyPolicy(): Promise<ComplianceConsentRecord> {
       current.aiConsentGrantedAt !== null ? now : current.aiConsentRevokedAt,
     socialCollectNoticeVersion: null,
     socialCollectNoticeAcceptedAt: null,
+    desktopCaptureConsentVersion: 0,
+    desktopCaptureConsentedAt: null,
+    desktopCaptureRevokedAt:
+      current.desktopCaptureConsentedAt !== null
+        ? new Date(now).toISOString()
+        : current.desktopCaptureRevokedAt,
     updatedAt: now,
   });
 }
@@ -710,6 +741,12 @@ export async function revokePrivacyPolicy(): Promise<ComplianceConsentRecord> {
       current.aiConsentGrantedAt !== null ? now : current.aiConsentRevokedAt,
     socialCollectNoticeVersion: null,
     socialCollectNoticeAcceptedAt: null,
+    desktopCaptureConsentVersion: 0,
+    desktopCaptureConsentedAt: null,
+    desktopCaptureRevokedAt:
+      current.desktopCaptureConsentedAt !== null
+        ? new Date(now).toISOString()
+        : current.desktopCaptureRevokedAt,
     updatedAt: now,
   });
 }
@@ -725,5 +762,31 @@ export async function acceptSocialCollectNotice(
     socialCollectNoticeVersion: nextVersion,
     socialCollectNoticeAcceptedAt: now,
     updatedAt: now,
+  });
+}
+
+export async function acceptDesktopCaptureConsent(): Promise<ComplianceConsentRecord> {
+  const current = await assertPrivacyPolicyAccepted();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  return saveComplianceConsent({
+    ...current,
+    desktopCaptureConsentVersion: DESKTOP_CAPTURE_CONSENT_VERSION,
+    desktopCaptureConsentedAt: nowIso,
+    desktopCaptureRevokedAt: null,
+    updatedAt: nowMs,
+  });
+}
+
+export async function revokeDesktopCaptureConsent(): Promise<ComplianceConsentRecord> {
+  const current = await loadComplianceConsent();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  return saveComplianceConsent({
+    ...current,
+    desktopCaptureConsentVersion: 0,
+    desktopCaptureConsentedAt: null,
+    desktopCaptureRevokedAt: nowIso,
+    updatedAt: nowMs,
   });
 }

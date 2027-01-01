@@ -363,7 +363,7 @@ function WorkbenchModesDiagram() {
       role="img"
       aria-label={publicWeb
         ? "从联系人概览选择帮我回、发前看看或聊后复盘"
-        : "从联系人概览进入，或在 Mac 桌宠首次确认截屏须知后查看截图，再选择帮我回、发前看看或事后复盘"}
+        : "从联系人概览进入，或在 Mac / Windows 黑猫桌宠首次确认截屏须知后，选择帮我回、发前看看或事后复盘"}
     >
       <defs>
         <marker
@@ -397,8 +397,8 @@ function WorkbenchModesDiagram() {
         stroke="var(--nm-accent)"
         strokeWidth="1.2"
       />
-      <text x="81" y="110" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="var(--nm-fg)">
-        {publicWeb ? "联系人概览" : "联系人 / Mac 桌宠"}
+      <text x="81" y="110" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="var(--nm-fg)">
+        {publicWeb ? "联系人概览" : "联系人 / 桌宠"}
       </text>
       <text x="81" y="128" textAnchor="middle" fontSize="10.5" fill="var(--nm-fg-muted)">
         {publicWeb ? "看近况 · 选入口" : "首次截屏先确认"}
@@ -562,7 +562,7 @@ function WorkbenchModesDiagram() {
       </text>
       {!publicWeb && (
         <text x="24" y="221" fontSize="10.5" fill="var(--nm-fg-muted)">
-          Mac 可按 ⌥⇧C 截取整块屏幕，确认画面后选模式
+          Mac 按 ⌥⇧C、Windows 按 Alt+Shift+C 截取当前屏幕，选模式前不上传
         </text>
       )}
     </svg>

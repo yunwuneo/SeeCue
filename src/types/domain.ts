@@ -719,6 +719,7 @@ export const COMPLIANCE_SETTINGS_KEY = "compliance_consent" as const;
 export const CURRENT_PRIVACY_POLICY_VERSION = 1 as const;
 export const CURRENT_AI_CONSENT_VERSION = 1 as const;
 export const CURRENT_SOCIAL_COLLECT_NOTICE_VERSION = 1 as const;
+export const DESKTOP_CAPTURE_CONSENT_VERSION = 1 as const;
 
 export interface ComplianceConsentRecord {
   schemaVersion: 1;
@@ -732,6 +733,9 @@ export interface ComplianceConsentRecord {
   aiConsentRevokedAt: number | null;
   socialCollectNoticeVersion: number | null;
   socialCollectNoticeAcceptedAt: number | null;
+  desktopCaptureConsentVersion: number;
+  desktopCaptureConsentedAt: string | null;
+  desktopCaptureRevokedAt: string | null;
   updatedAt: number;
 }
 
@@ -764,10 +768,12 @@ export interface ComplianceStatusSummary {
     privacyPolicy: number;
     aiConsent: number;
     socialCollectNotice: number;
+    desktopCaptureConsent: number;
   };
   privacyPolicyAccepted: boolean;
   privacyPolicyDeclined: boolean;
   socialCollectNoticeAccepted: boolean;
+  desktopCaptureConsented: boolean;
   aiConsentState: "granted" | "needs_consent" | "privacy_required";
   configuredEndpoints: AiConsentEndpointInfo[];
   missingOrigins: string[];
@@ -1020,12 +1026,13 @@ export interface BackupImportResult {
 // ==========================================
 
 export interface QuickCueResultData {
-  mode: "coach" | "sandbox";
+  mode: SimulationMode;
   stageSnapshot: RelationshipStage;
   userGoal: string | null;
   resolvedInputContext: string;
   parsedTranscript: string | null;
-  outputJson: CoachSimulationOutput | SandboxSimulationOutput;
+  detectedDraft?: string | null;
+  outputJson: SimulationOutput;
   meta: {
     usedVision: boolean;
     selfStyleApplied: boolean;
