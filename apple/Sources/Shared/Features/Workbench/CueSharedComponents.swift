@@ -219,7 +219,7 @@ struct CueComposerPanel: View {
         case .coach:
             return !coachDraft.context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !coachDraft.images.isEmpty
         case .sandbox:
-            return !sandboxDraft.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return !sandboxDraft.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !sandboxDraft.images.isEmpty
         case .postmortem:
             return !postmortemDraft.context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !postmortemDraft.images.isEmpty
         }
@@ -238,9 +238,9 @@ struct CueComposerPanel: View {
         case .coach:
             return "粘贴 TA 刚发来的话，或者直接贴一张聊天截图…"
         case .sandbox:
-            return "输入你准备发的那句话，我先帮你看看反应…"
+            return "输入想发的话，或贴一张输入框里有草稿的截图…"
         case .postmortem:
-            return "贴一段聊完或聊冷的对话记录，找出情绪转折…"
+            return "粘贴聊天记录或截图，找出对话里的转折…"
         }
     }
 

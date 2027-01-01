@@ -175,6 +175,9 @@ final class TopMostCompliancePresenter: NSObject, UIAdaptivePresentationControll
             case .socialCollectNotice:
                 sheetPresentation.detents = [.medium(), .large()]
                 sheetPresentation.prefersGrabberVisible = true
+            case .desktopCaptureConsent:
+                sheetPresentation.detents = [.large()]
+                sheetPresentation.prefersGrabberVisible = true
             }
             sheetPresentation.preferredCornerRadius = 24
         }
@@ -366,6 +369,12 @@ final class TopMostCompliancePresenter: NSObject, UIAdaptivePresentationControll
                     .tint(SeeCueColor.accent)
                     .preferredColorScheme(store.preferredColorScheme)
                     .environment(\.openURL, openURLAction)
+            )
+        case .desktopCaptureConsent:
+            return AnyView(
+                DesktopCaptureConsentSheet(store: store)
+                    .tint(SeeCueColor.accent)
+                    .preferredColorScheme(store.preferredColorScheme)
             )
         }
     }

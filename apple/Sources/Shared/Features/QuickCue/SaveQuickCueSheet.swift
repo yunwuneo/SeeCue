@@ -24,16 +24,18 @@ public struct SaveQuickCueSheet: View {
     @State private var newGoal: String = ""
     @State private var isSaving: Bool = false
     @State private var errorMessage: String?
+    @State private var snapshot: AppStore.QuickCueArchiveSnapshot?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(store: AppStore) {
         self.store = store
+        _snapshot = State(initialValue: store.quickCueArchiveSnapshot)
     }
 
     private var canSubmit: Bool {
-        guard !isSaving, store.quickCueResult != nil else { return false }
+        guard !isSaving, snapshot != nil else { return false }
         switch selectedTab {
         case .existing:
             return selectedContactId != nil
@@ -71,12 +73,12 @@ public struct SaveQuickCueSheet: View {
                         }
                         .transition(SeeCueMotion.swapTransition(reduceMotion))
 
-                        if store.quickCueResult?.mode == .coach && store.quickCueVersions.count > 1 {
+                        if let snapshot, snapshot.result.mode == .coach, snapshot.coachVersions.count > 1 {
                             HStack(spacing: 6) {
                                 Image(systemName: "square.stack")
                                     .font(.caption)
                                     .foregroundStyle(SeeCueColor.accentFg)
-                                Text("将一并保存全部 \(store.quickCueVersions.count) 版回复记录")
+                                Text("将一并保存全部 \(snapshot.coachVersions.count) 版回复记录")
                                     .font(.caption)
                                     .foregroundStyle(SeeCueColor.fgMuted)
                                     .monospacedDigit()
@@ -103,7 +105,7 @@ public struct SaveQuickCueSheet: View {
                 .warmPaperCanvas()
             }
             .background(SeeCueColor.canvas)
-            .navigationTitle("存给 TA")
+            .navigationTitle(snapshot?.result.mode == .postmortem ? "保存复盘" : "存给 TA")
             .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -137,8 +139,8 @@ public struct SaveQuickCueSheet: View {
             } else if selectedContactId == nil {
                 selectedContactId = store.contacts.first?.id
             }
-            if let result = store.quickCueResult {
-                newStage = result.stageSnapshot
+            if let stage = snapshot?.result.stageSnapshot ?? store.quickCueResult?.stageSnapshot {
+                newStage = stage
             }
         }
         #if os(iOS)
@@ -283,16 +285,7 @@ public struct SaveQuickCueSheet: View {
     // MARK: - Save Action
 
     private func save() async {
-        guard let result = store.quickCueResult else {
-            dismiss()
-            return
-        }
-        let request = store.lastQuickCueRequest ?? QuickCueRequest(
-            mode: result.mode,
-            inputContext: result.resolvedInputContext,
-            userGoal: result.userGoal,
-            relationshipStage: result.stageSnapshot
-        )
+        guard !isSaving, let snapshot, store.quickCueArchiveSnapshot?.id == snapshot.id else { return }
 
         isSaving = true
         errorMessage = nil
@@ -317,12 +310,7 @@ public struct SaveQuickCueSheet: View {
                 targetContactId = created.id
             }
 
-            try await store.attributeQuickCue(
-                toContactId: targetContactId,
-                request: request,
-                result: result
-            )
-            dismiss()
+            try await store.attributeQuickCue(toContactId: targetContactId, snapshot: snapshot)
         } catch let appError as AppError {
             errorMessage = appError.errorDescription
         } catch {

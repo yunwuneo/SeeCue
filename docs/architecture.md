@@ -253,6 +253,8 @@ Apple 平台（**iOS 26.0+** 与 **macOS 26.0+**）统一由 `apple/` 目录下�
   - `apple/Sources/Shared/Social/`：`SocialURLParser`、`SocialCollectorService`、`SocialSnapshotBuilder`、`SocialLoginCollectorSheet`（**全工程唯一引入 `WebKit` / `WKWebView` 的模块**，使用隔离的 `WKWebsiteDataStore`、桌面端 User-Agent 与桌面主页 URL 归一化，仅在按需登录提取社媒主页 Sheet 中挂载；其余所有业务视图、弹窗、设置与风格学习器均为 0% WebView）。
   - `apple/Sources/iOS/SeeCueiOSApp.swift`：iOS 26 原生 **5-Tab Liquid Glass `TabView`**（`问问`［默认］ / `军师` / `联系人` / `我的` / `设置`，每个 Tab 独立 `NavigationStack`，使用 `.tabBarMinimizeBehavior(.never)`），根部注册 `seecue://` `.onOpenURL` / `OpenURLAction` 分流与全局 Sheet。
   - `apple/Sources/macOS/SeeCuemacOSApp.swift`：`NavigationSplitView` + `.inspector` 档案侧栏，顶部置顶可展开的「问问 SeeCue」区块（最近 5 条对话快捷切换 + 新建/全部历史），默认启动落于「问问 SeeCue」，底部固定「我的说话风格」与「设置」；支持 `⌘1..⌘5`（切换主视图）、`⌘N`（新对话）、`⌘⇧N`（新建联系人）、`⌘K`（召唤军师）、`⌘⇧H`（历史对话）、`Esc`（流式回复中停止生成）、`⌘]`（切换档案）、`⌘S`（保存）与 `⌘,`（设置）快捷键，并注册 `seecue://` URL Scheme（`CFBundleURLTypes`）。
+- **Mac 桌宠**（`apple/Sources/macOS/DesktopPet/`）：浮层在用户点进草稿或联系人搜索时才获取键盘焦点。首次截取当前整块屏幕前先确认隐私政策，再勾选桌面截屏须知，最后检查系统录屏权限。分析前复检桌面授权和系统权限，并在 AI 发送授权通过后再次复检。截屏授权保存在本机的 `compliance_consent`，不随便携备份或 iCloud 同步。撤回后取消桌面截屏任务并释放内存截图。应用生成的无元数据 JPEG 可直接发送，导入或粘贴的图片会重新编码。
+- **复盘与恢复**：Apple 端在同一个 SQLite 事务中提交联系人复盘、事实、经验与印象提案。恢复备份前取消并等待桌宠任务结束。
 - **跨端数据互通**：与 Web/Windows（Next.js + `node:sqlite`）和 Android（Tauri + `rusqlite`）共享同一套 SQLite Schema v4（15 表 + FTS5）及 `.seecue`/`.newmeet` SHA-256 便携备份格式，并向后兼容 v1–v3 备份，可双向无缝迁移。
 - **便捷脚本**（`package.json`）：`pnpm apple:gen`、`pnpm apple:macos:build`、`pnpm apple:macos:signed`、`pnpm apple:ios:sim`、`pnpm apple:ios:device`、`pnpm apple:ios:install`（调用 `scripts/ios/install-device.mjs`）。
 

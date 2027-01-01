@@ -55,12 +55,13 @@ public enum ActiveComplianceSheet: Identifiable, Equatable, Sendable {
     case privacyPolicy(PrivacyPolicyGateContext)
     case aiConsent(AIConsentPromptContext)
     case socialCollectNotice(UUID)
+    case desktopCaptureConsent(UUID)
 
     public var id: UUID {
         switch self {
         case .privacyPolicy(let context): return context.id
         case .aiConsent(let context): return context.id
-        case .socialCollectNotice(let id): return id
+        case .socialCollectNotice(let id), .desktopCaptureConsent(let id): return id
         }
     }
 }
@@ -69,6 +70,11 @@ public enum ActiveComplianceSheet: Identifiable, Equatable, Sendable {
 @Observable
 @MainActor
 public final class AppStore {
+    public enum SensitiveStateClearReason {
+        case all
+        case desktopCaptureRevoked
+    }
+
     private static let selfProfileCustomizedKey = "self_profile_customized"
     private static let deepDiveSettingKey = "social_media_analysis"
     private static let contactRelatedSyncTables: Set<String> = [
@@ -133,7 +139,15 @@ public final class AppStore {
     public var aiStatus: AIRuntimeStatus
     public var deepDivePolicy: SocialDeepDivePolicy
 
-    public var contacts: [ContactSummary] = []
+    public var contacts: [ContactSummary] = [] {
+        didSet {
+            guard let onContactsUpdated else { return }
+            let ids = Set(contacts.map(\.id))
+            if ids != Set(oldValue.map(\.id)) {
+                onContactsUpdated(ids)
+            }
+        }
+    }
     public var selectedContactId: String?
     public var activeBundles: [String: ContactBundle] = [:]
     public var contactBundleErrors: [String: String] = [:]
@@ -153,6 +167,10 @@ public final class AppStore {
     public var refiningQuickCueSummary: String?
     public var quickCueRefineError: String?
     public var quickCueRefineSuccessSeq: Int = 0
+    @ObservationIgnored public var onSensitiveStateCleared: ((SensitiveStateClearReason) -> Void)?
+    @ObservationIgnored public var onContactsUpdated: ((Set<String>) -> Void)?
+    @ObservationIgnored public var waitForAuxiliaryTasksBeforeRestore: (() async -> Void)?
+    public private(set) var isRestoringBackup = false
 
     public var runningContactSimIds: Set<String> = []
     public var activeSimulationByContact: [String: SimulationRecord] = [:]
@@ -168,7 +186,35 @@ public final class AppStore {
 
     public var showQuickKeySheet: Bool = false
     public var showNewContactSheet: Bool = false
-    public var showSaveQuickCueSheet: Bool = false
+    struct QuickCueArchiveSnapshot {
+        let id = UUID()
+        let result: QuickCueResult
+        let request: QuickCueRequest
+        let coachVersions: [QuickCueVersionEntry]
+        let activeVersionLocalId: String?
+    }
+
+    public var showSaveQuickCueSheet: Bool = false {
+        didSet {
+            guard showSaveQuickCueSheet != oldValue else { return }
+            if showSaveQuickCueSheet, let result = quickCueResult {
+                quickCueArchiveSnapshot = QuickCueArchiveSnapshot(
+                    result: result,
+                    request: lastQuickCueRequest ?? QuickCueRequest(
+                        mode: result.mode,
+                        inputContext: result.resolvedInputContext,
+                        userGoal: result.userGoal,
+                        relationshipStage: result.stageSnapshot
+                    ),
+                    coachVersions: quickCueVersions,
+                    activeVersionLocalId: activeQuickCueVersionLocalId
+                )
+            } else {
+                quickCueArchiveSnapshot = nil
+            }
+        }
+    }
+    private(set) var quickCueArchiveSnapshot: QuickCueArchiveSnapshot?
     public var showStyleLearnerSheet: Bool = false
     public var styleLearnerInitialMode: SelfStyleSourceMode = .socialLink
     public var showRelationArchive: Bool = false
@@ -201,6 +247,7 @@ public final class AppStore {
     // MARK: - Private Tasks
 
     private var toastDismissTask: Task<Void, Never>?
+    private var quickCueRunToken: UUID?
     private var quickCueRefineTask: Task<Void, Never>?
     private var quickCueRefineToken: UUID?
     private var contactRefineTasks: [String: Task<Void, Never>] = [:]
@@ -220,6 +267,16 @@ public final class AppStore {
     private var mountedComplianceSheetId: UUID?
     private var pendingDismissOutcome: Bool?
     private var pendingComplianceQueue: [QueuedComplianceRequest] = []
+    private var isSavingComplianceConsent = false
+    private var complianceSaveWaiters: [CheckedContinuation<Void, Never>] = []
+    private var complianceConsentRevision = 0
+    private var isRevokingPrivacyPolicy = false
+    private var isRevokingDesktopCaptureConsent = false
+
+    public var canUseDesktopCapture: Bool {
+        complianceConsent.isDesktopCaptureConsented
+            && !isRevokingPrivacyPolicy && !isRevokingDesktopCaptureConsent
+    }
 
     // MARK: - Init
 
@@ -310,13 +367,12 @@ public final class AppStore {
         self.agentController = controller
         self.syncCoordinator = syncCoordinator
         self.beforeRestoreHookId = backupService.registerBeforeRestoreHook {
-            await MainActor.run {
-                weakBox.store?.cancelAllRefinementTasks()
-            }
+            await weakBox.store?.prepareForBackupRestore()
             await engine.abortAllForBackupRestore()
         }
         self.afterRestoreHookId = backupService.registerAfterRestoreHook {
             await engine.finishBackupRestore()
+            await MainActor.run { weakBox.store?.isRestoringBackup = false }
         }
 
         weakBox.store = self
@@ -475,6 +531,7 @@ public final class AppStore {
 
     public func refreshAll() async {
         do {
+            let consentRevision = complianceConsentRevision
             async let configTask = configStore.loadConfiguration()
             async let statusTask = configStore.computeRuntimeStatus()
             async let policyTask = configStore.loadDeepDivePolicy()
@@ -501,7 +558,9 @@ public final class AppStore {
             aiStatus = loadedStatus
             deepDivePolicy = loadedPolicy
             themePreference = loadedTheme
-            complianceConsent = loadedConsent
+            if consentRevision == complianceConsentRevision {
+                complianceConsent = loadedConsent
+            }
             contacts = loadedContacts
             selfProfile = loadedProfile
             selfSnapshots = loadedSnapshots
@@ -519,6 +578,14 @@ public final class AppStore {
         } catch {
             showToast(errorMessage(error, fallback: "读取本地数据失败，请重试"), tone: .error)
         }
+    }
+
+    private func prepareForBackupRestore() async {
+        isRestoringBackup = true
+        cancelAllRefinementTasks()
+        onSensitiveStateCleared?(.all)
+        cancelAllComplianceSheets()
+        await waitForAuxiliaryTasksBeforeRestore?()
     }
 
     /// 备份恢复完成后清空旧缓存并全面刷新配置与数据。
@@ -1379,9 +1446,8 @@ public final class AppStore {
     }
 
     public func requestPrivacyPolicyIfNeeded(triggeredByAction: Bool) async -> Bool {
-        if let latest = try? await configStore.loadComplianceConsent() {
-            complianceConsent = latest
-        }
+        _ = await reloadComplianceConsent()
+        guard !Task.isCancelled, !isRestoringBackup else { return false }
         if complianceConsent.isPrivacyPolicyAccepted {
             return true
         }
@@ -1435,6 +1501,7 @@ public final class AppStore {
         missingOrigins: [String],
         endpoints: [AIConsentEndpointInfo]
     ) async -> Bool {
+        guard !Task.isCancelled, !isRestoringBackup else { return false }
         let canonicalMissing = Self.uniqueCanonicalOrigins(missingOrigins)
         return await withCheckedContinuation { continuation in
             if case .aiConsent(var existing) = activeComplianceSheet, pendingDismissOutcome == nil {
@@ -1492,9 +1559,7 @@ public final class AppStore {
         guard await requestPrivacyPolicyIfNeeded(triggeredByAction: true) else {
             return false
         }
-        if let latest = try? await configStore.loadComplianceConsent() {
-            complianceConsent = latest
-        }
+        _ = await reloadComplianceConsent()
         if complianceConsent.isSocialCollectNoticeAccepted {
             return true
         }
@@ -1528,6 +1593,44 @@ public final class AppStore {
 
     public func resolveSocialCollectNoticeIfPending(accepted: Bool) {
         resolveSocialCollectNotice(accepted: accepted)
+    }
+
+    public func requestDesktopCaptureConsentIfNeeded() async -> Bool {
+        guard !isRevokingPrivacyPolicy, !isRevokingDesktopCaptureConsent,
+              await requestPrivacyPolicyIfNeeded(triggeredByAction: true),
+              await reloadComplianceConsent(),
+              !Task.isCancelled, !isRestoringBackup,
+              !isRevokingPrivacyPolicy, !isRevokingDesktopCaptureConsent,
+              complianceConsent.isPrivacyPolicyAccepted else { return false }
+        if canUseDesktopCapture { return true }
+
+        let accepted = await withCheckedContinuation { continuation in
+            if case .desktopCaptureConsent = activeComplianceSheet, pendingDismissOutcome == nil {
+                activeComplianceWaiters.append(continuation)
+                return
+            }
+            if let index = pendingComplianceQueue.firstIndex(where: {
+                if case .desktopCaptureConsent = $0.sheet { return true }
+                return false
+            }) {
+                pendingComplianceQueue[index].waiters.append(continuation)
+                return
+            }
+            presentOrEnqueueComplianceSheet(.desktopCaptureConsent(UUID()), waiter: continuation)
+        }
+        return accepted && !Task.isCancelled && !isRestoringBackup && canUseDesktopCapture
+    }
+
+    public func resolveDesktopCaptureConsent(accepted: Bool) {
+        if case .desktopCaptureConsent = activeComplianceSheet {
+            beginDismissActiveComplianceSheet(result: accepted)
+        }
+        if !accepted {
+            cancelQueuedComplianceSheets {
+                if case .desktopCaptureConsent = $0 { return true }
+                return false
+            }
+        }
     }
 
     /// 标记合规弹窗已实际挂载到宿主窗口/控制器（防未挂载即取消导致 Continuation 挂起）。
@@ -1662,16 +1765,51 @@ public final class AppStore {
         }
     }
 
-    public func acceptPrivacyPolicy() async {
-        let now = Int64.nowUnixMilliseconds()
+    private func reloadComplianceConsent() async -> Bool {
+        let revision = complianceConsentRevision
+        guard let latest = try? await configStore.loadComplianceConsent() else { return false }
+        if revision == complianceConsentRevision {
+            complianceConsent = latest
+        }
+        return true
+    }
+
+    // 同意记录整条写回，更新必须串行，避免另一项同意覆盖刚撤回的授权。
+    @discardableResult
+    private func updateComplianceConsent(
+        _ update: (inout ComplianceConsentRecord, Int64) -> Bool
+    ) async throws -> Bool {
+        if isSavingComplianceConsent {
+            await withCheckedContinuation { complianceSaveWaiters.append($0) }
+        } else {
+            isSavingComplianceConsent = true
+        }
+        defer {
+            if complianceSaveWaiters.isEmpty {
+                isSavingComplianceConsent = false
+            } else {
+                complianceSaveWaiters.removeFirst().resume()
+            }
+        }
+
         var next = complianceConsent
-        next.policyVersion = ComplianceConstants.currentPrivacyPolicyVersion
-        next.privacyPolicyAcceptedAt = now
-        next.privacyPolicyDeclinedAt = nil
+        let now = Int64.nowUnixMilliseconds()
+        guard update(&next, now) else { return false }
         next.updatedAt = now
+        try await configStore.saveComplianceConsent(next)
+        complianceConsentRevision += 1
+        complianceConsent = next
+        return true
+    }
+
+    public func acceptPrivacyPolicy() async {
         do {
-            try await configStore.saveComplianceConsent(next)
-            complianceConsent = next
+            try await updateComplianceConsent { next, now in
+                next.policyVersion = ComplianceConstants.currentPrivacyPolicyVersion
+                next.privacyPolicyAcceptedAt = now
+                next.privacyPolicyDeclinedAt = nil
+                return true
+            }
         } catch {
             showToast(errorMessage(error, fallback: "保存隐私政策同意状态失败，请重试"), tone: .error)
             resolvePrivacyPolicyGate(accepted: false)
@@ -1696,24 +1834,13 @@ public final class AppStore {
             await syncCoordinator.disableSync(showToast: false)
         }
 
-        let now = Int64.nowUnixMilliseconds()
-        let previous = complianceConsent
-        let next = ComplianceConsentRecord(
-            policyVersion: nil,
-            privacyPolicyAcceptedAt: nil,
-            privacyPolicyDeclinedAt: now,
-            aiConsentVersion: nil,
-            aiConsentGrantedAt: nil,
-            aiConsentedOrigins: [],
-            aiConsentedOriginTimestamps: nil,
-            aiConsentRevokedAt: previous.aiConsentGrantedAt != nil ? now : previous.aiConsentRevokedAt,
-            socialCollectNoticeVersion: nil,
-            socialCollectNoticeAcceptedAt: nil,
-            updatedAt: now
-        )
         do {
-            try await configStore.saveComplianceConsent(next)
-            complianceConsent = next
+            try await updateComplianceConsent { next, now in
+                next = Self.declinedPrivacyConsent(previous: next, now: now)
+                return true
+            }
+            resolveDesktopCaptureConsent(accepted: false)
+            onSensitiveStateCleared?(.desktopCaptureRevoked)
         } catch {
             showToast(errorMessage(error, fallback: "保存状态失败"), tone: .error)
         }
@@ -1721,26 +1848,24 @@ public final class AppStore {
     }
 
     public func grantAIConsent(origins: [String]) async {
-        let now = Int64.nowUnixMilliseconds()
         let canonicalOrigins = Self.uniqueCanonicalOrigins(origins)
-        var next = complianceConsent
-        var mergedOrigins = next.aiConsentedOrigins.compactMap { LocalAIConfigStore.canonicalOrigin(for: $0) }
-        var timestamps = next.aiConsentedOriginTimestamps ?? [:]
-        for origin in canonicalOrigins {
-            if !mergedOrigins.contains(origin) {
-                mergedOrigins.append(origin)
-            }
-            timestamps[origin] = now
-        }
-        next.aiConsentVersion = ComplianceConstants.currentAIConsentVersion
-        next.aiConsentGrantedAt = now
-        next.aiConsentRevokedAt = nil
-        next.aiConsentedOrigins = mergedOrigins
-        next.aiConsentedOriginTimestamps = timestamps
-        next.updatedAt = now
         do {
-            try await configStore.saveComplianceConsent(next)
-            complianceConsent = next
+            try await updateComplianceConsent { next, now in
+                var mergedOrigins = next.aiConsentedOrigins.compactMap { LocalAIConfigStore.canonicalOrigin(for: $0) }
+                var timestamps = next.aiConsentedOriginTimestamps ?? [:]
+                for origin in canonicalOrigins {
+                    if !mergedOrigins.contains(origin) {
+                        mergedOrigins.append(origin)
+                    }
+                    timestamps[origin] = now
+                }
+                next.aiConsentVersion = ComplianceConstants.currentAIConsentVersion
+                next.aiConsentGrantedAt = now
+                next.aiConsentRevokedAt = nil
+                next.aiConsentedOrigins = mergedOrigins
+                next.aiConsentedOriginTimestamps = timestamps
+                return true
+            }
             resolveAIConsentPrompt(granted: true)
         } catch {
             showToast(errorMessage(error, fallback: "保存 AI 数据发送授权失败，请重试"), tone: .error)
@@ -1749,18 +1874,17 @@ public final class AppStore {
     }
 
     public func revokeAIConsent() async {
+        onSensitiveStateCleared?(.all)
         await agentEngine.abortAllForConsentRevocation()
 
-        let now = Int64.nowUnixMilliseconds()
-        var next = complianceConsent
-        next.aiConsentRevokedAt = now
-        next.aiConsentGrantedAt = nil
-        next.aiConsentedOrigins = []
-        next.aiConsentedOriginTimestamps = [:]
-        next.updatedAt = now
         do {
-            try await configStore.saveComplianceConsent(next)
-            complianceConsent = next
+            try await updateComplianceConsent { next, now in
+                next.aiConsentRevokedAt = now
+                next.aiConsentGrantedAt = nil
+                next.aiConsentedOrigins = []
+                next.aiConsentedOriginTimestamps = [:]
+                return true
+            }
         } catch {
             showToast(errorMessage(error, fallback: "撤回授权失败，请重试"), tone: .error)
             return
@@ -1770,6 +1894,11 @@ public final class AppStore {
     }
 
     public func revokePrivacyPolicy() async {
+        guard !isRevokingPrivacyPolicy else { return }
+        isRevokingPrivacyPolicy = true
+        defer { isRevokingPrivacyPolicy = false }
+        resolveDesktopCaptureConsent(accepted: false)
+        onSensitiveStateCleared?(.all)
         await agentEngine.abortAllForConsentRevocation()
 
         if syncCoordinator.isEnabled {
@@ -1778,24 +1907,11 @@ public final class AppStore {
             await syncCoordinator.disableSync(showToast: false)
         }
 
-        let now = Int64.nowUnixMilliseconds()
-        let previous = complianceConsent
-        let next = ComplianceConsentRecord(
-            policyVersion: nil,
-            privacyPolicyAcceptedAt: nil,
-            privacyPolicyDeclinedAt: now,
-            aiConsentVersion: nil,
-            aiConsentGrantedAt: nil,
-            aiConsentedOrigins: [],
-            aiConsentedOriginTimestamps: nil,
-            aiConsentRevokedAt: previous.aiConsentGrantedAt != nil ? now : previous.aiConsentRevokedAt,
-            socialCollectNoticeVersion: nil,
-            socialCollectNoticeAcceptedAt: nil,
-            updatedAt: now
-        )
         do {
-            try await configStore.saveComplianceConsent(next)
-            complianceConsent = next
+            try await updateComplianceConsent { next, now in
+                next = Self.declinedPrivacyConsent(previous: next, now: now)
+                return true
+            }
         } catch {
             showToast(errorMessage(error, fallback: "撤回同意失败，请重试"), tone: .error)
             return
@@ -1804,28 +1920,78 @@ public final class AppStore {
         showToast("已撤回同意，已退回本机离线浏览模式", tone: .info)
     }
 
+    private static func declinedPrivacyConsent(
+        previous: ComplianceConsentRecord, now: Int64
+    ) -> ComplianceConsentRecord {
+        ComplianceConsentRecord(
+            privacyPolicyDeclinedAt: now,
+            aiConsentRevokedAt: previous.aiConsentGrantedAt != nil ? now : previous.aiConsentRevokedAt,
+            desktopCaptureRevokedAt: previous.desktopCaptureConsentedAt != nil ? now : previous.desktopCaptureRevokedAt
+        )
+    }
+
     public func acceptSocialCollectNotice() async {
-        if let latest = try? await configStore.loadComplianceConsent() {
-            complianceConsent = latest
-        }
-        guard complianceConsent.isPrivacyPolicyAccepted else {
-            resolveSocialCollectNotice(accepted: false)
-            showToast("请先同意《隐私政策》与《用户须知》", tone: .info)
-            return
-        }
-        let now = Int64.nowUnixMilliseconds()
-        var next = complianceConsent
-        next.socialCollectNoticeVersion = ComplianceConstants.currentSocialCollectNoticeVersion
-        next.socialCollectNoticeAcceptedAt = now
-        next.updatedAt = now
+        _ = await reloadComplianceConsent()
         do {
-            try await configStore.saveComplianceConsent(next)
-            complianceConsent = next
-            resolveSocialCollectNotice(accepted: true)
+            let accepted = try await updateComplianceConsent { next, now in
+                guard next.isPrivacyPolicyAccepted else { return false }
+                next.socialCollectNoticeVersion = ComplianceConstants.currentSocialCollectNoticeVersion
+                next.socialCollectNoticeAcceptedAt = now
+                return true
+            }
+            if !accepted {
+                showToast("请先同意《隐私政策》与《用户须知》", tone: .info)
+            }
+            resolveSocialCollectNotice(accepted: accepted)
         } catch {
             showToast(errorMessage(error, fallback: "保存提示确认状态失败，请重试"), tone: .error)
             resolveSocialCollectNotice(accepted: false)
         }
+    }
+
+    public func acceptDesktopCaptureConsent() async {
+        guard case .desktopCaptureConsent(let sheetID) = activeComplianceSheet else { return }
+        do {
+            let accepted = try await updateComplianceConsent { next, now in
+                guard activeComplianceSheet?.id == sheetID, pendingDismissOutcome == nil,
+                      !isRestoringBackup, !isRevokingPrivacyPolicy, !isRevokingDesktopCaptureConsent,
+                      next.isPrivacyPolicyAccepted else { return false }
+                next.desktopCaptureConsentVersion = ComplianceConstants.currentDesktopCaptureConsentVersion
+                next.desktopCaptureConsentedAt = now
+                next.desktopCaptureRevokedAt = nil
+                return true
+            }
+            if activeComplianceSheet?.id == sheetID {
+                resolveDesktopCaptureConsent(accepted: accepted && canUseDesktopCapture)
+            }
+        } catch {
+            showToast(errorMessage(error, fallback: "保存桌面截屏授权失败，请重试"), tone: .error)
+            if activeComplianceSheet?.id == sheetID {
+                resolveDesktopCaptureConsent(accepted: false)
+            }
+        }
+    }
+
+    public func revokeDesktopCaptureConsent() async {
+        guard !isRevokingDesktopCaptureConsent else { return }
+        isRevokingDesktopCaptureConsent = true
+        defer { isRevokingDesktopCaptureConsent = false }
+        resolveDesktopCaptureConsent(accepted: false)
+        onSensitiveStateCleared?(.desktopCaptureRevoked)
+
+        do {
+            try await updateComplianceConsent { next, now in
+                next.desktopCaptureConsentVersion = nil
+                next.desktopCaptureConsentedAt = nil
+                next.desktopCaptureRevokedAt = now
+                return true
+            }
+        } catch {
+            showToast(errorMessage(error, fallback: "撤回桌面截屏授权失败，请重试"), tone: .error)
+            return
+        }
+        onSensitiveStateCleared?(.desktopCaptureRevoked)
+        showToast("已撤回桌面浮窗截屏授权，下次召唤桌宠时会重新请你确认", tone: .info)
     }
 
     private static func mergeAIConsentContext(
@@ -1854,6 +2020,7 @@ public final class AppStore {
 
         while true {
             do {
+                try Task.checkCancellation()
                 if let targets {
                     try await configStore.assertAIConsentAllowed(targets: targets)
                 }
@@ -2014,27 +2181,54 @@ public final class AppStore {
     }
 
     @discardableResult
-    public func runQuickCue(request: QuickCueRequest) async throws -> QuickCueResult {
-        let policyOK = await requestPrivacyPolicyIfNeeded(triggeredByAction: true)
-        guard policyOK else { throw AppError.cancelled }
-        if needsAIKey {
-            showQuickKeySheet = true
-            throw AppError.aiNotConfigured("请先填写 API Key 后再试")
-        }
-        quickCueRefineTask?.cancel()
-        quickCueRefineTask = nil
-        quickCueRefineToken = nil
-        isRefiningQuickCue = false
-        refiningQuickCueSummary = nil
+    public func runQuickCue(request: QuickCueRequest, runToken: UUID = UUID()) async throws -> QuickCueResult {
+        cancelQuickCueCoachRefinement()
         quickCueRefineError = nil
+        quickCueRunToken = runToken
         isRunningQuickCue = true
-        lastQuickCueRequest = request
-        defer { isRunningQuickCue = false }
-
-        let targets: [ConnectionTestTarget] = request.imageDataList.isEmpty ? [.chat] : [.chat, .vision]
-        let result = try await withAIConsent(targets: targets) {
-            try await aiService.runQuickCue(request)
+        defer {
+            if quickCueRunToken == runToken {
+                isRunningQuickCue = false
+            }
         }
+
+        do {
+            let policyOK = await requestPrivacyPolicyIfNeeded(triggeredByAction: true)
+            guard policyOK, isCurrentQuickCueRun(runToken) else { throw AppError.cancelled }
+            if needsAIKey {
+                showQuickKeySheet = true
+                throw AppError.aiNotConfigured("请先填写 API Key 后再试")
+            }
+            let targets: [ConnectionTestTarget] = request.imageDataList.isEmpty ? [.chat] : [.chat, .vision]
+            let result = try await withAIConsent(targets: targets) {
+                guard isCurrentQuickCueRun(runToken) else { throw AppError.cancelled }
+                return try await aiService.runQuickCue(request)
+            }
+            guard isCurrentQuickCueRun(runToken) else { throw AppError.cancelled }
+            setQuickCueResult(request: request, result: result)
+            PlatformHaptics.success()
+            return result
+        } catch {
+            guard isCurrentQuickCueRun(runToken) else { throw AppError.cancelled }
+            throw error
+        }
+    }
+
+    func isCurrentQuickCueRun(_ token: UUID) -> Bool {
+        quickCueRunToken == token && !Task.isCancelled
+    }
+
+    public func adoptQuickCueFromDesktopPet(request: QuickCueRequest, result: QuickCueResult) {
+        resetQuickCue()
+        var textRequest = request
+        textRequest.imageDataList = []
+        setQuickCueResult(request: textRequest, result: result)
+        pendingQuickCueMode = result.mode
+        activeTab = .cue
+    }
+
+    private func setQuickCueResult(request: QuickCueRequest, result: QuickCueResult) {
+        lastQuickCueRequest = request
         quickCueResult = result
         if result.mode == .coach {
             let rootLocalId = "qc_\(UUID().uuidString.lowercased().prefix(12))"
@@ -2052,8 +2246,6 @@ public final class AppStore {
             quickCueVersions = []
             activeQuickCueVersionLocalId = nil
         }
-        PlatformHaptics.success()
-        return result
     }
 
     public func selectQuickCueVersion(localId: String) {
@@ -2198,11 +2390,10 @@ public final class AppStore {
     }
 
     public func resetQuickCue() {
-        quickCueRefineTask?.cancel()
-        quickCueRefineTask = nil
-        quickCueRefineToken = nil
-        isRefiningQuickCue = false
-        refiningQuickCueSummary = nil
+        showSaveQuickCueSheet = false
+        quickCueRunToken = nil
+        isRunningQuickCue = false
+        cancelQuickCueCoachRefinement()
         quickCueRefineError = nil
         quickCueResult = nil
         lastQuickCueRequest = nil
@@ -2210,18 +2401,21 @@ public final class AppStore {
         activeQuickCueVersionLocalId = nil
     }
 
-    public func attributeQuickCue(
-        toContactId contactId: String,
+    /// 保存速查结果并刷新联系人数据，供桌宠和主窗口共用。
+    public func persistQuickCueToContact(
+        contactId: String,
         request: QuickCueRequest,
-        result: QuickCueResult
-    ) async throws {
+        result: QuickCueResult,
+        coachVersions: [QuickCueVersionEntry] = [],
+        activeVersionLocalId: String? = nil
+    ) async throws -> SimulationRecord {
+        try Task.checkCancellation()
         let saved: SimulationRecord
-        if result.mode == .coach, !quickCueVersions.isEmpty {
-            let activeLocalId = activeQuickCueVersionLocalId ?? quickCueVersions.last!.localId
+        if result.mode == .coach, let latestVersion = coachVersions.last {
             let chainResult = try await repository.saveQuickCueVersionChain(
                 contactId: contactId,
-                entries: quickCueVersions,
-                activeLocalId: activeLocalId
+                entries: coachVersions,
+                activeLocalId: activeVersionLocalId ?? latestVersion.localId
             )
             saved = chainResult.active
         } else {
@@ -2243,21 +2437,26 @@ public final class AppStore {
             )
             saved = try await repository.saveSimulation(simRecord)
         }
-        activeSimulationByContact[contactId] = saved
         contacts = (try? await repository.listContacts()) ?? contacts
         await loadContactBundle(contactId: contactId, force: true)
+        return saved
+    }
 
-        navigationSeq += 1
-        resetQuickCue()
-        showSaveQuickCueSheet = false
-        selectedContactId = contactId
-        activeTab = .contacts
-        let target = ContactRoute.workspace(contactId: contactId, mode: saved.mode, simulationId: saved.id)
-        #if os(iOS)
-        contactNavigationPath = [.overview(contactId: contactId), target]
-        #else
-        contactNavigationPath = [target]
-        #endif
+    func attributeQuickCue(
+        toContactId contactId: String,
+        snapshot: QuickCueArchiveSnapshot
+    ) async throws {
+        let saved = try await persistQuickCueToContact(
+            contactId: contactId,
+            request: snapshot.request,
+            result: snapshot.result,
+            coachVersions: snapshot.coachVersions,
+            activeVersionLocalId: snapshot.activeVersionLocalId
+        )
+        if quickCueArchiveSnapshot?.id == snapshot.id {
+            resetQuickCue()
+            openSimulation(saved, for: contactId)
+        }
 
         let nickname = contacts.first(where: { $0.id == contactId })?.nickname ?? "TA"
         PlatformHaptics.success()

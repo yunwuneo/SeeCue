@@ -154,6 +154,12 @@ public protocol DatabaseRepositoryProtocol: Sendable {
     func listSimulationThread(contactId: String, rootSimulationId: String) async throws -> [SimulationRecord]
     func fetchSimulation(id: String) async throws -> SimulationRecord?
     func saveSimulation(_ simulation: SimulationRecord) async throws -> SimulationRecord
+    func savePostmortem(
+        _ simulation: SimulationRecord,
+        facts: [MemoryFactRecord],
+        lessons: [EpisodicLessonRecord],
+        proposals: [ProfileChangeProposalRecord]
+    ) async throws -> SimulationRecord
     func saveQuickCueVersionChain(
         contactId: String,
         entries: [QuickCueVersionEntry],
@@ -316,6 +322,13 @@ public protocol AIWorkflowServiceProtocol: Sendable {
     func testConnection(target: ConnectionTestTarget) async throws -> ConnectionTestResult
     func runQuickCue(_ request: QuickCueRequest) async throws -> QuickCueResult
     func runContactSimulation(_ request: ContactSimulationRequest) async throws -> SimulationRecord
+    // Called after screenshot reading, with the unsent draft when one was detected.
+    func runQuickCue(
+        _ request: QuickCueRequest, onAnalysisStarted: (@Sendable (String?) async -> Void)?
+    ) async throws -> QuickCueResult
+    func runContactSimulation(
+        _ request: ContactSimulationRequest, onAnalysisStarted: (@Sendable (String?) async -> Void)?
+    ) async throws -> SimulationRecord
     func extractTargetMaterials(
         contactId: String,
         text: String,
@@ -376,6 +389,20 @@ public protocol AIWorkflowServiceProtocol: Sendable {
         supplementaryNote: String?
     ) async throws -> SelfSocialFusionDraft
     func extractAIMemoryImport(rawText: String) async throws -> String
+}
+
+public extension AIWorkflowServiceProtocol {
+    func runQuickCue(
+        _ request: QuickCueRequest, onAnalysisStarted: (@Sendable (String?) async -> Void)?
+    ) async throws -> QuickCueResult {
+        try await runQuickCue(request)
+    }
+
+    func runContactSimulation(
+        _ request: ContactSimulationRequest, onAnalysisStarted: (@Sendable (String?) async -> Void)?
+    ) async throws -> SimulationRecord {
+        try await runContactSimulation(request)
+    }
 }
 
 // MARK: - Social Collector Service Protocol

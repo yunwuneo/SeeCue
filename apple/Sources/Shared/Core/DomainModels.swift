@@ -2358,6 +2358,8 @@ public struct QuickCueRequest: Sendable, Hashable {
     public var relationshipStage: RelationshipStage
     public var targetLabel: String?
     public var imageDataList: [Data]
+    public var imageMaxPixelSize: Int? = nil
+    public var skipReencodingIfAlreadyNormalized: Bool
     public var refinement: QuickCueCoachRefinementInput?
 
     public init(
@@ -2368,6 +2370,8 @@ public struct QuickCueRequest: Sendable, Hashable {
         relationshipStage: RelationshipStage = .initial,
         targetLabel: String? = nil,
         imageDataList: [Data] = [],
+        imageMaxPixelSize: Int? = nil,
+        skipReencodingIfAlreadyNormalized: Bool = false,
         refinement: QuickCueCoachRefinementInput? = nil
     ) {
         self.mode = mode
@@ -2377,6 +2381,8 @@ public struct QuickCueRequest: Sendable, Hashable {
         self.relationshipStage = relationshipStage
         self.targetLabel = targetLabel
         self.imageDataList = imageDataList
+        self.imageMaxPixelSize = imageMaxPixelSize
+        self.skipReencodingIfAlreadyNormalized = skipReencodingIfAlreadyNormalized
         self.refinement = refinement
     }
 }
@@ -2387,6 +2393,7 @@ public struct QuickCueResult: Codable, Sendable, Hashable {
     public var userGoal: String?
     public var resolvedInputContext: String
     public var parsedTranscript: String?
+    public var detectedDraft: String? = nil
     public var output: SimulationOutput
     public var usedVision: Bool
     public var selfStyleApplied: Bool
@@ -2399,6 +2406,7 @@ public struct QuickCueResult: Codable, Sendable, Hashable {
         userGoal: String? = nil,
         resolvedInputContext: String,
         parsedTranscript: String? = nil,
+        detectedDraft: String? = nil,
         output: SimulationOutput,
         usedVision: Bool = false,
         selfStyleApplied: Bool = true,
@@ -2410,6 +2418,7 @@ public struct QuickCueResult: Codable, Sendable, Hashable {
         self.userGoal = userGoal
         self.resolvedInputContext = resolvedInputContext
         self.parsedTranscript = parsedTranscript
+        self.detectedDraft = detectedDraft
         self.output = output
         self.usedVision = usedVision
         self.selfStyleApplied = selfStyleApplied
@@ -2427,6 +2436,8 @@ public struct ContactSimulationRequest: Sendable, Hashable {
     public var stageOverride: RelationshipStage?
     public var selectedSessionId: String?
     public var imageDataList: [Data]
+    public var imageMaxPixelSize: Int? = nil
+    public var skipReencodingIfAlreadyNormalized: Bool
     public var refinement: ContactCoachRefinementInput?
 
     public init(
@@ -2438,6 +2449,8 @@ public struct ContactSimulationRequest: Sendable, Hashable {
         stageOverride: RelationshipStage? = nil,
         selectedSessionId: String? = nil,
         imageDataList: [Data] = [],
+        imageMaxPixelSize: Int? = nil,
+        skipReencodingIfAlreadyNormalized: Bool = false,
         refinement: ContactCoachRefinementInput? = nil
     ) {
         self.contactId = contactId
@@ -2448,6 +2461,8 @@ public struct ContactSimulationRequest: Sendable, Hashable {
         self.stageOverride = stageOverride
         self.selectedSessionId = selectedSessionId
         self.imageDataList = imageDataList
+        self.imageMaxPixelSize = imageMaxPixelSize
+        self.skipReencodingIfAlreadyNormalized = skipReencodingIfAlreadyNormalized
         self.refinement = refinement
     }
 }
@@ -2521,10 +2536,12 @@ public struct ParsedChatMessageDraft: Codable, Sendable, Hashable {
 public struct ParsedChatTranscript: Codable, Sendable, Hashable {
     public var inferredTitle: String
     public var messages: [ParsedChatMessageDraft]
+    public var unsentDraft: String? = nil
 
-    public init(inferredTitle: String, messages: [ParsedChatMessageDraft]) {
+    public init(inferredTitle: String, messages: [ParsedChatMessageDraft], unsentDraft: String? = nil) {
         self.inferredTitle = inferredTitle
         self.messages = messages
+        self.unsentDraft = unsentDraft
     }
 }
 
@@ -3378,10 +3395,11 @@ public enum ComplianceConstants {
     public static let currentPrivacyPolicyVersion: Int = 1
     public static let currentAIConsentVersion: Int = 1
     public static let currentSocialCollectNoticeVersion: Int = 1
+    public static let currentDesktopCaptureConsentVersion: Int = 1
 }
 
 /// 存储在 SQLite `app_settings(key = 'compliance_consent')` 中的合规同意记录。
-/// JSON 字段名与 Web / Android 端 camelCase 100% 对齐；绝不纳入备份或 iCloud 同步白名单。
+/// 共用字段与 Web / Android 保持一致，桌面截屏字段为本机记录。此记录不纳入备份或 iCloud 同步白名单。
 public struct ComplianceConsentRecord: Codable, Sendable, Equatable {
     public var schemaVersion: Int
     public var policyVersion: Int?
@@ -3394,6 +3412,9 @@ public struct ComplianceConsentRecord: Codable, Sendable, Equatable {
     public var aiConsentRevokedAt: Int64?
     public var socialCollectNoticeVersion: Int?
     public var socialCollectNoticeAcceptedAt: Int64?
+    public var desktopCaptureConsentVersion: Int?
+    public var desktopCaptureConsentedAt: Int64?
+    public var desktopCaptureRevokedAt: Int64?
     public var updatedAt: Int64
 
     public init(
@@ -3408,6 +3429,9 @@ public struct ComplianceConsentRecord: Codable, Sendable, Equatable {
         aiConsentRevokedAt: Int64? = nil,
         socialCollectNoticeVersion: Int? = nil,
         socialCollectNoticeAcceptedAt: Int64? = nil,
+        desktopCaptureConsentVersion: Int? = nil,
+        desktopCaptureConsentedAt: Int64? = nil,
+        desktopCaptureRevokedAt: Int64? = nil,
         updatedAt: Int64 = 0
     ) {
         self.schemaVersion = schemaVersion
@@ -3421,6 +3445,9 @@ public struct ComplianceConsentRecord: Codable, Sendable, Equatable {
         self.aiConsentRevokedAt = aiConsentRevokedAt
         self.socialCollectNoticeVersion = socialCollectNoticeVersion
         self.socialCollectNoticeAcceptedAt = socialCollectNoticeAcceptedAt
+        self.desktopCaptureConsentVersion = desktopCaptureConsentVersion
+        self.desktopCaptureConsentedAt = desktopCaptureConsentedAt
+        self.desktopCaptureRevokedAt = desktopCaptureRevokedAt
         self.updatedAt = updatedAt
     }
 
@@ -3436,6 +3463,9 @@ public struct ComplianceConsentRecord: Codable, Sendable, Equatable {
         case aiConsentRevokedAt
         case socialCollectNoticeVersion
         case socialCollectNoticeAcceptedAt
+        case desktopCaptureConsentVersion
+        case desktopCaptureConsentedAt
+        case desktopCaptureRevokedAt
         case updatedAt
     }
 
@@ -3452,6 +3482,9 @@ public struct ComplianceConsentRecord: Codable, Sendable, Equatable {
         self.aiConsentRevokedAt = try container.decodeIfPresent(Int64.self, forKey: .aiConsentRevokedAt)
         self.socialCollectNoticeVersion = try container.decodeIfPresent(Int.self, forKey: .socialCollectNoticeVersion)
         self.socialCollectNoticeAcceptedAt = try container.decodeIfPresent(Int64.self, forKey: .socialCollectNoticeAcceptedAt)
+        self.desktopCaptureConsentVersion = try container.decodeIfPresent(Int.self, forKey: .desktopCaptureConsentVersion)
+        self.desktopCaptureConsentedAt = try container.decodeIfPresent(Int64.self, forKey: .desktopCaptureConsentedAt)
+        self.desktopCaptureRevokedAt = try container.decodeIfPresent(Int64.self, forKey: .desktopCaptureRevokedAt)
         self.updatedAt = try container.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
     }
 
@@ -3486,6 +3519,12 @@ public struct ComplianceConsentRecord: Codable, Sendable, Equatable {
             return false
         }
         return true
+    }
+
+    public var isDesktopCaptureConsented: Bool {
+        isPrivacyPolicyAccepted
+            && desktopCaptureConsentVersion == ComplianceConstants.currentDesktopCaptureConsentVersion
+            && desktopCaptureConsentedAt != nil
     }
 }
 

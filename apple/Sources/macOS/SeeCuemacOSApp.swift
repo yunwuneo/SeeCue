@@ -1,7 +1,34 @@
 import AppKit
+import Observation
 import SwiftUI
 
+@MainActor
 final class SeeCuemacOSAppDelegate: NSObject, NSApplicationDelegate {
+    let container = MacAppContainer()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        container.start()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        container.openMainWindow()
+        return false
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        container.syncScenePhase(.active)
+    }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        container.syncScenePhase(.background)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        container.desktopPetController?.clearSensitiveState()
+    }
+
     func application(
         _ application: NSApplication,
         didReceiveRemoteNotification userInfo: [String: Any]
@@ -12,89 +39,190 @@ final class SeeCuemacOSAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+@Observable
+@MainActor
+final class MacAppContainer {
+    private(set) var store: AppStore?
+    private(set) var desktopPetController: DesktopPetController?
+    private(set) var bootstrapError: String?
+
+    @ObservationIgnored private var database: SQLiteDatabase?
+    @ObservationIgnored private var desktopPetWindowController: DesktopPetWindowController?
+    @ObservationIgnored private var desktopPetStatusBarController: DesktopPetStatusBarController?
+    @ObservationIgnored private var globalHotKeyManager: GlobalHotKeyManager?
+    @ObservationIgnored private let compliancePresenter = TopMostCompliancePresenter()
+    @ObservationIgnored private var hasStarted = false
+    @ObservationIgnored private weak var mainWindow: NSWindow?
+    @ObservationIgnored private var openWindowAction: OpenWindowAction?
+    @ObservationIgnored private var pendingWindowOpen = false
+    @ObservationIgnored private var pendingIncomingURLs: [URL] = []
+
+    func start() {
+        guard !hasStarted else { return }
+        hasStarted = true
+
+        do {
+            let paths = AppPaths.default
+            try paths.ensureDirectories()
+            let database = try SQLiteDatabase(databaseURL: paths.databaseURL)
+            self.database = database
+            let repository = SQLiteRepository(database: database, appPaths: paths)
+            let mediaStore = LocalMediaStore(appPaths: paths)
+            let backupService = LocalBackupService(
+                database: database, repository: repository, mediaStore: mediaStore, appPaths: paths
+            )
+            let secretStore = KeychainSecretStore(appPaths: paths)
+            let configStore = LocalAIConfigStore(
+                appPaths: paths, secretStore: secretStore, repository: repository
+            )
+            let aiService = LiveAIWorkflowService(
+                repository: repository, mediaStore: mediaStore, secretStore: secretStore, configStore: configStore
+            )
+            let socialCollector = WebKitSocialCollectorService(repository: repository, mediaStore: mediaStore)
+            let syncCoordinator = ICloudSyncCoordinator(
+                database: database, appPaths: paths, backupService: backupService
+            )
+            ICloudPushBridge.shared.coordinator = syncCoordinator
+            let store = AppStore(
+                repository: repository,
+                mediaStore: mediaStore,
+                backupService: backupService,
+                secretStore: secretStore,
+                configStore: configStore,
+                aiService: aiService,
+                socialCollector: socialCollector,
+                syncCoordinator: syncCoordinator
+            )
+            self.store = store
+
+            let pet = DesktopPetController(
+                store: store,
+                captureService: DesktopScreenCaptureService(),
+                privacyGate: AppStoreDesktopCapturePrivacyGate(store: store),
+                openMainWindow: { [weak self] in self?.openMainWindow() }
+            )
+            desktopPetController = pet
+            desktopPetWindowController = DesktopPetWindowController(controller: pet)
+            let hotKey = GlobalHotKeyManager { [weak pet] in
+                pet?.toggleSummon(fromScreen: NSScreen.desktopPetScreenUnderPointer)
+            }
+            globalHotKeyManager = hotKey
+            desktopPetStatusBarController = DesktopPetStatusBarController(controller: pet, hasShortcut: hotKey.isRegistered)
+
+            compliancePresenter.mainWindow = { [weak self] in self?.mainWindow }
+            observeCompliance(store)
+            Task {
+                await store.bootstrap()
+                let urls = pendingIncomingURLs
+                pendingIncomingURLs.removeAll()
+                for url in urls { routeIncomingURL(url) }
+            }
+        } catch {
+            bootstrapError = error.localizedDescription
+        }
+    }
+
+    func rememberMainWindow(_ window: NSWindow) {
+        mainWindow = window
+    }
+
+    func configureMainWindowAction(_ action: OpenWindowAction) {
+        openWindowAction = action
+        if pendingWindowOpen {
+            pendingWindowOpen = false
+            openMainWindow()
+        }
+    }
+
+    func openMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let mainWindow, mainWindow.isVisible || mainWindow.isMiniaturized {
+            if mainWindow.isMiniaturized { mainWindow.deminiaturize(nil) }
+            mainWindow.makeKeyAndOrderFront(nil)
+        } else if let openWindowAction {
+            openWindowAction(id: "main")
+        } else {
+            pendingWindowOpen = true
+        }
+    }
+
+    func routeIncomingURL(_ url: URL) {
+        guard let store, store.isBootstrapped else {
+            pendingIncomingURLs.append(url)
+            return
+        }
+        if url.scheme?.lowercased() == "seecue" {
+            store.handleSeeCueLink(url)
+        } else {
+            store.handleIncomingFileURL(url)
+        }
+    }
+
+    func syncScenePhase(_ phase: ScenePhase) {
+        guard let store else { return }
+        switch phase {
+        case .active:
+            Task { await store.syncCoordinator.handleScenePhaseActive() }
+        case .background:
+            Task { await store.syncCoordinator.handleScenePhaseBackground() }
+        default:
+            break
+        }
+    }
+
+    private func observeCompliance(_ store: AppStore) {
+        withObservationTracking {
+            _ = store.activeComplianceSheet
+            _ = store.themePreference
+        } onChange: { [weak self, weak store] in
+            Task { @MainActor in
+                guard let self, let store else { return }
+                self.observeCompliance(store)
+            }
+        }
+        compliancePresenter.scheduleSync(store: store)
+    }
+}
+
+private struct MainWindowRegistration: NSViewRepresentable {
+    let container: MacAppContainer
+
+    func makeNSView(context: Context) -> RegistrationView {
+        let view = RegistrationView()
+        view.container = container
+        return view
+    }
+
+    func updateNSView(_ nsView: RegistrationView, context: Context) {}
+
+    final class RegistrationView: NSView {
+        weak var container: MacAppContainer?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { container?.rememberMainWindow(window) }
+        }
+    }
+}
+
 @main
 struct SeeCuemacOSApp: App {
     @NSApplicationDelegateAdaptor(SeeCuemacOSAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
-    @State private var store: AppStore?
-    @State private var bootstrapError: String?
-    @State private var pendingIncomingURL: URL?
+
+    private var store: AppStore? { appDelegate.container.store }
 
     var body: some Scene {
-        WindowGroup {
-            Group {
-                if let store {
-                    MacRootSplitView(store: store)
-                        .tint(SeeCueColor.accent)
-                        .preferredColorScheme(store.preferredColorScheme)
-                        .frame(minWidth: 960, minHeight: 640)
-                        .environment(\.openURL, OpenURLAction { url in
-                            guard let scheme = url.scheme?.lowercased() else { return .discarded }
-                            if scheme == "seecue" {
-                                store.handleSeeCueLink(url)
-                                return .handled
-                            }
-                            if scheme == "http" || scheme == "https" {
-                                return .systemAction
-                            }
-                            return .discarded
-                        })
-                        .task {
-                            if !store.isBootstrapped {
-                                await store.bootstrap()
-                            }
-                            if let url = pendingIncomingURL {
-                                pendingIncomingURL = nil
-                                routeIncomingURL(url, store: store)
-                            }
-                        }
-                } else if let bootstrapError {
-                    ContentUnavailableView(
-                        "启动失败",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(bootstrapError)
-                    )
-                    .warmPaperCanvas()
-                } else {
-                    VStack(spacing: 14) {
-                        SeeCueCatHeadView(mood: .idle, size: 64)
-                        ProgressView()
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(SeeCueColor.canvas)
-                    .task {
-                        initializeStore()
-                    }
+        Window("SeeCue", id: "main") {
+            MainWindowContent(container: appDelegate.container)
+                .onChange(of: scenePhase) { _, newPhase in
+                    appDelegate.container.syncScenePhase(newPhase)
                 }
-            }
-            .onOpenURL { url in
-                if let store {
-                    routeIncomingURL(url, store: store)
-                } else {
-                    pendingIncomingURL = url
-                }
-            }
-            .onChange(of: scenePhase) { _, newPhase in
-                guard let store else { return }
-                switch newPhase {
-                case .active:
-                    Task { await store.syncCoordinator.handleScenePhaseActive() }
-                case .background:
-                    Task { await store.syncCoordinator.handleScenePhaseBackground() }
-                default:
-                    break
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                guard let store else { return }
-                Task { await store.syncCoordinator.handleScenePhaseActive() }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
-                guard let store else { return }
-                Task { await store.syncCoordinator.handleScenePhaseBackground() }
-            }
         }
         .defaultSize(width: 1280, height: 820)
+        .defaultLaunchBehavior(.presented)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("新对话") {
@@ -116,6 +244,13 @@ struct SeeCuemacOSApp: App {
             }
 
             CommandGroup(after: .sidebar) {
+                if let desktopPet = appDelegate.container.desktopPetController {
+                    Button(desktopPet.isPetVisible ? "隐藏桌面小猫" : "显示桌面小猫") {
+                        desktopPet.togglePetVisibility()
+                    }
+                    Divider()
+                }
+
                 Button("问问 SeeCue") {
                     store?.activeTab = .agent
                 }
@@ -180,65 +315,47 @@ struct SeeCuemacOSApp: App {
         }
     }
 
-    @MainActor
-    private func routeIncomingURL(_ url: URL, store: AppStore) {
-        if url.scheme?.lowercased() == "seecue" {
-            store.handleSeeCueLink(url)
-        } else {
-            store.handleIncomingFileURL(url)
-        }
-    }
+}
 
-    @MainActor
-    private func initializeStore() {
-        guard store == nil else { return }
-        do {
-            let paths = AppPaths.default
-            try paths.ensureDirectories()
-            let database = try SQLiteDatabase(databaseURL: paths.databaseURL)
-            let repository = SQLiteRepository(database: database, appPaths: paths)
-            let mediaStore = LocalMediaStore(appPaths: paths)
-            let backupService = LocalBackupService(
-                database: database,
-                repository: repository,
-                mediaStore: mediaStore,
-                appPaths: paths
-            )
-            let secretStore = KeychainSecretStore(appPaths: paths)
-            let configStore = LocalAIConfigStore(
-                appPaths: paths,
-                secretStore: secretStore,
-                repository: repository
-            )
-            let aiService = LiveAIWorkflowService(
-                repository: repository,
-                mediaStore: mediaStore,
-                secretStore: secretStore,
-                configStore: configStore
-            )
-            let socialCollector = WebKitSocialCollectorService(
-                repository: repository,
-                mediaStore: mediaStore
-            )
-            let syncCoordinator = ICloudSyncCoordinator(
-                database: database,
-                appPaths: paths,
-                backupService: backupService
-            )
-            ICloudPushBridge.shared.coordinator = syncCoordinator
-            self.store = AppStore(
-                repository: repository,
-                mediaStore: mediaStore,
-                backupService: backupService,
-                secretStore: secretStore,
-                configStore: configStore,
-                aiService: aiService,
-                socialCollector: socialCollector,
-                syncCoordinator: syncCoordinator
-            )
-        } catch {
-            self.bootstrapError = error.localizedDescription
+private struct MainWindowContent: View {
+    let container: MacAppContainer
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Group {
+            if let store = container.store {
+                MacRootSplitView(store: store)
+                    .tint(SeeCueColor.accent)
+                    .preferredColorScheme(store.preferredColorScheme)
+                    .frame(minWidth: 960, minHeight: 640)
+                    .environment(\.openURL, OpenURLAction { url in
+                        guard let scheme = url.scheme?.lowercased() else { return .discarded }
+                        if scheme == "seecue" {
+                            store.handleSeeCueLink(url)
+                            return .handled
+                        }
+                        if scheme == "http" || scheme == "https" {
+                            return .systemAction
+                        }
+                        return .discarded
+                    })
+            } else if let error = container.bootstrapError {
+                ContentUnavailableView(
+                    "启动失败", systemImage: "exclamationmark.triangle", description: Text(error)
+                )
+                .warmPaperCanvas()
+            } else {
+                VStack(spacing: 14) {
+                    SeeCueCatHeadView(mood: .idle, size: 64)
+                    ProgressView()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(SeeCueColor.canvas)
+            }
         }
+        .background(MainWindowRegistration(container: container))
+        .onAppear { container.configureMainWindowAction(openWindow) }
+        .onOpenURL(perform: container.routeIncomingURL)
     }
 }
 
@@ -370,7 +487,6 @@ struct MacRootSplitView: View {
             }
             .frame(width: 560, height: 580)
         }
-        .complianceSheetPresenter(store: store)
         .alert("重命名对话", isPresented: Binding(
             get: { conversationPendingRename != nil },
             set: { if !$0 { conversationPendingRename = nil } }

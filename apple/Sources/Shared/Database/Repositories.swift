@@ -785,39 +785,43 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
     }
 
     public func createProposal(_ proposal: ProfileChangeProposalRecord) async throws -> ProfileChangeProposalRecord {
+        try await database.execute { exec in
+            return try Self.createProposalSync(proposal, exec: exec)
+        }
+    }
+
+    private static func createProposalSync(_ proposal: ProfileChangeProposalRecord, exec: SQLiteExecutor) throws -> ProfileChangeProposalRecord {
         let id = proposal.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? Self.newId(prefix: "pr")
             : proposal.id
         let now = proposal.createdAt > 0 ? proposal.createdAt : Self.nowMs()
         let payloadJSON = try Self.encodeJSON(proposal.proposedPayload)
 
-        return try await database.execute { exec in
-            try exec.run(
-                """
-                INSERT INTO profile_change_proposals
-                (id, contact_id, source_session_id, action, target_trait_id, proposed_payload, reasoning, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                bindings: [
-                    .text(id),
-                    .text(proposal.contactId),
-                    SQLiteValue(proposal.sourceSessionId),
-                    .text(proposal.action.rawValue),
-                    SQLiteValue(proposal.targetTraitId),
-                    .text(payloadJSON),
-                    .text(proposal.reasoning),
-                    .text(proposal.status.rawValue),
-                    .integer(now),
-                ]
-            )
-            guard let row = try exec.queryOne(
-                "SELECT * FROM profile_change_proposals WHERE id = ?",
-                bindings: [.text(id)]
-            ) else {
-                throw AppError.databaseError("创建画像提案后无法读取记录")
-            }
-            return try Self.mapProposal(row)
+        try exec.run(
+            """
+            INSERT INTO profile_change_proposals
+            (id, contact_id, source_session_id, action, target_trait_id, proposed_payload, reasoning, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            bindings: [
+                .text(id),
+                .text(proposal.contactId),
+                SQLiteValue(proposal.sourceSessionId),
+                .text(proposal.action.rawValue),
+                SQLiteValue(proposal.targetTraitId),
+                .text(payloadJSON),
+                .text(proposal.reasoning),
+                .text(proposal.status.rawValue),
+                .integer(now),
+            ]
+        )
+        guard let row = try exec.queryOne(
+            "SELECT * FROM profile_change_proposals WHERE id = ?",
+            bindings: [.text(id)]
+        ) else {
+            throw AppError.databaseError("创建画像提案后无法读取记录")
         }
+        return try Self.mapProposal(row)
     }
 
     public func acceptProposal(id: String) async throws -> ContactTraitRecord? {
@@ -1233,47 +1237,51 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
     }
 
     public func upsertMemoryFact(_ fact: MemoryFactRecord) async throws -> MemoryFactRecord {
+        try await database.execute { exec in
+            return try Self.upsertMemoryFactSync(fact, exec: exec)
+        }
+    }
+
+    private static func upsertMemoryFactSync(_ fact: MemoryFactRecord, exec: SQLiteExecutor) throws -> MemoryFactRecord {
         let id = fact.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? Self.newId(prefix: "mf")
             : fact.id
         let importance = min(5, max(1, fact.importance))
         let createdAt = fact.createdAt > 0 ? fact.createdAt : Self.nowMs()
 
-        return try await database.execute { exec in
-            try exec.run(
-                """
-                INSERT INTO memory_facts
-                (id, contact_id, category, fact_text, importance, is_active, source_session_id, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                  category = excluded.category,
-                  fact_text = excluded.fact_text,
-                  importance = excluded.importance,
-                  is_active = excluded.is_active,
-                  source_session_id = excluded.source_session_id
-                """,
-                bindings: [
-                    .text(id),
-                    .text(fact.contactId),
-                    .text(fact.category.rawValue),
-                    .text(fact.factText),
-                    .integer(Int64(importance)),
-                    .integer(fact.isActive ? 1 : 0),
-                    SQLiteValue(fact.sourceSessionId),
-                    .integer(createdAt),
-                ]
-            )
-            return MemoryFactRecord(
-                id: id,
-                contactId: fact.contactId,
-                category: fact.category,
-                factText: fact.factText,
-                importance: importance,
-                isActive: fact.isActive,
-                sourceSessionId: fact.sourceSessionId,
-                createdAt: createdAt
-            )
-        }
+        try exec.run(
+            """
+            INSERT INTO memory_facts
+            (id, contact_id, category, fact_text, importance, is_active, source_session_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              category = excluded.category,
+              fact_text = excluded.fact_text,
+              importance = excluded.importance,
+              is_active = excluded.is_active,
+              source_session_id = excluded.source_session_id
+            """,
+            bindings: [
+                .text(id),
+                .text(fact.contactId),
+                .text(fact.category.rawValue),
+                .text(fact.factText),
+                .integer(Int64(importance)),
+                .integer(fact.isActive ? 1 : 0),
+                SQLiteValue(fact.sourceSessionId),
+                .integer(createdAt),
+            ]
+        )
+        return MemoryFactRecord(
+            id: id,
+            contactId: fact.contactId,
+            category: fact.category,
+            factText: fact.factText,
+            importance: importance,
+            isActive: fact.isActive,
+            sourceSessionId: fact.sourceSessionId,
+            createdAt: createdAt
+        )
     }
 
     public func deleteMemoryFact(id: String) async throws {
@@ -1421,53 +1429,57 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
     }
 
     public func upsertEpisodicLesson(_ lesson: EpisodicLessonRecord) async throws -> EpisodicLessonRecord {
+        try await database.execute { exec in
+            return try Self.upsertEpisodicLessonSync(lesson, exec: exec)
+        }
+    }
+
+    private static func upsertEpisodicLessonSync(_ lesson: EpisodicLessonRecord, exec: SQLiteExecutor) throws -> EpisodicLessonRecord {
         let id = lesson.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? Self.newId(prefix: "el")
             : lesson.id
         let evidenceCount = max(1, lesson.evidenceCount)
         let createdAt = lesson.createdAt > 0 ? lesson.createdAt : Self.nowMs()
 
-        return try await database.execute { exec in
-            try exec.run(
-                """
-                INSERT INTO episodic_lessons
-                (id, contact_id, polarity, scenario_tag, trigger_action, target_reaction, actionable_rule, evidence_count, source_session_id, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                  polarity = excluded.polarity,
-                  scenario_tag = excluded.scenario_tag,
-                  trigger_action = excluded.trigger_action,
-                  target_reaction = excluded.target_reaction,
-                  actionable_rule = excluded.actionable_rule,
-                  evidence_count = excluded.evidence_count,
-                  source_session_id = excluded.source_session_id
-                """,
-                bindings: [
-                    .text(id),
-                    .text(lesson.contactId),
-                    .text(lesson.polarity.rawValue),
-                    .text(lesson.scenarioTag),
-                    .text(lesson.triggerAction),
-                    .text(lesson.targetReaction),
-                    .text(lesson.actionableRule),
-                    .integer(Int64(evidenceCount)),
-                    SQLiteValue(lesson.sourceSessionId),
-                    .integer(createdAt),
-                ]
-            )
-            return EpisodicLessonRecord(
-                id: id,
-                contactId: lesson.contactId,
-                polarity: lesson.polarity,
-                scenarioTag: lesson.scenarioTag,
-                triggerAction: lesson.triggerAction,
-                targetReaction: lesson.targetReaction,
-                actionableRule: lesson.actionableRule,
-                evidenceCount: evidenceCount,
-                sourceSessionId: lesson.sourceSessionId,
-                createdAt: createdAt
-            )
-        }
+        try exec.run(
+            """
+            INSERT INTO episodic_lessons
+            (id, contact_id, polarity, scenario_tag, trigger_action, target_reaction, actionable_rule, evidence_count, source_session_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              polarity = excluded.polarity,
+              scenario_tag = excluded.scenario_tag,
+              trigger_action = excluded.trigger_action,
+              target_reaction = excluded.target_reaction,
+              actionable_rule = excluded.actionable_rule,
+              evidence_count = excluded.evidence_count,
+              source_session_id = excluded.source_session_id
+            """,
+            bindings: [
+                .text(id),
+                .text(lesson.contactId),
+                .text(lesson.polarity.rawValue),
+                .text(lesson.scenarioTag),
+                .text(lesson.triggerAction),
+                .text(lesson.targetReaction),
+                .text(lesson.actionableRule),
+                .integer(Int64(evidenceCount)),
+                SQLiteValue(lesson.sourceSessionId),
+                .integer(createdAt),
+            ]
+        )
+        return EpisodicLessonRecord(
+            id: id,
+            contactId: lesson.contactId,
+            polarity: lesson.polarity,
+            scenarioTag: lesson.scenarioTag,
+            triggerAction: lesson.triggerAction,
+            targetReaction: lesson.targetReaction,
+            actionableRule: lesson.actionableRule,
+            evidenceCount: evidenceCount,
+            sourceSessionId: lesson.sourceSessionId,
+            createdAt: createdAt
+        )
     }
 
     public func deleteEpisodicLesson(id: String) async throws {
@@ -1788,6 +1800,58 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
     }
 
     public func saveSimulation(_ simulation: SimulationRecord) async throws -> SimulationRecord {
+        try await database.inTransaction { exec in
+            try Task.checkCancellation()
+            return try Self.saveSimulationSync(simulation, exec: exec)
+        }
+    }
+
+    public func savePostmortem(
+        _ simulation: SimulationRecord,
+        facts: [MemoryFactRecord],
+        lessons: [EpisodicLessonRecord],
+        proposals: [ProfileChangeProposalRecord]
+    ) async throws -> SimulationRecord {
+        try await database.inTransaction { exec in
+            try Task.checkCancellation()
+
+            if !facts.isEmpty {
+                let existing = try Self.listMemoryFactsSync(
+                    contactId: simulation.contactId, includeInactive: false, exec: exec
+                )
+                var seenTexts = Set(existing.map {
+                    $0.factText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                })
+                for fact in facts where seenTexts.insert(fact.factText.lowercased()).inserted {
+                    _ = try Self.upsertMemoryFactSync(fact, exec: exec)
+                }
+            }
+
+            if !lessons.isEmpty {
+                let existing = try Self.listEpisodicLessonsSync(contactId: simulation.contactId, exec: exec)
+                var seenRules = Set(existing.map {
+                    ContextAssembler.normalizeLessonRuleFingerprint(polarity: $0.polarity, actionableRule: $0.actionableRule)
+                })
+                for lesson in lessons {
+                    let rule = ContextAssembler.normalizeLessonRuleFingerprint(
+                        polarity: lesson.polarity, actionableRule: lesson.actionableRule
+                    )
+                    if seenRules.insert(rule).inserted {
+                        _ = try Self.upsertEpisodicLessonSync(lesson, exec: exec)
+                    }
+                }
+            }
+
+            for proposal in proposals {
+                _ = try Self.createProposalSync(proposal, exec: exec)
+            }
+            let saved = try Self.saveSimulationSync(simulation, exec: exec)
+            try Task.checkCancellation()
+            return saved
+        }
+    }
+
+    private static func saveSimulationSync(_ simulation: SimulationRecord, exec: SQLiteExecutor) throws -> SimulationRecord {
         let id = simulation.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? Self.newId(prefix: "sm")
             : simulation.id
@@ -1796,45 +1860,43 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         let refsJSON = try simulation.retrievedRefs.map { try Self.encodeJSON($0) }
         let outputJSON = try Self.encodeJSON(simulation.outputJson)
 
-        return try await database.execute { exec in
-            try exec.run(
-                """
-                INSERT INTO simulations
-                (id, contact_id, mode, stage_snapshot, user_goal, input_context, retrieved_refs, output_json, selected_option_idx, user_feedback, feedback_note, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                  user_goal = excluded.user_goal,
-                  input_context = excluded.input_context,
-                  retrieved_refs = excluded.retrieved_refs,
-                  output_json = excluded.output_json,
-                  selected_option_idx = excluded.selected_option_idx,
-                  user_feedback = excluded.user_feedback,
-                  feedback_note = excluded.feedback_note
-                """,
-                bindings: [
-                    .text(id),
-                    .text(simulation.contactId),
-                    .text(simulation.mode.rawValue),
-                    .text(simulation.stageSnapshot),
-                    SQLiteValue(simulation.userGoal),
-                    .text(simulation.inputContext),
-                    SQLiteValue(refsJSON),
-                    .text(outputJSON),
-                    SQLiteValue(simulation.selectedOptionIdx),
-                    SQLiteValue(simulation.userFeedback?.rawValue),
-                    SQLiteValue(simulation.feedbackNote),
-                    .integer(createdAt),
-                ]
-            )
-            try exec.run(
-                "UPDATE contacts SET updated_at = ? WHERE id = ?",
-                bindings: [.integer(now), .text(simulation.contactId)]
-            )
-            var saved = simulation
-            saved.id = id
-            saved.createdAt = createdAt
-            return saved
-        }
+        try exec.run(
+            """
+            INSERT INTO simulations
+            (id, contact_id, mode, stage_snapshot, user_goal, input_context, retrieved_refs, output_json, selected_option_idx, user_feedback, feedback_note, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              user_goal = excluded.user_goal,
+              input_context = excluded.input_context,
+              retrieved_refs = excluded.retrieved_refs,
+              output_json = excluded.output_json,
+              selected_option_idx = excluded.selected_option_idx,
+              user_feedback = excluded.user_feedback,
+              feedback_note = excluded.feedback_note
+            """,
+            bindings: [
+                .text(id),
+                .text(simulation.contactId),
+                .text(simulation.mode.rawValue),
+                .text(simulation.stageSnapshot),
+                SQLiteValue(simulation.userGoal),
+                .text(simulation.inputContext),
+                SQLiteValue(refsJSON),
+                .text(outputJSON),
+                SQLiteValue(simulation.selectedOptionIdx),
+                SQLiteValue(simulation.userFeedback?.rawValue),
+                SQLiteValue(simulation.feedbackNote),
+                .integer(createdAt),
+            ]
+        )
+        try exec.run(
+            "UPDATE contacts SET updated_at = ? WHERE id = ?",
+            bindings: [.integer(now), .text(simulation.contactId)]
+        )
+        var saved = simulation
+        saved.id = id
+        saved.createdAt = createdAt
+        return saved
     }
 
     public func saveQuickCueVersionChain(
