@@ -265,9 +265,152 @@
   .animate-cat-ear-twitch,
   .animate-cat-tail-sway,
   .animate-cat-eye-scan,
-  .animate-cat-head-think {
+  .animate-cat-head-think,
+  .pet-cat-breathe-body,
+  .pet-cat-breathe-head,
+  .pet-cat-think-sway,
+  .pet-cat-orb [data-pet-part] {
     animation: none !important;
+    transition: none !important;
   }
+}
+
+/* Transparent auxiliary Tauri desktop pet windows (orb / panel) */
+html[data-transparent-window="true"],
+html[data-transparent-window="true"] body {
+  background: transparent !important;
+  background-color: transparent !important;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Low-power sitting black cat desktop pet CSS keyframes (GPU compositor only) */
+@keyframes pet-breathe-body {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.024); }
+}
+@keyframes pet-breathe-head {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-1.15px); }
+}
+@keyframes pet-think-sway {
+  0%, 100% { transform: rotate(-1.8deg); }
+  50% { transform: rotate(1.8deg); }
+}
+@keyframes pet-single-blink {
+  0%, 100% { transform: scaleY(1); }
+  45%, 60% { transform: scaleY(0.06); }
+}
+@keyframes pet-double-blink {
+  0%, 28%, 56%, 100% { transform: scaleY(1); }
+  12%, 18% { transform: scaleY(0.06); }
+  40%, 46% { transform: scaleY(0.06); }
+}
+@keyframes pet-ear-twitch {
+  0%, 35%, 100% { transform: rotate(0deg); }
+  48% { transform: rotate(11deg); }
+  62% { transform: rotate(-4deg); }
+  76% { transform: rotate(7deg); }
+  88% { transform: rotate(0deg); }
+}
+@keyframes pet-look-around-head {
+  0%, 100% { transform: rotate(0deg); }
+  22%, 38% { transform: rotate(-4.5deg); }
+  60%, 78% { transform: rotate(4.5deg); }
+}
+@keyframes pet-look-around-pupil {
+  0%, 100% { transform: translate(0px, 0px); }
+  20%, 40% { transform: translate(-2.1px, -0.4px); }
+  58%, 80% { transform: translate(2.1px, -0.3px); }
+}
+@keyframes pet-tail-swish {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(12deg); }
+  55% { transform: rotate(-7deg); }
+  80% { transform: rotate(9deg); }
+}
+@keyframes pet-paw-groom-lift {
+  0%, 100% { transform: translate(0px, 0px) rotate(0deg); opacity: 0; }
+  15% { opacity: 1; transform: translate(-2px, -16px) rotate(14deg); }
+  34% { opacity: 1; transform: translate(-8px, -31.5px) rotate(32deg); }
+  48% { opacity: 1; transform: translate(-5px, -24px) rotate(24deg); }
+  66% { opacity: 1; transform: translate(-8.5px, -32px) rotate(34deg); }
+  86% { opacity: 1; transform: translate(-2px, -10px) rotate(10deg); }
+  95% { opacity: 0; transform: translate(0px, 0px) rotate(0deg); }
+}
+@keyframes pet-paw-groom-head {
+  0%, 100% { transform: rotate(0deg) translateY(0px); }
+  32%, 68% { transform: rotate(-6deg) translateY(1.2px); }
+}
+@keyframes pet-yawn-head {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  30%, 65% { transform: translateY(-1.8px) rotate(-3.5deg); }
+}
+@keyframes pet-yawn-mouth {
+  0%, 15%, 88%, 100% { opacity: 0; transform: scale(0.25); }
+  32%, 64% { opacity: 1; transform: scale(1); }
+}
+@keyframes pet-micro-doze-head {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  20%, 34% { transform: translateY(2.2px) rotate(3deg); }
+  44% { transform: translateY(0.8px) rotate(1deg); }
+  58%, 74% { transform: translateY(2.8px) rotate(-2.5deg); }
+  82% { transform: translateY(-2.0px) rotate(0deg); }
+}
+@keyframes pet-micro-doze-eye {
+  0%, 10%, 84%, 100% { transform: scaleY(1); }
+  20%, 36% { transform: scaleY(0.14); }
+  44% { transform: scaleY(0.5); }
+  56%, 76% { transform: scaleY(0.08); }
+  82% { transform: scaleY(1.12); }
+}
+
+.pet-cat-breathe-body {
+  animation: pet-breathe-body 5.1s ease-in-out infinite;
+}
+.pet-cat-breathe-head {
+  animation: pet-breathe-head 5.1s ease-in-out infinite;
+}
+.pet-cat-think-sway {
+  animation: pet-think-sway 3s ease-in-out infinite;
+}
+
+.pet-cat-orb[data-idle-act="singleBlink"] [data-pet-part="eye-lid"] {
+  animation: pet-single-blink 260ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="doubleBlinkAndEarTwitch"] [data-pet-part="eye-lid"] {
+  animation: pet-double-blink 820ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="doubleBlinkAndEarTwitch"] [data-pet-part="right-ear"] {
+  animation: pet-ear-twitch 820ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="curiousLookAround"] [data-pet-part="head-act"] {
+  animation: pet-look-around-head 2200ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="curiousLookAround"] [data-pet-part="pupil"] {
+  animation: pet-look-around-pupil 2200ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="tailSwish"] [data-pet-part="tail-act"] {
+  animation: pet-tail-swish 1700ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="pawGroom"] [data-pet-part="lifted-paw"] {
+  animation: pet-paw-groom-lift 1600ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="pawGroom"] [data-pet-part="head-act"] {
+  animation: pet-paw-groom-head 1600ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="cozyYawn"] [data-pet-part="head-act"] {
+  animation: pet-yawn-head 1650ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="cozyYawn"] [data-pet-part="yawn-mouth"] {
+  animation: pet-yawn-mouth 1650ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="microDoze"] [data-pet-part="head-act"] {
+  animation: pet-micro-doze-head 2700ms ease-in-out both;
+}
+.pet-cat-orb[data-idle-act="microDoze"] [data-pet-part="eye-lid"] {
+  animation: pet-micro-doze-eye 2700ms ease-in-out both;
 }
 
 @layer base {

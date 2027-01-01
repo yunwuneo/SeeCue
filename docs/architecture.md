@@ -172,9 +172,13 @@ Vite 将公开版输出到 `dist-web-public/`。浏览器注册与 Android 共�
   - 以 `CREATE_NO_WINDOW` 静默启动子进程并绑定 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），保证宿主异常退出时绝不残留孤儿 Node 进程。
   - 在 `RunEvent::WindowEvent::CloseRequested` 与 `RunEvent::ExitRequested` 时拦截退出，优雅关闭 sidecar 后再结束进程；暴露 `desktop_open_data_dir`、`desktop_restart_app`、`desktop_retry_sidecar`、`desktop_get_boot_status` 及 `desktop_set_appearance`（同步窗口浅/深主题）命令，并在 Windows 窗口注入 `window.__NEWMEET_NATIVE_SHELL__`（`platform: "windows"`, `nativeGlass: "none"`）。
 - **通信与安全隔离**：
-  - Sidecar 绑定本地临时随机端口（ephemeral port），生成一次性引导 nonce（`__nm_desktop`），换取 `HttpOnly; SameSite=Strict` 会话 Cookie（校验使用 `timingSafeEqual`）。
+  - Sidecar 绑定本地临时随机端口（ephemeral port），生成一次性引导 nonce（`__nm_desktop`），换取 `HttpOnly; SameSite=Lax` 会话 Cookie（校验使用 `timingSafeEqual`）；内部端点 `POST /__nm_internal/issue-bootstrap`（校验 `X-NewMeet-Token` 与精确路径白名单）为延迟创建的桌宠窗口签发 30s 单次 nonce，并在透明窗 bootstrap HTML 中使用 `background: transparent` 消除闪烁。
   - 锁定关键环境变量（`NODE_ENV`、`PORT`、`HOSTNAME`、`DATABASE_PATH`、`UPLOAD_DIR`）禁止被 `.env.local` 覆盖。
   - 窗口侧（`src-tauri/src/desktop/mod.rs`）通过 `on_navigation` 与 `on_new_window` 实施 Origin 白名单锁定，外链一律交给系统默认浏览器打开。
+- **Windows 桌面黑猫桌宠四窗口架构与阶段二隐私边界**（`src-tauri/src/desktop/{pet,tray,hotkey,win32_window,capture}.rs`、`src/app/desktop-pet/*`、`src/components/desktop-pet/*`、`src/lib/desktop-pet-bridge.ts`）：
+  - **四窗口拓扑**：`main`（关闭改为隐藏至托盘，由 Win32 `CreateMutexW` + `RegisterWindowMessageW` 防止多实例争库）、`pet-orb`（`/desktop-pet/orb`，`84×88` 透明无边框置顶非抢焦窗，11 层雕塑黑猫 SVG + CSS Keyframes/单 `setTimeout` 低功耗待机剧场）、`pet-panel`（`/desktop-pet/panel`，视觉宽 `396px` 外包 `12px` 透明影槽、动态高度钳位 `[120, 760]`，不挂载 `<AppShell />`，零截图预览、默认对象「不绑定具体联系人」）、`pet-consent`（`/desktop-pet/consent`，`480×560` 独立《桌面浮窗截屏须知》授权弹窗）。
+  - **原生能力**：`RegisterHotKey`（`Alt+Shift+C`，`MOD_ALT | MOD_SHIFT | MOD_NOREPEAT`）、系统托盘常驻与右键原生菜单、`WS_EX_NOACTIVATE` + `WM_MOUSEACTIVATE` 子类化防抢焦（仅草稿/搜索按需切换焦点）、`GetCursorPos`/`GetDpiForMonitor` 多屏异构 DPI 拖拽吸附与四象限锚点、`WH_MOUSE_LL` 仅在空闲待选态短时启用外部点击收起；窗口位置持久化于 `desktop-pet-state.json`（不入 SQLite、不随便携备份迁移）。
+  - **阶段二显式授权与纯内存截屏**：单显示器 GDI `BitBlt(SRCCOPY)` 配合 `WDA_EXCLUDEFROMCAPTURE`（旧版 Win10 降级为 RAII 临时隐藏复原），全尺寸 JPEG（>3.5MB 自动降质/降分辨率）仅存于 Rust 零覆写内存槽，剪贴板读图兜底；召唤截屏前与释放全图发往 AI 前两次经 `X-NewMeet-Token` 向 Sidecar 权威校验 `privacyPolicyAccepted && desktopCaptureConsented`；前台社交 App 检测仅在主动召唤瞬间执行一次且严禁读取窗口标题。撤回授权、隐私政策撤回/拒绝或备份恢复/本地重置锁定期间立即熔断清零内存并广播 `seecue://pet-consent-revoked` 中止在途请求。
 
 ### 7.2 Android 移动端（Vite SPA + Rust 本地后端 + 本地路由）
 

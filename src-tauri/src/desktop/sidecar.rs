@@ -236,6 +236,16 @@ impl SidecarState {
         inner.port
     }
 
+    pub fn port_and_token(&self) -> Option<(u16, String)> {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        match (inner.port, inner.token.as_ref()) {
+            (Some(port), Some(token)) if inner.phase == ShutdownPhase::Running => {
+                Some((port, token.clone()))
+            }
+            _ => None,
+        }
+    }
+
     pub fn boot_status(&self) -> DesktopBootStatus {
         let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         DesktopBootStatus {
@@ -349,6 +359,57 @@ pub fn is_allowed_navigation(app: &AppHandle, url: &Url) -> bool {
     false
 }
 
+pub fn is_allowed_pet_navigation(app: &AppHandle, url: &Url) -> bool {
+    if !is_allowed_navigation(app, url) {
+        return false;
+    }
+    if url.scheme() == "http" && url.host_str() == Some("127.0.0.1") {
+        let path = url.path();
+        return path == "/__nm_internal/bootstrap"
+            || path == "/desktop-pet"
+            || path.starts_with("/desktop-pet/");
+    }
+    true
+}
+
+#[derive(Debug, Deserialize)]
+struct IssueBootstrapResponse {
+    url: String,
+}
+
+pub fn issue_bootstrap_url(app: &AppHandle, next_path: &str) -> Result<String, String> {
+    let (port, token) = app
+        .state::<SidecarState>()
+        .port_and_token()
+        .ok_or_else(|| "本地服务尚未就绪，无法打开桌宠窗口".to_string())?;
+
+    let endpoint = format!("http://127.0.0.1:{port}/__nm_internal/issue-bootstrap");
+    let body = serde_json::json!({ "next": next_path });
+    let resp_json = tauri::async_runtime::block_on(async move {
+        let client = build_local_http_client(Duration::from_secs(3))?;
+        let resp = client
+            .post(&endpoint)
+            .header("X-NewMeet-Token", &token)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("请求本地启动凭证失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("签发启动凭证失败：HTTP {}", resp.status()));
+        }
+        resp.json::<IssueBootstrapResponse>()
+            .await
+            .map_err(|e| format!("解析启动凭证失败：{e}"))
+    })?;
+    Ok(resp_json.url)
+}
+
+pub fn sidecar_port_and_token(app: &AppHandle) -> Result<(u16, String), String> {
+    app.state::<SidecarState>()
+        .port_and_token()
+        .ok_or_else(|| "本地服务尚未就绪".to_string())
+}
+
 fn current_target_triple_candidates() -> &'static [&'static str] {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     return &["newmeet-node.exe", "newmeet-node-x86_64-pc-windows-msvc.exe"];
@@ -442,12 +503,34 @@ fn resolve_sidecar_entry(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> 
     ))
 }
 
-fn build_local_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
+pub fn build_local_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .no_proxy()
         .timeout(timeout)
         .build()
         .map_err(|e| format!("初始化本地 HTTP 客户端失败：{e}"))
+}
+
+pub async fn issue_bootstrap_url_async(app: &AppHandle, next_path: &str) -> Result<String, String> {
+    let (port, token) = sidecar_port_and_token(app)?;
+    let endpoint = format!("http://127.0.0.1:{port}/__nm_internal/issue-bootstrap");
+    let body = serde_json::json!({ "next": next_path });
+    let client = build_local_http_client(Duration::from_secs(3))?;
+    let resp = client
+        .post(&endpoint)
+        .header("X-NewMeet-Token", &token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("请求本地启动凭证失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("签发启动凭证失败：HTTP {}", resp.status()));
+    }
+    let resp_json = resp
+        .json::<IssueBootstrapResponse>()
+        .await
+        .map_err(|e| format!("解析启动凭证失败：{e}"))?;
+    Ok(resp_json.url)
 }
 
 fn probe_health(port: u16, token: &str) -> Result<(), String> {
@@ -738,6 +821,7 @@ pub fn start_sidecar_blocking(app: &AppHandle) {
                             emit_sidecar_error(app, format!("无法打开应用页面：{err}"));
                         }
                     }
+                    crate::desktop::pet::on_sidecar_ready(app);
                 }
                 Err(err) => {
                     emit_sidecar_error(app, format!("生成本地地址失败：{err}"));

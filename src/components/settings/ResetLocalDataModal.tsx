@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle } from "lucide-react";
 import { apiFetch, IS_PUBLIC_WEB_BUILD, isPublicWebRuntime } from "@/lib/api-client";
+import { petSetPrivacyLocked } from "@/lib/desktop-pet-bridge";
 import { Button, Modal } from "@/components/ui";
 
 export interface ResetLocalDataResult {
@@ -64,6 +65,7 @@ export function ResetLocalDataModal({
 
     setResetting(true);
     setError(null);
+    await petSetPrivacyLocked(true);
 
     try {
       const res = await apiFetch("/api/settings/reset-local-data", {
@@ -107,6 +109,8 @@ export function ResetLocalDataModal({
         err instanceof Error ? err.message : "清除未完成，请稍后重试。"
       );
       setResetting(false);
+    } finally {
+      await petSetPrivacyLocked(false);
     }
   };
 

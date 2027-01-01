@@ -108,6 +108,7 @@ export const ColdStartProfileSchema = z.object({
 
 export const ChatParseSchema = z.object({
   inferredTitle: z.string(),
+  unsentDraft: z.string().nullable().optional(),
   messages: z.array(
     z.object({
       sender: z.enum(["self", "target", "system"]),
@@ -442,8 +443,9 @@ export const CoachHandoffDraftSchema = z
 
 export const QuickCueRequestSchema = z
   .object({
-    mode: z.enum(["coach", "sandbox"]).default("coach"),
+    mode: z.enum(["coach", "sandbox", "postmortem"]).default("coach"),
     inputContext: z.string().max(SIMULATE_LIMITS.inputContext).default(""),
+    parsedTranscript: z.string().max(SIMULATE_LIMITS.inputContext).optional(),
     draftMessage: z.string().max(SIMULATE_LIMITS.draftMessage).optional(),
     userGoal: z.string().max(SIMULATE_LIMITS.userGoal).optional(),
     relationshipStage: RelationshipStageEnum.optional(),
@@ -467,6 +469,8 @@ export const QuickCueRequestSchema = z
   .superRefine((data, ctx) => {
     const hasDraft = Boolean(data.draftMessage?.trim());
     const hasInputContext = Boolean(data.inputContext.trim());
+    const hasParsedTranscript = Boolean(data.parsedTranscript?.trim());
+    const hasAnyContext = hasInputContext || hasParsedTranscript;
     const hasImages = Boolean(data.imageDataUrls && data.imageDataUrls.length > 0);
     const isRefine = Boolean(data.refinement);
 
@@ -492,7 +496,7 @@ export const QuickCueRequestSchema = z
           message: "微调请求不支持重新附带截图",
         });
       }
-      if (!hasInputContext) {
+      if (!hasAnyContext) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["inputContext"],
@@ -536,19 +540,27 @@ export const QuickCueRequestSchema = z
       });
     }
 
-    if (data.mode === "sandbox" && !hasDraft) {
+    if (data.mode === "sandbox" && !hasDraft && !hasImages) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["draftMessage"],
-        message: "请填写你打算发出去的草稿内容",
+        message: "请填写你打算发出去的草稿内容，或粘贴包含输入框草稿的聊天截图",
       });
     }
 
-    if (data.mode === "coach" && !hasInputContext && !hasImages) {
+    if (data.mode === "coach" && !hasAnyContext && !hasImages) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["inputContext"],
         message: "请输入对方说的话或粘贴聊天截图",
+      });
+    }
+
+    if (data.mode === "postmortem" && !hasAnyContext && !hasImages) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["inputContext"],
+        message: "请粘贴需要复盘的聊天记录，或粘贴聊天截图",
       });
     }
   });
@@ -581,7 +593,7 @@ export const SaveQuickCueRequestSchema = z
         currentGoal: z.string().trim().max(SIMULATE_LIMITS.userGoal).optional(),
       }),
     ]),
-    mode: z.enum(["coach", "sandbox"]),
+    mode: z.enum(["coach", "sandbox", "postmortem"]),
     stageSnapshot: RelationshipStageEnum.nullable().optional(),
     userGoal: z.string().trim().max(SIMULATE_LIMITS.userGoal).nullable().optional(),
     inputContext: z
@@ -596,6 +608,7 @@ export const SaveQuickCueRequestSchema = z
     outputJson: z.discriminatedUnion("mode", [
       CoachOutputSchema,
       SandboxOutputSchema,
+      PostmortemOutputSchema,
     ]),
     userFeedback: z
       .enum(["adopted", "ooc", "too_cringey", "worked", "backfired"])

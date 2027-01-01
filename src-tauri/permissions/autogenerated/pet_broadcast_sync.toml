@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pet-broadcast-sync"
+description = "Enables the pet_broadcast_sync command without any pre-configured scope."
+commands.allow = ["pet_broadcast_sync"]
+
+[[permission]]
+identifier = "deny-pet-broadcast-sync"
+description = "Denies the pet_broadcast_sync command without any pre-configured scope."
+commands.deny = ["pet_broadcast_sync"]

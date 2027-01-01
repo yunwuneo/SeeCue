@@ -44,7 +44,9 @@ export type ComplianceActionPayload =
   | { action: "grant_ai_consent"; version?: number; origins: string[] }
   | { action: "revoke_ai_consent"; origins?: string[] }
   | { action: "revoke_privacy_policy" }
-  | { action: "accept_social_collect_notice"; version?: number };
+  | { action: "accept_social_collect_notice"; version?: number }
+  | { action: "accept_desktop_capture" }
+  | { action: "revoke_desktop_capture" };
 
 let registeredHandlers: ComplianceUiHandlers | null = null;
 let activePrivacyFlight: Promise<boolean> | null = null;

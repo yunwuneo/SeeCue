@@ -2,12 +2,15 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { abortAllActiveAgentRuns } from "@/lib/agent/engine";
 import {
+  acceptDesktopCaptureConsent,
   acceptPrivacyPolicy,
   acceptSocialCollectNotice,
   declinePrivacyPolicy,
   getComplianceStatusSummary,
   grantAiConsent,
+  PrivacyPolicyRequiredError,
   revokeAiConsent,
+  revokeDesktopCaptureConsent,
   revokePrivacyPolicy,
 } from "@/lib/compliance";
 import { AppHttpError, handleApiError } from "@/lib/http";
@@ -59,6 +62,16 @@ const ComplianceActionSchema = z.discriminatedUnion("action", [
       version: z.number().int().min(1).optional(),
     })
     .strict(),
+  z
+    .object({
+      action: z.literal("accept_desktop_capture"),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("revoke_desktop_capture"),
+    })
+    .strict(),
 ]);
 
 export async function GET(request: Request) {
@@ -107,6 +120,21 @@ export async function POST(request: Request) {
         break;
       case "accept_social_collect_notice":
         await acceptSocialCollectNotice(parsed.version);
+        break;
+      case "accept_desktop_capture":
+        try {
+          await acceptDesktopCaptureConsent();
+        } catch (err) {
+          if (err instanceof PrivacyPolicyRequiredError) {
+            throw new AppHttpError(400, err.message, err.code, {
+              requiredVersion: err.requiredVersion,
+            });
+          }
+          throw err;
+        }
+        break;
+      case "revoke_desktop_capture":
+        await revokeDesktopCaptureConsent();
         break;
     }
 

@@ -15,6 +15,7 @@ import {
 import { isPublicWebRuntime, apiFetch, getClientRuntimePlatform } from "@/lib/api-client";
 import {
   COMPLIANCE_UPDATED_EVENT,
+  fetchComplianceStatus,
   postComplianceAction,
   registerComplianceUiHandlers,
   requestPrivacyPolicySingleFlight,
@@ -22,12 +23,23 @@ import {
   type PrivacyPolicyPromptRequest,
 } from "@/lib/compliance-client";
 import {
+  isWindowsDesktopShell,
+  listenPetEvent,
+  PET_EVENTS,
+  petBroadcastSync,
+  petConsumeMainHandoff,
+  petRevokeDesktopCapture,
+  type DesktopPetMainHandoff,
+  type PetSyncPayload,
+} from "@/lib/desktop-pet-bridge";
+import {
   CURRENT_PRIVACY_POLICY_VERSION,
   type AppSettingsSnapshot,
   type ComplianceStatusSummary,
   type ContactBundle,
   type ContactRecord,
   type RelationshipStage,
+  type QuickCueResultData,
   type RuntimeDeploymentMode,
   type RuntimeInfo,
   type RuntimePlatform,
@@ -59,7 +71,7 @@ import {
 } from "@/lib/settings-nav";
 import { cn } from "@/lib/cn";
 import { shouldAutoStartOnboarding } from "@/lib/onboarding";
-import { type ThemeMode } from "@/lib/theme";
+import { THEME_CHANGED_EVENT, type ThemeChangedEventDetail, type ThemeMode } from "@/lib/theme";
 import { useTheme } from "@/lib/use-theme";
 import type { GuideActionLink } from "@/content/user-guide";
 import { Button, ConfirmModal } from "./ui";
@@ -226,6 +238,9 @@ export function AppShell() {
     useState<SimulationMode | null>(null);
   const [quickCueRequestedModeSignal, setQuickCueRequestedModeSignal] =
     useState(0);
+  const [handoffQuickResult, setHandoffQuickResult] =
+    useState<QuickCueResultData | null>(null);
+  const [handoffQuickResultSignal, setHandoffQuickResultSignal] = useState(0);
   const [contactRequestedMode, setContactRequestedMode] =
     useState<SimulationMode | null>(null);
   const [contactRequestedModeSignal, setContactRequestedModeSignal] =
@@ -739,10 +754,13 @@ export function AppShell() {
       await fetchContacts();
       notifySelfProfileUpdated();
       setBackupGeneration((n) => n + 1);
+      setHandoffQuickResult(null);
       setQuickCueResetGen((n) => n + 1);
       if (selectedContactIdRef.current) {
         await fetchBundle(selectedContactIdRef.current);
       }
+      void petBroadcastSync("contacts_changed");
+      void petBroadcastSync("compliance_changed");
     },
     [refreshHealth, fetchContacts, fetchBundle]
   );
@@ -821,11 +839,14 @@ export function AppShell() {
 
       // Reset keep-alive stages and return cleanly to empty Ask SeeCue view
       setBackupGeneration((n) => n + 1);
+      setHandoffQuickResult(null);
       setQuickCueResetGen((n) => n + 1);
       setActiveView("agent");
       notifySelfProfileUpdated();
 
       await Promise.all([refreshHealth(), fetchContacts()]);
+      void petBroadcastSync("contacts_changed");
+      void petBroadcastSync("compliance_changed");
 
       const publicWeb = isPublicWebRuntime();
       const baseToast = publicWeb
@@ -926,6 +947,7 @@ export function AppShell() {
       });
       setCompliance(summary);
       setPrivacyPrompt(null);
+      void petBroadcastSync("compliance_changed");
       const resolve = privacyPromptResolverRef.current;
       privacyPromptResolverRef.current = null;
       resolve?.(true);
@@ -947,6 +969,8 @@ export function AppShell() {
       });
       setCompliance(summary);
       setPrivacyPrompt(null);
+      await petRevokeDesktopCapture(true, "privacy_policy_declined");
+      await petBroadcastSync("compliance_changed");
       const resolve = privacyPromptResolverRef.current;
       privacyPromptResolverRef.current = null;
       resolve?.(false);
@@ -971,6 +995,7 @@ export function AppShell() {
         });
         setCompliance(summary);
         setAiConsentPrompt(null);
+        void petBroadcastSync("compliance_changed");
         const resolve = aiConsentResolverRef.current;
         aiConsentResolverRef.current = null;
         resolve?.(true);
@@ -1078,6 +1103,7 @@ export function AppShell() {
 
       if (scopes.includes("contacts")) {
         const prevId = selectedContactIdRef.current;
+        void petBroadcastSync("contacts_changed");
         void fetchContacts().then((list) => {
           if (prevId && !list.some((c) => c.id === prevId)) {
             bundleReqSeqRef.current += 1;
@@ -1236,6 +1262,7 @@ export function AppShell() {
   const handleContactCreated = useCallback(
     async (contact: ContactRecord) => {
       await fetchContacts();
+      void petBroadcastSync("contacts_changed");
       navigateTo({
         view: "contact",
         contactId: contact.id,
@@ -1272,6 +1299,7 @@ export function AppShell() {
       );
       try {
         await fetchContacts();
+        void petBroadcastSync("contacts_changed");
       } catch {
         // ignore transient contacts refresh errors
       }
@@ -1478,6 +1506,7 @@ export function AppShell() {
       setMobileContactsListOpen(true);
     }
     const remaining = await fetchContacts();
+    void petBroadcastSync("contacts_changed");
     if (remaining.length === 0 && activeViewRef.current === "contact") {
       navigateTo({ view: "cue" });
     }
@@ -1552,6 +1581,92 @@ export function AppShell() {
     },
     [handleReplayTour, navigateTo]
   );
+
+  // Windows desktop pet cross-window handoff & state sync
+  useEffect(() => {
+    if (!isWindowsDesktopShell()) return;
+    let active = true;
+
+    const applyHandoff = (handoff: DesktopPetMainHandoff | null | undefined) => {
+      if (!active || !handoff || typeof handoff !== "object") return;
+      if (handoff.type === "open_settings_privacy") {
+        openSettingsView("advanced");
+        return;
+      }
+      if (handoff.type === "open_settings_ai") {
+        openSettingsView("ai");
+        return;
+      }
+      if (handoff.type === "open_quick_cue_result" && handoff.result) {
+        setHandoffQuickResult(handoff.result);
+        setHandoffQuickResultSignal((n) => n + 1);
+        navigateTo({ view: "cue" });
+        return;
+      }
+      if (handoff.type === "open_contact_simulation" && handoff.contactId) {
+        void fetchContacts();
+        navigateTo({
+          view: "contact",
+          contactId: handoff.contactId,
+          simulationId: handoff.simulationId,
+          cueMode: handoff.mode,
+        });
+      }
+    };
+
+    void petConsumeMainHandoff().then((pending) => {
+      applyHandoff(pending);
+    });
+
+    const unlisteners: Array<() => void> = [];
+    void listenPetEvent<DesktopPetMainHandoff>(
+      PET_EVENTS.mainHandoff,
+      (payload) => {
+        if (!active) return;
+        applyHandoff(payload);
+        void petConsumeMainHandoff();
+      }
+    ).then((fn) => {
+      if (!active) {
+        fn();
+        return;
+      }
+      unlisteners.push(fn);
+    });
+
+    void listenPetEvent<PetSyncPayload>(PET_EVENTS.sync, (msg) => {
+      if (!active || !msg) return;
+      if (msg.kind === "contacts_changed") {
+        void fetchContacts();
+        if (selectedContactIdRef.current) {
+          void fetchBundle(selectedContactIdRef.current);
+        }
+      } else if (msg.kind === "compliance_changed") {
+        void fetchComplianceStatus().catch(() => {});
+        void refreshAppSettings();
+      }
+    }).then((fn) => {
+      if (!active) {
+        fn();
+        return;
+      }
+      unlisteners.push(fn);
+    });
+
+    const handleThemeBroadcast = (ev: Event) => {
+      const custom = ev as CustomEvent<ThemeChangedEventDetail | undefined>;
+      if (custom.detail?.mode) {
+        void petBroadcastSync("theme_changed", { mode: custom.detail.mode });
+      }
+    };
+    window.addEventListener(THEME_CHANGED_EVENT, handleThemeBroadcast);
+
+    return () => {
+      active = false;
+      window.removeEventListener(THEME_CHANGED_EVENT, handleThemeBroadcast);
+      for (const fn of unlisteners) fn();
+    };
+  }, [openSettingsView, navigateTo, fetchContacts, fetchBundle, refreshAppSettings]);
 
   const visionConfigured = Boolean(health?.ai?.visionConfigured);
   const deepseekConfigured = Boolean(health?.ai?.deepseekConfigured);
@@ -1699,6 +1814,8 @@ export function AppShell() {
             onQuickCueSaved={handleQuickCueSaved}
             requestedMode={quickCueRequestedMode}
             requestedModeSignal={quickCueRequestedModeSignal}
+            handoffQuickResult={handoffQuickResult}
+            handoffQuickResultSignal={handoffQuickResultSignal}
           />
         </div>
 

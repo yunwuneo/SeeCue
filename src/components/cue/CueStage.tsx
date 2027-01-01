@@ -137,6 +137,8 @@ export interface CueStageProps {
   onActiveSimChange?: (simId: string | null) => void;
   requestedMode?: SimulationMode | null;
   requestedModeSignal?: number;
+  handoffQuickResult?: QuickCueResultData | null;
+  handoffQuickResultSignal?: number;
 }
 
 const QUICK_MODE_ITEMS: Array<TabItem<QuickCueMode>> = [
@@ -204,6 +206,8 @@ export function CueStage({
   onActiveSimChange,
   requestedMode = null,
   requestedModeSignal = 0,
+  handoffQuickResult = null,
+  handoffQuickResultSignal = 0,
 }: CueStageProps) {
   const isQuickCue = contact === null;
   const [isMobile, setIsMobile] = useState(false);
@@ -286,6 +290,7 @@ export function CueStage({
   const copyTimerRef = useRef<number | null>(null);
   const prevHandledSignalRef = useRef(selectedSimSignal);
   const prevRequestedModeSignalRef = useRef(requestedModeSignal);
+  const prevHandoffQuickResultSignalRef = useRef(0);
 
   const activeMode: SimulationMode = isQuickCue ? quickMode : contactMode;
 
@@ -340,6 +345,44 @@ export function CueStage({
     setContactMode(pendingSavedSim.mode);
     setCompactInputOpen(false);
   }, [contact, pendingSavedSim]);
+
+  // Accept handed-off Quick Cue result (e.g. from Windows desktop pet)
+  useEffect(() => {
+    if (
+      !isQuickCue ||
+      !handoffQuickResult ||
+      handoffQuickResultSignal === prevHandoffQuickResultSignalRef.current
+    ) {
+      return;
+    }
+    prevHandoffQuickResultSignalRef.current = handoffQuickResultSignal;
+    cancelRefine();
+    setRefineError(null);
+    setError("");
+    setFeedbackError("");
+    setCompactInputOpen(false);
+    setQuickResult(handoffQuickResult);
+    if (handoffQuickResult.mode === "coach" || handoffQuickResult.mode === "sandbox") {
+      setQuickMode(handoffQuickResult.mode);
+    }
+    if (handoffQuickResult.outputJson.mode === "coach") {
+      const localId = makeQuickCueLocalId();
+      setQuickCueVersions([
+        {
+          localId,
+          parentLocalId: null,
+          version: 1,
+          instruction: null,
+          outputJson: handoffQuickResult.outputJson,
+          createdAt: handoffQuickResult.meta.generatedAt || Date.now(),
+        },
+      ]);
+      setActiveQuickCueLocalId(localId);
+    } else {
+      setQuickCueVersions([]);
+      setActiveQuickCueLocalId(null);
+    }
+  }, [isQuickCue, handoffQuickResult, handoffQuickResultSignal]);
 
   // Handle requested mode switches from deep links
   useEffect(() => {
@@ -1646,6 +1689,72 @@ export function CueStage({
                       onCopy={handleCopy}
                       onRetestRewrite={handleRetestRewrite}
                     />
+                  ) : quickResult.outputJson.mode === "postmortem" ? (
+                    <div className="space-y-6">
+                      <section className="space-y-2 border-b border-line pb-5">
+                        <h3 className="text-xs font-medium text-fg-subtle">复盘总评</h3>
+                        <p className="text-[14px] leading-relaxed text-fg">
+                          {quickResult.outputJson.overallVerdict}
+                        </p>
+                        {quickResult.outputJson.moodTrajectory && (
+                          <p className="text-[13px] leading-relaxed text-fg-secondary">
+                            {quickResult.outputJson.moodTrajectory}
+                          </p>
+                        )}
+                      </section>
+                      {quickResult.outputJson.turningPoints.length > 0 && (
+                        <section className="space-y-4">
+                          <h3 className="text-xs font-medium text-fg-subtle">关键转折</h3>
+                          <div className="space-y-4 divide-y divide-line">
+                            {quickResult.outputJson.turningPoints.map((tp, idx) => (
+                              <div key={idx} className="space-y-2 pt-4 first:pt-0">
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-fg-secondary">
+                                    {tp.speaker === "self" ? "我说的" : "TA 说的"}
+                                  </span>
+                                  <span className="text-fg-muted">“{tp.quote}”</span>
+                                </div>
+                                <p className="text-[13px] leading-relaxed text-fg-secondary">
+                                  {tp.analysis}
+                                </p>
+                                {tp.betterAlternative && tp.betterAlternative.length > 0 && (
+                                  <div className="space-y-1.5 rounded-xl border border-line bg-surface/60 px-3 py-2.5">
+                                    <div className="text-[11px] font-medium text-fg-subtle">
+                                      可以这样回
+                                    </div>
+                                    <ul className="space-y-1 text-[13px] text-fg">
+                                      {tp.betterAlternative.map((line, lIdx) => (
+                                        <li key={lIdx}>{line}</li>
+                                      ))}
+                                    </ul>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() =>
+                                        void handleCopy(
+                                          `quick-pm-${idx}`,
+                                          tp.betterAlternative ?? []
+                                        )
+                                      }
+                                    >
+                                      {copiedKey === `quick-pm-${idx}` ? "已复制" : "复制"}
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+                      {quickResult.outputJson.nextStepAdvice && (
+                        <section className="space-y-1.5 border-t border-line pt-4">
+                          <h3 className="text-xs font-medium text-fg-subtle">下次怎么聊</h3>
+                          <p className="text-[13px] leading-relaxed text-fg-secondary">
+                            {quickResult.outputJson.nextStepAdvice}
+                          </p>
+                        </section>
+                      )}
+                    </div>
                   ) : null}
 
                   {/* Quick Cue Attribution Bar */}

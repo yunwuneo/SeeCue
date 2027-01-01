@@ -1,9 +1,15 @@
+pub mod capture;
+pub mod hotkey;
+pub mod pet;
 pub mod sidecar;
+pub mod tray;
+pub mod win32_window;
 
+use std::sync::Arc;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
-fn spawn_exit_shutdown(app_handle: &AppHandle) {
+pub fn request_ordered_exit(app_handle: &AppHandle) {
     let decision = {
         let state = app_handle.state::<sidecar::SidecarState>();
         state.request_exit()
@@ -11,6 +17,10 @@ fn spawn_exit_shutdown(app_handle: &AppHandle) {
     if decision == sidecar::ExitDecision::StartShutdown {
         let handle = app_handle.clone();
         std::thread::spawn(move || {
+            // Ordered shutdown:
+            // 1) wipe capture memory, 2) unhook mouse, 3) stop hotkey thread,
+            // 4) remove tray icon, 5) destroy auxiliary windows, 6) stop sidecar
+            pet::shutdown_pet_runtime(&handle);
             sidecar::shutdown_sidecar_blocking(&handle);
             handle
                 .state::<sidecar::SidecarState>()
@@ -23,16 +33,67 @@ fn spawn_exit_shutdown(app_handle: &AppHandle) {
 pub fn configure_builder(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
         .manage(sidecar::SidecarState::default())
+        .manage(hotkey::HotkeyState::default())
+        .manage(pet::DesktopPetState::default())
+        .on_menu_event(|app, event| {
+            tray::handle_menu_event(app, event.id().as_ref());
+        })
         .invoke_handler(tauri::generate_handler![
             desktop_open_data_dir,
             desktop_restart_app,
             desktop_retry_sidecar,
             desktop_get_boot_status,
-            desktop_set_appearance
+            desktop_set_appearance,
+            pet::pet_get_state,
+            pet::pet_set_visible,
+            pet::pet_toggle_summon,
+            pet::pet_summon_capture,
+            pet::pet_read_clipboard_image,
+            pet::pet_take_captured_image_data_url,
+            pet::pet_clear_capture,
+            pet::pet_hide_panel,
+            pet::pet_resize_panel,
+            pet::pet_set_panel_focusable,
+            pet::pet_set_orb_mood,
+            pet::pet_begin_orb_drag,
+            pet::pet_move_orb_drag,
+            pet::pet_end_orb_drag,
+            pet::pet_open_consent_window,
+            pet::pet_get_consent_context,
+            pet::pet_finish_consent,
+            pet::pet_revoke_desktop_capture,
+            pet::pet_open_main_window,
+            pet::pet_consume_main_handoff,
+            pet::pet_broadcast_sync,
+            pet::pet_show_orb_context_menu,
+            pet::pet_set_privacy_locked,
+            pet::pet_set_outside_dismiss
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
             let _ = sidecar::ensure_app_data_dir(&app_handle)?;
+
+            // Windows single-instance guard (wakes existing main window on second launch)
+            #[cfg(target_os = "windows")]
+            {
+                if let Some(guard) = win32_window::acquire_single_instance_or_wake() {
+                    app.manage(guard);
+                } else {
+                    std::process::exit(0);
+                }
+            }
+
+            pet::init_from_disk(&app_handle);
+            let pet_visible = app_handle.state::<pet::DesktopPetState>().is_visible();
+
+            let hotkey_registered = {
+                let hk_state = app_handle.state::<hotkey::HotkeyState>();
+                hotkey::start_hotkey_listener(&app_handle, &hk_state)
+            };
+
+            if let Err(err) = tray::setup_tray(&app_handle, hotkey_registered, pet_visible) {
+                eprintln!("[seecue-tray] {err}");
+            }
 
             let nav_handle = app_handle.clone();
             let new_win_handle = app_handle.clone();
@@ -80,7 +141,18 @@ pub fn configure_builder(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
                 win_builder = win_builder.initialization_script(init_script);
             }
 
-            let _window = win_builder.build()?;
+            let main_window = win_builder.build()?;
+
+            #[cfg(target_os = "windows")]
+            {
+                let wake_handle = app_handle.clone();
+                win32_window::set_wake_main_callback(Arc::new(move || {
+                    pet::open_main_window_internal(&wake_handle, None);
+                }));
+                if let Ok(hwnd) = main_window.hwnd() {
+                    win32_window::install_main_wake_subclass(hwnd.0 as isize);
+                }
+            }
 
             sidecar::start_sidecar_async(app_handle);
             Ok(())
@@ -98,7 +170,20 @@ pub fn handle_run_event(app_handle: &AppHandle, event: &RunEvent) {
             if let Some(window) = app_handle.get_webview_window("main") {
                 let _ = window.hide();
             }
-            spawn_exit_shutdown(app_handle);
+            // Non-Windows fallback still exits on close; Windows hides to tray keeping sidecar & pet alive
+            #[cfg(not(target_os = "windows"))]
+            request_ordered_exit(app_handle);
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } if label == pet::LABEL_ORB
+            || label == pet::LABEL_PANEL
+            || label == pet::LABEL_CONSENT =>
+        {
+            api.prevent_close();
+            pet::handle_auxiliary_close_requested(app_handle, label);
         }
         RunEvent::ExitRequested { api, .. } => {
             let decision = {
@@ -110,6 +195,7 @@ pub fn handle_run_event(app_handle: &AppHandle, event: &RunEvent) {
                     api.prevent_exit();
                     let handle = app_handle.clone();
                     std::thread::spawn(move || {
+                        pet::shutdown_pet_runtime(&handle);
                         sidecar::shutdown_sidecar_blocking(&handle);
                         handle
                             .state::<sidecar::SidecarState>()
@@ -162,10 +248,16 @@ fn desktop_restart_app(app: AppHandle) -> Result<(), String> {
     if decision == sidecar::ExitDecision::StartShutdown {
         let handle = app.clone();
         std::thread::spawn(move || {
+            pet::shutdown_pet_runtime(&handle);
             sidecar::shutdown_sidecar_blocking(&handle);
             handle
                 .state::<sidecar::SidecarState>()
                 .mark_ready_to_exit();
+            // Release single-instance mutex BEFORE restarting so the new process doesn't self-exit
+            #[cfg(target_os = "windows")]
+            if let Some(guard) = handle.try_state::<win32_window::SingleInstanceGuard>() {
+                guard.release();
+            }
             handle.restart();
         });
     }

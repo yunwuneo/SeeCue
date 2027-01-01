@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pet-set-orb-mood"
+description = "Enables the pet_set_orb_mood command without any pre-configured scope."
+commands.allow = ["pet_set_orb_mood"]
+
+[[permission]]
+identifier = "deny-pet-set-orb-mood"
+description = "Denies the pet_set_orb_mood command without any pre-configured scope."
+commands.deny = ["pet_set_orb_mood"]

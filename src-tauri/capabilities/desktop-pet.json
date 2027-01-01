@@ -1,0 +1,36 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-pet-capability",
+  "description": "Minimal capabilities for NewMeet/SeeCue desktop pet auxiliary windows.",
+  "windows": ["pet-orb", "pet-panel", "pet-consent"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*/*"]
+  },
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "allow-desktop-set-appearance",
+    "allow-pet-get-state",
+    "allow-pet-set-visible",
+    "allow-pet-toggle-summon",
+    "allow-pet-summon-capture",
+    "allow-pet-read-clipboard-image",
+    "allow-pet-take-captured-image-data-url",
+    "allow-pet-clear-capture",
+    "allow-pet-hide-panel",
+    "allow-pet-resize-panel",
+    "allow-pet-set-panel-focusable",
+    "allow-pet-set-orb-mood",
+    "allow-pet-begin-orb-drag",
+    "allow-pet-move-orb-drag",
+    "allow-pet-end-orb-drag",
+    "allow-pet-open-consent-window",
+    "allow-pet-get-consent-context",
+    "allow-pet-finish-consent",
+    "allow-pet-revoke-desktop-capture",
+    "allow-pet-open-main-window",
+    "allow-pet-broadcast-sync",
+    "allow-pet-show-orb-context-menu",
+    "allow-pet-set-outside-dismiss"
+  ]
+}

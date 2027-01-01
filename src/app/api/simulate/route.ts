@@ -58,7 +58,7 @@ export async function POST(request: Request) {
       }
 
       if (parsed.mode === "sandbox") {
-        if (!hasDraft && !hasInputContext) {
+        if (!hasDraft && !hasInputContext && !hasImages) {
           return NextResponse.json(
             { error: "请填写你打算发出去的草稿内容" },
             { status: 400 }
@@ -74,11 +74,18 @@ export async function POST(request: Request) {
 
     await assertAiConsentForTargets(hasImages ? ["deepseek", "vision"] : ["deepseek"]);
 
+    let detectedDraft: string | null = null;
     const simulation = await runSimulationWorkflow({
       ...parsed,
       signal: request.signal,
+      onDraftDetected: (draft) => {
+        detectedDraft = draft;
+      },
     });
-    return NextResponse.json({ simulation }, { status: 201 });
+    return NextResponse.json(
+      detectedDraft ? { simulation, detectedDraft } : { simulation },
+      { status: 201 }
+    );
   } catch (err) {
     return handleApiError(err);
   }

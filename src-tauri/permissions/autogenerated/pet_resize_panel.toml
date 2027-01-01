@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pet-resize-panel"
+description = "Enables the pet_resize_panel command without any pre-configured scope."
+commands.allow = ["pet_resize_panel"]
+
+[[permission]]
+identifier = "deny-pet-resize-panel"
+description = "Denies the pet_resize_panel command without any pre-configured scope."
+commands.deny = ["pet_resize_panel"]

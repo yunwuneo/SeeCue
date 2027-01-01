@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pet-toggle-summon"
+description = "Enables the pet_toggle_summon command without any pre-configured scope."
+commands.allow = ["pet_toggle_summon"]
+
+[[permission]]
+identifier = "deny-pet-toggle-summon"
+description = "Denies the pet_toggle_summon command without any pre-configured scope."
+commands.deny = ["pet_toggle_summon"]

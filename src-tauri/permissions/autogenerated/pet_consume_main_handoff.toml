@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pet-consume-main-handoff"
+description = "Enables the pet_consume_main_handoff command without any pre-configured scope."
+commands.allow = ["pet_consume_main_handoff"]
+
+[[permission]]
+identifier = "deny-pet-consume-main-handoff"
+description = "Denies the pet_consume_main_handoff command without any pre-configured scope."
+commands.deny = ["pet_consume_main_handoff"]

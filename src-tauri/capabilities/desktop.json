@@ -10,6 +10,18 @@
     "core:default",
     "core:event:default",
     "core:window:default",
-    "opener:allow-open-url"
+    "opener:allow-open-url",
+    "allow-desktop-open-data-dir",
+    "allow-desktop-restart-app",
+    "allow-desktop-retry-sidecar",
+    "allow-desktop-get-boot-status",
+    "allow-desktop-set-appearance",
+    "allow-pet-get-state",
+    "allow-pet-set-visible",
+    "allow-pet-open-consent-window",
+    "allow-pet-revoke-desktop-capture",
+    "allow-pet-consume-main-handoff",
+    "allow-pet-broadcast-sync",
+    "allow-pet-set-privacy-locked"
   ]
 }
