@@ -338,7 +338,7 @@ public enum ContextAssembler {
             lines.append("（暂无待验证的冷启动假设）")
         } else {
             for t in ctx.hypothesisTraits {
-                lines.append("- [\(t.category.rawValue)/low-hypothesis] \(t.traitKey)：\(t.traitValue)")
+                lines.append("- [\(t.category.rawValue)/\(t.confidence.rawValue)-hypothesis] \(t.traitKey)：\(t.traitValue)")
             }
         }
 

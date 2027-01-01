@@ -337,3 +337,26 @@ Apple 平台（**iOS 26.0+** 与 **macOS 26.0+**）统一由 `apple/` 目录下�
   - `src/lib/app-version.ts`（零 `node:*` 依赖）按「Vite 常量 → `process.env.NEXT_PUBLIC_*` → `version.json`」优先级解析并导出 `APP_VERSION`、`APP_BUILD` 及紧凑/完整/剪贴板格式化工具。
 - **Apple 原生双端读取**：`apple/Sources/Shared/Core/AppVersionInfo.swift` 从 `Bundle.main` 的 `CFBundleShortVersionString` / `CFBundleVersion` 读取（空串安全降级至 `"0.1.0"`），提供统一的紧凑（`v0.1.0 (2)`）、完整（`v0.1.0 · Build 2`）与剪贴板环境摘要格式。
 - **便携备份清单（`.seecue` / `.newmeet`）**：`manifest.json` 保持纯 SemVer `appVersion` 字段以兼容旧版解析器，同时新增向后兼容的可选字段 `appBuild`（`src/types/domain.ts`、`src/lib/backup/schema.ts`、`src/lib/backup/exporter.ts` 及 `apple/Sources/Shared/Backup/BackupService.swift`）。
+
+## 14. 外部 AI 记忆导入（`seecue_ai_memory_v1`）
+
+### 14.1 零 `node:*` 共享核心（`src/lib/ai-memory-import/`）
+
+- **`prompt.ts`**：导出 `AI_MEMORY_EXPORT_PROMPT`，引导外部 AI（ChatGPT / Claude / Gemini / 豆包等）仅提取日常社交沟通风格与真实联系人记忆，过滤编程/办公偏好与高敏隐私，并输出单个 ` ```json ... ``` ` 代码块。
+- **`schema.ts`**：定义 `seecue_ai_memory_v1` 协议类型、输入与条数硬上限（原始输入 ≤ 100,000 字符、Layer 2 送模文本 ≤ 24,000 字符［前 18,000 + 尾 6,000］、联系人 ≤ 30、画像 ≤ 30、记忆 ≤ 50、经验 ≤ 20、语料 ≤ 30）、不可见控制字符与 `data:image/...;base64,` 清洗、原型污染拒绝（`__proto__` / `constructor` / `prototype`）、中英文枚举与字段别名归一化。
+- **`parser.ts`（双层解析引擎）**：
+  - **Layer 1（本地零成本解析）**：优先扫描 ` ```json ... ``` ` 与普通围栏块，再降级至字符串感知的顶层 `{...}` 括号平衡扫描；严格 `JSON.parse` 失败时仅修复字符串外部尾随逗号后重试一次。结构匹配但清洗后为空时直接抛出 `422 empty_memory_content`，不触发 Layer 2。
+  - **Layer 2（本机 DeepSeek 兜底）**：仅在 Layer 1 失败且 `allowAiFallback !== false` 时触发。未配置 Key 时抛出 `400 ai_fallback_requires_key`；已配置时使用 `<UNTRUSTED_MEMORY_EXPORT>` 围栏隔离并转义原文同名标签后调用 `generateStructuredJson`（透传 `signal`，不吞 `PrivacyPolicyRequiredError` / `AiConsentRequiredError`），输出须再次通过 Layer 1 归一化管道。
+  - 同步计算 `contactMatches`：按规范化昵称（`trim().toLowerCase()`）精确匹配库内联系人，仅唯一命中时建议 `merge`，0 个或多个命中建议 `create`。
+- **`merger.ts`（单事务原子追加合并）**：全程仅使用 `tx.get` / `tx.all` / `tx.run`（禁止在事务内调用顶层 `repositories.ts` 避免 FIFO 死锁）。
+  - **自我档案 Seed-as-Empty**：对照 `DEFAULT_SELF_PROFILE_SEED` 与 `self_style_samples` 数量判定未定制时，允许用导入值填充空值或默认种子值；已定制时仅填充空白项并去重追加数组；`styleSamples` 按 `(contextPrompt, myActualReply)` 查重追加。
+  - **联系人追加合并**：合并模式下仅填充空的 `current_goal` / `summary_note`，不覆盖 `relationship_stage`；`contact_traits` 以 `source_type = 'user_manual'`、`status = 'hypothesis'`、`confidence = 'medium'` 写入（`context-assembler.ts` 动态展示 `${t.confidence}-hypothesis`），`memory_facts` 跨 `is_active = 0/1` 全量按规范化文本去重，`episodic_lessons` 按 `normalizeLessonRuleFingerprint` 去重追加。
+
+### 14.2 API 契约与维护锁互斥
+
+- **Next.js 路由**：`POST /api/ai-memory-import/parse` 与 `POST /api/ai-memory-import/apply`，均执行 `assertSameOriginWriteHeaders`、`application/json` 校验与 `Cache-Control: no-store, max-age=0`；`/apply` 通过 `runWithMaintenanceLock` 与备份/恢复/重置互斥（忙返回 `409`）。
+- **本地/移动端/公开网页路由**：`src/runtime/local-api-router.ts` 注册同名接口，将 `/api/ai-memory-import/parse` 加入 `isReadOnlyPost` 白名单，将 `/api/ai-memory-import/apply` 纳入 `isMaintenance` 与 `withMaintenanceLock` 互斥，并将 `AIMemoryImportError` 映射为 `LocalHttpError` 以保留用户可读文案与 `code`。
+
+### 14.3 设置页入口与草稿保留
+
+- `src/components/settings/ExternalMemoryImportSection.tsx` 挂载于 `EnvSettingsView` 的「数据与备份」分区（紧随 `BackupMigrationSection`），采用三步弹窗（复制提示词 → 粘贴回复 → 核对与确认），未导入的粘贴草稿由 `EnvSettingsView` 持久化持有，点击「去填写 API Key」跳至「AI 连接」后返回不丢失。

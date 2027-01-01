@@ -244,7 +244,7 @@ export function formatTargetContextBlock(ctx: AssembledContext): string {
     lines.push("（暂无待验证的初步印象）");
   } else {
     for (const t of ctx.hypothesisTraits) {
-      lines.push(`- [${t.category}/low-hypothesis] ${t.traitKey}：${t.traitValue}`);
+      lines.push(`- [${t.category}/${t.confidence}-hypothesis] ${t.traitKey}：${t.traitValue}`);
     }
   }
 

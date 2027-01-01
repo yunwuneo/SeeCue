@@ -68,6 +68,13 @@ import {
 import type { MobileApiHandler } from "@/lib/api-client";
 import { AiConfigError, getAiStatus } from "@/lib/ai/client";
 import {
+  AIMemoryApplyRequestSchema,
+  AIMemoryImportError,
+  AIMemoryParseRequestSchema,
+  applyExternalAIMemory,
+  parseExternalAIMemory,
+} from "@/lib/ai-memory-import";
+import {
   AiConsentRequiredError,
   PrivacyPolicyRequiredError,
   acceptPrivacyPolicy,
@@ -1659,6 +1666,52 @@ export function createLocalApiRouter(host: LocalApiRouterHost): MobileApiHandler
         return jsonResponse(result, 200);
       }
 
+      // POST /api/ai-memory-import/parse
+      if (pathname === "/api/ai-memory-import/parse" && method === "POST") {
+        const parsed = AIMemoryParseRequestSchema.parse(await readJsonBody(init));
+        try {
+          const result = await parseExternalAIMemory({
+            db: getDefaultDbAdapter(),
+            rawText: parsed.rawText,
+            allowAiFallback: parsed.allowAiFallback,
+            signal: init?.signal ?? undefined,
+          });
+          return jsonResponse(result, 200);
+        } catch (err) {
+          if (err instanceof AIMemoryImportError) {
+            throw new LocalHttpError(err.statusCode, err.message, err.code);
+          }
+          throw err;
+        }
+      }
+
+      // POST /api/ai-memory-import/apply
+      if (pathname === "/api/ai-memory-import/apply" && method === "POST") {
+        const parsed = AIMemoryApplyRequestSchema.parse(await readJsonBody(init));
+        const result = await withMaintenanceLock(
+          async () => {
+            try {
+              return await applyExternalAIMemory({
+                db: getDefaultDbAdapter(),
+                rawPayload: parsed.payload,
+                selfSelection: parsed.selfSelection,
+                contactSelections: parsed.contactSelections,
+              });
+            } catch (err) {
+              if (err instanceof AIMemoryImportError) {
+                throw new LocalHttpError(err.statusCode, err.message, err.code);
+              }
+              throw err;
+            }
+          },
+          {
+            busyMessage: "正在处理备份、恢复或清除数据，请稍候再导入。",
+            busyCode: "maintenance_busy",
+          }
+        );
+        return jsonResponse(result, 200);
+      }
+
       // GET /api/social-collect/snapshots/:snapshotId
       const snapshotDetailMatch = pathname.match(
         /^\/api\/social-collect\/snapshots\/([^/]+)$/
@@ -2042,9 +2095,15 @@ export function createLocalApiRouter(host: LocalApiRouterHost): MobileApiHandler
     const isExport = method === "GET" && path === "/api/backup/export";
     const isMaintenance =
       isExport ||
-      (method === "POST" && (path === "/api/backup/import" || path === "/api/settings/reset-local-data"));
+      (method === "POST" &&
+        (path === "/api/backup/import" ||
+          path === "/api/settings/reset-local-data" ||
+          path === "/api/ai-memory-import/apply"));
     const isReadOnlyPost =
-      method === "POST" && (path === "/api/settings/env/test" || path === "/api/backup/inspect");
+      method === "POST" &&
+      (path === "/api/settings/env/test" ||
+        path === "/api/backup/inspect" ||
+        path === "/api/ai-memory-import/parse");
     const writes = method !== "GET" && method !== "HEAD" && !isReadOnlyPost;
     if (!isMaintenance && !writes) return handleLocalApiRequest(input, init);
     if (
@@ -2054,7 +2113,11 @@ export function createLocalApiRouter(host: LocalApiRouterHost): MobileApiHandler
     ) {
       return jsonResponse({
         error: "正在处理另一项数据操作，请稍后重试。",
-        code: path.startsWith("/api/backup/") ? "backup_busy" : "reset_busy",
+        code: path.startsWith("/api/backup/")
+          ? "backup_busy"
+          : path === "/api/ai-memory-import/apply"
+            ? "maintenance_busy"
+            : "reset_busy",
       }, 409);
     }
     if (isMaintenance) maintainingWorkspace = true;
