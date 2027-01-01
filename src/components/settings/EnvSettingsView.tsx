@@ -64,6 +64,7 @@ import type {
 import { BackupMigrationSection } from "./BackupMigrationSection";
 import { ConnectionTestCard } from "./ConnectionTestCard";
 import { EnvTextField } from "./EnvTextField";
+import { ExternalMemoryImportSection } from "./ExternalMemoryImportSection";
 import { ResetLocalDataModal } from "./ResetLocalDataModal";
 import { SecretField } from "./SecretField";
 import { SocialDeepDiveSection } from "./SocialDeepDiveSection";
@@ -293,6 +294,7 @@ export function EnvSettingsView({
     string | null
   >(propLastBackupExportAt ?? null);
   const [inlineToast, setInlineToast] = useState<string | null>(null);
+  const [externalMemoryDraft, setExternalMemoryDraft] = useState("");
   const [versionCopied, setVersionCopied] = useState(false);
   const [compliance, setCompliance] = useState<ComplianceStatusSummary | null>(
     null
@@ -2402,6 +2404,16 @@ export function EnvSettingsView({
                 onBackupChanged={async (kind) => {
                   await fetchAppSettings();
                   await onBackupChanged?.(kind);
+                }}
+                onToast={showInlineToast}
+              />
+              <ExternalMemoryImportSection
+                draftText={externalMemoryDraft}
+                onDraftTextChange={setExternalMemoryDraft}
+                onJumpToAi={() => jumpToSection("ai")}
+                onImported={async () => {
+                  await fetchAppSettings();
+                  await onBackupChanged?.("import");
                 }}
                 onToast={showInlineToast}
               />

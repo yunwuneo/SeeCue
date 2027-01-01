@@ -16,6 +16,7 @@
 		0F3D6372D8884C1A995DB426 /* BackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF61D010AD93001F4A6C594 /* BackupService.swift */; };
 		0FF77F2EA515D7C857642BDE /* ContactOverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1054B6C5DA1ECC189995F112 /* ContactOverviewView.swift */; };
 		1087E9029AAFCEB0D8DE7C93 /* DesktopPetOrbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 478D3C2A65268FD0392A3F76 /* DesktopPetOrbView.swift */; };
+		120D86A69C9BC0242FB5AEAF /* ExternalMemoryImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACB030248529CAD1E829DE26 /* ExternalMemoryImportSheet.swift */; };
 		14B7CB3ECB11DAFA62728DEC /* AgentMarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8529D5497B78BB030A4F1B51 /* AgentMarkdownView.swift */; };
 		160F27A216AB22F44563D4DA /* ComplianceContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B36BC77386CB3B7C54DC19 /* ComplianceContent.swift */; };
 		1650393D21E7DB1A09978C52 /* GlassComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB409F14BDE081CDB9C4A4C2 /* GlassComponents.swift */; };
@@ -49,6 +50,7 @@
 		3EAF925DC8B4CD46AB18A8A4 /* ContextAssembler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FC5D01584626BE2210DF751 /* ContextAssembler.swift */; };
 		424ED7E2DB686E38306E9DF1 /* ServiceProtocols.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DEF2AB519813A50B0B6232A /* ServiceProtocols.swift */; };
 		42575BFFB5E8355C9EB58E60 /* ICloudSyncModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 796B7950BEFC037896417407 /* ICloudSyncModels.swift */; };
+		42AC8B680EA1D2C732D21514 /* AIMemoryImportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F8BDDB9F0B41B618960463 /* AIMemoryImportService.swift */; };
 		44885DB311345983CF27F926 /* PlatformBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10B8ED74F3DA0AC0A8B2874E /* PlatformBridge.swift */; };
 		44BC8ED218397655ABBACE29 /* DomainModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 468D7A1AA512A6FB2371D667 /* DomainModels.swift */; };
 		46C83AC738E285DBEBA44F2D /* QuickKeySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99CE7A0906EF400114BB6742 /* QuickKeySheet.swift */; };
@@ -94,6 +96,7 @@
 		72C8788B80B34EFC25F822DC /* ICloudSyncSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE91968C1AF5A1534746A260 /* ICloudSyncSchema.swift */; };
 		7416E85EEF883FA392C63C1B /* OnboardingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1509BFCFFE2D8258A4B5A06 /* OnboardingSheet.swift */; };
 		7896E42EB7EE1B3FAE55141D /* CueSharedComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95C7878298B9A96A7A0B95E8 /* CueSharedComponents.swift */; };
+		7A033D4B195B605825ECF8B4 /* AIMemoryImportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F8BDDB9F0B41B618960463 /* AIMemoryImportService.swift */; };
 		7A0AB7F14BB99437BE55BFCD /* SQLiteDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 759CD71FE3EF07B8DD134ADD /* SQLiteDatabase.swift */; };
 		7A23D5C9B8B1B4A83A34E4AA /* ICloudSyncSectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D595BB137E67775BC96379CB /* ICloudSyncSectionView.swift */; };
 		7A4612C996DF9CA5B362E28A /* CloudKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 37B071CFEAD485DAC388CCA0 /* CloudKit.framework */; };
@@ -157,6 +160,7 @@
 		C2ADFD833CD3E49FC1EEDB1D /* VersionComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 113907BA221B79EBE0B08E5A /* VersionComponents.swift */; };
 		C3A22A13D5E98261986CBDC3 /* SeeCueiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1416DCCBAAA8944933714F01 /* SeeCueiOSApp.swift */; };
 		C5CD69AC21BA2630BAF662C9 /* EditContactSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA53FCC46DEEC795401BB1C0 /* EditContactSheet.swift */; };
+		C5CD933C9983A077C23461F8 /* ExternalMemoryImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACB030248529CAD1E829DE26 /* ExternalMemoryImportSheet.swift */; };
 		C70905A82C9CEFC2F5E9FE95 /* AgentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFA6AE60A3CE769B39786D98 /* AgentModels.swift */; };
 		C740E1CE7E7415EE2F083E93 /* PostmortemResultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 870A8954946F92AB66D7D23E /* PostmortemResultView.swift */; };
 		C7DB1EF116B2097289C7CC28 /* BackupMigrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88FB94FCC618E45825D80A64 /* BackupMigrationView.swift */; };
@@ -275,6 +279,7 @@
 		AB409F14BDE081CDB9C4A4C2 /* GlassComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassComponents.swift; sourceTree = "<group>"; };
 		ABC18AB699F48C9B1D06C117 /* libcompression.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libcompression.tbd; path = usr/lib/libcompression.tbd; sourceTree = SDKROOT; };
 		ABE7B49C36FF244E1C731F8F /* AppVersionInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppVersionInfo.swift; sourceTree = "<group>"; };
+		ACB030248529CAD1E829DE26 /* ExternalMemoryImportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalMemoryImportSheet.swift; sourceTree = "<group>"; };
 		B81BA5AC2EB26D8D279181B3 /* SaveQuickCueSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveQuickCueSheet.swift; sourceTree = "<group>"; };
 		BA53FCC46DEEC795401BB1C0 /* EditContactSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditContactSheet.swift; sourceTree = "<group>"; };
 		BAA2A95D44F465C046A004D9 /* MediaStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStore.swift; sourceTree = "<group>"; };
@@ -291,6 +296,7 @@
 		D595BB137E67775BC96379CB /* ICloudSyncSectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICloudSyncSectionView.swift; sourceTree = "<group>"; };
 		D681B68703F3477B0017C99C /* SelfStyleLearnerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfStyleLearnerSheet.swift; sourceTree = "<group>"; };
 		DE430AE08B7529A15189C6DA /* SocialSnapshotBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SocialSnapshotBuilder.swift; sourceTree = "<group>"; };
+		E0F8BDDB9F0B41B618960463 /* AIMemoryImportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIMemoryImportService.swift; sourceTree = "<group>"; };
 		E1509BFCFFE2D8258A4B5A06 /* OnboardingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingSheet.swift; sourceTree = "<group>"; };
 		E197AFB50FE6AEA2C3047C31 /* DesktopCaptureConsentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopCaptureConsentSheet.swift; sourceTree = "<group>"; };
 		E2AC5099BFAFBCEC5E5804FF /* QuickCueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickCueView.swift; sourceTree = "<group>"; };
@@ -388,6 +394,7 @@
 		1FD5219C8AFF6D0DD9B8712A /* Backup */ = {
 			isa = PBXGroup;
 			children = (
+				E0F8BDDB9F0B41B618960463 /* AIMemoryImportService.swift */,
 				FFF61D010AD93001F4A6C594 /* BackupService.swift */,
 				FC336F7840C0E572306D4BBB /* ZipArchive.swift */,
 			);
@@ -556,6 +563,7 @@
 			children = (
 				FE89C7EBE0A079D0A6F55CA9 /* AboutNativeView.swift */,
 				88FB94FCC618E45825D80A64 /* BackupMigrationView.swift */,
+				ACB030248529CAD1E829DE26 /* ExternalMemoryImportSheet.swift */,
 				5F9A39CBC5ED9924F26D3E8E /* GuideNativeView.swift */,
 				D595BB137E67775BC96379CB /* ICloudSyncSectionView.swift */,
 				E1509BFCFFE2D8258A4B5A06 /* OnboardingSheet.swift */,
@@ -750,6 +758,7 @@
 			files = (
 				6A9248F54B74BBA432C13864 /* AIConfigStore.swift in Sources */,
 				7FC039291B31C2B4900680C0 /* AIDisclosureNote.swift in Sources */,
+				7A033D4B195B605825ECF8B4 /* AIMemoryImportService.swift in Sources */,
 				23F282D32996B81CA5C6BCE5 /* AIPrivacyConsentSheet.swift in Sources */,
 				84950074C31D149D4A241840 /* AIWorkflows.swift in Sources */,
 				E974BB1911188EC0FEDE4A58 /* AboutNativeView.swift in Sources */,
@@ -788,6 +797,7 @@
 				5FD0084E39D6D5F004AC5BC5 /* DesktopCaptureConsentSheet.swift in Sources */,
 				44BC8ED218397655ABBACE29 /* DomainModels.swift in Sources */,
 				C5CD69AC21BA2630BAF662C9 /* EditContactSheet.swift in Sources */,
+				120D86A69C9BC0242FB5AEAF /* ExternalMemoryImportSheet.swift in Sources */,
 				1650393D21E7DB1A09978C52 /* GlassComponents.swift in Sources */,
 				181AE43A0C930F0EDCB433A5 /* GuideNativeView.swift in Sources */,
 				BBE40DF396742C6B82FD187E /* ICloudPushBridge.swift in Sources */,
@@ -842,6 +852,7 @@
 			files = (
 				0DE155D5561066B052B3D063 /* AIConfigStore.swift in Sources */,
 				E685EC812B0BDA48BA87AED8 /* AIDisclosureNote.swift in Sources */,
+				42AC8B680EA1D2C732D21514 /* AIMemoryImportService.swift in Sources */,
 				ADDF3FF5D13254CD5FADC032 /* AIPrivacyConsentSheet.swift in Sources */,
 				494A28B22188DA911F424C6D /* AIWorkflows.swift in Sources */,
 				5ECCF833ABE26CB798B942B7 /* AboutNativeView.swift in Sources */,
@@ -887,6 +898,7 @@
 				6FB6ECD3446C071EB3B5EE1C /* DesktopScreenCaptureService.swift in Sources */,
 				87D77AC18DA0F519CE1D3FB6 /* DomainModels.swift in Sources */,
 				9AF1B361DD2BEEF44EF5947B /* EditContactSheet.swift in Sources */,
+				C5CD933C9983A077C23461F8 /* ExternalMemoryImportSheet.swift in Sources */,
 				FB68CBCF23CD38A873211B32 /* GlassComponents.swift in Sources */,
 				58EC857730A3E3EF1FF41DB8 /* GlobalHotKeyManager.swift in Sources */,
 				B437754827A50C2E99BFBE46 /* GuideNativeView.swift in Sources */,

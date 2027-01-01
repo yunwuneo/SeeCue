@@ -3042,6 +3042,99 @@ public final class AppStore {
         }
     }
 
+    // MARK: - External AI Memory Import
+
+    public func parseAIMemoryImport(
+        rawText: String,
+        allowAIFallback: Bool
+    ) async throws -> AIMemoryImportParseResult {
+        let preprocessed = try AIMemoryImportParser.preprocessRawInput(rawText)
+
+        // 先尝试 Layer 1 本地零成本解析
+        do {
+            return try AIMemoryImportParser.parseLocalJSON(
+                rawText: preprocessed,
+                existingContacts: contacts
+            )
+        } catch let error as AIMemoryImportError {
+            // 若已命中结构化 JSON 但无有效内容，直接抛出，禁止触发 Layer 2
+            if error != .noStructuredJSON {
+                throw error
+            }
+        }
+
+        // 未命中标准 JSON 时，检查是否允许 Layer 2 AI 兜底
+        guard allowAIFallback else {
+            throw AIMemoryImportError.noStructuredJSON
+        }
+        guard !needsAIKey else {
+            throw AIMemoryImportError.aiFallbackRequiresKey
+        }
+
+        let prepared = AIMemoryImportParser.prepareFallbackText(preprocessed)
+        let extractedJSON: String
+        do {
+            extractedJSON = try await withAIConsent(targets: [.chat]) {
+                try await self.aiService.extractAIMemoryImport(rawText: prepared.text)
+            }
+        } catch AppError.cancelled {
+            throw AppError.cancelled
+        } catch is CancellationError {
+            throw AppError.cancelled
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw AppError.cancelled
+        } catch AppError.aiNotConfigured {
+            throw AIMemoryImportError.aiFallbackRequiresKey
+        } catch let importErr as AIMemoryImportError {
+            throw importErr
+        } catch {
+            throw AIMemoryImportError.aiFallbackFailed(errorMessage(error, fallback: "请稍后重试。"))
+        }
+
+        return try AIMemoryImportParser.normalizeFallbackJSON(
+            jsonString: extractedJSON,
+            truncated: prepared.truncated,
+            existingContacts: contacts
+        )
+    }
+
+    public func applyAIMemoryImport(_ request: AIMemoryImportApplyRequest) async throws -> AIMemoryImportApplyResult {
+        guard await backupService.tryBeginMaintenance() else {
+            throw AppError.backupImportFailed("当前正在进行备份或恢复操作，请完成后再导入记忆。")
+        }
+
+        let result: AIMemoryImportApplyResult
+        do {
+            result = try await repository.applyAIMemoryImport(request)
+        } catch {
+            await backupService.endMaintenance()
+            throw error
+        }
+        await backupService.endMaintenance()
+
+        // 定向刷新状态（不调用 reloadAfterBackupRestore()，避免清空导航栈）
+        if result.selfProfileUpdated || result.addedStyleSamplesCount > 0 {
+            if let refreshedProfile = try? await repository.fetchSelfProfile() {
+                selfProfile = refreshedProfile
+            }
+            if let refreshedSamples = try? await repository.fetchStyleSamples(profileId: selfProfile.id) {
+                styleSamples = refreshedSamples
+            }
+            hasMarkedSelfProfileCustomized = true
+            selfProfileExternalSyncToken += 1
+        }
+
+        if let refreshedContacts = try? await repository.listContacts() {
+            contacts = refreshedContacts
+        }
+
+        for contactId in result.affectedContactIds where activeBundles[contactId] != nil {
+            await loadContactBundle(contactId: contactId, force: true)
+        }
+
+        return result
+    }
+
     // MARK: - Helpers
 
     private func contactNavigationPathContains(contactId: String) -> Bool {

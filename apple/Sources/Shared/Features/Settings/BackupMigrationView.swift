@@ -39,6 +39,9 @@ public struct BackupMigrationView: View {
     @State private var showImporter = false
     @State private var pendingImportURL: URL?
 
+    @State private var showAIMemoryImport = false
+    @State private var lastAIImportSummary: String?
+
     public init(store: AppStore) {
         self.store = store
     }
@@ -104,6 +107,43 @@ public struct BackupMigrationView: View {
             }
             .listRowBackground(SeeCueColor.elevated)
             .listRowSeparatorTint(SeeCueColor.line)
+
+            Section {
+                Button {
+                    showAIMemoryImport = true
+                } label: {
+                    HStack(spacing: 12) {
+                        SettingsIconBadge(symbol: "tray.and.arrow.down", tone: .sand)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("从其他 AI 导入记忆")
+                                .font(SettingsFont.rowTitle)
+                                .foregroundStyle(SeeCueColor.fg)
+                            Text("支持 ChatGPT、Claude、Gemini、豆包等")
+                                .font(SettingsFont.caption)
+                                .foregroundStyle(SeeCueColor.fgMuted)
+                            if let lastAIImportSummary, !lastAIImportSummary.isEmpty {
+                                Text(lastAIImportSummary)
+                                    .font(SettingsFont.captionDigits)
+                                    .foregroundStyle(SeeCueColor.success)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(SeeCueColor.fgSubtle)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } header: {
+                SettingsSectionHeader(title: "其他 AI 记忆")
+            } footer: {
+                Text("仅补充空白项并追加新条目，不会覆盖你已有的设置。")
+                    .font(SettingsFont.caption)
+                    .foregroundStyle(SeeCueColor.fgSubtle)
+            }
+            .listRowBackground(SeeCueColor.elevated)
+            .listRowSeparatorTint(SeeCueColor.line)
         }
         .formStyle(.grouped)
         .warmPaperCanvas()
@@ -148,6 +188,11 @@ public struct BackupMigrationView: View {
                 BackupImportConfirmSheet(store: store, url: url) {
                     pendingImportURL = nil
                 }
+            }
+        }
+        .sheet(isPresented: $showAIMemoryImport) {
+            ExternalMemoryImportSheet(store: store) { result in
+                lastAIImportSummary = result.summaryText
             }
         }
     }

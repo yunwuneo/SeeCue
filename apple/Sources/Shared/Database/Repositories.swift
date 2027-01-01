@@ -3564,6 +3564,598 @@ public final class SQLiteRepository: DatabaseRepositoryProtocol, Sendable {
         }
     }
 
+    // MARK: - External AI Memory Import
+
+    public func applyAIMemoryImport(_ request: AIMemoryImportApplyRequest) async throws -> AIMemoryImportApplyResult {
+        let now = Self.nowMs()
+        let seed = SchemaSQL.defaultSelfProfileSeed
+        let sourceLabel = request.sourceAi?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .nilIfEmpty ?? "外部 AI"
+
+        func norm(_ raw: String) -> String {
+            AIMemoryImportParser.normalizeKey(raw)
+        }
+
+        func appendUnique(
+            into existing: inout [String],
+            incoming: [String],
+            maxItems: Int,
+            maxLen: Int
+        ) -> Bool {
+            var seen = Set(existing.map { norm($0) })
+            var changed = false
+            for raw in incoming {
+                guard existing.count < maxItems else { break }
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                let clipped = trimmed.count > maxLen ? String(trimmed.prefix(maxLen)) : trimmed
+                if seen.insert(norm(clipped)).inserted {
+                    existing.append(clipped)
+                    changed = true
+                }
+            }
+            return changed
+        }
+
+        func fillScalar(
+            current: inout String,
+            seedValue: String,
+            incoming: String,
+            isUnCustomized: Bool,
+            maxLen: Int
+        ) -> Bool {
+            let trimmedIncoming = incoming.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedIncoming.isEmpty else { return false }
+            let clipped = trimmedIncoming.count > maxLen ? String(trimmedIncoming.prefix(maxLen)) : trimmedIncoming
+            let trimmedCurrent = current.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedCurrent.isEmpty || (isUnCustomized && current == seedValue) {
+                if current != clipped {
+                    current = clipped
+                    return true
+                }
+            }
+            return false
+        }
+
+        return try await database.inTransaction { exec in
+            var result = AIMemoryImportApplyResult()
+
+            // 1. Self Profile & Style Samples
+            if let importedSelf = request.selfProfile, !importedSelf.isEmpty {
+                let currentProfile: SelfProfileRecord
+                let missingParentProfileRow: Bool
+                if let row = try exec.queryOne("SELECT * FROM self_profiles WHERE id = 'default'") {
+                    currentProfile = try Self.mapSelfProfile(row)
+                    missingParentProfileRow = false
+                } else if let fallback = try exec.queryOne("SELECT * FROM self_profiles LIMIT 1") {
+                    currentProfile = try Self.mapSelfProfile(fallback)
+                    missingParentProfileRow = false
+                } else {
+                    missingParentProfileRow = true
+                    currentProfile = SelfProfileRecord(
+                        id: seed.id,
+                        name: seed.name,
+                        surfaceStyle: seed.surfaceStyle,
+                        corePersona: seed.corePersona,
+                        antiPatterns: seed.antiPatterns,
+                        lifeProfile: seed.lifeProfile,
+                        updatedAt: now
+                    )
+                }
+
+                let profileId = currentProfile.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "default"
+                    : currentProfile.id
+                let sampleCountRow = try exec.queryOne(
+                    "SELECT COUNT(*) AS cnt FROM self_style_samples WHERE profile_id = ?",
+                    bindings: [.text(profileId)]
+                )
+                let existingSampleCount = sampleCountRow?.int("cnt") ?? 0
+                let customizedRow = try exec.queryOne(
+                    "SELECT value_json FROM app_settings WHERE key = 'self_profile_customized'"
+                )
+                let markedCustomized = customizedRow?.optionalString("value_json")?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+                let isUnCustomized = !markedCustomized
+                    && !ContextAssembler.isSelfStyleCustomized(profile: currentProfile, samplesCount: existingSampleCount)
+
+                var nextProfile = currentProfile
+                let sel = request.selfSelections
+                var profileChanged = missingParentProfileRow && (sel.includeStyleSamples && importedSelf.hasStyleSamples)
+
+                if sel.includeSurfaceStyle && importedSelf.hasSurfaceStyle {
+                    let src = importedSelf.surfaceStyle
+                    if fillScalar(
+                        current: &nextProfile.surfaceStyle.sentenceLength,
+                        seedValue: seed.surfaceStyle.sentenceLength,
+                        incoming: src.sentenceLength,
+                        isUnCustomized: isUnCustomized,
+                        maxLen: AIMemoryImportLimits.maxStyleScalarLength
+                    ) { profileChanged = true }
+                    if fillScalar(
+                        current: &nextProfile.surfaceStyle.punctuationHabit,
+                        seedValue: seed.surfaceStyle.punctuationHabit,
+                        incoming: src.punctuationHabit,
+                        isUnCustomized: isUnCustomized,
+                        maxLen: AIMemoryImportLimits.maxStyleScalarLength
+                    ) { profileChanged = true }
+                    if fillScalar(
+                        current: &nextProfile.surfaceStyle.emojiHabit,
+                        seedValue: seed.surfaceStyle.emojiHabit,
+                        incoming: src.emojiHabit,
+                        isUnCustomized: isUnCustomized,
+                        maxLen: AIMemoryImportLimits.maxStyleScalarLength
+                    ) { profileChanged = true }
+                    if fillScalar(
+                        current: &nextProfile.surfaceStyle.chunkingHabit,
+                        seedValue: seed.surfaceStyle.chunkingHabit,
+                        incoming: src.chunkingHabit,
+                        isUnCustomized: isUnCustomized,
+                        maxLen: AIMemoryImportLimits.maxStyleScalarLength
+                    ) { profileChanged = true }
+
+                    if !src.catchphrases.isEmpty {
+                        if isUnCustomized && nextProfile.surfaceStyle.catchphrases == seed.surfaceStyle.catchphrases {
+                            var replaced: [String] = []
+                            _ = appendUnique(
+                                into: &replaced,
+                                incoming: src.catchphrases,
+                                maxItems: AIMemoryImportLimits.maxCatchphrases,
+                                maxLen: AIMemoryImportLimits.maxCatchphraseLength
+                            )
+                            if !replaced.isEmpty && replaced != nextProfile.surfaceStyle.catchphrases {
+                                nextProfile.surfaceStyle.catchphrases = replaced
+                                profileChanged = true
+                            }
+                        } else {
+                            if appendUnique(
+                                into: &nextProfile.surfaceStyle.catchphrases,
+                                incoming: src.catchphrases,
+                                maxItems: AIMemoryImportLimits.maxCatchphrases,
+                                maxLen: AIMemoryImportLimits.maxCatchphraseLength
+                            ) { profileChanged = true }
+                        }
+                    }
+                }
+
+                if sel.includeCorePersona && importedSelf.hasCorePersona {
+                    let src = importedSelf.corePersona
+                    if fillScalar(
+                        current: &nextProfile.corePersona.humorStyle,
+                        seedValue: seed.corePersona.humorStyle,
+                        incoming: src.humorStyle,
+                        isUnCustomized: isUnCustomized,
+                        maxLen: AIMemoryImportLimits.maxStyleScalarLength
+                    ) { profileChanged = true }
+                    if fillScalar(
+                        current: &nextProfile.corePersona.expressionBoundary,
+                        seedValue: seed.corePersona.expressionBoundary,
+                        incoming: src.expressionBoundary,
+                        isUnCustomized: isUnCustomized,
+                        maxLen: AIMemoryImportLimits.maxStyleScalarLength
+                    ) { profileChanged = true }
+                    if fillScalar(
+                        current: &nextProfile.corePersona.socialVibe,
+                        seedValue: seed.corePersona.socialVibe,
+                        incoming: src.socialVibe,
+                        isUnCustomized: isUnCustomized,
+                        maxLen: AIMemoryImportLimits.maxStyleScalarLength
+                    ) { profileChanged = true }
+                }
+
+                if sel.includeAntiPatterns && importedSelf.hasAntiPatterns {
+                    // 保留默认反油腻护栏，仅去重追加
+                    if appendUnique(
+                        into: &nextProfile.antiPatterns,
+                        incoming: importedSelf.antiPatterns,
+                        maxItems: AIMemoryImportLimits.maxAntiPatterns,
+                        maxLen: AIMemoryImportLimits.maxAntiPatternLength
+                    ) { profileChanged = true }
+                }
+
+                if sel.includeLifeProfile && importedSelf.hasLifeProfile {
+                    let src = importedSelf.lifeProfile
+                    if fillScalar(
+                        current: &nextProfile.lifeProfile.lifestyle,
+                        seedValue: "",
+                        incoming: src.lifestyle,
+                        isUnCustomized: false,
+                        maxLen: AIMemoryImportLimits.maxLifeLifestyleLength
+                    ) { profileChanged = true }
+                    if fillScalar(
+                        current: &nextProfile.lifeProfile.appearanceAndStyle,
+                        seedValue: "",
+                        incoming: src.appearanceAndStyle,
+                        isUnCustomized: false,
+                        maxLen: AIMemoryImportLimits.maxLifeAppearanceLength
+                    ) { profileChanged = true }
+                    if fillScalar(
+                        current: &nextProfile.lifeProfile.publicExpressionStyle,
+                        seedValue: "",
+                        incoming: src.publicExpressionStyle,
+                        isUnCustomized: false,
+                        maxLen: AIMemoryImportLimits.maxLifePublicExpressionLength
+                    ) { profileChanged = true }
+                    if fillScalar(
+                        current: &nextProfile.lifeProfile.publicImpression,
+                        seedValue: "",
+                        incoming: src.publicImpression,
+                        isUnCustomized: false,
+                        maxLen: AIMemoryImportLimits.maxLifePublicImpressionLength
+                    ) { profileChanged = true }
+                    if fillScalar(
+                        current: &nextProfile.lifeProfile.selfBioSummary,
+                        seedValue: "",
+                        incoming: src.selfBioSummary,
+                        isUnCustomized: false,
+                        maxLen: AIMemoryImportLimits.maxLifeBioSummaryLength
+                    ) { profileChanged = true }
+                    if appendUnique(
+                        into: &nextProfile.lifeProfile.interests,
+                        incoming: src.interests,
+                        maxItems: AIMemoryImportLimits.maxLifeInterests,
+                        maxLen: AIMemoryImportLimits.maxLifeInterestLength
+                    ) { profileChanged = true }
+                    if appendUnique(
+                        into: &nextProfile.lifeProfile.valueHighlights,
+                        incoming: src.valueHighlights,
+                        maxItems: AIMemoryImportLimits.maxLifeValueHighlights,
+                        maxLen: AIMemoryImportLimits.maxLifeValueHighlightLength
+                    ) { profileChanged = true }
+                    nextProfile.lifeProfile = Self.normalizeLifeProfile(nextProfile.lifeProfile)
+                }
+
+                if profileChanged {
+                    let surfaceJSON = try Self.encodeJSON(nextProfile.surfaceStyle)
+                    let coreJSON = try Self.encodeJSON(nextProfile.corePersona)
+                    let antiJSON = try Self.encodeJSON(nextProfile.antiPatterns)
+                    let lifeJSON = try Self.encodeJSON(Self.normalizeLifeProfile(nextProfile.lifeProfile))
+                    try exec.run(
+                        """
+                        INSERT INTO self_profiles (id, name, surface_style, core_persona, anti_patterns, life_profile, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                          name = excluded.name,
+                          surface_style = excluded.surface_style,
+                          core_persona = excluded.core_persona,
+                          anti_patterns = excluded.anti_patterns,
+                          life_profile = excluded.life_profile,
+                          updated_at = excluded.updated_at
+                        """,
+                        bindings: [
+                            .text(profileId),
+                            .text(nextProfile.name),
+                            .text(surfaceJSON),
+                            .text(coreJSON),
+                            .text(antiJSON),
+                            .text(lifeJSON),
+                            .integer(now),
+                        ]
+                    )
+                    result.selfProfileUpdated = true
+                }
+
+                if sel.includeStyleSamples && importedSelf.hasStyleSamples {
+                    let existingSampleRows = try exec.query(
+                        "SELECT context_prompt, my_actual_reply FROM self_style_samples WHERE profile_id = ?",
+                        bindings: [.text(profileId)]
+                    )
+                    var seenSamples = Set(existingSampleRows.map { row in
+                        "\(norm(row.string("context_prompt")))::\(norm(row.string("my_actual_reply")))"
+                    })
+
+                    for sample in importedSelf.styleSamples.prefix(AIMemoryImportLimits.maxStyleSamples) {
+                        let ctxPrompt = sample.contextPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let reply = sample.myActualReply.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !ctxPrompt.isEmpty, !reply.isEmpty else { continue }
+                        let key = "\(norm(ctxPrompt))::\(norm(reply))"
+                        if !seenSamples.insert(key).inserted {
+                            result.skippedDuplicatesCount += 1
+                            continue
+                        }
+                        let tag = sample.scenarioTag.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "日常沟通"
+                        let sampleId = Self.newId(prefix: "ss")
+                        try exec.run(
+                            """
+                            INSERT INTO self_style_samples
+                            (id, profile_id, scenario_tag, context_prompt, my_actual_reply, why_it_works, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            bindings: [
+                                .text(sampleId),
+                                .text(profileId),
+                                .text(tag),
+                                .text(ctxPrompt),
+                                .text(reply),
+                                SQLiteValue(sample.whyItWorks?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty),
+                                .integer(now),
+                            ]
+                        )
+                        result.addedStyleSamplesCount += 1
+                    }
+                }
+
+                if result.selfProfileUpdated || result.addedStyleSamplesCount > 0 {
+                    try exec.run(
+                        """
+                        INSERT INTO app_settings (key, value_json, updated_at)
+                        VALUES ('self_profile_customized', 'true', ?)
+                        ON CONFLICT(key) DO UPDATE SET
+                          value_json = 'true',
+                          updated_at = excluded.updated_at
+                        """,
+                        bindings: [.integer(now)]
+                    )
+                }
+            }
+
+            // 2. Contacts / Traits / Facts / Lessons
+            struct ContactTxState {
+                var id: String
+                var currentGoal: String?
+                var summaryNote: String?
+                var isMergedTarget: Bool
+                var dirty: Bool
+                var traitKeys: Set<String>
+                var factKeys: Set<String>
+                var lessonFingerprints: Set<String>
+            }
+
+            var contactStates: [String: ContactTxState] = [:]
+            var mergedContactIds = Set<String>()
+            var affectedContactIds = Set<String>()
+
+            func loadExistingContactState(contactId: String) throws -> ContactTxState {
+                if let cached = contactStates[contactId] {
+                    return cached
+                }
+                guard let row = try exec.queryOne(
+                    "SELECT id, current_goal, summary_note FROM contacts WHERE id = ?",
+                    bindings: [.text(contactId)]
+                ) else {
+                    throw AppError.recordNotFound("要合并的联系人")
+                }
+
+                let traitRows = try exec.query(
+                    "SELECT category, trait_key, trait_value FROM contact_traits WHERE contact_id = ? AND status != 'archived'",
+                    bindings: [.text(contactId)]
+                )
+                let traitKeys = Set(traitRows.map { r in
+                    "\(r.string("category"))::\(norm(r.string("trait_key")))::\(norm(r.string("trait_value")))"
+                })
+
+                let factRows = try exec.query(
+                    "SELECT fact_text FROM memory_facts WHERE contact_id = ?",
+                    bindings: [.text(contactId)]
+                )
+                let factKeys = Set(factRows.map { AIMemoryImportParser.normalizeFactKey($0.string("fact_text")) })
+
+                let lessonRows = try exec.query(
+                    "SELECT polarity, actionable_rule FROM episodic_lessons WHERE contact_id = ?",
+                    bindings: [.text(contactId)]
+                )
+                let lessonFps = Set(lessonRows.map { r in
+                    let pol = LessonPolarity(rawValue: r.string("polarity")) ?? .positive
+                    return ContextAssembler.normalizeLessonRuleFingerprint(
+                        polarity: pol,
+                        actionableRule: r.string("actionable_rule")
+                    )
+                })
+
+                let state = ContactTxState(
+                    id: contactId,
+                    currentGoal: row.optionalString("current_goal"),
+                    summaryNote: row.optionalString("summary_note"),
+                    isMergedTarget: true,
+                    dirty: false,
+                    traitKeys: traitKeys,
+                    factKeys: factKeys,
+                    lessonFingerprints: lessonFps
+                )
+                contactStates[contactId] = state
+                return state
+            }
+
+            for plan in request.contactPlans where plan.included {
+                let draft = plan.importContact
+                let trimmedName = draft.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedName.isEmpty else { continue }
+
+                var state: ContactTxState
+                switch plan.target {
+                case .merge(let targetContactId):
+                    state = try loadExistingContactState(contactId: targetContactId)
+                    mergedContactIds.insert(targetContactId)
+
+                    let incomingGoal = draft.currentGoal.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if (state.currentGoal?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                       !incomingGoal.isEmpty {
+                        state.currentGoal = incomingGoal
+                        state.dirty = true
+                    }
+
+                    let incomingNote = draft.summaryNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if (state.summaryNote?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                       !incomingNote.isEmpty {
+                        state.summaryNote = incomingNote
+                        state.dirty = true
+                    }
+
+                case .create:
+                    let newContactId = Self.newId(prefix: "ct")
+                    let goalValue = draft.currentGoal.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                    let noteValue = draft.summaryNote.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                    try exec.run(
+                        """
+                        INSERT INTO contacts
+                        (id, nickname, avatar_asset_id, relationship_stage, current_goal, summary_note, created_at, updated_at)
+                        VALUES (?, ?, NULL, ?, ?, ?, ?, ?)
+                        """,
+                        bindings: [
+                            .text(newContactId),
+                            .text(trimmedName),
+                            .text(draft.relationshipStage.rawValue),
+                            SQLiteValue(goalValue),
+                            SQLiteValue(noteValue),
+                            .integer(now),
+                            .integer(now),
+                        ]
+                    )
+                    result.createdContactsCount += 1
+                    state = ContactTxState(
+                        id: newContactId,
+                        currentGoal: goalValue,
+                        summaryNote: noteValue,
+                        isMergedTarget: false,
+                        dirty: false,
+                        traitKeys: [],
+                        factKeys: [],
+                        lessonFingerprints: []
+                    )
+                }
+
+                // Traits
+                for trait in draft.traits.prefix(AIMemoryImportLimits.maxTraitsPerContact) {
+                    let tKey = trait.traitKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let tVal = trait.traitValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !tKey.isEmpty, !tVal.isEmpty else { continue }
+                    let dedupKey = "\(trait.category.rawValue)::\(norm(tKey))::\(norm(tVal))"
+                    if !state.traitKeys.insert(dedupKey).inserted {
+                        result.skippedDuplicatesCount += 1
+                        continue
+                    }
+
+                    let rawSnippetText: String
+                    if let ev = trait.evidence?.trimmingCharacters(in: .whitespacesAndNewlines), !ev.isEmpty {
+                        rawSnippetText = "来自外部 AI 记忆导入（\(sourceLabel)）：\(ev)"
+                    } else {
+                        rawSnippetText = "来自外部 AI 记忆导入（\(sourceLabel)）"
+                    }
+                    let snippetText = rawSnippetText.count > 240
+                        ? String(rawSnippetText.prefix(240))
+                        : rawSnippetText
+                    let evidenceRefJSON = try Self.encodeJSON(
+                        TraitEvidenceRef(sourceSection: .manual, snippet: snippetText)
+                    )
+                    let traitId = Self.newId(prefix: "tr")
+                    try exec.run(
+                        """
+                        INSERT INTO contact_traits
+                        (id, contact_id, category, trait_key, trait_value, source_type, confidence, status, evidence_ref, supersedes_trait_id, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, 'user_manual', 'medium', 'hypothesis', ?, NULL, ?, ?)
+                        """,
+                        bindings: [
+                            .text(traitId),
+                            .text(state.id),
+                            .text(trait.category.rawValue),
+                            .text(tKey),
+                            .text(tVal),
+                            .text(evidenceRefJSON),
+                            .integer(now),
+                            .integer(now),
+                        ]
+                    )
+                    result.addedTraitsCount += 1
+                    state.dirty = true
+                }
+
+                // Memory Facts (FTS5 synced via triggers)
+                for fact in draft.memoryFacts.prefix(AIMemoryImportLimits.maxFactsPerContact) {
+                    let fText = fact.factText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !fText.isEmpty else { continue }
+                    let dedupKey = AIMemoryImportParser.normalizeFactKey(fText)
+                    if !state.factKeys.insert(dedupKey).inserted {
+                        result.skippedDuplicatesCount += 1
+                        continue
+                    }
+
+                    let factId = Self.newId(prefix: "mf")
+                    let importance = max(1, min(5, fact.importance))
+                    try exec.run(
+                        """
+                        INSERT INTO memory_facts
+                        (id, contact_id, category, fact_text, importance, is_active, source_session_id, created_at)
+                        VALUES (?, ?, ?, ?, ?, 1, NULL, ?)
+                        """,
+                        bindings: [
+                            .text(factId),
+                            .text(state.id),
+                            .text(fact.category.rawValue),
+                            .text(fText),
+                            .integer(Int64(importance)),
+                            .integer(now),
+                        ]
+                    )
+                    result.addedFactsCount += 1
+                    state.dirty = true
+                }
+
+                // Episodic Lessons
+                for lesson in draft.episodicLessons.prefix(AIMemoryImportLimits.maxLessonsPerContact) {
+                    let rule = lesson.actionableRule.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !rule.isEmpty else { continue }
+                    let fp = ContextAssembler.normalizeLessonRuleFingerprint(
+                        polarity: lesson.polarity,
+                        actionableRule: rule
+                    )
+                    if !state.lessonFingerprints.insert(fp).inserted {
+                        result.skippedDuplicatesCount += 1
+                        continue
+                    }
+
+                    let lessonId = Self.newId(prefix: "el")
+                    let tag = lesson.scenarioTag.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "日常沟通"
+                    let trigger = lesson.triggerAction.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "历史互动"
+                    let reaction = lesson.targetReaction.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "详见经验规则"
+                    try exec.run(
+                        """
+                        INSERT INTO episodic_lessons
+                        (id, contact_id, polarity, scenario_tag, trigger_action, target_reaction, actionable_rule, evidence_count, source_session_id, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 1, NULL, ?)
+                        """,
+                        bindings: [
+                            .text(lessonId),
+                            .text(state.id),
+                            .text(lesson.polarity.rawValue),
+                            .text(tag),
+                            .text(trigger),
+                            .text(reaction),
+                            .text(rule),
+                            .integer(now),
+                        ]
+                    )
+                    result.addedLessonsCount += 1
+                    state.dirty = true
+                }
+
+                if state.isMergedTarget && state.dirty {
+                    try exec.run(
+                        """
+                        UPDATE contacts
+                        SET current_goal = ?, summary_note = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        bindings: [
+                            SQLiteValue(state.currentGoal?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty),
+                            SQLiteValue(state.summaryNote?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty),
+                            .integer(now),
+                            .text(state.id),
+                        ]
+                    )
+                    state.dirty = false
+                }
+
+                contactStates[state.id] = state
+                affectedContactIds.insert(state.id)
+            }
+
+            result.mergedContactsCount = mergedContactIds.count
+            result.affectedContactIds = Array(affectedContactIds)
+            return result
+        }
+    }
+
     // MARK: - Private Sync Query Helpers
 
     private static func fetchContactRow(id: String, exec: SQLiteExecutor) throws -> SQLiteRow? {

@@ -258,6 +258,9 @@ public protocol DatabaseRepositoryProtocol: Sendable {
     ) async throws -> AgentConfirmResult
     // Backup, Restore & Local Data Reset
     func resetAllLocalBusinessData(preserveAIConfiguration: Bool) async throws
+
+    // External AI Memory Import
+    func applyAIMemoryImport(_ request: AIMemoryImportApplyRequest) async throws -> AIMemoryImportApplyResult
 }
 
 // MARK: - Media Store Protocol
@@ -385,6 +388,7 @@ public protocol AIWorkflowServiceProtocol: Sendable {
         visualStats: VisualAnalysisStats,
         supplementaryNote: String?
     ) async throws -> SelfSocialFusionDraft
+    func extractAIMemoryImport(rawText: String) async throws -> String
 }
 
 public extension AIWorkflowServiceProtocol {
